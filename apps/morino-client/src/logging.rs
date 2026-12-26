@@ -90,6 +90,31 @@ static CLIENT_CONNECTED: EventSpec = EventSpec::new(
     "Client connected to the daemon",
     &[],
 );
+static CLIENT_REMOTE_CARRIER: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Info,
+    "client.remote.carrier",
+    "Paired remote connection selected a carrier",
+    &[
+        FieldSpec::new("mode", FieldKind::Label(&["direct", "relay"])),
+        FieldSpec::new(
+            "carrier",
+            FieldKind::Label(&["p2p_quic", "relay", "direct_quic", "direct_tls"]),
+        ),
+        FieldSpec::new(
+            "fallback",
+            FieldKind::Label(&[
+                "none",
+                "unsupported",
+                "timeout",
+                "p2p_failed",
+                "quic_failed",
+                "disabled",
+            ]),
+        ),
+        FieldSpec::new("duration_ms", FieldKind::Unsigned),
+    ],
+);
 static CLIENT_CONNECT_FAILED: EventSpec = EventSpec::new(
     TARGET,
     Level::Warn,
@@ -308,6 +333,7 @@ static INVENTORY: &[&EventSpec] = &[
     &CLIENT_STARTED,
     &CLIENT_RUN_COMPLETED,
     &CLIENT_CONNECTED,
+    &CLIENT_REMOTE_CARRIER,
     &CLIENT_CONNECT_FAILED,
     &CLIENT_WORKER_READY,
     &CLIENT_WORKER_FAILED,
@@ -417,6 +443,24 @@ pub(crate) fn update_install_failed(stage: &'static str) {
 
 pub(crate) fn connected() {
     emit(&CLIENT_CONNECTED, |_| {});
+}
+
+pub(crate) fn remote_carrier(
+    mode: &'static str,
+    carrier: &'static str,
+    fallback: &'static str,
+    duration: Duration,
+) {
+    emit(&CLIENT_REMOTE_CARRIER, |fields| {
+        fields
+            .label("mode", mode)
+            .label("carrier", carrier)
+            .label("fallback", fallback)
+            .unsigned(
+                "duration_ms",
+                duration.as_millis().min(u64::MAX as u128) as u64,
+            );
+    });
 }
 
 pub(crate) fn connect_failed(kind: FailureKind) {

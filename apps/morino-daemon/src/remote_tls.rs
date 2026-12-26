@@ -948,24 +948,30 @@ impl Service {
     fn ensure_active_transport(&mut self) -> io::Result<()> {
         match self.effective_mode() {
             WireTransportMode::Direct => {
-                let _ = self.ensure_direct_listener()?;
                 self.stop_relay_host();
+                let _ = self.ensure_direct_listener()?;
             }
             WireTransportMode::Relay => {
-                let _ = self.ensure_relay_host()?;
                 self.stop_direct_listener();
+                let _ = self.ensure_relay_host()?;
             }
         }
         Ok(())
     }
 
     fn take_direct_teardown(&mut self) -> PendingTeardown {
-        let direct_stop = self
-            .listener
-            .as_ref()
-            .map(|_| std::mem::replace(&mut self.listener_stop, watch::channel(false).0));
         let direct_listener = self.listener.take();
-        let quic_listener = self.quic_listener.take();
+        let (direct_stop, quic_listener) = if direct_listener.is_some() {
+            (
+                Some(std::mem::replace(
+                    &mut self.listener_stop,
+                    watch::channel(false).0,
+                )),
+                self.quic_listener.take(),
+            )
+        } else {
+            (None, None)
+        };
         self.listener_port = 0;
         PendingTeardown {
             direct_stop,
@@ -3350,5 +3356,32 @@ mod tests {
         assert_eq!(mode, 0o600);
 
         service_task.abort();
+    }
+
+    #[tokio::test]
+    async fn relay_restore_keeps_p2p_quic_listener_alive() {
+        let mock = morino_relay::mock_server::MockCloudflareRelay::start("restore-secret")
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (_control, mut service) = Service::new(
+            dir.path().to_path_buf(),
+            "backend-relay-restore".into(),
+            Arc::new(|| "Relay Restore Host".into()),
+        );
+        service.transport_loaded = true;
+        service.transport.mode = WireTransportMode::Relay;
+        service.transport.relay = Some(RelayHostConfig::CloudflareWorker {
+            url: mock.url().to_owned(),
+            secret: "restore-secret".into(),
+        });
+
+        service.ensure_active_transport().unwrap();
+        assert!(service.listener.is_none());
+        assert!(service.relay_host.is_some());
+        assert!(service.quic_listener.is_some());
+        assert!(service.p2p_stop.is_some());
+
+        service.stop_relay_host();
     }
 }

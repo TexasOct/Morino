@@ -93,8 +93,8 @@ impl BusinessConnector for RemoteSocketConnector {
 }
 
 const QUIC_HEAD_START: Duration = Duration::from_millis(150);
-const P2P_HEAD_START: Duration = Duration::from_millis(800);
-const P2P_ICE_TIMEOUT: Duration = Duration::from_secs(4);
+const P2P_HEAD_START: Duration = Duration::from_millis(2500);
+const P2P_ICE_TIMEOUT: Duration = Duration::from_secs(6);
 const LANE_WRITE_TIMEOUT: Duration = Duration::from_secs(4);
 
 struct StunHandleAdapter(StunSocketHandle);
@@ -171,64 +171,146 @@ impl PairedRemoteLane {
     }
 
     fn dial_business(&self) -> Result<FrameLane, morino_transport::TransportError> {
+        let dial_started = std::time::Instant::now();
         let quic = self.quic.clone();
         let p2p_dialer = self.p2p_dialer.clone();
         let has_direct = self.has_direct_endpoints;
         let tls = self.tls.clone();
-        let (winner, lane, next_p2p_stop) = Self::run_blocking(async move {
-            if !has_direct {
+        let (winner, lane, next_p2p_stop, carrier_label, fallback_label) =
+            Self::run_blocking(async move {
+                if !has_direct {
+                    let Some(quic) = quic else {
+                        let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
+                        return Ok((ActiveCarrier::TcpOrRelay, lane, None, "relay", "disabled"));
+                    };
+                    let Some(p2p) = p2p_dialer else {
+                        let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
+                        return Ok((ActiveCarrier::TcpOrRelay, lane, None, "relay", "disabled"));
+                    };
+                    // Relay mode Happy Eyeballs: give `is` ICE + P2P QUIC a head-start.
+                    // Fast-fail (e.g. `relay-only` 503 or unsupported 404) wakes warm Relay immediately.
+                    let p2p_failed = Arc::new(tokio::sync::Notify::new());
+                    let p2p_failed_wait = p2p_failed.clone();
+                    let p2p_reason = Arc::new(Mutex::new("timeout"));
+                    let p2p_reason_write = p2p_reason.clone();
+                    let mut set = tokio::task::JoinSet::new();
+                    set.spawn(async move {
+                        let outcome = async {
+                            let bind_addr = std::net::SocketAddr::new(
+                                std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                                0,
+                            );
+                            let (demux_socket, stun_handle) = DemuxUdpSocket::bind(bind_addr)
+                                .map_err(morino_transport::TransportError::Io)?;
+                            let (stop_tx, stop_rx) = watch::channel(false);
+                            let nominated = p2p
+                                .punch(StunHandleAdapter(stun_handle), P2P_ICE_TIMEOUT, stop_rx)
+                                .await
+                                .map_err(morino_transport::TransportError::Io)?;
+                            let lane = match quic
+                                .connect_over_socket(demux_socket, nominated, LANE_WRITE_TIMEOUT)
+                                .await
+                            {
+                                Ok(lane) => lane,
+                                Err(err) => {
+                                    stop_tx.send_replace(true);
+                                    return Err(err);
+                                }
+                            };
+                            Ok((ActiveCarrier::Quic, lane, Some(stop_tx), "p2p_quic", "none"))
+                        }
+                        .await;
+                        if let Err(ref err) = outcome {
+                            let reason = match err {
+                                morino_transport::TransportError::Timeout => "timeout",
+                                morino_transport::TransportError::Io(io_err) => {
+                                    match io_err.kind() {
+                                        std::io::ErrorKind::Unsupported => "unsupported",
+                                        std::io::ErrorKind::TimedOut => "timeout",
+                                        _ => "p2p_failed",
+                                    }
+                                }
+                                _ => "p2p_failed",
+                            };
+                            if let Ok(mut slot) = p2p_reason_write.lock() {
+                                *slot = reason;
+                            }
+                            p2p_failed.notify_one();
+                        }
+                        outcome
+                    });
+                    set.spawn(async move {
+                        tokio::select! {
+                            () = tokio::time::sleep(P2P_HEAD_START) => {}
+                            () = p2p_failed_wait.notified() => {}
+                        }
+                        let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
+                        let fallback = p2p_reason.lock().map(|r| *r).unwrap_or("timeout");
+                        Ok((ActiveCarrier::TcpOrRelay, lane, None, "relay", fallback))
+                    });
+                    let mut last_err = None;
+                    while let Some(joined) = set.join_next().await {
+                        match joined {
+                            Ok(Ok(winner)) => {
+                                set.abort_all();
+                                return Ok(winner);
+                            }
+                            Ok(Err(err)) => {
+                                last_err = Some(err);
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    return Err(last_err.unwrap_or(morino_transport::TransportError::Closed));
+                }
+
                 let Some(quic) = quic else {
                     let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
-                    return Ok((ActiveCarrier::TcpOrRelay, lane, None));
+                    return Ok((
+                        ActiveCarrier::TcpOrRelay,
+                        lane,
+                        None,
+                        "direct_tls",
+                        "disabled",
+                    ));
                 };
-                let Some(p2p) = p2p_dialer else {
-                    let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
-                    return Ok((ActiveCarrier::TcpOrRelay, lane, None));
-                };
-                // Relay mode Happy Eyeballs: give `is` ICE + P2P QUIC an 800ms head-start.
-                // Fast-fail (e.g. Cloudflare Worker / relay-only 503) wakes warm Relay immediately.
-                let p2p_failed = Arc::new(tokio::sync::Notify::new());
-                let p2p_failed_wait = p2p_failed.clone();
+                // Happy Eyeballs: start QUIC at 0ms; start TCP+TLS (and optional relay)
+                // after 150ms, or immediately if QUIC fails fast (e.g. UDP blocked).
+                let quic_failed = Arc::new(tokio::sync::Notify::new());
+                let quic_failed_wait = quic_failed.clone();
+                let quic_reason = Arc::new(Mutex::new("timeout"));
+                let quic_reason_write = quic_reason.clone();
                 let mut set = tokio::task::JoinSet::new();
                 set.spawn(async move {
-                    let outcome = async {
-                        let bind_addr = std::net::SocketAddr::new(
-                            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
-                            0,
-                        );
-                        let (demux_socket, stun_handle) = DemuxUdpSocket::bind(bind_addr)
-                            .map_err(morino_transport::TransportError::Io)?;
-                        let (stop_tx, stop_rx) = watch::channel(false);
-                        let nominated = p2p
-                            .punch(StunHandleAdapter(stun_handle), P2P_ICE_TIMEOUT, stop_rx)
-                            .await
-                            .map_err(morino_transport::TransportError::Io)?;
-                        let lane = match quic
-                            .connect_over_socket(demux_socket, nominated, LANE_WRITE_TIMEOUT)
-                            .await
-                        {
-                            Ok(lane) => lane,
-                            Err(err) => {
-                                stop_tx.send_replace(true);
-                                return Err(err);
+                    match quic.connect_business(LANE_WRITE_TIMEOUT).await {
+                        Ok(lane) => Ok((ActiveCarrier::Quic, lane, None, "direct_quic", "none")),
+                        Err(err) => {
+                            let reason = match err {
+                                morino_transport::TransportError::Timeout => "timeout",
+                                _ => "quic_failed",
+                            };
+                            if let Ok(mut slot) = quic_reason_write.lock() {
+                                *slot = reason;
                             }
-                        };
-                        Ok((ActiveCarrier::Quic, lane, Some(stop_tx)))
+                            quic_failed.notify_one();
+                            Err(err)
+                        }
                     }
-                    .await;
-                    if outcome.is_err() {
-                        p2p_failed.notify_one();
-                    }
-                    outcome
                 });
                 set.spawn(async move {
                     tokio::select! {
-                        () = tokio::time::sleep(P2P_HEAD_START) => {}
-                        () = p2p_failed_wait.notified() => {}
+                        () = tokio::time::sleep(QUIC_HEAD_START) => {}
+                        () = quic_failed_wait.notified() => {}
                     }
-                    tls.connect(LANE_WRITE_TIMEOUT)
-                        .await
-                        .map(|lane| (ActiveCarrier::TcpOrRelay, lane, None))
+                    let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
+                    let fallback = quic_reason.lock().map(|r| *r).unwrap_or("timeout");
+                    Ok((
+                        ActiveCarrier::TcpOrRelay,
+                        lane,
+                        None,
+                        "direct_tls",
+                        fallback,
+                    ))
                 });
                 let mut last_err = None;
                 while let Some(joined) = set.join_next().await {
@@ -243,51 +325,14 @@ impl PairedRemoteLane {
                         Err(_) => {}
                     }
                 }
-                return Err(last_err.unwrap_or(morino_transport::TransportError::Closed));
-            }
-
-            let Some(quic) = quic else {
-                let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
-                return Ok((ActiveCarrier::TcpOrRelay, lane, None));
-            };
-            // Happy Eyeballs: start QUIC at 0ms; start TCP+TLS (and optional relay)
-            // after 150ms, or immediately if QUIC fails fast (e.g. UDP blocked).
-            let quic_failed = Arc::new(tokio::sync::Notify::new());
-            let quic_failed_wait = quic_failed.clone();
-            let mut set = tokio::task::JoinSet::new();
-            set.spawn(async move {
-                match quic.connect_business(LANE_WRITE_TIMEOUT).await {
-                    Ok(lane) => Ok((ActiveCarrier::Quic, lane, None)),
-                    Err(err) => {
-                        quic_failed.notify_one();
-                        Err(err)
-                    }
-                }
-            });
-            set.spawn(async move {
-                tokio::select! {
-                    () = tokio::time::sleep(QUIC_HEAD_START) => {}
-                    () = quic_failed_wait.notified() => {}
-                }
-                tls.connect(LANE_WRITE_TIMEOUT)
-                    .await
-                    .map(|lane| (ActiveCarrier::TcpOrRelay, lane, None))
-            });
-            let mut last_err = None;
-            while let Some(joined) = set.join_next().await {
-                match joined {
-                    Ok(Ok(winner)) => {
-                        set.abort_all();
-                        return Ok(winner);
-                    }
-                    Ok(Err(err)) => {
-                        last_err = Some(err);
-                    }
-                    Err(_) => {}
-                }
-            }
-            Err(last_err.unwrap_or(morino_transport::TransportError::Closed))
-        })?;
+                Err(last_err.unwrap_or(morino_transport::TransportError::Closed))
+            })?;
+        crate::logging::remote_carrier(
+            if has_direct { "direct" } else { "relay" },
+            carrier_label,
+            fallback_label,
+            dial_started.elapsed(),
+        );
         if let Ok(mut slot) = self.carrier.lock() {
             *slot = winner;
         }
@@ -652,6 +697,7 @@ pub(crate) fn connect_target(
             device_id,
             expected_backend,
             credentials_directory,
+            ..
         } => ClientControl::connect_with_connector(Arc::new(PairedTlsConnector {
             endpoints: endpoints.clone(),
             port: *port,

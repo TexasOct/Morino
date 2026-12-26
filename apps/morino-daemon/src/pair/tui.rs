@@ -1,15 +1,18 @@
 //! Inline interactive TUI driver for `morino-daemon pair`.
 //!
 //! Renders inside a dynamically sized `ratatui::Viewport::Inline` so shell
-//! scrollback stays intact. Exiting clears the live region, restores the
-//! terminal, and prints a concise permanent receipt to stdout.
+//! scrollback stays intact, falling back to an alternate-screen fullscreen
+//! viewport if the terminal cannot answer inline cursor-position queries.
+//! Crossterm event polling stays strictly on the main thread so it never races
+//! with `ESC[6n` cursor-position queries on Unix.
+//! Exiting clears the live region, restores the terminal, and prints a concise
+//! permanent receipt to stdout.
 use std::{
     io::{self, Write},
     process::ExitCode,
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -19,7 +22,9 @@ use crossterm::{
     cursor::{Hide, Show},
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
-    terminal::{self, disable_raw_mode, enable_raw_mode},
+    terminal::{
+        self, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    },
 };
 use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend};
 
@@ -39,7 +44,9 @@ mod view;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const FRAME_TICK: Duration = Duration::from_millis(80);
-const INPUT_POLL: Duration = Duration::from_millis(50);
+const INPUT_POLL: Duration = Duration::from_millis(25);
+
+static ALT_SCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 enum WorkerCmd {
     BeginSession,
@@ -59,10 +66,10 @@ enum WorkerCmd {
     },
 }
 
-enum UiEvent {
-    Input(InputAction),
-    Resize(u16, u16),
-    Rpc(RpcEvent),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ViewportMode {
+    Inline { height: u16 },
+    Fullscreen,
 }
 
 struct TerminalGuard {
@@ -81,6 +88,9 @@ impl TerminalGuard {
 
     fn restore(&mut self) {
         if self.active {
+            if ALT_SCREEN_ACTIVE.swap(false, Ordering::AcqRel) {
+                let _ = execute!(io::stdout(), LeaveAlternateScreen);
+            }
             let _ = execute!(io::stdout(), Show);
             let _ = disable_raw_mode();
             self.active = false;
@@ -97,6 +107,9 @@ impl Drop for TerminalGuard {
 fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if ALT_SCREEN_ACTIVE.swap(false, Ordering::AcqRel) {
+            let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        }
         let _ = execute!(io::stdout(), Show);
         let _ = disable_raw_mode();
         previous(info);
@@ -105,54 +118,175 @@ fn install_panic_hook() {
 
 struct ViewportController {
     terminal: Terminal<CrosstermBackend<io::Stdout>>,
-    height: u16,
+    mode: ViewportMode,
 }
 
 impl ViewportController {
     fn new(height: u16) -> io::Result<Self> {
         let backend = CrosstermBackend::new(io::stdout());
-        let terminal = Terminal::with_options(
+        match Terminal::with_options(
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(height),
             },
-        )?;
-        Ok(Self { terminal, height })
+        ) {
+            Ok(terminal) => Ok(Self {
+                terminal,
+                mode: ViewportMode::Inline { height },
+            }),
+            Err(_) => Self::new_fullscreen(),
+        }
+    }
+
+    fn new_fullscreen() -> io::Result<Self> {
+        execute!(io::stdout(), EnterAlternateScreen)?;
+        ALT_SCREEN_ACTIVE.store(true, Ordering::Release);
+        match Terminal::new(CrosstermBackend::new(io::stdout())) {
+            Ok(terminal) => Ok(Self {
+                terminal,
+                mode: ViewportMode::Fullscreen,
+            }),
+            Err(error) => {
+                if ALT_SCREEN_ACTIVE.swap(false, Ordering::AcqRel) {
+                    let _ = execute!(io::stdout(), LeaveAlternateScreen);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn switch_to_fullscreen(&mut self) -> io::Result<()> {
+        let _ = self.terminal.clear();
+        execute!(io::stdout(), EnterAlternateScreen)?;
+        ALT_SCREEN_ACTIVE.store(true, Ordering::Release);
+        match Terminal::new(CrosstermBackend::new(io::stdout())) {
+            Ok(terminal) => {
+                self.terminal = terminal;
+                self.mode = ViewportMode::Fullscreen;
+                Ok(())
+            }
+            Err(error) => {
+                if ALT_SCREEN_ACTIVE.swap(false, Ordering::AcqRel) {
+                    let _ = execute!(io::stdout(), LeaveAlternateScreen);
+                }
+                Err(error)
+            }
+        }
     }
 
     fn ensure_height(&mut self, wanted: u16) -> io::Result<()> {
-        if wanted == self.height {
+        let current = match self.mode {
+            ViewportMode::Fullscreen => return Ok(()),
+            ViewportMode::Inline { height } => height,
+        };
+        if wanted == current {
             return Ok(());
         }
         self.terminal.clear()?;
         let backend = CrosstermBackend::new(io::stdout());
-        self.terminal = Terminal::with_options(
+        match Terminal::with_options(
             backend,
             TerminalOptions {
                 viewport: Viewport::Inline(wanted),
             },
-        )?;
-        self.height = wanted;
-        Ok(())
+        ) {
+            Ok(terminal) => {
+                self.terminal = terminal;
+                self.mode = ViewportMode::Inline { height: wanted };
+                Ok(())
+            }
+            Err(_) => self.switch_to_fullscreen(),
+        }
     }
 
-    fn draw(
+    fn render(
         &mut self,
         state: &PairState,
         plan: layout::LayoutPlan,
         theme: theme::Theme,
         now: Instant,
     ) -> io::Result<()> {
-        self.terminal.draw(|frame| {
-            view::render(frame, state, plan, theme, now);
-        })?;
+        self.ensure_height(plan.inline_height)?;
+        if let Err(error) = self
+            .terminal
+            .draw(|frame| view::render(frame, state, plan, theme, now))
+        {
+            if matches!(self.mode, ViewportMode::Inline { .. }) {
+                self.switch_to_fullscreen()?;
+                self.terminal
+                    .draw(|frame| view::render(frame, state, plan, theme, now))?;
+            } else {
+                return Err(error);
+            }
+        }
         Ok(())
     }
 
     fn clear(mut self) -> io::Result<()> {
-        self.terminal.clear()?;
+        let _ = self.terminal.clear();
         let _ = self.terminal.show_cursor();
+        if matches!(self.mode, ViewportMode::Fullscreen)
+            && ALT_SCREEN_ACTIVE.swap(false, Ordering::AcqRel)
+        {
+            let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        }
         Ok(())
+    }
+}
+
+fn apply_effects(
+    effects: Vec<Effect>,
+    state: &mut PairState,
+    worker_tx: &Sender<WorkerCmd>,
+    in_tmux: bool,
+    event_now: Instant,
+    should_exit: &mut bool,
+) {
+    for effect in effects {
+        match effect {
+            Effect::BeginSession => {
+                let _ = worker_tx.send(WorkerCmd::BeginSession);
+            }
+            Effect::PollStatusNow => {
+                let _ = worker_tx.send(WorkerCmd::PollStatusNow);
+            }
+            Effect::Decide {
+                request_id,
+                device_name,
+                approve,
+            } => {
+                let _ = worker_tx.send(WorkerCmd::Decide {
+                    request_id,
+                    device_name,
+                    approve,
+                });
+            }
+            Effect::Revoke {
+                device_id,
+                device_name,
+            } => {
+                let _ = worker_tx.send(WorkerCmd::Revoke {
+                    device_id,
+                    device_name,
+                });
+            }
+            Effect::SetTransport(req) => {
+                let _ = worker_tx.send(WorkerCmd::SetTransport(req));
+            }
+            Effect::CopyClipboard(link) => {
+                if let Err(error) = clipboard::write_osc52(&mut io::stdout(), &link, in_tmux) {
+                    state.set_toast(format!("Clipboard failed: {error}"), true, event_now);
+                }
+            }
+            Effect::RingBell => {
+                let mut out = io::stdout();
+                let _ = out.write_all(b"\x07");
+                let _ = out.flush();
+            }
+            Effect::Exit => {
+                *should_exit = true;
+            }
+        }
     }
 }
 
@@ -175,17 +309,9 @@ pub(crate) fn run(
         }
     };
 
-    let (ui_tx, ui_rx) = mpsc::channel::<UiEvent>();
+    let (rpc_tx, rpc_rx) = mpsc::channel::<RpcEvent>();
     let (worker_tx, worker_rx) = mpsc::channel::<WorkerCmd>();
-    let stop = Arc::new(AtomicBool::new(false));
-    let text_input_active = Arc::new(AtomicBool::new(false));
-
-    let input_thread = spawn_input_thread(
-        ui_tx.clone(),
-        Arc::clone(&stop),
-        Arc::clone(&text_input_active),
-    );
-    let worker_thread = spawn_worker_thread(client, worker_rx, ui_tx);
+    let worker_thread = spawn_worker_thread(client, worker_rx, rpc_tx);
 
     // Kick off the pairing session immediately.
     let _ = worker_tx.send(WorkerCmd::BeginSession);
@@ -195,12 +321,12 @@ pub(crate) fn run(
     let mut viewport = match ViewportController::new(initial_plan.inline_height) {
         Ok(vp) => vp,
         Err(error) => {
-            stop.store(true, Ordering::Relaxed);
             let _ = worker_tx.send(WorkerCmd::Shutdown {
                 cancel_session: true,
             });
             guard.restore();
-            eprintln!("error: could not create inline viewport: {error}");
+            let _ = worker_thread.join();
+            eprintln!("error: could not create viewport: {error}");
             return ExitCode::FAILURE;
         }
     };
@@ -208,108 +334,99 @@ pub(crate) fn run(
     let mut run_error: Option<String> = None;
     let in_tmux = clipboard::in_tmux();
     let mut should_exit = false;
+    let mut last_spinner_tick = Instant::now();
 
     while !should_exit {
         let now = Instant::now();
         let plan = layout::compute(&state, term_cols, term_rows);
-        if let Err(error) = viewport
-            .ensure_height(plan.inline_height)
-            .and_then(|()| viewport.draw(&state, plan, theme, now))
-        {
+        if let Err(error) = viewport.render(&state, plan, theme, now) {
             run_error = Some(format!("terminal render failed: {error}"));
             state.should_cancel_session = true;
             break;
         }
 
-        match ui_rx.recv_timeout(FRAME_TICK) {
-            Ok(ev) => {
-                let mut pending_events = vec![ev];
-                while let Ok(extra) = ui_rx.try_recv() {
-                    pending_events.push(extra);
-                }
-                for event in pending_events {
+        let mut handled_rpc = false;
+        loop {
+            match rpc_rx.try_recv() {
+                Ok(rpc) => {
+                    handled_rpc = true;
                     let event_now = Instant::now();
-                    let effects = match event {
-                        UiEvent::Input(action) => state.apply_input(action, event_now),
-                        UiEvent::Resize(cols, rows) => {
+                    let effects = state.apply_rpc(rpc, event_now);
+                    apply_effects(
+                        effects,
+                        &mut state,
+                        &worker_tx,
+                        in_tmux,
+                        event_now,
+                        &mut should_exit,
+                    );
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    should_exit = true;
+                    break;
+                }
+            }
+        }
+        if handled_rpc || should_exit {
+            continue;
+        }
+
+        match event::poll(INPUT_POLL) {
+            Ok(true) => {
+                let mut read_error = false;
+                loop {
+                    match event::read() {
+                        Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
+                            let typing = state.is_text_input_active();
+                            if let Some(action) = map_key(key, typing) {
+                                let event_now = Instant::now();
+                                let effects = state.apply_input(action, event_now);
+                                apply_effects(
+                                    effects,
+                                    &mut state,
+                                    &worker_tx,
+                                    in_tmux,
+                                    event_now,
+                                    &mut should_exit,
+                                );
+                            }
+                        }
+                        Ok(Event::Resize(cols, rows)) => {
                             term_cols = cols;
                             term_rows = rows;
-                            Vec::new()
                         }
-                        UiEvent::Rpc(rpc) => state.apply_rpc(rpc, event_now),
-                    };
-                    for effect in effects {
-                        match effect {
-                            Effect::BeginSession => {
-                                let _ = worker_tx.send(WorkerCmd::BeginSession);
-                            }
-                            Effect::PollStatusNow => {
-                                let _ = worker_tx.send(WorkerCmd::PollStatusNow);
-                            }
-                            Effect::Decide {
-                                request_id,
-                                device_name,
-                                approve,
-                            } => {
-                                let _ = worker_tx.send(WorkerCmd::Decide {
-                                    request_id,
-                                    device_name,
-                                    approve,
-                                });
-                            }
-                            Effect::Revoke {
-                                device_id,
-                                device_name,
-                            } => {
-                                let _ = worker_tx.send(WorkerCmd::Revoke {
-                                    device_id,
-                                    device_name,
-                                });
-                            }
-                            Effect::SetTransport(req) => {
-                                let _ = worker_tx.send(WorkerCmd::SetTransport(req));
-                            }
-                            Effect::CopyClipboard(link) => {
-                                if let Err(error) =
-                                    clipboard::write_osc52(&mut io::stdout(), &link, in_tmux)
-                                {
-                                    state.set_toast(
-                                        format!("Clipboard failed: {error}"),
-                                        true,
-                                        event_now,
-                                    );
-                                }
-                            }
-                            Effect::RingBell => {
-                                let mut out = io::stdout();
-                                let _ = out.write_all(b"\x07");
-                                let _ = out.flush();
-                            }
-                            Effect::Exit => {
-                                should_exit = true;
-                            }
+                        Ok(_) => {}
+                        Err(_) => {
+                            read_error = true;
+                            break;
                         }
                     }
-                    text_input_active.store(state.is_text_input_active(), Ordering::Relaxed);
+                    if should_exit || !event::poll(Duration::ZERO).unwrap_or(false) {
+                        break;
+                    }
+                }
+                if read_error {
+                    break;
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                state.tick_spinner(Instant::now());
+            Ok(false) => {
+                let tick_now = Instant::now();
+                if tick_now.duration_since(last_spinner_tick) >= FRAME_TICK {
+                    state.tick_spinner(tick_now);
+                    last_spinner_tick = tick_now;
+                }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                should_exit = true;
-            }
+            Err(_) => break,
         }
     }
 
-    stop.store(true, Ordering::Relaxed);
     let _ = worker_tx.send(WorkerCmd::Shutdown {
         cancel_session: state.should_cancel_session,
     });
     let _ = viewport.clear();
     guard.restore();
 
-    let _ = input_thread.join();
     let _ = worker_thread.join();
 
     if let Some(error) = run_error {
@@ -326,45 +443,10 @@ pub(crate) fn run(
     ExitCode::from(state.final_exit_code())
 }
 
-fn spawn_input_thread(
-    ui_tx: Sender<UiEvent>,
-    stop: Arc<AtomicBool>,
-    text_input_active: Arc<AtomicBool>,
-) -> JoinHandle<()> {
-    thread::Builder::new()
-        .name("morino-pair-input".into())
-        .spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                match event::poll(INPUT_POLL) {
-                    Ok(true) => match event::read() {
-                        Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
-                            let typing = text_input_active.load(Ordering::Relaxed);
-                            if let Some(action) = map_key(key, typing)
-                                && ui_tx.send(UiEvent::Input(action)).is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Ok(Event::Resize(cols, rows)) => {
-                            if ui_tx.send(UiEvent::Resize(cols, rows)).is_err() {
-                                break;
-                            }
-                        }
-                        Ok(_) => {}
-                        Err(_) => break,
-                    },
-                    Ok(false) => {}
-                    Err(_) => break,
-                }
-            }
-        })
-        .expect("spawn pair input thread")
-}
-
 fn spawn_worker_thread(
     mut client: PairClient,
     cmd_rx: Receiver<WorkerCmd>,
-    ui_tx: Sender<UiEvent>,
+    rpc_tx: Sender<RpcEvent>,
 ) -> JoinHandle<()> {
     thread::Builder::new()
         .name("morino-pair-ipc".into())
@@ -376,20 +458,14 @@ fn spawn_worker_thread(
                     Ok(WorkerCmd::BeginSession) => {
                         let result = client.begin();
                         next_poll = Instant::now() + POLL_INTERVAL;
-                        if ui_tx
-                            .send(UiEvent::Rpc(RpcEvent::SessionStarted(result)))
-                            .is_err()
-                        {
+                        if rpc_tx.send(RpcEvent::SessionStarted(result)).is_err() {
                             break;
                         }
                     }
                     Ok(WorkerCmd::PollStatusNow) => {
                         let result = client.status();
                         next_poll = Instant::now() + POLL_INTERVAL;
-                        if ui_tx
-                            .send(UiEvent::Rpc(RpcEvent::StatusUpdated(result)))
-                            .is_err()
-                        {
+                        if rpc_tx.send(RpcEvent::StatusUpdated(result)).is_err() {
                             break;
                         }
                     }
@@ -399,12 +475,12 @@ fn spawn_worker_thread(
                         approve,
                     }) => {
                         let result = client.decide(request_id, approve);
-                        if ui_tx
-                            .send(UiEvent::Rpc(RpcEvent::Decided {
+                        if rpc_tx
+                            .send(RpcEvent::Decided {
                                 approved: approve,
                                 device_name,
                                 result,
-                            }))
+                            })
                             .is_err()
                         {
                             break;
@@ -415,12 +491,12 @@ fn spawn_worker_thread(
                         device_name,
                     }) => {
                         let result = client.revoke(device_id.clone());
-                        if ui_tx
-                            .send(UiEvent::Rpc(RpcEvent::Revoked {
+                        if rpc_tx
+                            .send(RpcEvent::Revoked {
                                 device_id,
                                 device_name,
                                 result,
-                            }))
+                            })
                             .is_err()
                         {
                             break;
@@ -429,10 +505,7 @@ fn spawn_worker_thread(
                     Ok(WorkerCmd::SetTransport(req)) => {
                         let result = client.transport_set(req);
                         next_poll = Instant::now() + POLL_INTERVAL;
-                        if ui_tx
-                            .send(UiEvent::Rpc(RpcEvent::TransportUpdated(result)))
-                            .is_err()
-                        {
+                        if rpc_tx.send(RpcEvent::TransportUpdated(result)).is_err() {
                             break;
                         }
                     }
@@ -446,10 +519,7 @@ fn spawn_worker_thread(
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         let result = client.status();
                         next_poll = Instant::now() + POLL_INTERVAL;
-                        if ui_tx
-                            .send(UiEvent::Rpc(RpcEvent::StatusUpdated(result)))
-                            .is_err()
-                        {
+                        if rpc_tx.send(RpcEvent::StatusUpdated(result)).is_err() {
                             break;
                         }
                     }

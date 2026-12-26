@@ -32,8 +32,8 @@ use crate::{
     ws::{WsFrame, build_ws_url, connect_ws, read_frame, write_frame},
 };
 
-const STUN_PROBE_TOTAL_TIMEOUT: Duration = Duration::from_millis(350);
-const STUN_PROBE_RETRY_INTERVAL: Duration = Duration::from_millis(150);
+const STUN_PROBE_RETRY_INTERVAL: Duration = Duration::from_millis(400);
+const STUN_PROBE_SUBSEQUENT_RETRY: Duration = Duration::from_millis(600);
 const HOST_STUN_REFRESH_INTERVAL: Duration = Duration::from_secs(25);
 const HOST_SESSION_MAX_AGE: Duration = Duration::from_secs(45);
 
@@ -56,11 +56,26 @@ pub trait P2pUdpSocket: Send + Sync + 'static {
 }
 
 fn is_virtual_bridge_interface(name: &str) -> bool {
-    const PREFIXES: &[&str] = &["docker", "virbr", "br-", "veth", "podman", "cni", "flannel"];
+    const PREFIXES: &[&str] = &[
+        "docker", "virbr", "br-", "bridge", "veth", "podman", "cni", "flannel", "feth", "awdl",
+        "llw", "anpi", "ap",
+    ];
     PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
-/// Enumerate concrete non-loopback IPv4 interface addresses, falling back to `127.0.0.1`.
+fn default_outbound_ipv4() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(1, 1, 1, 1), 80)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_loopback() && !ip.is_link_local() => {
+            Some(ip)
+        }
+        _ => None,
+    }
+}
+
+/// Enumerate concrete non-loopback, non-link-local IPv4 interface addresses,
+/// prioritizing the kernel default-route outbound address.
 pub fn gather_local_ipv4_addrs() -> Vec<Ipv4Addr> {
     let mut addrs = Vec::new();
     #[cfg(unix)]
@@ -86,7 +101,11 @@ pub fn gather_local_ipv4_addrs() -> Vec<Ipv4Addr> {
                         if !is_virtual_bridge_interface(name) {
                             let sin = &*(entry.ifa_addr.cast::<libc::sockaddr_in>());
                             let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-                            if !ip.is_unspecified() && !ip.is_loopback() && !addrs.contains(&ip) {
+                            if !ip.is_unspecified()
+                                && !ip.is_loopback()
+                                && !ip.is_link_local()
+                                && !addrs.contains(&ip)
+                            {
                                 addrs.push(ip);
                             }
                         }
@@ -99,23 +118,34 @@ pub fn gather_local_ipv4_addrs() -> Vec<Ipv4Addr> {
     }
     addrs.sort();
     addrs.dedup();
+    if let Some(default_ip) = default_outbound_ipv4() {
+        addrs.retain(|ip| *ip != default_ip);
+        addrs.insert(0, default_ip);
+    }
     addrs
 }
 
-fn register_host_candidates(agent: &mut IceAgent, local_addr: SocketAddr) -> SocketAddr {
+fn register_host_candidates(
+    agent: &mut IceAgent,
+    local_addr: SocketAddr,
+) -> (SocketAddr, Vec<Ipv4Addr>) {
     let port = local_addr.port();
     if !local_addr.ip().is_unspecified() {
         if let Ok(candidate) = Candidate::host(local_addr, "udp") {
             agent.add_local_candidate(candidate);
         }
-        return local_addr;
+        let ips = match local_addr.ip() {
+            IpAddr::V4(ip) => vec![ip],
+            IpAddr::V6(_) => Vec::new(),
+        };
+        return (local_addr, ips);
     }
     let lan_ips = gather_local_ipv4_addrs();
     let mut primary = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     if let Some(&first_lan) = lan_ips.first() {
         primary = SocketAddr::new(IpAddr::V4(first_lan), port);
     }
-    for ip in lan_ips {
+    for &ip in &lan_ips {
         let addr = SocketAddr::new(IpAddr::V4(ip), port);
         if let Ok(candidate) = Candidate::host(addr, "udp") {
             agent.add_local_candidate(candidate);
@@ -125,12 +155,13 @@ fn register_host_candidates(agent: &mut IceAgent, local_addr: SocketAddr) -> Soc
     if let Ok(candidate) = Candidate::host(loopback, "udp") {
         agent.add_local_candidate(candidate);
     }
-    primary
+    (primary, lan_ips)
 }
 
 fn destination_for_source(
     source: SocketAddr,
     local_addr: SocketAddr,
+    local_ipv4s: &[Ipv4Addr],
     primary_local_base: SocketAddr,
 ) -> SocketAddr {
     if !local_addr.ip().is_unspecified() {
@@ -138,6 +169,23 @@ fn destination_for_source(
     }
     if source.ip().is_loopback() {
         return SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local_addr.port());
+    }
+    if let IpAddr::V4(src_v4) = source.ip() {
+        if local_ipv4s.contains(&src_v4) {
+            return SocketAddr::new(IpAddr::V4(src_v4), local_addr.port());
+        }
+        let src_prefix = &src_v4.octets()[..3];
+        if let IpAddr::V4(primary_v4) = primary_local_base.ip()
+            && &primary_v4.octets()[..3] == src_prefix
+        {
+            return primary_local_base;
+        }
+        if let Some(&cand_v4) = local_ipv4s
+            .iter()
+            .find(|ip| &ip.octets()[..3] == src_prefix)
+        {
+            return SocketAddr::new(IpAddr::V4(cand_v4), local_addr.port());
+        }
     }
     primary_local_base
 }
@@ -218,9 +266,16 @@ pub fn spawn_host_p2p_driver<S: P2pUdpSocket>(
         let mut stun_target: Option<SocketAddr> = None;
         let mut cached_reflexive: Option<SocketAddr> = None;
         let mut pending_stun_tx: Option<[u8; 12]> = None;
+        let mut local_ipv4s = if local_addr.ip().is_unspecified() {
+            gather_local_ipv4_addrs()
+        } else {
+            match local_addr.ip() {
+                IpAddr::V4(ip) => vec![ip],
+                IpAddr::V6(_) => Vec::new(),
+            }
+        };
         let mut primary_local_base = if local_addr.ip().is_unspecified() {
-            let lan_ips = gather_local_ipv4_addrs();
-            lan_ips
+            local_ipv4s
                 .first()
                 .map(|ip| SocketAddr::new(IpAddr::V4(*ip), local_addr.port()))
                 .unwrap_or_else(|| {
@@ -287,9 +342,18 @@ pub fn spawn_host_p2p_driver<S: P2pUdpSocket>(
                             prune_or_evict_host_sessions(&mut sessions, Instant::now());
                             let mut agent = IceAgent::new(IceCreds::new());
                             agent.set_controlling(false);
-                            primary_local_base = register_host_candidates(&mut agent, local_addr);
+                            let (base, ips) = register_host_candidates(&mut agent, local_addr);
+                            primary_local_base = base;
+                            local_ipv4s = ips;
                             if let Some(mapped) = cached_reflexive {
                                 let _ = add_srflx_if_useful(&mut agent, mapped, primary_local_base);
+                            } else if pending_stun_tx.is_none()
+                                && let Some(target) = stun_target
+                                && let Ok(tx_id) = stun::random_tx_id()
+                            {
+                                pending_stun_tx = Some(tx_id);
+                                let req = stun::encode_binding_request(tx_id);
+                                let _ = udp.send_to(&req, target).await;
                             }
                             agent.set_remote_credentials(IceCreds {
                                 ufrag: offer.ufrag,
@@ -358,8 +422,12 @@ pub fn spawn_host_p2p_driver<S: P2pUdpSocket>(
                         continue;
                     }
                     if let Ok(message) = StunMessage::parse(&pkt.data) {
-                        let destination =
-                            destination_for_source(pkt.from, local_addr, primary_local_base);
+                        let destination = destination_for_source(
+                            pkt.from,
+                            local_addr,
+                            &local_ipv4s,
+                            primary_local_base,
+                        );
                         let packet = StunPacket {
                             proto: Protocol::Udp,
                             source: pkt.from,
@@ -561,16 +629,7 @@ impl ClientP2pDialer {
         let local_addr = udp.local_addr();
         let mut agent = IceAgent::new(IceCreds::new());
         agent.set_controlling(true);
-        let primary_local_base = register_host_candidates(&mut agent, local_addr);
-
-        if let Some(resolved_stun) = stun_addr
-            .as_deref()
-            .and_then(|adv| stun::resolve_stun_target(adv, &self.url))
-            && let Some(stun_sock_addr) = resolve_socket_addr(&resolved_stun).await
-            && let Some(mapped) = probe_stun_reflexive(&mut udp, stun_sock_addr).await
-        {
-            let _ = add_srflx_if_useful(&mut agent, mapped, primary_local_base);
-        }
+        let (primary_local_base, local_ipv4s) = register_host_candidates(&mut agent, local_addr);
 
         let local_creds = agent.local_credentials().clone();
         let offer = ClientP2pSignal::Offer {
@@ -581,6 +640,25 @@ impl ClientP2pDialer {
         let offer_json = serde_json::to_string(&offer).map_err(io::Error::other)?;
         write_frame(&mut ws_write, 0x1, offer_json.as_bytes(), true).await?;
 
+        // Kick off STUN gathering in parallel with Offer/Answer so LAN/Tailscale peers
+        // connect immediately while WAN peers trickle their reflexive candidate.
+        let mut pending_stun: Option<(SocketAddr, [u8; 12], tokio::time::Instant, u8)> = None;
+        if let Some(resolved_stun) = stun_addr
+            .as_deref()
+            .and_then(|adv| stun::resolve_stun_target(adv, &self.url))
+            && let Some(stun_sock_addr) = resolve_socket_addr(&resolved_stun).await
+            && let Ok(tx_id) = stun::random_tx_id()
+        {
+            let req = stun::encode_binding_request(tx_id);
+            let _ = udp.send_to(&req, stun_sock_addr).await;
+            pending_stun = Some((
+                stun_sock_addr,
+                tx_id,
+                tokio::time::Instant::now() + STUN_PROBE_RETRY_INTERVAL,
+                2,
+            ));
+        }
+
         let mut nominated_dest: Option<SocketAddr> = None;
         let result = loop {
             let now_tokio = tokio::time::Instant::now();
@@ -590,9 +668,12 @@ impl ClientP2pDialer {
                     "p2p ICE negotiation timed out",
                 ));
             }
-            let next_timeout = agent
-                .poll_timeout()
-                .map(tokio::time::Instant::from_std)
+            let agent_timeout = agent.poll_timeout().map(tokio::time::Instant::from_std);
+            let stun_retry = pending_stun.map(|(_, _, retry_at, _)| retry_at);
+            let next_timeout = agent_timeout
+                .into_iter()
+                .chain(stun_retry)
+                .min()
                 .unwrap_or(deadline)
                 .min(deadline);
 
@@ -650,9 +731,27 @@ impl ClientP2pDialer {
                             "p2p UDP socket closed",
                         ));
                     };
+                    if let Some((_, tx_id, _, _)) = pending_stun
+                        && let Some(mapped) = stun::parse_binding_response(&pkt.data, &tx_id)
+                    {
+                        pending_stun = None;
+                        if let Some(sdp) = add_srflx_if_useful(&mut agent, mapped, primary_local_base) {
+                            let trickle = ClientP2pSignal::Candidate { candidate: sdp };
+                            if let Ok(json) = serde_json::to_string(&trickle) {
+                                let _ = write_frame(&mut ws_write, 0x1, json.as_bytes(), true).await;
+                            }
+                            drive_agent_now(&mut agent, Instant::now());
+                            flush_agent_transmits(&mut agent, &udp).await;
+                        }
+                        continue;
+                    }
                     if let Ok(message) = StunMessage::parse(&pkt.data) {
-                        let destination =
-                            destination_for_source(pkt.from, local_addr, primary_local_base);
+                        let destination = destination_for_source(
+                            pkt.from,
+                            local_addr,
+                            &local_ipv4s,
+                            primary_local_base,
+                        );
                         let packet = StunPacket {
                             proto: Protocol::Udp,
                             source: pkt.from,
@@ -663,7 +762,26 @@ impl ClientP2pDialer {
                     }
                 }
                 () = tokio::time::sleep_until(next_timeout) => {
-                    agent.handle_timeout(Instant::now());
+                    let fired_at = tokio::time::Instant::now();
+                    if let Some((stun_sock_addr, tx_id, retry_at, retries_left)) = pending_stun
+                        && fired_at >= retry_at
+                    {
+                        if retries_left > 0 {
+                            let req = stun::encode_binding_request(tx_id);
+                            let _ = udp.send_to(&req, stun_sock_addr).await;
+                            pending_stun = Some((
+                                stun_sock_addr,
+                                tx_id,
+                                fired_at + STUN_PROBE_SUBSEQUENT_RETRY,
+                                retries_left - 1,
+                            ));
+                        } else {
+                            pending_stun = None;
+                        }
+                    }
+                    if agent_timeout.is_some_and(|at| fired_at >= at) {
+                        agent.handle_timeout(Instant::now());
+                    }
                 }
             }
 
@@ -690,50 +808,15 @@ impl ClientP2pDialer {
         let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
 
         let nominated = result?;
-        spawn_client_ice_keepalive(agent, udp, local_addr, primary_local_base, keepalive_stop);
+        spawn_client_ice_keepalive(
+            agent,
+            udp,
+            local_addr,
+            local_ipv4s,
+            primary_local_base,
+            keepalive_stop,
+        );
         Ok(nominated)
-    }
-}
-
-async fn probe_stun_reflexive<S: P2pUdpSocket>(
-    udp: &mut S,
-    stun_addr: SocketAddr,
-) -> Option<SocketAddr> {
-    let tx_id = stun::random_tx_id().ok()?;
-    let req = stun::encode_binding_request(tx_id);
-    let _ = udp.send_to(&req, stun_addr).await;
-
-    let deadline = tokio::time::Instant::now() + STUN_PROBE_TOTAL_TIMEOUT;
-    let retry_at = tokio::time::Instant::now() + STUN_PROBE_RETRY_INTERVAL;
-    let mut retried = false;
-
-    loop {
-        let now = tokio::time::Instant::now();
-        if now >= deadline {
-            return None;
-        }
-        let next_tick = if !retried {
-            retry_at.min(deadline)
-        } else {
-            deadline
-        };
-        tokio::select! {
-            biased;
-            pkt = udp.recv_from() => {
-                let pkt = pkt?;
-                if let Some(mapped) = stun::parse_binding_response(&pkt.data, &tx_id) {
-                    return Some(mapped);
-                }
-            }
-            () = tokio::time::sleep_until(next_tick) => {
-                if !retried {
-                    retried = true;
-                    let _ = udp.send_to(&req, stun_addr).await;
-                } else {
-                    return None;
-                }
-            }
-        }
     }
 }
 
@@ -741,6 +824,7 @@ fn spawn_client_ice_keepalive<S: P2pUdpSocket>(
     mut agent: IceAgent,
     mut udp: S,
     local_addr: SocketAddr,
+    local_ipv4s: Vec<Ipv4Addr>,
     primary_local_base: SocketAddr,
     mut stop_rx: watch::Receiver<bool>,
 ) {
@@ -755,8 +839,12 @@ fn spawn_client_ice_keepalive<S: P2pUdpSocket>(
                         break;
                     };
                     if let Ok(message) = StunMessage::parse(&pkt.data) {
-                        let destination =
-                            destination_for_source(pkt.from, local_addr, primary_local_base);
+                        let destination = destination_for_source(
+                            pkt.from,
+                            local_addr,
+                            &local_ipv4s,
+                            primary_local_base,
+                        );
                         let packet = StunPacket {
                             proto: Protocol::Udp,
                             source: pkt.from,
@@ -1030,5 +1118,67 @@ mod tests {
 
         client_stop_tx.send_replace(true);
         host_stop_tx.send_replace(true);
+    }
+
+    #[test]
+    fn virtual_interfaces_excluded_and_destination_matches_local_subnet() {
+        assert!(super::is_virtual_bridge_interface("feth3336"));
+        assert!(super::is_virtual_bridge_interface("awdl0"));
+        assert!(super::is_virtual_bridge_interface("bridge0"));
+        assert!(!super::is_virtual_bridge_interface("en0"));
+        assert!(!super::is_virtual_bridge_interface("utun100"));
+
+        let local_addr: SocketAddr = "0.0.0.0:49762".parse().unwrap();
+        let primary: SocketAddr = "192.168.31.169:49762".parse().unwrap();
+        let local_ipv4s = vec![
+            Ipv4Addr::new(192, 168, 31, 169),
+            Ipv4Addr::new(100, 114, 235, 218),
+        ];
+
+        assert_eq!(
+            super::destination_for_source(
+                "127.0.0.1:50000".parse().unwrap(),
+                local_addr,
+                &local_ipv4s,
+                primary,
+            ),
+            "127.0.0.1:49762".parse().unwrap()
+        );
+        assert_eq!(
+            super::destination_for_source(
+                "100.114.235.218:50000".parse().unwrap(),
+                local_addr,
+                &local_ipv4s,
+                primary,
+            ),
+            "100.114.235.218:49762".parse().unwrap()
+        );
+        assert_eq!(
+            super::destination_for_source(
+                "192.168.31.42:50000".parse().unwrap(),
+                local_addr,
+                &local_ipv4s,
+                primary,
+            ),
+            primary
+        );
+        assert_eq!(
+            super::destination_for_source(
+                "100.114.235.99:50000".parse().unwrap(),
+                local_addr,
+                &local_ipv4s,
+                primary,
+            ),
+            "100.114.235.218:49762".parse().unwrap()
+        );
+        assert_eq!(
+            super::destination_for_source(
+                "203.0.113.10:50000".parse().unwrap(),
+                local_addr,
+                &local_ipv4s,
+                primary,
+            ),
+            primary
+        );
     }
 }

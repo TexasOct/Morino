@@ -59,6 +59,7 @@ pub fn load_local_preferences(directory: &Path) -> Result<SettingsPreferences, S
 /// The opener Settings runs on the shared blocking executor: connect
 /// this profile, resolve its Backend and open the one remote preference store.
 /// Settings never connects by itself; it only receives this.
+#[cfg_attr(not(feature = "service-tests"), allow(dead_code))]
 pub fn open_profile_preferences(
     profile: LocalProfile,
     directory: PathBuf,
@@ -75,12 +76,8 @@ pub fn open_profile_preferences(
     }
 }
 
-/// Open a device-local preference store for clients without a local daemon
-/// (e.g. iOS/Android connecting only to paired remote hosts).
-#[cfg_attr(
-    not(any(target_os = "ios", target_os = "android", test)),
-    allow(dead_code)
-)]
+/// Open the client's device-local preference store without requiring a local
+/// daemon.
 pub fn open_device_local_preferences(
     directory: PathBuf,
 ) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
@@ -543,5 +540,73 @@ mod tests {
         let reloaded = load_local_preferences(directory.path()).unwrap();
         assert_eq!(reloaded.locale_override.as_deref(), Some("zh-CN"));
         assert_eq!(reloaded.appearance, AppearancePreference::Dark);
+    }
+
+    #[test]
+    fn device_local_preferences_hydrate_file_tree_and_preserve_backends_without_daemon() {
+        use morino_domain::settings::file_tree::{
+            FileTreePreferences, FileTreeSortDirection, FileTreeSortField,
+        };
+        use morino_ui_files::runtime::FileTreePreferencesStore;
+        use morino_ui_settings::preferences::{Preferences, Update};
+
+        let directory = tempfile::tempdir().unwrap();
+        let backend = BackendId::parse("local-existing").unwrap();
+        let mut initial = ClientStateV4::new("remote-client-v1".into(), backend.clone());
+        initial.file_tree = FileTreePreferences {
+            field: FileTreeSortField::Modified,
+            direction: FileTreeSortDirection::Descending,
+            show_hidden: false,
+        };
+        let path = preferences_path(directory.path());
+        std::fs::write(&path, serde_json::to_vec_pretty(&initial).unwrap()).unwrap();
+
+        let local_dir = directory.path().to_path_buf();
+        let open_dir = directory.path().to_path_buf();
+        let worker = Preferences::start_with_local_retry_on(
+            crate::async_runtime::runtime(),
+            move || load_local_preferences(&local_dir),
+            open_device_local_preferences(open_dir),
+        )
+        .unwrap();
+
+        let next = |worker: &Preferences| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                if let Some(update) = worker.take_next() {
+                    return update;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for preference update"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        assert!(matches!(next(&worker), Update::LocalLoaded(Ok(_))));
+        worker.activate();
+        assert!(matches!(next(&worker), Update::Loaded(_)));
+
+        let file_tree = LocalFileTreePreferences(worker.local_state());
+        assert_eq!(file_tree.file_tree(), Some(initial.file_tree));
+        assert_eq!(file_tree.error(), None);
+
+        let updated = FileTreePreferences {
+            field: FileTreeSortField::Type,
+            direction: FileTreeSortDirection::Ascending,
+            show_hidden: true,
+        };
+        file_tree.save_file_tree(updated).unwrap();
+        worker
+            .local_state()
+            .flush_blocking(Duration::from_secs(2))
+            .unwrap();
+        drop(worker);
+
+        let persisted: ClientStateV4 =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(persisted.file_tree, updated);
+        assert_eq!(persisted.backends, initial.backends);
     }
 }

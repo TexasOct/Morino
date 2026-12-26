@@ -457,4 +457,43 @@ mod tests {
                 .contains("current root")
         );
     }
+
+    #[test]
+    fn device_local_preferences_hydrate_files_without_local_daemon() {
+        use morino_client_store::ClientStateV4;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let existing =
+            ClientStateV4::new("remote-client-v1".into(), BackendId::parse("local-old").unwrap());
+        std::fs::write(&path, serde_json::to_vec_pretty(&existing).unwrap()).unwrap();
+
+        let local_dir = dir.path().to_path_buf();
+        let open_dir = dir.path().to_path_buf();
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_time()
+            .build()
+            .unwrap();
+        let preferences = Preferences::start_with_local_retry_on(
+            runtime.handle(),
+            move || crate::persistence::preferences::load_local_preferences(&local_dir),
+            crate::persistence::preferences::open_device_local_preferences(open_dir),
+        )
+        .unwrap();
+        until(|| matches!(preferences.take(), Some(Update::LocalLoaded(Ok(_)))));
+        preferences.activate();
+        until(|| matches!(preferences.take(), Some(Update::Loaded(_))));
+
+        let local = preferences.local_state();
+        let mut worker = crate::runtime::tests::worker();
+        let files = install_files(&mut worker);
+        files.install_preferences(Arc::new(LocalFileTreePreferences(local.clone())));
+        actor(&mut worker, &files);
+
+        let view = files.snapshot().value.view;
+        assert!(local.file_tree().is_some());
+        assert_eq!(view.preferences_error, None);
+        assert!(view.tree.is_some());
+    }
 }

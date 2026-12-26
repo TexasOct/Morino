@@ -102,12 +102,6 @@ pub(crate) fn install(
     let directory = crate::persistence::preferences::client_directory();
     let local_directory = directory.clone();
     let syntax_directory = directory.join("syntax");
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    let open_preferences = crate::persistence::preferences::open_profile_preferences(
-        crate::core::process::profile(),
-        directory,
-    );
-    #[cfg(any(target_os = "ios", target_os = "android"))]
     let open_preferences =
         crate::persistence::preferences::open_device_local_preferences(directory);
     let preferences = Preferences::start_with_local_retry_on(

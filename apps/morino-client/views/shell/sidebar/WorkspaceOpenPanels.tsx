@@ -72,26 +72,37 @@ function WorkspacePanelRow(props: {
         onMouseLeave={() => hovered.set(false)}
       >
         <View
-          class={`w-[14px] h-[14px] items-center justify-center flex-none ${
+          testID="sidebar-row-status-slot"
+          class="w-[16px] h-[16px] items-center justify-center flex-none"
+        >
+          <If
+            when={panel().nativeChrome}
+            else={
+              <If when={panel().status !== "idle"}>
+                <StatusDot
+                  tone={panel().status === "error" ? "error" : panel().status === "done" ? "done" : "running"}
+                  size={6}
+                />
+              </If>
+            }
+          >
+            <CorePanelSidebarStatus panelId={panel().id} />
+          </If>
+        </View>
+        <View
+          testID="sidebar-row-icon-slot"
+          class={`w-[16px] h-[16px] items-center justify-center flex-none ${
             selected() || hovered() ? "text-foreground" : "text-muted-foreground"
           }`}
         >
           <If
             when={panel().nativeChrome}
             else={
-              <>
-                <Icon
-                  name={icon()}
-                  size={16}
-                  tintColor={token(selected() || hovered() ? "foreground" : "muted-foreground")}
-                />
-                <If when={panel().status !== "idle"}>
-                  <StatusDot
-                    tone={panel().status === "error" ? "error" : panel().status === "done" ? "done" : "running"}
-                    size={6}
-                  />
-                </If>
-              </>
+              <Icon
+                name={icon()}
+                size={16}
+                tintColor={token(selected() || hovered() ? "foreground" : "muted-foreground")}
+              />
             }
           >
             <CorePanelSidebarLeading panelId={panel().id} />
@@ -107,15 +118,6 @@ function WorkspacePanelRow(props: {
         >
           {panel().title}
         </Text>
-        <If when={panel().nativeChrome}>
-          <CorePanelSidebarStatus panelId={panel().id} />
-        </If>
-        <If when={!panel().nativeChrome && panel().status !== "idle"}>
-          <StatusDot
-            tone={panel().status === "error" ? "error" : panel().status === "done" ? "done" : "running"}
-            size={6}
-          />
-        </If>
       </BaseButton>
         }
         popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}

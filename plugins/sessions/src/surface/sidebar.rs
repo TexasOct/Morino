@@ -738,6 +738,8 @@ fn session_row(
     let light_indicator = move || {
         view()
             .flex_none()
+            .items_center()
+            .justify_center()
             .child(if awaiting_perm.get() {
                 style::icon("circle-dot")
                     .size(px(10.0))
@@ -800,17 +802,19 @@ fn external_panel_row(
     });
 
     let status = summary.as_ref().and_then(|s| s.status);
-    let trailing_status = summary.as_ref().and_then(|s| s.sidebar_status.clone());
-    let has_trailing_status = trailing_status.is_some();
+    let sidebar_status = summary.as_ref().and_then(|s| s.sidebar_status.clone());
+    let has_sidebar_status = sidebar_status.is_some();
     let renders_status = summary.as_ref().is_some_and(|s| s.renders_status);
     let light_visible = computed(move || {
-        has_trailing_status
+        has_sidebar_status
             || (!renders_status && status.is_some_and(|s| s.get() != StatusLight::Normal))
     });
     let light_indicator = move || {
         view()
             .flex_none()
-            .child(if let Some(render) = &trailing_status {
+            .items_center()
+            .justify_center()
+            .child(if let Some(render) = &sidebar_status {
                 let render = render.clone();
                 dynamic(move || render()).into_element()
             } else {
@@ -883,9 +887,20 @@ fn sidebar_open_row_button(
         .gap(px(space::XS))
         .child(
             view()
+                .test_id("sidebar-row-status-slot")
                 .flex_none()
-                .min_w(px(dimension::COMPACT_ICON + 2.0))
-                .h(px(dimension::COMPACT_ICON + 2.0))
+                .w(px(dimension::ICON))
+                .h(px(dimension::ICON))
+                .items_center()
+                .justify_center()
+                .child(when(move || light_visible.get(), light_indicator)),
+        )
+        .child(
+            view()
+                .test_id("sidebar-row-icon-slot")
+                .flex_none()
+                .w(px(dimension::ICON))
+                .h(px(dimension::ICON))
                 .items_center()
                 .justify_center()
                 .child(leading_icon),
@@ -897,8 +912,7 @@ fn sidebar_open_row_button(
                 .overflow_hidden()
                 .tooltip(tooltip(move || title.get()))
                 .child(text(move || title.get()).w_full().truncate()),
-        )
-        .child(when(move || light_visible.get(), light_indicator));
+        );
     let content = match drag_spec.clone() {
         Some(spec) => spec.attach(content),
         None => content,

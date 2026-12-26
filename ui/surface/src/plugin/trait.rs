@@ -240,8 +240,8 @@ pub trait PanelInstance: 'static {
         None
     }
 
-    /// Optional always-resident trailing status indicator for this panel's
-    /// sidebar row. When present it is rendered on the trailing edge even in
+    /// Optional always-resident leading status indicator for this panel's
+    /// sidebar row. When present it is rendered on the leading edge even in
     /// the normal state; when absent the row uses `tab_status()`.
     fn tab_sidebar_status(&self) -> Option<Rc<dyn Fn() -> AnyElement>> {
         None

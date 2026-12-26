@@ -119,7 +119,7 @@ pub struct OpenPanelSummary {
     pub decoration: Rc<dyn Fn() -> AnyElement>,
     /// Sidebar-only leading artwork; defaults to `decoration`.
     pub sidebar_decoration: Rc<dyn Fn() -> AnyElement>,
-    /// Sidebar-only always-resident trailing status indicator, when the panel
+    /// Sidebar-only always-resident leading status indicator, when the panel
     /// owns a custom status glyph.
     pub sidebar_status: Option<Rc<dyn Fn() -> AnyElement>>,
 }

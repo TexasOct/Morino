@@ -194,7 +194,7 @@ fn panel_sidebar_status(panel_id: &str) -> AnyElement {
     view().into_element()
 }
 
-/// Trailing status indicator for a sidebar row.
+/// Leading status indicator for a sidebar row.
 #[component]
 pub fn CorePanelSidebarStatus(props: CorePanelChromeProps) -> impl IntoElement {
     view()

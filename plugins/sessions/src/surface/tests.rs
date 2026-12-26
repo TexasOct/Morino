@@ -1789,6 +1789,8 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
     core.mount_root(&Root::new::<MixedSidebarHarness>(|| ()));
     let mut ids: HashMap<String, Vec<NodeId>> = HashMap::new();
     let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
+    let mut children: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
     let mut labels: HashMap<String, NodeId> = HashMap::new();
     let mut texts: HashMap<NodeId, String> = HashMap::new();
     let mut opacities: HashMap<NodeId, f32> = HashMap::new();
@@ -1796,6 +1798,8 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
     let drain = |core: &mut Core<ApproxTextEngine>,
                  ids: &mut HashMap<String, Vec<NodeId>>,
                  parents: &mut HashMap<NodeId, NodeId>,
+                 children: &mut HashMap<NodeId, Vec<NodeId>>,
+                 frames: &mut HashMap<NodeId, nsh_core::Bounds<Points>>,
                  labels: &mut HashMap<String, NodeId>,
                  texts: &mut HashMap<NodeId, String>,
                  opacities: &mut HashMap<NodeId, f32>,
@@ -1820,8 +1824,15 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
                         MountItem::ViewStyle { id, style } => {
                             opacities.insert(id, style.opacity);
                         }
+                        MountItem::Frame { id, frame } => {
+                            frames.insert(id, frame);
+                        }
                         MountItem::Insert { parent, child, .. } => {
                             parents.insert(child, parent);
+                            let list = children.entry(parent).or_default();
+                            if !list.contains(&child) {
+                                list.push(child);
+                            }
                         }
                         MountItem::Text { id, text, .. } => {
                             texts.insert(id, text.text.to_string());
@@ -1841,6 +1852,8 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         &mut core,
         &mut ids,
         &mut parents,
+        &mut children,
+        &mut frames,
         &mut labels,
         &mut texts,
         &mut opacities,
@@ -1876,6 +1889,66 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         Some(open_sessions_id),
         "standalone sidebar rows must mount directly in sidebar-open-sessions without a group frame wrapper"
     );
+    let status_slots = ids["sidebar-row-status-slot"].clone();
+    let icon_slots = ids["sidebar-row-icon-slot"].clone();
+    let all_rows: Vec<NodeId> = std::iter::once(session_row_id)
+        .chain(panel_rows.iter().copied())
+        .collect();
+    assert_eq!(status_slots.len(), all_rows.len());
+    assert_eq!(icon_slots.len(), all_rows.len());
+    let is_descendant = |mut node: NodeId, ancestor: NodeId| {
+        while let Some(parent) = parents.get(&node).copied() {
+            if parent == ancestor {
+                return true;
+            }
+            node = parent;
+        }
+        false
+    };
+    for &row_id in &all_rows {
+        let status_slot = *status_slots
+            .iter()
+            .find(|&&id| is_descendant(id, row_id))
+            .expect("sidebar-row-status-slot inside row");
+        let icon_slot = *icon_slots
+            .iter()
+            .find(|&&id| is_descendant(id, row_id))
+            .expect("sidebar-row-icon-slot inside row");
+        let content_parent = parents[&status_slot];
+        assert_eq!(
+            parents.get(&icon_slot).copied(),
+            Some(content_parent),
+            "status slot and icon slot must share the row content container"
+        );
+        let siblings = &children[&content_parent];
+        let status_idx = siblings
+            .iter()
+            .position(|&id| id == status_slot)
+            .expect("status slot index");
+        let icon_idx = siblings
+            .iter()
+            .position(|&id| id == icon_slot)
+            .expect("icon slot index");
+        assert!(
+            status_idx < icon_idx && icon_idx + 1 < siblings.len(),
+            "status slot must precede icon slot and title container"
+        );
+        assert_eq!(
+            frames[&status_slot].size.width.0,
+            ui_kit::design::dimension::ICON,
+            "sidebar row status slot must reserve a fixed 16pt width even when idle"
+        );
+        assert_eq!(
+            frames[&icon_slot].size.width.0,
+            ui_kit::design::dimension::ICON,
+            "sidebar row icon slot must keep a fixed 16pt width"
+        );
+        assert!(
+            frames[&status_slot].origin.x.0 < frames[&icon_slot].origin.x.0,
+            "status slot must sit to the left of the icon slot"
+        );
+    }
+
     assert!(texts.values().any(|t| t == "Build Terminal (split-term)"));
     assert!(texts.values().any(|t| t == "Build Terminal (solo-term)"));
 
@@ -1907,6 +1980,8 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         &mut core,
         &mut ids,
         &mut parents,
+        &mut children,
+        &mut frames,
         &mut labels,
         &mut texts,
         &mut opacities,
@@ -1932,6 +2007,8 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         &mut core,
         &mut ids,
         &mut parents,
+        &mut children,
+        &mut frames,
         &mut labels,
         &mut texts,
         &mut opacities,

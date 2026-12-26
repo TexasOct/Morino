@@ -569,7 +569,7 @@ function AddProjectModalBody() {
 
           <View
             testID="add-project-dir-list"
-            class="h-[232px] rounded-[12px] border border-border/45 bg-inset/55 overflow-hidden"
+            class="h-[340px] rounded-[12px] border border-border/45 bg-inset/55 overflow-hidden"
           >
             <If
               when={browseLoading() && browseEntries().length === 0}

@@ -107,7 +107,7 @@ function iconSource(name: IconName): string {
   return uri;
 }
 
-/** Shared Tabler outline icon rendered directly from Rust `morino-ui-kit/native`. */
+/** Shared Tabler icon rendered directly from Rust `morino-ui-kit/native`. */
 export function Icon(props: IconProps) {
   const s = () => props.size ?? 16;
   return (

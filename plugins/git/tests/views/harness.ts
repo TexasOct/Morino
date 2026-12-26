@@ -267,7 +267,7 @@ export function createMockPanelCtx(host: HostContext): PanelRenderContext {
       kind: "git",
       resourceKey: `git:${TEST_WS_KEY}`,
       title: "Git",
-      icon: "git-branch",
+      icon: "git",
       workspaceKey: TEST_WS_KEY,
       mountMode: "inline",
       dirty: false,

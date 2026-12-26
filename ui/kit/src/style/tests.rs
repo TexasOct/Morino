@@ -74,6 +74,7 @@ fn StateFixture() -> impl IntoElement {
                 .child(text("Dark")),
         )
         .child(tab_close().accessibility_label("Close tab"))
+        .child(quiet_button().accessibility_label("Quiet button"))
         .child(icon_action("plus").accessibility_label("Icon action"))
         .child(label_action("plus").accessibility_label("Label action"))
         .child(
@@ -130,6 +131,10 @@ fn resolved_combined_states_keep_preview_surfaces_and_one_disclosure_host() {
     assert_eq!(
         styles[&labels["Close tab"]].border_radius,
         Points(shape::TAB_CLOSE)
+    );
+    assert_eq!(
+        styles[&labels["Quiet button"]].border_radius,
+        Points(shape::CONTROL)
     );
     assert_eq!(
         styles[&labels["Idle segment"]].border_radius,
@@ -1329,4 +1334,71 @@ fn animated_status_light_collapses_when_normal_and_expands_when_active() {
         width_after(&mut core, labels["Set normal"], &mut current_width),
         Some(0.0)
     );
+}
+
+#[test]
+fn context_chips_use_glass_pill_geometry() {
+    #[component]
+    fn Chips() -> impl IntoElement {
+        view()
+            .flex_row()
+            .child(crate::badge::context_chip(
+                "git-branch",
+                "chip-branch",
+                || "release/v1.4".into(),
+                || "release/v1.4".into(),
+            ))
+            .child(crate::badge::context_chip_accent(
+                "worktree",
+                "chip-worktree",
+                || "wt-demo".into(),
+                || "wt-demo".into(),
+            ))
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(480.0), Points(120.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<Chips>(|| ()));
+    let mut test_ids = HashMap::new();
+    let mut styles = HashMap::new();
+    let mut frames = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(tid) = props.test_id {
+                    test_ids.insert(tid.to_string(), id);
+                }
+            }
+            MountItem::ViewStyle { id, style } => {
+                styles.insert(id, *style);
+            }
+            MountItem::Frame { id, frame } => {
+                frames.insert(id, frame);
+            }
+            _ => {}
+        }
+    }
+    for tid in ["chip-branch", "chip-worktree"] {
+        let id = test_ids[tid];
+        let style = &styles[&id];
+        assert!(
+            style.border_radius.0 >= 999.0,
+            "{tid} must be pill-rounded, got {}",
+            style.border_radius.0
+        );
+        assert!(
+            style.borders.widths.top > Points::ZERO && style.borders.widths.top <= Points(1.0),
+            "{tid} must have a hairline border, got {:?}",
+            style.borders.widths.top
+        );
+        assert!(
+            style.effects.is_some(),
+            "{tid} must include glass pill specular shadow"
+        );
+        assert_eq!(
+            frames[&id].size.height,
+            Points(dimension::COMPACT_CONTROL_HEIGHT),
+            "{tid} must match COMPACT_CONTROL_HEIGHT"
+        );
+    }
 }

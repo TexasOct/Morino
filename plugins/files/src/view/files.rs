@@ -635,29 +635,12 @@ fn tree_row(
                 .child(
                     nsh_core::element::svg(move || {
                         let item = row.get().1;
-                        if core_folder(&item) {
-                            nsh_core::element::ImageSrc::svg_markup(
-                                ui_kit::icons::markup(if item.expanded {
-                                    "folder-open"
-                                } else {
-                                    "folder"
-                                })
-                                .unwrap_or_default(),
-                            )
-                        } else {
-                            icons::source(&item.kind, &item.name, item.expanded, item.is_symlink)
-                        }
+                        icons::source(&item.kind, &item.name, item.expanded, item.is_symlink)
                     })
                     .size(px(FILE_TREE_ICON))
                     .style_when(style::is_touch_layout, |s| s.size(px(MOBILE_ICON_MD)))
                     .text_color(move || {
-                        row.with(|row| {
-                            style::color(if core_folder(&row.1) {
-                                ColorRole::Link
-                            } else {
-                                icons::color_role(&row.1.kind)
-                            })
-                        })
+                        row.with(|row| style::color(icons::color_role(&row.1.kind)))
                     })
                     .style_when(
                         move || {
@@ -679,15 +662,6 @@ fn tree_row(
                     .whitespace_nowrap()
                     .opacity(move || dot_entry_opacity(&row.get().1.name)),
                 ),
-        )
-}
-
-fn core_folder(item: &TreeProjectionItem) -> bool {
-    !item.is_symlink
-        && matches!(item.kind, TreeProjectionKind::Directory)
-        && matches!(
-            item.name.as_str(),
-            "apps" | "crates" | "docs" | "scripts" | "ui"
         )
 }
 

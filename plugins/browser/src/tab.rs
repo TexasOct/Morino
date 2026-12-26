@@ -24,7 +24,7 @@ pub fn title(copy: TabCopy) -> String {
 }
 
 pub fn globe() -> AnyElement {
-    style::icon("globe")
+    style::icon("browser")
         .size(px(dimension::FILE_TREE_ICON))
         .flex_none()
         .into_element()

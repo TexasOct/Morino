@@ -1244,6 +1244,7 @@ pub fn copy_action_button(compact: bool, on_copy: impl Fn() -> bool + 'static) -
         icon_action_base().style_when(touch_target, |s| {
             s.min_w(px(dimension::MOBILE_TOUCH))
                 .min_h(px(dimension::MOBILE_TOUCH))
+                .rounded(px(shape::MOBILE_CONTROL))
         }),
         icon_size,
         None,
@@ -1573,6 +1574,7 @@ pub fn quiet_button() -> ButtonElement {
             .items_center()
             .justify_center()
             .flex_none()
+            .rounded(px(shape::CONTROL))
             .bg(AdaptiveColor::TRANSPARENT)
             .text_color(color(ColorRole::Muted))
             .font_weight(weight::REGULAR)

@@ -964,6 +964,14 @@ fn mounted_work_footer_owns_one_compact_accessible_copy_for_multiple_prose_rows(
                 < 0.2
         );
         assert!(mount.frames[&copy].size.width.0 >= 24.0 && mount.focusable[&copy]);
+        assert_eq!(
+            mount.styles[&copy].border_radius,
+            Points(if width == 320.0 {
+                morino_ui_kit::style::shape::MOBILE_CONTROL
+            } else {
+                morino_ui_kit::style::shape::CONTROL
+            })
+        );
         assert!(copy_x + mount.frames[&copy].size.width.0 <= width);
         assert!(core.component_event(
             copy,

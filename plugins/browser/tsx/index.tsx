@@ -345,7 +345,7 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
           else={
             <View class="flex-1 items-center justify-center p-6 gap-2.5 bg-pane">
               <View class="h-10 w-10 items-center justify-center rounded-[12px] bg-inset border border-border/45">
-                <Icon name="globe" size={20} tintColor={token("muted-foreground")} />
+                <Icon name="browser" size={20} tintColor={token("muted-foreground")} />
               </View>
               <Text class="text-[12.5px] text-muted-foreground">
                 {tr("browser-unavailable")}
@@ -361,7 +361,7 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
                 class="flex-1 items-center justify-center p-6 gap-3 bg-pane"
               >
                 <View class="h-10 w-10 items-center justify-center rounded-[12px] bg-inset border border-border/45">
-                  <Icon name="globe" size={20} tintColor={token("muted-foreground")} />
+                  <Icon name="browser" size={20} tintColor={token("muted-foreground")} />
                 </View>
                 <Text class="text-[12.5px] text-muted-foreground">
                   {tr("browser-address")}
@@ -422,7 +422,7 @@ export const browserPlugin: MorinoPlugin = definePlugin({
       slot: "tiling",
       mountMode: "retained",
       title: "Browser",
-      icon: "globe",
+      icon: "browser",
       closeOrderWeight: 50,
       requiresBackend: false,
       headerDivider: "hairline",
@@ -451,7 +451,7 @@ export const browserPlugin: MorinoPlugin = definePlugin({
       panelKind: "browser",
       section: "profile",
       order: 20,
-      icon: "globe",
+      icon: "browser",
       label: "Browser",
     },
   ],

@@ -141,7 +141,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 ### 图标规范
 
 - **四套图标族与归属边界**：
-  - **UI 控件描边图标**：统一使用 Tabler 图标（`assets/icons/tabler/`，由 `ui/kit/src/icons.rs` 注册）；状态切换配对（如收藏、文件夹、侧栏开关、窗口最大化/还原）必须使用可区分的图元。
+  - **UI 控件图标**：统一使用 Tabler 图标（`assets/icons/tabler/`，由 `ui/kit/src/icons.rs` 注册），默认采用 `filled` 系列；状态切换配对（如收藏、文件夹、侧栏开关、窗口最大化/还原）必须使用可区分的图元。
   - **Agent 品牌标**：统一放在 `assets/icons/brand/`，由 `ui/kit/src/brand.rs` 按 ACP registry id / 产品键注册；已适配终端 agent 共用对应品牌标，未适配 agent 仅作展示。
   - **文件树图标**：由 `ui/kit/src/file_icons.rs` 与 `assets/icons/catppuccin/` 负责，不与通用 UI 操作图标混用。
   - **Morino 主标与系统托盘**：母版在 `assets/icons/morino/`，启动器/托盘/应用图标在 `assets/icons/brand/` 维护，不参与第三方品牌尺寸归一化。
@@ -159,7 +159,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - `EMPTY_STATE_ICON`（`24pt`）：空态主图标
 - **画布与视觉关键线（Optical Keyline）**：
   - 所有内置 SVG 必须采用正方形、原点 `0 0` 的 `viewBox` 并纯矢量绘制；Tabler 与归一化后的 ACP 品牌标统一为 `viewBox="0 0 24 24"`（直接引用的未改动原始品牌标保留其正方形原点 `0 0` 视图框），禁用 `<text>`、`<image>`、`<script>`、`<foreignObject>` 与 `<style>`，且须以 `<svg` 开头（不保留 XML 声明或 DOCTYPE）。
-  - **Tabler UI 图标**：保持 `stroke-width="2"`、`stroke-linecap="round"`、`stroke-linejoin="round"` 与 ≥ `2pt` 四边安全区；除填充状态变体（如 `star-fill`）外统一 `fill="none"`。
+  - **Tabler UI 图标**：默认使用官方 `filled` 系列（`24×24`、`fill="currentColor"`，不含 `fill="none"`）；仅在上游无对应 `filled` 变体、未选中配对图标（如 `star`/`panel-left`/`panel-right`）、镂空桌面窗控（`window-minimize`/`window-maximize`/`window-restore`）或小尺寸辨识度不足与需配对统一的图标（如 `search`/`copy`/`server`/`columns-2`/`rows-2`、`eye`/`eye-off`、`file-plus`/`folder-plus`、`git`）保留 `outline` 系列（`fill="none"`、`stroke-width="2"`、`stroke-linecap="round"`、`stroke-linejoin="round"`）。
   - **Agent 品牌标**：以 `Codex`（`15.5/24`）、`OpenCode`（`15.0/24`）、`Pi`（`14.25/24`）为视觉基准，保留上游原始矢量路径并仅通过 `<g transform="translate(tx ty) scale(s)">` 归一化：
     - 高密度实心方形（宽或高填满率高、接近 1:1）：目标最大边 `14.0–14.5 / 24`（约 `58%–60%`）
     - 标准实心、多边形或竖长矩形：目标最大边 `14.5–15.2 / 24`（约 `60%–63%`）
@@ -172,7 +172,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - 单色图标与单色品牌标统一使用 `currentColor` 并由 `ColorRole` 着色，禁止硬编码 `#hex`；官方多色品牌标仅限白名单（当前为 `claude-code`、`pi`）。
   - 装饰性图标对无障碍树隐藏；纯图标按钮必须在外层控件提供 `accessibility_label` 与桌面 tooltip。
 - **自动化门禁**：
-  - `ui/kit/src/icons.rs` 单测锁定 Tabler `24×24` 几何、`stroke-width="2"` 与 `currentColor` 可染色性。
+  - `ui/kit/src/icons.rs` 单测锁定 Tabler `24×24` 几何、`filled` / `outline` 纯矢量规范与 `currentColor` 可染色性。
   - `ui/kit/src/brand.rs` 单测锁定品牌标纯矢量、无禁止标签、`viewBox` 正方形原点、单色 `currentColor` 合规性、实际回放包围盒边界、中心偏差与视觉比例区间。
 
 ## 5. 组件约定

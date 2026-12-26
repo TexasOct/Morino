@@ -1,4 +1,4 @@
-import { Icon, MOTION_CLASS, TYPE, type IconName } from "@morino/kit";
+import { glassShadow, Icon, MOTION_CLASS, TYPE, type IconName } from "@morino/kit";
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { LineStatsDto, RefPillDto } from "../state/types";
@@ -77,8 +77,11 @@ export function BranchChip(props: {
   return (
     <View
       testID={props.testID}
-      class="h-[22px] flex-row items-center flex-none gap-1 rounded-full bg-inset px-2"
-      style={props.maxWidth ? { maxWidth: props.maxWidth } : undefined}
+      class="h-[24px] flex-row items-center flex-none gap-1 rounded-full border-[0.5px] border-glass-edge bg-glass-fill px-2.5"
+      style={{
+        boxShadow: glassShadow(),
+        ...(props.maxWidth ? { maxWidth: props.maxWidth } : {}),
+      }}
     >
       <Icon
         name={props.icon ?? "git-branch"}

@@ -74,7 +74,7 @@ impl PanelProvider for GitDrawerProvider {
                 DrawerSpec::new(
                     GIT_DRAWER_KIND,
                     MessageId::ShellInspectorGit,
-                    "git-branch",
+                    "git",
                     20,
                 )
                 .with_width_policy(fixed_width_policy(DrawerWidthRange::new(
@@ -114,7 +114,7 @@ impl PanelProvider for GitTilingProvider {
             .requires_backend(true)
             .close_order_weight(40)
             .listed_in_sidebar(true)
-            .with_icon("git-branch")
+            .with_icon("git")
     }
 
     fn merge_key(&self, resource: &ResourceKey) -> Option<String> {
@@ -155,7 +155,7 @@ impl PanelProvider for GitTilingProvider {
             id: "open-git",
             section: AddMenuSection::Primary,
             order: 20,
-            icon: AddMenuIcon::Named("git-branch"),
+            icon: AddMenuIcon::Named("git"),
             label: UiText::verbatim("Git"),
             disabled: !ready,
         }]
@@ -250,7 +250,7 @@ impl PanelInstance for GitInstance {
             close_title: title,
             accessibility: title,
             dirty: computed(|| false),
-            decoration: Rc::new(|| morino_ui_kit::style::icon("git-branch").into_element()),
+            decoration: Rc::new(|| morino_ui_kit::style::icon("git").into_element()),
         })
     }
 

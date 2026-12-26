@@ -222,7 +222,7 @@ impl PanelProvider for BrowserProvider {
             .persisted(true)
             .close_order_weight(50)
             .listed_in_sidebar(true)
-            .with_icon("globe")
+            .with_icon("browser")
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
@@ -230,7 +230,7 @@ impl PanelProvider for BrowserProvider {
             id: "open-browser",
             section: AddMenuSection::Primary,
             order: 20,
-            icon: AddMenuIcon::Named("globe"),
+            icon: AddMenuIcon::Named("browser"),
             label: UiText::message(MessageId::ShellOpenBrowser),
             disabled: live_workspace(host).is_none(),
         }]

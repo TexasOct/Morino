@@ -9,7 +9,7 @@ use morino_ui_kit::{
     brand::agent_icon,
     design::{FeedbackLevel, dimension::TAB_MARK_GAP},
     file_links::{FileOpenHost, FileTarget},
-    style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
+    style::{self, StatusLight, space},
 };
 use morino_ui_surface::{
     frame::close::{CloseJob, CloseKind, ClosePromptItem},
@@ -897,59 +897,28 @@ impl PanelInstance for TerminalInstance {
                 .flex_row()
                 .flex_none()
                 .items_center()
-                .gap(px(space::XXS))
+                .gap(px(space::XS))
+                .pr(px(space::XXS))
                 .child(when(
                     move || branch().is_some(),
                     move || {
-                        view()
-                            .test_id("pane-header-branch-chip")
-                            .flex_row()
-                            .flex_none()
-                            .items_center()
-                            .h(px(22.0))
-                            .px(px(6.0))
-                            .gap(px(space::XXS))
-                            .rounded(px(shape::TAB_CLOSE))
-                            .bg(style::wash_surface())
-                            .child(
-                                style::icon("git-branch")
-                                    .size(px(12.0))
-                                    .text_color(style::color(ColorRole::Muted))
-                                    .flex_none(),
-                            )
-                            .child(
-                                text(move || branch().unwrap_or_default())
-                                    .truncate()
-                                    .modern_type(typography::WORKSPACE_METADATA)
-                                    .text_color(style::color(ColorRole::Muted)),
-                            )
+                        morino_ui_kit::badge::context_chip(
+                            "git-branch",
+                            "pane-header-branch-chip",
+                            move || branch().unwrap_or_default(),
+                            move || branch().unwrap_or_default(),
+                        )
                     },
                 ))
                 .child(when(
                     move || worktree().is_some(),
                     move || {
-                        view()
-                            .test_id("pane-header-worktree-chip")
-                            .flex_row()
-                            .flex_none()
-                            .items_center()
-                            .h(px(22.0))
-                            .px(px(6.0))
-                            .gap(px(space::XXS))
-                            .rounded(px(shape::TAB_CLOSE))
-                            .bg(style::wash_surface())
-                            .child(
-                                style::icon("worktree")
-                                    .size(px(12.0))
-                                    .text_color(style::color(ColorRole::Link))
-                                    .flex_none(),
-                            )
-                            .child(
-                                text(move || worktree().unwrap_or_default())
-                                    .truncate()
-                                    .modern_type(typography::WORKSPACE_METADATA)
-                                    .text_color(style::color(ColorRole::Link)),
-                            )
+                        morino_ui_kit::badge::context_chip_accent(
+                            "worktree",
+                            "pane-header-worktree-chip",
+                            move || worktree().unwrap_or_default(),
+                            move || worktree().unwrap_or_default(),
+                        )
                     },
                 ))
                 .into_element(),

@@ -130,6 +130,24 @@ mod tests {
             tree_icon(&Directory, "_unknown_", true, false).markup(false),
             original!("latte", "_folder_open")
         );
+        for (name, closed, open) in [
+            ("apps", original!("latte", "folder_app"), original!("mocha", "folder_app_open")),
+            ("crates", original!("latte", "folder_packages"), original!("mocha", "folder_packages_open")),
+            ("docs", original!("latte", "folder_docs"), original!("mocha", "folder_docs_open")),
+            ("scripts", original!("latte", "folder_scripts"), original!("mocha", "folder_scripts_open")),
+            ("ui", original!("latte", "_folder"), original!("mocha", "_folder_open")),
+        ] {
+            assert_eq!(
+                tree_icon(&Directory, name, false, false).markup(false),
+                closed,
+                "{name} collapsed"
+            );
+            assert_eq!(
+                tree_icon(&Directory, name, true, false).markup(true),
+                open,
+                "{name} expanded"
+            );
+        }
         assert_eq!(
             tree_icon(&Sentinel, "main.go", false, false),
             Artwork::Catppuccin(DEFAULT_FILE)

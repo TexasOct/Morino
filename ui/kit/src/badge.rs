@@ -3,7 +3,7 @@
 use nsh_core::prelude::*;
 
 use crate::style::{
-    self, ColorRole, ModernStyled, RoleColor, dimension, shape, space, typography, weight,
+    self, ColorRole, ModernStyled, RoleColor, dimension, shape, space, surface, typography, weight,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,29 +62,42 @@ fn context_chip_with_tone(
         .flex_row()
         .flex_none()
         .items_center()
-        .h(px(22.0))
-        .px(px(6.0))
-        .gap(px(space::XXS))
-        .rounded(px(shape::TAB_CLOSE))
+        .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+        .max_w(px(180.0))
+        .px(px(space::SM + 2.0))
+        .gap(px(space::XS))
+        .rounded_full()
+        .border(px(0.5))
+        .border_color(move || -> AdaptiveColor {
+            if accent {
+                style::tint(ColorRole::Accent, 0.24).into()
+            } else {
+                style::neutral(surface::GLASS_EDGE)
+            }
+        })
         .bg(move || -> AdaptiveColor {
             if accent {
                 style::selection_surface().into()
             } else {
-                style::wash_surface()
+                style::neutral(surface::GLASS_FILL)
             }
         })
+        .shadow(style::glass_pill_shadows())
+        .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
         .label(move || SharedString::from(title()))
         .child(
             style::icon(icon_name)
-                .size(px(12.0))
+                .size(px(dimension::COMPACT_ICON))
                 .text_color(style::color(tone))
-                .flex_none(),
+                .flex_none()
+                .accessibility_elements_hidden(true),
         )
         .child(
             text(label)
                 .truncate()
                 .min_w(px(0.0))
                 .modern_type(typography::WORKSPACE_METADATA)
+                .font_weight(weight::MEDIUM)
                 .text_color(style::color(tone)),
         )
 }

@@ -7,7 +7,7 @@
 use morino_ui_kit::style::{
     self, ColorRole, ModernStyled,
     dimension::{BORDER, COMPACT_CONTROL_HEIGHT, ICON, MOBILE_ICON_MD},
-    shape::{CODE, MOBILE_CARD},
+    shape::{CODE, CONTROL, MOBILE_CARD, MOBILE_CONTROL},
 };
 use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
@@ -109,9 +109,10 @@ pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> ButtonElement 
             .items_center()
             .w(px(COMPACT_CONTROL_HEIGHT))
             .h(px(COMPACT_CONTROL_HEIGHT))
+            .adaptive_rounded(CONTROL, MOBILE_CONTROL)
             .text_color(style::color(ColorRole::ReplyAction))
             .hover(|s| {
-                s.bg(AdaptiveColor::TRANSPARENT)
+                s.bg(style::hover_surface())
                     .text_color(style::color(ColorRole::ReplyActionHover))
             })
             .focus_visible(|s| {

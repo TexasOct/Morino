@@ -151,7 +151,7 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
           />
           <GitIconButton
             testID="git-drawer-open-tile"
-            icon="external-link"
+            icon="arrows-maximize"
             label={tr(props.ctx.host, "git-open-git-window")}
             disabled={!props.ctx.host.daemon.connected()}
             onPress={() => void openTile(null, false)}

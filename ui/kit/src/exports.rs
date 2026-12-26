@@ -171,6 +171,12 @@ pub enum IconName {
     /// Checkmark icon.
     #[prop(rename = "check")]
     Check,
+    /// Arrows maximize icon.
+    #[prop(rename = "arrows-maximize")]
+    ArrowsMaximize,
+    /// Browser compass icon.
+    #[prop(rename = "browser")]
+    Browser,
     /// Chevron down icon.
     #[prop(rename = "chevron-down")]
     ChevronDown,
@@ -246,6 +252,9 @@ pub enum IconName {
     /// Add folder icon.
     #[prop(rename = "folder-plus")]
     FolderPlus,
+    /// Git icon.
+    #[prop(rename = "git")]
+    Git,
     /// Git branch icon.
     #[prop(rename = "git-branch")]
     GitBranch,
@@ -1182,6 +1191,8 @@ impl KitIcons {
             IconName::Bot,
             IconName::Brain,
             IconName::Check,
+            IconName::ArrowsMaximize,
+            IconName::Browser,
             IconName::ChevronDown,
             IconName::ChevronLeft,
             IconName::ChevronRight,
@@ -1207,6 +1218,7 @@ impl KitIcons {
             IconName::Folder,
             IconName::FolderOpen,
             IconName::FolderPlus,
+            IconName::Git,
             IconName::GitBranch,
             IconName::Globe,
             IconName::Inbox,
@@ -1302,6 +1314,8 @@ mod tests {
             "bot",
             "brain",
             "check",
+            "arrows-maximize",
+            "browser",
             "chevron-down",
             "chevron-left",
             "chevron-right",
@@ -1327,6 +1341,7 @@ mod tests {
             "folder",
             "folder-open",
             "folder-plus",
+            "git",
             "git-branch",
             "globe",
             "inbox",

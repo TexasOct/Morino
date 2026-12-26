@@ -1,7 +1,10 @@
 //! Compile-time Tabler artwork keyed by stable Morino icon names.
 //!
 //! The registry maps semantic names to upstream SVGs in `assets/icons/tabler`.
-//! Renderers supply the tint via `currentColor`; filled variants communicate state.
+//! Renderers supply the tint via `currentColor`; Morino defaults to Tabler
+//! `filled` artwork and retains `outline` variants for icons without an
+//! upstream `filled` glyph, unselected state-pair counterparts, and hollow
+//! desktop window controls.
 
 macro_rules! drawings {
     ($($name:literal => $file:literal),* $(,)?) => {
@@ -14,126 +17,125 @@ macro_rules! drawings {
 
 /// Sorted by semantic name for binary search, not by upstream filename.
 pub const DRAWINGS: &[(&str, &str)] = drawings![
-    "alert-circle" => "outline/alert-circle.svg",
-    "archive" => "outline/archive.svg",
+    "alert-circle" => "filled/alert-circle.svg",
+    "archive" => "filled/archive.svg",
     "arrow-down" => "outline/arrow-down.svg",
     "arrow-left" => "outline/arrow-left.svg",
     "arrow-right" => "outline/arrow-right.svg",
     "arrow-up" => "outline/arrow-up.svg",
+    "arrows-maximize" => "outline/arrows-maximize.svg",
     "asterisk" => "outline/asterisk.svg",
-    "ban" => "outline/ban.svg",
-    "book-open" => "outline/book.svg",
+    "ban" => "filled/ban.svg",
+    "book-open" => "filled/book.svg",
     "bot" => "outline/robot.svg",
     "brain" => "outline/brain.svg",
     "brain-circuit" => "outline/circuit-cell.svg",
-    "calendar" => "outline/calendar.svg",
+    "browser" => "filled/compass.svg",
+    "calendar" => "filled/calendar.svg",
     "case-sensitive" => "outline/letter-case.svg",
-    "check" => "outline/check.svg",
-    "chevron-down" => "outline/chevron-down.svg",
+    "check" => "filled/check.svg",
+    "chevron-down" => "filled/chevron-down.svg",
     "chevron-left" => "outline/chevron-left.svg",
-    "chevron-right" => "outline/chevron-right.svg",
+    "chevron-right" => "filled/chevron-right.svg",
     "chevron-up" => "outline/chevron-up.svg",
-    "chevrons-up-down" => "outline/selector.svg",
-    "circle-check" => "outline/circle-check.svg",
-    "circle-gauge" => "outline/gauge.svg",
-    "circle-minus" => "outline/circle-minus.svg",
-    "circle-x" => "outline/circle-x.svg",
-    "clipboard" => "outline/clipboard.svg",
-    "clock" => "outline/clock.svg",
-    "close" => "outline/x.svg",
-    "cloud" => "outline/cloud.svg",
+    "chevrons-up-down" => "filled/caret-up-down.svg",
+    "circle-check" => "filled/circle-check.svg",
+    "circle-gauge" => "filled/gauge.svg",
+    "circle-minus" => "filled/circle-minus.svg",
+    "circle-x" => "filled/circle-x.svg",
+    "clipboard" => "filled/clipboard.svg",
+    "clock" => "filled/clock.svg",
+    "close" => "filled/x.svg",
+    "cloud" => "filled/cloud.svg",
     "code" => "outline/code.svg",
     "columns-2" => "outline/layout-columns.svg",
     "copy" => "outline/copy.svg",
     "dash" => "outline/minus.svg",
-    "ellipsis" => "outline/dots.svg",
-    "external-link" => "outline/external-link.svg",
+    "ellipsis" => "filled/dots.svg",
+    "external-link" => "filled/external-link.svg",
     "eye" => "outline/eye.svg",
     "eye-off" => "outline/eye-off.svg",
-    "file" => "outline/file.svg",
+    "file" => "filled/file.svg",
     "file-plus" => "outline/file-plus.svg",
-    "file-text" => "outline/file-description.svg",
-    "files" => "outline/files.svg",
+    "file-text" => "filled/file-description.svg",
+    "files" => "filled/files.svg",
     "fold" => "outline/fold.svg",
-    "folder" => "outline/folder.svg",
-    "folder-open" => "outline/folder-open.svg",
+    "folder" => "filled/folder.svg",
+    "folder-open" => "filled/folder-open.svg",
     "folder-plus" => "outline/folder-plus.svg",
+    "git" => "outline/brand-git.svg",
     "git-all" => "outline/git-all.svg",
     "git-branch" => "outline/git-branch.svg",
     "git-commit" => "outline/git-commit.svg",
-    "globe" => "outline/globe.svg",
-    "image" => "outline/photo.svg",
-    "import" => "outline/download.svg",
-    "inbox" => "outline/inbox.svg",
-    "info" => "outline/info-circle.svg",
-    "inspector" => "outline/layout-sidebar-right.svg",
-    "layers" => "outline/stack-2.svg",
-    "layout-dashboard" => "outline/layout-dashboard.svg",
-    "link" => "outline/link.svg",
-    "list" => "outline/list.svg",
+    "globe" => "filled/world.svg",
+    "image" => "filled/photo.svg",
+    "import" => "filled/download.svg",
+    "inbox" => "filled/inbox.svg",
+    "info" => "filled/info-circle.svg",
+    "inspector" => "filled/layout-sidebar-right.svg",
+    "keyboard" => "filled/keyboard.svg",
+    "layers" => "filled/stack-2.svg",
+    "layout-dashboard" => "filled/layout-dashboard.svg",
+    "link" => "filled/link.svg",
+    "list" => "filled/list.svg",
     "loader" => "outline/loader.svg",
     "loader-circle" => "outline/loader-2.svg",
     "maximize" => "outline/maximize.svg",
-    "message-square" => "outline/message.svg",
+    "message-square" => "filled/message.svg",
     "minimize" => "outline/minimize.svg",
     "minus" => "outline/minus.svg",
-    "moon" => "outline/moon.svg",
-    "palette" => "outline/palette.svg",
-    "panel-bottom" => "outline/layout-bottombar.svg",
-    "panel-bottom-open" => "outline/layout-bottombar-expand.svg",
+    "moon" => "filled/moon.svg",
+    "palette" => "filled/palette.svg",
+    "panel-bottom" => "filled/layout-bottombar.svg",
+    "panel-bottom-open" => "filled/layout-bottombar-expand.svg",
     "panel-left" => "outline/layout-sidebar.svg",
-    "panel-left-close" => "outline/layout-sidebar-left-collapse.svg",
+    "panel-left-close" => "filled/layout-sidebar-left-collapse.svg",
     "panel-left-fill" => "filled/layout-sidebar.svg",
-    "panel-left-open" => "outline/layout-sidebar-left-expand.svg",
+    "panel-left-open" => "filled/layout-sidebar-left-expand.svg",
     "panel-right" => "outline/layout-sidebar-right.svg",
-    "panel-right-close" => "outline/layout-sidebar-right-collapse.svg",
+    "panel-right-close" => "filled/layout-sidebar-right-collapse.svg",
     "panel-right-fill" => "filled/layout-sidebar-right.svg",
-    "panel-right-open" => "outline/layout-sidebar-right-expand.svg",
+    "panel-right-open" => "filled/layout-sidebar-right-expand.svg",
     "paperclip" => "outline/paperclip.svg",
-    "pause" => "outline/player-pause.svg",
-    "pencil" => "outline/pencil.svg",
-    "play" => "outline/player-play.svg",
-    "plus" => "outline/plus.svg",
-    "refresh-cw" => "outline/refresh.svg",
-    "replace" => "outline/replace.svg",
+    "pause" => "filled/player-pause.svg",
+    "pencil" => "filled/pencil.svg",
+    "play" => "filled/player-play.svg",
+    "plus" => "filled/plus.svg",
+    "refresh-cw" => "outline/reload.svg",
+    "replace" => "filled/replace.svg",
     "rows-2" => "outline/layout-rows.svg",
-    "save" => "outline/device-floppy.svg",
+    "save" => "filled/device-floppy.svg",
     "search" => "outline/search.svg",
     "server" => "outline/server.svg",
-    "settings" => "outline/settings.svg",
-    "settings-2" => "outline/adjustments-horizontal.svg",
-    "sort-ascending" => "outline/sort-ascending.svg",
-    "sort-descending" => "outline/sort-descending.svg",
+    "settings" => "filled/settings.svg",
+    "settings-2" => "filled/adjustments-horizontal.svg",
+    "sort-ascending" => "filled/sort-ascending-2.svg",
+    "sort-descending" => "filled/sort-descending-2.svg",
     "space" => "outline/space.svg",
-    "square" => "outline/square.svg",
-    "square-terminal" => "outline/terminal-2.svg",
+    "square" => "filled/square.svg",
+    "square-terminal" => "filled/terminal-2.svg",
     "star" => "outline/star.svg",
     "star-fill" => "filled/star.svg",
-    "sun" => "outline/sun.svg",
-    "tag" => "outline/tag.svg",
+    "sun" => "filled/sun.svg",
+    "tag" => "filled/tag.svg",
     "terminal" => "outline/terminal.svg",
-    "trash" => "outline/trash.svg",
-    "triangle-alert" => "outline/alert-triangle.svg",
+    "trash" => "filled/trash.svg",
+    "triangle-alert" => "filled/alert-triangle.svg",
     "undo-2" => "outline/arrow-back-up.svg",
     "unfold" => "outline/unfold.svg",
     "unlink" => "outline/unlink.svg",
-    "user" => "outline/user.svg",
-    "window-close" => "outline/x.svg",
+    "user" => "filled/user.svg",
+    "window-close" => "filled/x.svg",
     "window-maximize" => "outline/square.svg",
     "window-minimize" => "outline/minus.svg",
     "window-restore" => "outline/squares.svg",
-    "worktree" => "outline/git-fork.svg",
+    "worktree" => "filled/binary-tree-2.svg",
     "wrap-text" => "outline/wrap-text.svg",
-    "wrench" => "outline/tool.svg",
+    "wrench" => "filled/tool.svg",
 ];
 
 /// Look up SVG markup for a semantic icon name (not an upstream filename).
 pub fn markup(name: &str) -> Option<&'static str> {
-    if name == "keyboard" {
-        return Some(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01m5 0h.01m5 0h.01M7 14h.01m3 0h4m3 0h.01"/></svg>"#,
-        );
-    }
     if name == "grip-vertical" {
         return Some(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></svg>"#,
@@ -225,20 +227,79 @@ mod tests {
             assert!(svg.starts_with("<svg"), "{name} is not an SVG");
             assert!(svg.contains("viewBox=\"0 0 24 24\""), "{name} grid");
             assert!(!svg.contains('#'), "{name} must stay tintable");
-            let attributes: &[&str] = if *name == "star-fill" {
-                &["fill=\"currentColor\""]
-            } else {
-                &[
-                    "fill=\"none\"",
-                    "stroke=\"currentColor\"",
-                    "stroke-width=\"2\"",
-                    "stroke-linecap=\"round\"",
-                    "stroke-linejoin=\"round\"",
-                ]
-            };
-            for attribute in attributes {
-                assert!(svg.contains(attribute), "{name} must declare {attribute}");
+            for forbidden in ["<text", "<image", "<script", "<foreignObject", "<style"] {
+                assert!(!svg.contains(forbidden), "{name} must not contain {forbidden}");
             }
+            let is_filled = svg.contains("fill=\"currentColor\"") && !svg.contains("fill=\"none\"");
+            let is_outline = [
+                "fill=\"none\"",
+                "stroke=\"currentColor\"",
+                "stroke-width=\"2\"",
+                "stroke-linecap=\"round\"",
+                "stroke-linejoin=\"round\"",
+            ]
+            .iter()
+            .all(|attr| svg.contains(attr));
+            assert!(
+                is_filled || is_outline,
+                "{name} must be pure Tabler filled or 2px outline artwork"
+            );
+        }
+
+        for name in [
+            "settings",
+            "folder",
+            "folder-open",
+            "browser",
+            "cloud",
+            "globe",
+            "sun",
+            "moon",
+            "trash",
+            "keyboard",
+            "panel-left-fill",
+            "panel-right-fill",
+            "star-fill",
+            "ban",
+            "circle-minus",
+            "inbox",
+            "square-terminal",
+            "worktree",
+            "wrench",
+            "sort-ascending",
+            "sort-descending",
+            "chevrons-up-down",
+        ] {
+            let svg = markup(name).unwrap();
+            assert!(
+                svg.contains("fill=\"currentColor\"") && !svg.contains("fill=\"none\""),
+                "{name} must use Tabler filled artwork"
+            );
+        }
+
+        for name in [
+            "arrows-maximize",
+            "columns-2",
+            "copy",
+            "eye",
+            "file-plus",
+            "git",
+            "star",
+            "panel-left",
+            "panel-right",
+            "refresh-cw",
+            "rows-2",
+            "search",
+            "server",
+            "window-maximize",
+            "window-restore",
+            "window-minimize",
+        ] {
+            let svg = markup(name).unwrap();
+            assert!(
+                svg.contains("fill=\"none\""),
+                "{name} must stay Tabler outline artwork"
+            );
         }
     }
 

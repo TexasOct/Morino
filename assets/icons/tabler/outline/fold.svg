@@ -1,3 +1,9 @@
+<!--
+tags: [fold, collapse, merge, arrows, compress, together, minimize, shrink, unfold]
+category: Arrows
+version: "1.30"
+unicode: "ed56"
+-->
 <svg
   xmlns="http://www.w3.org/2000/svg"
   width="24"
@@ -9,5 +15,10 @@
   stroke-linecap="round"
   stroke-linejoin="round"
 >
-  <path d="m8 4 4 4 4-4M8 20l4-4 4 4M5 12h14" />
+  <path d="M12 3v6l3 -3m-6 0l3 3" />
+  <path d="M12 21v-6l3 3m-6 0l3 -3" />
+  <path d="M4 12l1 0" />
+  <path d="M9 12l1 0" />
+  <path d="M14 12l1 0" />
+  <path d="M19 12l1 0" />
 </svg>

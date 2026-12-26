@@ -223,7 +223,11 @@ impl Mounted {
                         for op in &drawing.ops {
                             if let nsh_core::canvas::CanvasOp::StrokeStyle(
                                 nsh_core::canvas::Paint::Color(color),
+                            )
+                            | nsh_core::canvas::CanvasOp::FillStyle(
+                                nsh_core::canvas::Paint::Color(color),
                             ) = op
+                                && *color != nsh_core::Color::TRANSPARENT
                             {
                                 self.stroke_colors.insert(id, *color);
                             }

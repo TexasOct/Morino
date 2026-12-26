@@ -160,7 +160,7 @@ fn app_host_is_the_only_client_feature_catalog() {
         );
     }
     assert!(core.contains("AppHost"));
-    assert!(core.contains("install_plugins"));
+    assert!(core.contains("install_builtin_client_plugins"));
 }
 
 #[test]

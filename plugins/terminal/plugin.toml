@@ -1,0 +1,31 @@
+capabilities   = ["daemon-worker", "pty-stream", "native-terminal-grid"]
+id             = "terminal"
+kind           = "hybrid"
+name           = "Terminal"
+schema_version = 1
+
+[rust]
+backend         = "rust_plugin"
+crate           = "morino-ui-terminal"
+surface_install = "install_terminal_surface"
+
+[tsx]
+alias = "@morino/plugin-terminal"
+entry = "tsx/index.tsx"
+
+[[panels]]
+close_order_weight = 20
+drag_policy        = "movable"
+header_divider     = "none"
+icon               = "terminal"
+kind               = "terminal"
+listed_in_sidebar  = true
+min_height         = 180
+min_width          = 320
+mount_mode         = "retained"
+occludes_native    = false
+persisted          = true
+primary_candidate  = false
+requires_backend   = true
+singleton          = false
+slot               = "tiling"

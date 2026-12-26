@@ -36,6 +36,7 @@ ALLOWED_RUNNERS = frozenset(
     {
         "agent_text_audit",
         "sync_tsx_aliases",
+        "sync_client_plugins",
         "harness_lint",
         "architecture",
         "check_macos_hosts",
@@ -471,6 +472,9 @@ def build_command(target: Dict[str, Any], root: Path = ROOT) -> Tuple[Optional[L
 
     if runner == "sync_tsx_aliases":
         return [python, "scripts/sync_tsx_aliases.py", "--check"], root, None
+
+    if runner == "sync_client_plugins":
+        return [python, "scripts/sync_client_plugins.py", "--check"], root, None
 
     if runner == "harness_lint":
         return [python, "scripts/test_harness.py", "lint"], root, None

@@ -1,0 +1,26 @@
+capabilities   = []
+id             = "sample-pure-tsx"
+kind           = "tsx"
+name           = "Pure TSX Notes"
+schema_version = 1
+
+[tsx]
+alias = "@morino/plugin-pure-tsx"
+entry = "tsx/index.tsx"
+
+[[panels]]
+close_order_weight = 50
+drag_policy        = "movable"
+header_divider     = "hairline"
+icon               = "info-circle"
+kind               = "sample-notes"
+listed_in_sidebar  = false
+min_height         = 180
+min_width          = 320
+mount_mode         = "inline"
+occludes_native    = false
+persisted          = true
+primary_candidate  = false
+requires_backend   = false
+singleton          = false
+slot               = "tiling"

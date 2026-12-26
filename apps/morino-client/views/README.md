@@ -19,14 +19,15 @@
 | `shell/sidebar/` | 侧栏与项目/工作区/打开面板/拖拽（`Sidebar.tsx`、`SidebarOverlay.tsx`、`SidebarProjectGroup.tsx`、`SidebarWorkspaceRow.tsx`、`WorkspaceOpenPanels.tsx`、`SidebarControls.tsx`、`model.ts`、`drag.ts`、`orderDrag.ts`） | `bridge/runtime/` |
 | `hosts/` | 多主机管理工作台、选择器与配对子页（`HostManager.tsx`、`HostRail.tsx`、`HostDetails.tsx`、`HostSubpages.tsx`、`HostSubdialogs.tsx`、`model.ts`） | `bridge/hosts/` |
 | `projects/` | 项目添加、归档恢复与重命名/删除模态及生命周期规则（`AddProjectModal.tsx`、`ArchiveModal.tsx`、`ProjectActionModal.tsx`、`lifecycle.ts`） | `bridge/runtime.rs` |
-| `plugins/` | 单一插件注册表与两个入口（`registry.ts`：Rust 入口 `installRustPlugins` 只登记纯 Rust 插件，TSX 入口 `installTsxPlugins` 登记 hybrid 与纯 TSX 插件）、bootstrap（`catalog.ts`）、插件类型与通用 Rust 面板包装（`types.ts`、`RustPluginPanel.tsx`、`PluginUnavailableCard.tsx`） | `bridge/plugins.rs`、`morino-plugin-sdk/native` |
+| `plugins/` | 统一插件注册表（`registry.ts`：`installClientPlugins` 统一安装由 `plugin.toml` 生成的内置插件表并校验跨端契约，保留 `registerPlugin`/`unregisterPlugin` 动态测试入口）、生成目录（`catalog.generated.ts`）、薄 bootstrap（`catalog.ts`）、插件类型与通用 Rust 面板包装（`types.ts`、`RustPluginPanel.tsx`、`PluginUnavailableCard.tsx`） | `composition/plugins.rs`、`bridge/plugins.rs`、`morino-plugin-sdk/native` |
 
 视图测试位于 [`../tests/views/`](../tests/views/)。
 
 ## 约束
 
 - `state/registry.ts` 是唯一前端根 Store；业务事实只读自 Rust `morino-client/native` 桥。
-- `plugins/registry.ts` 是唯一插件注册表；hybrid 与纯 TSX 插件只从 `plugins/catalog.ts` 进入，纯 Rust 插件只从 Rust 的 `composition/plugins.rs` 入口进入；hybrid 的 UI manifest 不在 Rust 重复声明。
+- `plugins/registry.ts` 是唯一插件注册表；内置插件统一在 `plugins/<dir>/plugin.toml` 声明，经 `python3 scripts/sync_client_plugins.py` 生成 `plugins/catalog.generated.ts` 与 Rust `src/composition/plugins/generated.rs`，由 `plugins/catalog.ts` 调用 `installClientPlugins` 安装；pure-Rust 插件使用真实 manifest ID（如 `rust-demo`）。
+- 调整 `plugins/*/plugin.toml` 后运行 `python3 scripts/sync_client_plugins.py --check` 校验生成文件与跨端契约。
 - 新增/调整路径别名时运行 `python3 scripts/sync_tsx_aliases.py --check` 保持 `../nsh.json` 与根 `tsconfig.base.json` 一致。
 - 所有 `state/*`、`surface/*`、`shell/sidebar/*` 模块均通过 `@/` 别名或同目录相对路径引用，避免跨层循环依赖。
 

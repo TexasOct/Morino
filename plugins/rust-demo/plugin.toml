@@ -1,0 +1,26 @@
+capabilities   = ["rust-only-plugin", "status-command"]
+id             = "rust-demo"
+kind           = "rust"
+name           = "Rust Demo Plugin"
+schema_version = 1
+
+[rust]
+backend = "rust_plugin"
+crate   = "morino-ui-rust-demo"
+
+[[panels]]
+close_order_weight = 50
+drag_policy        = "movable"
+header_divider     = "hairline"
+icon               = "terminal"
+kind               = "rust-demo"
+listed_in_sidebar  = false
+min_height         = 180
+min_width          = 320
+mount_mode         = "inline"
+occludes_native    = false
+persisted          = true
+primary_candidate  = false
+requires_backend   = true
+singleton          = true
+slot               = "tiling"

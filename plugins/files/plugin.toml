@@ -1,0 +1,40 @@
+capabilities   = ["daemon-worker", "tree-sitter-syntax", "file-draft-store"]
+id             = "files"
+kind           = "hybrid"
+name           = "Files"
+schema_version = 1
+
+[rust]
+backend         = "rust_plugin"
+crate           = "morino-ui-files"
+surface_install = "install_files_surface"
+
+[tsx]
+alias = "@morino/plugin-files"
+entry = "tsx/index.tsx"
+
+[[panels]]
+close_order_weight = 30
+drag_policy        = "movable"
+header_divider     = "hairline"
+icon               = "files"
+kind               = "file"
+listed_in_sidebar  = true
+min_height         = 180
+min_width          = 320
+mount_mode         = "retained"
+occludes_native    = false
+persisted          = true
+primary_candidate  = false
+requires_backend   = true
+singleton          = false
+slot               = "tiling"
+
+[[drawers]]
+default_width = 320
+icon          = "files"
+id            = "files-drawer"
+max_width     = 480
+min_width     = 288
+order         = 10
+surface_kind  = "morino.files"

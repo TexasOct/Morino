@@ -111,6 +111,8 @@ impl PanelProvider for GitTilingProvider {
     fn descriptor(&self) -> PanelDescriptor {
         PanelDescriptor::new(GIT_KIND, SurfaceSlot::Tiling, MountMode::Inline)
             .persisted(true)
+            .requires_backend(true)
+            .close_order_weight(40)
             .listed_in_sidebar(true)
             .with_icon("git-branch")
     }

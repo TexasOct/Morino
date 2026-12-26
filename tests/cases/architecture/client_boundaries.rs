@@ -406,22 +406,27 @@ fn client_has_one_shared_core_runtime_entry() {
 }
 
 #[test]
-fn tsx_plugin_registry_has_two_entries_for_one_registry() {
+fn client_plugins_use_unified_manifest_and_generated_catalogs() {
     let client = client_root();
     let registry = source(&client.join("views/plugins/registry.ts"));
     let catalog = source(&client.join("views/plugins/catalog.ts"));
+    let rust_gen = client.join("src/composition/plugins/generated.rs");
+    let tsx_gen = client.join("views/plugins/catalog.generated.ts");
     assert!(
-        registry.contains("export function installRustPlugins")
-            && registry.contains("export function installTsxPlugins"),
-        "the single plugin registry must expose explicit Rust and TSX entries"
+        registry.contains("export function installClientPlugins"),
+        "the single plugin registry must expose the unified installClientPlugins entry"
     );
     assert!(
-        catalog.contains("installTsxPlugins([") && catalog.contains("installRustPlugins()"),
-        "the TSX bootstrap must call both plugin entry points"
+        catalog.contains("installClientPlugins(BUILTIN_CLIENT_PLUGINS)"),
+        "the TSX bootstrap must install plugins from the generated manifest table"
     );
     assert!(
         !catalog.contains("rust-demo"),
-        "pure-Rust plugins must not be listed in the TSX catalog"
+        "pure-Rust plugins must not be hand-listed in views/plugins/catalog.ts"
+    );
+    assert!(
+        rust_gen.is_file() && tsx_gen.is_file(),
+        "generated Rust and TSX plugin catalogs must be checked in"
     );
     assert!(
         !client.join("src/composition/catalog.rs").exists(),

@@ -79,6 +79,8 @@ export const filesPlugin: MorinoPlugin = definePlugin({
       icon: "files",
       order: 10,
       defaultWidth: 320,
+      minWidth: 288,
+      maxWidth: 480,
       render() {
         return <FilesDrawerRustHost />;
       },

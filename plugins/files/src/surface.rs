@@ -343,6 +343,7 @@ impl PanelProvider for FileProvider {
     fn descriptor(&self) -> PanelDescriptor {
         PanelDescriptor::new(FILE_KIND, SurfaceSlot::Tiling, MountMode::RetainedLayer)
             .persisted(true)
+            .requires_backend(true)
             .close_order_weight(30)
             .listed_in_sidebar(true)
             .with_icon("files")

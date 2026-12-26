@@ -220,6 +220,7 @@ impl PanelProvider for BrowserProvider {
     fn descriptor(&self) -> PanelDescriptor {
         PanelDescriptor::new(BROWSER_KIND, SurfaceSlot::Tiling, MountMode::RetainedLayer)
             .persisted(true)
+            .close_order_weight(50)
             .listed_in_sidebar(true)
             .with_icon("globe")
     }

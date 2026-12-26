@@ -1,10 +1,9 @@
 //! Thin bridge exposing the client's Rust backend runtime to TSX.
 //!
-//! Pure-Rust plugin entries are registered by the Rust entry in
-//! [`crate::composition::plugins::install_rust_plugins`]. Hybrid plugins are
-//! registered from TSX through the single plugin registry in
-//! `views/plugins/registry.ts`; their Rust backends here only supply runtime
-//! capabilities, native modules and hooks.
+//! Built-in backends are installed through the unified table in
+//! [`crate::composition::plugins::install_builtin_backends`]. TSX mirrors
+//! pure-Rust entries and registers hybrid/pure-TSX UI through
+//! `views/plugins/registry.ts`.
 
 use morino_plugin_sdk::{
     CloseCheckResult, PluginInvokeResult, RustBackendDescriptor, RustPluginRegistry,
@@ -30,7 +29,7 @@ fn build_registry() -> RustPluginRegistry {
         super::runtime::resolve_workspace_access,
     );
     let mut registry = RustPluginRegistry::default();
-    crate::composition::plugins::install_backend_plugins(&mut registry);
+    crate::composition::plugins::install_builtin_backends(&mut registry);
     registry
 }
 

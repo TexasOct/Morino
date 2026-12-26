@@ -1,10 +1,16 @@
 /**
  * Single client plugin registry.
  *
- * Entries arrive through two explicit paths: `installRustPlugins` mirrors the
- * pure-Rust plugins exposed by Rust, while `installTsxPlugins` registers
- * hybrid and pure-TSX plugins. Hybrid Rust backends only contribute runtime
- * capabilities and never replace TSX-owned UI manifests.
+ * Built-in plugins enter through `installClientPlugins`, driven by the
+ * generated `catalog.generated.ts` manifest table:
+ * - `hybrid`: registers the TSX UI manifest and validates its paired Rust
+ *   backend ID, capabilities, and static panel/drawer contracts;
+ * - `tsx`: registers a pure-TSX UI manifest and forbids `rustBackend`;
+ * - `rust`: mirrors a pure-Rust backend from `MorinoPlugins.listBackends()`
+ *   under its real manifest ID (no `rust:` prefix).
+ *
+ * Dynamic test/runtime TSX plugins continue to use `registerPlugin` /
+ * `unregisterPlugin`.
  */
 import {
   validatePluginI18n,
@@ -30,6 +36,47 @@ const SECTION_ORDER: Record<string, number> = {
   profile: 1,
   agent: 2,
 };
+
+export type ClientPluginKind = "hybrid" | "rust" | "tsx";
+
+export interface ClientPanelManifest {
+  kind: string;
+  surfaceKind: string;
+  slot: "tiling" | "rightDrawer" | "mainPage";
+  mountMode: "inline" | "retained";
+  persisted: boolean;
+  requiresBackend: boolean;
+  occludesNative: boolean;
+  primaryCandidate: boolean;
+  singleton: boolean;
+  listedInSidebar: boolean;
+  closeOrderWeight: number;
+  headerDivider: "hairline" | "none";
+  dragPolicy: "movable" | "fixed";
+  minWidth: number;
+  minHeight: number;
+  icon: string;
+}
+
+export interface ClientDrawerManifest {
+  id: string;
+  surfaceKind: string;
+  order: number;
+  icon: string;
+  defaultWidth: number;
+  minWidth: number;
+  maxWidth: number;
+}
+
+export interface ClientPluginManifestEntry {
+  id: string;
+  name: string;
+  kind: ClientPluginKind;
+  capabilities: readonly string[];
+  panels: readonly ClientPanelManifest[];
+  drawers: readonly ClientDrawerManifest[];
+  ui: MorinoPlugin | null;
+}
 
 export interface PanelSpec {
   kind: string;
@@ -69,18 +116,28 @@ export interface DrawerSpec {
   maxWidth: number;
 }
 
+export type PluginSource = "rust" | "tsx";
+
 export interface RegisteredPluginSummary {
   id: string;
   name: string;
+  kind: ClientPluginKind;
+  source: PluginSource;
   rustBackendId: string | null;
   capabilities: string[];
+}
+
+interface RegistryEntry {
+  source: PluginSource;
+  kind: ClientPluginKind;
+  plugin: MorinoPlugin;
+  manifest: ClientPluginManifestEntry | null;
 }
 
 let backends: RustBackendDescriptor[] = [];
 let diagnostics: PluginDiagnostic[] = [];
 let pluginSummaries: RegisteredPluginSummary[] = [];
-type PluginSource = "rust" | "tsx";
-const plugins = new Map<string, { source: PluginSource; plugin: MorinoPlugin }>();
+const plugins = new Map<string, RegistryEntry>();
 const panelOwners = new Map<
   string,
   {
@@ -157,7 +214,7 @@ function rustManifestPlugin(backend: RustBackendDescriptor): MorinoPlugin {
       label: panel.title,
     }));
   return {
-    id: `rust:${backend.id}`,
+    id: backend.id,
     name: backend.name || backend.id,
     rustBackend: { id: backend.id, requiredCapabilities: backend.capabilities },
     panels,
@@ -166,31 +223,333 @@ function rustManifestPlugin(backend: RustBackendDescriptor): MorinoPlugin {
   };
 }
 
+function placeholderRustPlugin(entry: ClientPluginManifestEntry): MorinoPlugin {
+  return {
+    id: entry.id,
+    name: entry.name,
+    rustBackend: { id: entry.id, requiredCapabilities: [...entry.capabilities] },
+    panels: entry.panels.map((panel) => ({
+      kind: panel.kind,
+      slot: panel.slot,
+      mountMode: panel.mountMode,
+      title: entry.name,
+      icon: panel.icon,
+      primaryCandidate: panel.primaryCandidate,
+      singleton: panel.singleton,
+      requiresBackend: panel.requiresBackend,
+      occludesNative: panel.occludesNative,
+      headerDivider: panel.headerDivider,
+      dragPolicy: panel.dragPolicy,
+      minSize: { minWidth: panel.minWidth, minHeight: panel.minHeight },
+      persisted: panel.persisted,
+      closeOrderWeight: panel.closeOrderWeight,
+      render() {
+        return RustPluginPanel({
+          pluginId: entry.id,
+          pluginName: entry.name,
+          kind: panel.kind,
+          title: entry.name,
+        });
+      },
+    })),
+    drawers: [],
+    commands: [],
+    addMenu: [],
+  };
+}
+
 export function isPluginBlocked(id: string) {
   return blockingDiagnostics.has(id);
 }
 
 export function getMenuContribution(kind: string, id: string) {
-  const indexed = addMenuIndex.find(entry => entry.panelKind === kind && entry.id === id);
+  const indexed = addMenuIndex.find((entry) => entry.panelKind === kind && entry.id === id);
   if (!indexed || indexed.disabled || isPluginBlocked(indexed.pluginId)) return;
-  return allPlugins().get(indexed.pluginId)?.addMenu?.find(entry => entry.id === id && entry.panelKind === kind);
+  return allPlugins()
+    .get(indexed.pluginId)
+    ?.addMenu?.find((entry) => entry.id === id && entry.panelKind === kind);
 }
 
-function validateCatalog(plugins: MorinoPlugin[]) {
+function validateCatalog(nextPlugins: MorinoPlugin[]) {
   const claimed = new Set<string>();
   function claim(key: string) {
     if (claimed.has(key)) throw new Error(`Duplicate registration: ${key}`);
     claimed.add(key);
   }
-  for (const plugin of plugins) {
+  for (const plugin of nextPlugins) {
     claim("plugin:" + plugin.id);
     for (const panel of plugin.panels ?? []) claim("panel:" + panel.kind);
     for (const drawer of plugin.drawers ?? []) claim("drawer:" + drawer.id);
     for (const entry of plugin.addMenu ?? []) claim("menu:" + entry.id);
   }
-  for (const cmd of [...shellCommands, ...plugins.flatMap(p => p.commands ?? [])]) {
+  for (const cmd of [...shellCommands, ...nextPlugins.flatMap((p) => p.commands ?? [])]) {
     claim("command:" + cmd.id);
     if (cmd.shortcut) claim("shortcut:" + cmd.shortcut.trim().toLowerCase());
+  }
+}
+
+function pushError(errors: PluginDiagnostic[], pluginId: string, message: string) {
+  errors.push({ pluginId, level: "error", message });
+}
+
+function validatePanelContracts(
+  manifest: ClientPluginManifestEntry,
+  plugin: MorinoPlugin,
+  hasRustBackend: boolean,
+  errors: PluginDiagnostic[],
+) {
+  const actualPanels = plugin.panels ?? [];
+  if (actualPanels.length !== manifest.panels.length) {
+    pushError(
+      errors,
+      manifest.id,
+      `Plugin '${manifest.id}' declares ${actualPanels.length} panel(s), manifest declares ${manifest.panels.length}`,
+    );
+  }
+  const declaredKinds = new Set(manifest.panels.map((p) => p.kind));
+  for (const actual of actualPanels) {
+    if (!declaredKinds.has(actual.kind)) {
+      pushError(
+        errors,
+        manifest.id,
+        `Plugin '${manifest.id}' registers undeclared panel '${actual.kind}'`,
+      );
+    }
+  }
+  for (const expected of manifest.panels) {
+    const actual = actualPanels.find((p) => p.kind === expected.kind);
+    if (!actual) {
+      pushError(
+        errors,
+        manifest.id,
+        `Plugin '${manifest.id}' is missing manifest panel '${expected.kind}'`,
+      );
+      continue;
+    }
+    const checks: [string, unknown, unknown][] = [
+      ["slot", actual.slot, expected.slot],
+      ["mountMode", actual.mountMode, expected.mountMode],
+      ["persisted", actual.persisted ?? true, expected.persisted],
+      ["requiresBackend", actual.requiresBackend ?? hasRustBackend, expected.requiresBackend],
+      ["occludesNative", actual.occludesNative ?? false, expected.occludesNative],
+      ["primaryCandidate", actual.primaryCandidate ?? false, expected.primaryCandidate],
+      ["singleton", actual.singleton ?? false, expected.singleton],
+      ["closeOrderWeight", actual.closeOrderWeight ?? 50, expected.closeOrderWeight],
+      ["headerDivider", actual.headerDivider ?? "hairline", expected.headerDivider],
+      ["dragPolicy", actual.dragPolicy ?? "movable", expected.dragPolicy],
+      ["minSize.minWidth", actual.minSize?.minWidth ?? 320, expected.minWidth],
+      ["minSize.minHeight", actual.minSize?.minHeight ?? 180, expected.minHeight],
+      ["icon", actual.icon, expected.icon],
+    ];
+    for (const [field, got, want] of checks) {
+      if (got !== want) {
+        pushError(
+          errors,
+          manifest.id,
+          `Panel '${expected.kind}' field '${field}' is ${JSON.stringify(got)}, manifest expects ${JSON.stringify(want)}`,
+        );
+      }
+    }
+  }
+}
+
+function validateDrawerContracts(
+  manifest: ClientPluginManifestEntry,
+  plugin: MorinoPlugin,
+  errors: PluginDiagnostic[],
+) {
+  const actualDrawers = plugin.drawers ?? [];
+  if (actualDrawers.length !== manifest.drawers.length) {
+    pushError(
+      errors,
+      manifest.id,
+      `Plugin '${manifest.id}' declares ${actualDrawers.length} drawer(s), manifest declares ${manifest.drawers.length}`,
+    );
+  }
+  const declaredIds = new Set(manifest.drawers.map((d) => d.id));
+  for (const actual of actualDrawers) {
+    if (!declaredIds.has(actual.id)) {
+      pushError(
+        errors,
+        manifest.id,
+        `Plugin '${manifest.id}' registers undeclared drawer '${actual.id}'`,
+      );
+    }
+  }
+  for (const expected of manifest.drawers) {
+    const actual = actualDrawers.find((d) => d.id === expected.id);
+    if (!actual) {
+      pushError(
+        errors,
+        manifest.id,
+        `Plugin '${manifest.id}' is missing manifest drawer '${expected.id}'`,
+      );
+      continue;
+    }
+    const defaultWidth = actual.defaultWidth ?? 285;
+    const minWidth = actual.minWidth ?? Math.min(240, defaultWidth);
+    const maxWidth = actual.maxWidth ?? Math.max(560, defaultWidth);
+    const checks: [string, unknown, unknown][] = [
+      ["order", actual.order, expected.order],
+      ["icon", actual.icon, expected.icon],
+      ["defaultWidth", defaultWidth, expected.defaultWidth],
+      ["minWidth", minWidth, expected.minWidth],
+      ["maxWidth", maxWidth, expected.maxWidth],
+    ];
+    for (const [field, got, want] of checks) {
+      if (got !== want) {
+        pushError(
+          errors,
+          manifest.id,
+          `Drawer '${expected.id}' field '${field}' is ${JSON.stringify(got)}, manifest expects ${JSON.stringify(want)}`,
+        );
+      }
+    }
+  }
+}
+
+function validateManifestEntry(
+  entry: RegistryEntry,
+  nextBackends: RustBackendDescriptor[],
+  errors: PluginDiagnostic[],
+) {
+  const manifest = entry.manifest;
+  if (!manifest) return;
+  const plugin = entry.plugin;
+
+  if (manifest.kind === "tsx") {
+    if (manifest.capabilities.length > 0) {
+      pushError(
+        errors,
+        manifest.id,
+        `Pure-TSX manifest '${manifest.id}' must not declare capabilities`,
+      );
+    }
+    if (plugin.rustBackend) {
+      pushError(
+        errors,
+        manifest.id,
+        `Pure-TSX plugin '${manifest.id}' must not declare rustBackend`,
+      );
+    }
+    validatePanelContracts(manifest, plugin, false, errors);
+    validateDrawerContracts(manifest, plugin, errors);
+    return;
+  }
+
+  if (manifest.kind === "hybrid") {
+    if (!plugin.rustBackend || plugin.rustBackend.id !== manifest.id) {
+      pushError(
+        errors,
+        manifest.id,
+        `Hybrid plugin '${manifest.id}' must declare rustBackend.id '${manifest.id}'`,
+      );
+    } else {
+      const uiCaps = [...(plugin.rustBackend.requiredCapabilities ?? [])].sort();
+      const manifestCaps = [...manifest.capabilities].sort();
+      if (
+        uiCaps.length !== manifestCaps.length ||
+        uiCaps.some((cap, i) => cap !== manifestCaps[i])
+      ) {
+        pushError(
+          errors,
+          manifest.id,
+          `Hybrid plugin '${manifest.id}' requiredCapabilities [${uiCaps.join(", ")}] do not match manifest [${manifestCaps.join(", ")}]`,
+        );
+      }
+    }
+    const backend = nextBackends.find((item) => item.id === manifest.id);
+    if (!backend) {
+      pushError(
+        errors,
+        manifest.id,
+        `Missing required Rust plugin backend '${manifest.id}'`,
+      );
+    } else if (backend.pureRust) {
+      pushError(
+        errors,
+        manifest.id,
+        `Hybrid plugin '${manifest.id}' cannot pair with a pure-Rust backend`,
+      );
+    } else {
+      for (const cap of manifest.capabilities) {
+        if (!backend.capabilities.includes(cap)) {
+          pushError(
+            errors,
+            manifest.id,
+            `Rust backend '${backend.id}' lacks manifest capability '${cap}'`,
+          );
+        }
+      }
+    }
+    validatePanelContracts(manifest, plugin, true, errors);
+    validateDrawerContracts(manifest, plugin, errors);
+    return;
+  }
+
+  // Pure Rust manifest entry.
+  const backend = nextBackends.find((item) => item.id === manifest.id);
+  if (!backend) {
+    pushError(
+      errors,
+      manifest.id,
+      `Missing pure-Rust plugin backend '${manifest.id}'`,
+    );
+    return;
+  }
+  if (!backend.pureRust) {
+    pushError(
+      errors,
+      manifest.id,
+      `Rust backend '${manifest.id}' is not declared pure_rust`,
+    );
+  }
+  for (const cap of manifest.capabilities) {
+    if (!backend.capabilities.includes(cap)) {
+      pushError(
+        errors,
+        manifest.id,
+        `Pure-Rust backend '${backend.id}' lacks manifest capability '${cap}'`,
+      );
+    }
+  }
+  if (backend.panels.length !== manifest.panels.length) {
+    pushError(
+      errors,
+      manifest.id,
+      `Pure-Rust backend '${backend.id}' declares ${backend.panels.length} panel(s), manifest declares ${manifest.panels.length}`,
+    );
+  }
+  for (const expected of manifest.panels) {
+    const actual = backend.panels.find((p) => p.kind === expected.kind);
+    if (!actual) {
+      pushError(
+        errors,
+        manifest.id,
+        `Pure-Rust backend '${backend.id}' is missing manifest panel '${expected.kind}'`,
+      );
+      continue;
+    }
+    const checks: [string, unknown, unknown][] = [
+      ["slot", actual.slot, expected.slot],
+      ["mountMode", actual.mountMode, expected.mountMode],
+      ["persisted", actual.persisted, expected.persisted],
+      ["requiresBackend", actual.requiresBackend, expected.requiresBackend],
+      ["occludesNative", actual.occludesNative, expected.occludesNative],
+      ["primaryCandidate", actual.primaryCandidate, expected.primaryCandidate],
+      ["singleton", actual.singleton, expected.singleton],
+      ["headerDivider", actual.headerDivider, expected.headerDivider],
+      ["icon", actual.icon, expected.icon],
+    ];
+    for (const [field, got, want] of checks) {
+      if (got !== want) {
+        pushError(
+          errors,
+          manifest.id,
+          `Pure-Rust panel '${expected.kind}' field '${field}' is ${JSON.stringify(got)}, manifest expects ${JSON.stringify(want)}`,
+        );
+      }
+    }
   }
 }
 
@@ -200,7 +559,9 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
   blockingDiagnostics.clear();
   clearHostCommands();
   for (const remove of unregisterActions.splice(0)) remove();
-  for (const { id, title, shortcut, run } of shellCommands) registerHostCommand({ id, title, shortcut }, run);
+  for (const { id, title, shortcut, run } of shellCommands) {
+    registerHostCommand({ id, title, shortcut }, run);
+  }
 
   const nextDiagnostics: PluginDiagnostic[] = [];
   const nextAddMenu: AddMenuEntry[] = [];
@@ -212,48 +573,48 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
     const req = plugin.rustBackend;
     let resolvedCaps: string[] = [];
 
-    if (req) {
-      const backend = nextBackends.find((entry) => entry.id === req.id);
+    if (entry.manifest) {
+      validateManifestEntry(entry, nextBackends, errors);
+      const matched = nextBackends.find((item) => item.id === entry.manifest!.id);
+      if (matched) resolvedCaps = matched.capabilities;
+    } else if (req) {
+      const backend = nextBackends.find((item) => item.id === req.id);
       if (!backend) {
-        errors.push({
-          pluginId,
-          level: "error",
-          message: `Missing required Rust plugin backend '${req.id}'`,
-        });
+        pushError(errors, pluginId, `Missing required Rust plugin backend '${req.id}'`);
       } else if (backend.pureRust && entry.source !== "rust") {
-        errors.push({
+        pushError(
+          errors,
           pluginId,
-          level: "error",
-          message: `Rust backend '${backend.id}' is a pure-Rust plugin registered from Rust; TSX must not register it`,
-        });
+          `Rust backend '${backend.id}' is a pure-Rust plugin registered from Rust; TSX must not register it`,
+        );
       } else {
         resolvedCaps = backend.capabilities;
         for (const cap of req.requiredCapabilities ?? []) {
           if (!backend.capabilities.includes(cap)) {
-            errors.push({
+            pushError(
+              errors,
               pluginId,
-              level: "error",
-              message: `Rust backend '${backend.id}' lacks required capability '${cap}'`,
-            });
+              `Rust backend '${backend.id}' lacks required capability '${cap}'`,
+            );
           }
         }
       }
     }
 
-    const hasRustBackend = Boolean(req);
+    const hasRustBackend = entry.manifest
+      ? entry.manifest.kind !== "tsx"
+      : Boolean(req);
     if (plugin.i18n) {
       const i18nError = validatePluginI18n(plugin.i18n);
       if (i18nError) {
-        errors.push({
-          pluginId,
-          level: "error",
-          message: i18nError,
-        });
+        pushError(errors, pluginId, i18nError);
       }
     }
     nextSummaries.push({
       id: plugin.id,
       name: plugin.name,
+      kind: entry.kind,
+      source: entry.source,
       rustBackendId: req?.id ?? null,
       capabilities: resolvedCaps,
     });
@@ -302,16 +663,16 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
       });
     }
 
-    for (const entry of plugin.addMenu ?? []) {
+    for (const menu of plugin.addMenu ?? []) {
       nextAddMenu.push({
-        id: entry.id,
+        id: menu.id,
         pluginId: plugin.id,
-        panelKind: entry.panelKind,
-        section: entry.section,
-        order: entry.order,
-        icon: entry.icon,
-        label: entry.label,
-        disabled: errors.length > 0 || (entry.disabled ?? false),
+        panelKind: menu.panelKind,
+        section: menu.section,
+        order: menu.order,
+        icon: menu.icon,
+        label: menu.label,
+        disabled: errors.length > 0 || (menu.disabled ?? false),
       });
     }
 
@@ -367,21 +728,113 @@ function syncBackendCapabilities(): RustBackendDescriptor[] {
   return loadedBackends;
 }
 
+/**
+ * Unified built-in plugin installation entry driven by `catalog.generated.ts`.
+ */
+export function installClientPlugins(
+  entries: readonly ClientPluginManifestEntry[],
+  backendOverride?: RustBackendDescriptor[],
+): RustBackendDescriptor[] {
+  const loadedBackends = backendOverride ?? MorinoPlugins.listBackends() ?? [];
+  const nextEntries: RegistryEntry[] = [];
+  const seenBatchIds = new Set<string>();
+
+  for (const manifest of entries) {
+    if (seenBatchIds.has(manifest.id)) {
+      throw new Error(`Duplicate registration: plugin:${manifest.id}`);
+    }
+    seenBatchIds.add(manifest.id);
+
+    if (manifest.kind === "rust") {
+      if (manifest.ui !== null) {
+        throw new Error(`Pure-Rust manifest '${manifest.id}' must have ui: null`);
+      }
+      const backend = loadedBackends.find((item) => item.id === manifest.id);
+      const plugin = backend
+        ? rustManifestPlugin(backend)
+        : placeholderRustPlugin(manifest);
+      nextEntries.push({
+        source: "rust",
+        kind: "rust",
+        plugin,
+        manifest,
+      });
+      continue;
+    }
+
+    if (manifest.ui === null) {
+      throw new Error(`Plugin manifest '${manifest.id}' (${manifest.kind}) must provide a TSX ui entry`);
+    }
+    if (manifest.ui.id !== manifest.id) {
+      throw new Error(
+        `Plugin manifest '${manifest.id}' does not match TSX ui.id '${manifest.ui.id}'`,
+      );
+    }
+    nextEntries.push({
+      source: "tsx",
+      kind: manifest.kind,
+      plugin: manifest.ui,
+      manifest,
+    });
+  }
+
+  const additions = nextEntries.filter((entry) => {
+    const current = plugins.get(entry.plugin.id);
+    return (
+      !current ||
+      current.source !== entry.source ||
+      current.kind !== entry.kind ||
+      current.manifest !== entry.manifest ||
+      (entry.kind !== "rust" && current.plugin !== entry.plugin)
+    );
+  });
+
+  const candidates = allPlugins();
+  for (const entry of additions) {
+    const existing = plugins.get(entry.plugin.id);
+    if (existing) {
+      if (existing.source !== entry.source) {
+        throw new Error(
+          `Plugin '${entry.plugin.id}' conflicts with an already registered ${existing.source} plugin`,
+        );
+      }
+      throw new Error(`Duplicate registration: plugin:${entry.plugin.id}`);
+    }
+    candidates.set(entry.plugin.id, entry.plugin);
+  }
+  validateCatalog([...candidates.values()]);
+
+  for (const entry of additions) {
+    plugins.set(entry.plugin.id, entry);
+  }
+  rebuildCatalog(loadedBackends);
+  return loadedBackends;
+}
+
 /** Rust entry: registers pure-Rust plugins exposed by `MorinoPlugins.listBackends()`. */
 export function installRustPlugins(): RustBackendDescriptor[] {
   const loadedBackends = MorinoPlugins.listBackends() ?? [];
   const pureRust = loadedBackends.filter((backend) => backend.pureRust);
-  const pureRustIds = new Set(pureRust.map((backend) => `rust:${backend.id}`));
+  const pureRustIds = new Set(pureRust.map((backend) => backend.id));
   for (const [id, entry] of [...plugins.entries()]) {
-    if (entry.source === "rust" && !pureRustIds.has(id)) plugins.delete(id);
+    if (entry.source === "rust" && !entry.manifest && !pureRustIds.has(id)) {
+      plugins.delete(id);
+    }
   }
   for (const backend of pureRust) {
-    const plugin = rustManifestPlugin(backend);
-    const existing = plugins.get(plugin.id);
+    const existing = plugins.get(backend.id);
     if (existing && existing.source !== "rust") {
-      throw new Error(`Rust plugin '${plugin.id}' conflicts with a registered TSX plugin`);
+      throw new Error(`Rust plugin '${backend.id}' conflicts with a registered TSX plugin`);
     }
-    plugins.set(plugin.id, { source: "rust", plugin });
+    if (existing?.source === "rust" && existing.manifest) {
+      continue;
+    }
+    plugins.set(backend.id, {
+      source: "rust",
+      kind: "rust",
+      plugin: rustManifestPlugin(backend),
+      manifest: null,
+    });
   }
   validateCatalog([...allPlugins().values()]);
   rebuildCatalog(loadedBackends);
@@ -400,24 +853,42 @@ export function installTsxPlugins(nextPlugins: MorinoPlugin[]): RustBackendDescr
     if (existing?.source === "rust") {
       throw new Error(`Pure-Rust plugin '${plugin.id}' must be registered from Rust`);
     }
+    if (existing) {
+      throw new Error(`Duplicate registration: plugin:${plugin.id}`);
+    }
     candidates.set(plugin.id, plugin);
   }
   validateCatalog([...candidates.values()]);
-  for (const plugin of additions) plugins.set(plugin.id, { source: "tsx", plugin });
+  for (const plugin of additions) {
+    plugins.set(plugin.id, {
+      source: "tsx",
+      kind: plugin.rustBackend ? "hybrid" : "tsx",
+      plugin,
+      manifest: null,
+    });
+  }
   return syncBackendCapabilities();
 }
 
 /** Dynamic TSX entry for one runtime-registered `MorinoPlugin`. */
 export function registerPlugin(plugin: MorinoPlugin) {
   const existing = plugins.get(plugin.id);
-  if (existing?.source === "tsx" && existing.plugin === plugin) return;
+  if (existing?.source === "tsx" && existing.plugin === plugin && !existing.manifest) return;
   if (existing?.source === "rust") {
     throw new Error(`Pure-Rust plugin '${plugin.id}' must be registered from Rust`);
+  }
+  if (existing) {
+    throw new Error(`Duplicate registration: plugin:${plugin.id}`);
   }
   const candidates = allPlugins();
   candidates.set(plugin.id, plugin);
   validateCatalog([...candidates.values()]);
-  plugins.set(plugin.id, { source: "tsx", plugin });
+  plugins.set(plugin.id, {
+    source: "tsx",
+    kind: plugin.rustBackend ? "hybrid" : "tsx",
+    plugin,
+    manifest: null,
+  });
   syncBackendCapabilities();
 }
 
@@ -440,6 +911,13 @@ export function unregisterPlugin(id: string) {
   return true;
 }
 
+/** Removes a manifest-registered test plugin (including synthetic pure-Rust entries). */
+export function unregisterClientPluginForTest(id: string) {
+  if (!plugins.delete(id)) return false;
+  rebuildCatalog(MorinoPlugins.listBackends() ?? []);
+  return true;
+}
+
 export const getRegisteredPlugins = (): RegisteredPluginSummary[] => {
   version();
   return pluginSummaries;
@@ -457,7 +935,9 @@ export const getPluginDiagnostics = (): PluginDiagnostic[] => {
 
 export function getPrimaryPanelKind() {
   for (const { pluginId, spec } of panelOwners.values()) {
-    if (!isPluginBlocked(pluginId) && spec.slot === "tiling" && spec.primaryCandidate) return spec.kind;
+    if (!isPluginBlocked(pluginId) && spec.slot === "tiling" && spec.primaryCandidate) {
+      return spec.kind;
+    }
   }
   return null;
 }

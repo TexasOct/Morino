@@ -55,7 +55,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 | 行为 | 归属 |
 | --- | --- |
-| 安装插件、创建面板 | [`views/plugins/registry.ts`](../../apps/morino-client/views/plugins/registry.ts) 是唯一插件注册表，允许两个入口：Rust 入口登记纯 Rust 插件（`composition/plugins.rs`），TSX 入口登记 hybrid 与纯 TSX 插件（`views/plugins/catalog.ts`）。hybrid 的 UI manifest 只在 TSX 声明；Rust `composition/plugins.rs` 仅提供其 backend、Surface provider 与 worker 运行支撑。各插件实现 [MorinoPlugin、PanelProvider 与 PanelInstance](../../ui/surface/src/plugin/trait.rs)。 |
+| 安装插件、创建面板 | 每个内置插件在 `plugins/<dir>/plugin.toml` 声明唯一静态 manifest，由 `scripts/sync_client_plugins.py` 生成 Rust 表 [`composition/plugins/generated.rs`](../../apps/morino-client/src/composition/plugins/generated.rs) 与 TSX 表 [`views/plugins/catalog.generated.ts`](../../apps/morino-client/views/plugins/catalog.generated.ts)。Rust 侧通过 [`composition/plugins.rs`](../../apps/morino-client/src/composition/plugins.rs) 的 `install_builtin_client_plugins` 一次安装 backend、Surface provider 与 worker；TSX 侧通过 [`views/plugins/catalog.ts`](../../apps/morino-client/views/plugins/catalog.ts) → [`views/plugins/registry.ts`](../../apps/morino-client/views/plugins/registry.ts) 的 `installClientPlugins` 注册 hybrid/pure-TSX UI 并以真实 ID（如 `rust-demo`）镜像 pure-Rust 插件。各插件实现 [MorinoPlugin、PanelProvider 与 PanelInstance](../../ui/surface/src/plugin/trait.rs)。 |
 | 资源、放置与生命周期 | [FrameState](../../ui/surface/src/frame/state.rs) 持有平铺树、实例、主页面和抽屉。功能包定义资源键、复用策略、标签内容、后端需求和关闭准入。 |
 | 条件渲染与原生视图 | [`WorkspaceFrame`](../../ui/surface/src/frame/workspace.rs) 现已精简为 headless 包装层与共享侧栏菜单服务注册；标题区、分栏渲染与面板挂载由 TSX Shell 与 `CorePanelHost` 承担，功能包只在 `header_leading`/`header_badge` 贡献自己的控件。 |
 | 读取与发起操作 | [HostBridge](../../ui/surface/src/plugin/bridge.rs) 提供只读快照、命令、守卫和需求声明。命令进入 Frame 队列，由 Workspace 唤醒和消费。 |
@@ -67,8 +67,8 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 ## 如何构建一个功能模块
 
-1. 在功能包声明面板描述符、挂载方式和资源标识。将状态与回执留在功能包内。
-2. 纯 Rust 插件在 Rust 入口 `composition/plugins.rs` 登记；hybrid 与纯 TSX 插件在 TSX 入口 `views/plugins/catalog.ts` 登记，并统一进入 `views/plugins/registry.ts`。使用插件的 `register` 安装提供者；需要后台工作的功能同时注册 worker。
+1. 在 `plugins/<dir>/plugin.toml` 声明唯一插件身份、类型（`hybrid`/`rust`/`tsx`）、能力以及跨端静态 panel/drawer 契约。
+2. 实现对应 Rust backend / Surface provider（`hybrid`/`rust`）与 TSX `definePlugin` 入口（`hybrid`/`tsx`），运行 `python3 scripts/sync_client_plugins.py` 重新生成 Rust 与 TSX 注册表。需要后台工作的功能在 `composition/plugins.rs` 组合安装函数中注册 worker。
 3. 在 `mount` 里读取本实例的投影。面板操作通过命令或功能邮箱传递。原生输入使用 IME 租约，读取需求跟随可见性。
 4. 需要窗口或面板级、跨延迟 region 共享的事实放进 `UiScope` 并通过内部包装层继承；不要在 feature 内新增 mount 期 thread-local 或专用 hook。
 5. 按资源是否能在下次启动时重新取得来决定持久化策略。为恢复失败、切换作用域、取消和重复打开写测试。

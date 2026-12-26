@@ -37,7 +37,7 @@ use nsh_core::prelude::*;
 use crate::{
     composition::{
         daemon_bridge::bridge,
-        plugins::{install_backend_plugins, install_plugins},
+        plugins::{ClientPluginInstall, install_builtin_backends, install_builtin_client_plugins},
         services::install_connection_services,
     },
     runtime::Connection,
@@ -164,15 +164,23 @@ fn frame_from_parts(
 }
 
 impl AppHost {
-    /// A host with every built-in plugin installed and no backend attached.
-    pub(crate) fn new(settings: SettingsPanel) -> Self {
+    /// A host with every built-in plugin (backend + Surface + worker) installed
+    /// from the single generated plugin table.
+    pub(crate) fn new(settings: SettingsPanel) -> (Self, RustPluginRegistry) {
+        let mut rust_plugins = RustPluginRegistry::default();
         let mut registry = base_registry();
         let services = FrameServices::default();
         Occlusion::install();
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         super::preferences::provide(&settings);
-        install_plugins(&mut registry, &services, settings);
-        Self { registry, services }
+        let mut install_ctx = ClientPluginInstall {
+            backends: &mut rust_plugins,
+            surface: &mut registry,
+            services: &services,
+            settings,
+        };
+        install_builtin_client_plugins(&mut install_ctx);
+        (Self { registry, services }, rust_plugins)
     }
 
     pub(crate) fn on_command(&mut self, wake: impl Fn() + 'static) {
@@ -397,9 +405,7 @@ impl ClientCore {
         let drag = crate::platform::host::Drag::install();
         let activity_mode = signal(activity_tag(ClientActivityMode::ForegroundActive).to_owned());
         let core_settings = settings.clone();
-        let mut rust_plugins = RustPluginRegistry::default();
-        install_backend_plugins(&mut rust_plugins);
-        let mut host = AppHost::new(settings);
+        let (mut host, rust_plugins) = AppHost::new(settings);
         let occlusion = use_context::<Occlusion>();
         let wake = host_ui.wake;
         host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
@@ -755,7 +761,7 @@ impl ClientCore {
             let locale = signal_with(locale_cell.clone(), SignalEquals::Never).read_only();
             let host_ui = HostUiSignals::new_headless();
             let mut rust_plugins = RustPluginRegistry::default();
-            install_backend_plugins(&mut rust_plugins);
+            install_builtin_backends(&mut rust_plugins);
             let registry = base_registry();
             let mut snapshot = HostSnapshot::new(locale);
             snapshot.compact = host_ui.compact;

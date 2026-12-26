@@ -1,0 +1,31 @@
+capabilities   = ["cef-native-view", "browser-links-rpc"]
+id             = "browser"
+kind           = "hybrid"
+name           = "Browser"
+schema_version = 1
+
+[rust]
+backend         = "rust_plugin"
+crate           = "morino-ui-browser"
+surface_install = "install_browser_surface"
+
+[tsx]
+alias = "@morino/plugin-browser"
+entry = "tsx/index.tsx"
+
+[[panels]]
+close_order_weight = 50
+drag_policy        = "movable"
+header_divider     = "hairline"
+icon               = "globe"
+kind               = "browser"
+listed_in_sidebar  = true
+min_height         = 180
+min_width          = 320
+mount_mode         = "retained"
+occludes_native    = false
+persisted          = true
+primary_candidate  = false
+requires_backend   = false
+singleton          = false
+slot               = "tiling"

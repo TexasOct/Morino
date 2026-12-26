@@ -184,6 +184,13 @@ runner      = "sync_tsx_aliases"
 surface     = "client-tsx"
 
 [[targets]]
+description = "Verify plugins/*/plugin.toml manifests and generated Rust/TSX plugin catalogs"
+id          = "L0/client-plugins/sync-manifest"
+layer       = "L0"
+runner      = "sync_client_plugins"
+surface     = "client-tsx"
+
+[[targets]]
 description = "Pure TSX typecheck via standalone TypeScript 7 (no cargo check)"
 id          = "L0/client-tsx/tsc"
 layer       = "L0"
@@ -617,6 +624,14 @@ cwd     = "scripts"
 id      = "L1/ci/daemon-gc-tests"
 layer   = "L1"
 pattern = "test_daemon_gc.py"
+runner  = "python_unittest"
+surface = "ci-scripts"
+
+[[targets]]
+cwd     = "scripts"
+id      = "L1/ci/sync-client-plugins-tests"
+layer   = "L1"
+pattern = "test_sync_client_plugins.py"
 runner  = "python_unittest"
 surface = "ci-scripts"
 
@@ -1434,6 +1449,25 @@ targets  = ["L0/client-tsx/sync-aliases", "L0/workspace/harness-lint"]
 
 [[rules]]
 globs = [
+    "scripts/sync_client_plugins.py",
+    "scripts/test_sync_client_plugins.py",
+]
+name = "script-client-plugins"
+surfaces = ["ci-scripts", "client-tsx"]
+targets = [
+    "L0/client-plugins/sync-manifest",
+    "L1/ci/sync-client-plugins-tests",
+    "L0/workspace/harness-lint",
+]
+
+[[rules]]
+globs    = ["plugins/*/plugin.toml"]
+name     = "client-plugin-manifests"
+surfaces = ["client-tsx", "client-rust"]
+targets  = ["L0/client-plugins/sync-manifest", "L0/workspace/architecture"]
+
+[[rules]]
+globs = [
     "scripts/agent_text_audit.py",
     "scripts/check_macos_client_hosts.py",
     "scripts/run_ui_style_demo.sh",
@@ -2126,6 +2160,7 @@ targets = [
     "L0/workspace/agent-text-audit",
     "L0/workspace/harness-lint",
     "L0/client-tsx/sync-aliases",
+    "L0/client-plugins/sync-manifest",
     "L0/workspace/architecture",
     "L2/ui-surface/architecture",
     "L2/agent-protocol/architecture",
@@ -2134,13 +2169,14 @@ targets = [
 
 [profiles.tsx]
 description = "Explicit TSX typecheck and compound NSH headless test gate"
-targets     = ["L0/client-tsx/sync-aliases", "L0/client-tsx/tsc", "L1/client-tsx/nsh-test-compound"]
+targets     = ["L0/client-tsx/sync-aliases", "L0/client-plugins/sync-manifest", "L0/client-tsx/tsc", "L1/client-tsx/nsh-test-compound"]
 
 [profiles.python]
 description = "Explicit Python unit test suites (harness, scripts, packaging, workflows)"
 targets = [
     "L1/test-infra/harness-tests",
     "L1/ci/daemon-gc-tests",
+    "L1/ci/sync-client-plugins-tests",
     "L1/ci/process-sampler-tests",
     "L1/ci/workflow-tests",
     "L1/packaging/python-tests",

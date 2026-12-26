@@ -1,0 +1,32 @@
+capabilities   = ["preferences-store", "i18n-catalog"]
+id             = "settings"
+kind           = "hybrid"
+name           = "Settings"
+schema_version = 1
+
+[rust]
+backend         = "rust_plugin"
+crate           = "morino-ui-settings"
+surface_install = "install_settings_surface"
+
+[tsx]
+alias = "@morino/plugin-settings"
+entry = "tsx/index.tsx"
+
+[[panels]]
+close_order_weight = 100
+drag_policy        = "movable"
+header_divider     = "hairline"
+icon               = "settings"
+kind               = "settings"
+listed_in_sidebar  = false
+min_height         = 180
+min_width          = 320
+mount_mode         = "inline"
+occludes_native    = true
+persisted          = false
+primary_candidate  = false
+requires_backend   = false
+singleton          = true
+slot               = "mainPage"
+surface_kind       = "morino.settings"

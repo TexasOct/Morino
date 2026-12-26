@@ -15,11 +15,12 @@ use morino_ui_core::ipc::request::{RequestError, Requests};
 use morino_wire::{
     pairing::{
         OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL, OPERATION_PAIRING_DECIDE,
-        OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS, PAIRING_DISCOVERY_PORT,
-        PAIRING_DISCOVERY_PROBE, PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest, PairWireResponse,
-        PairingDiscoveryBeacon, WirePairingAck, WirePairingDecide, WirePairingRelay,
-        WirePairingRevoke, WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession,
-        WirePairingStatus,
+        OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS, OPERATION_PAIRING_TRANSPORT_GET,
+        OPERATION_PAIRING_TRANSPORT_SET, PAIRING_DISCOVERY_PORT, PAIRING_DISCOVERY_PROBE,
+        PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest, PairWireResponse, PairingDiscoveryBeacon,
+        WirePairingAck, WirePairingDecide, WirePairingRelay, WirePairingRevoke,
+        WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession, WirePairingStatus,
+        WirePairingTransportSet, WirePairingTransportSetResult, WireTransportSnapshot,
     },
     schema_is_supported,
 };
@@ -140,6 +141,39 @@ impl ClientControl {
                 device_id,
             })
             .map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        require_schema(result.schema)?;
+        Ok(result)
+    }
+
+    pub fn pairing_transport_get(
+        &self,
+        service: &ServiceId,
+    ) -> Result<WireTransportSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        let raw = service_request(
+            &lane.requests,
+            OPERATION_PAIRING_TRANSPORT_GET,
+            lane.schema(),
+            service,
+        )?;
+        let snapshot: WireTransportSnapshot =
+            serde_json::from_value(raw).map_err(|e| RemoteError::from(RequestError::from(e)))?;
+        require_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub fn pairing_transport_set(
+        &self,
+        service: &ServiceId,
+        mut req: WirePairingTransportSet,
+    ) -> Result<WirePairingTransportSetResult, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let result: WirePairingTransportSetResult = lane.requests.call(
+            OPERATION_PAIRING_TRANSPORT_SET,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
         )?;
         require_schema(result.schema)?;
         Ok(result)
@@ -477,10 +511,13 @@ pub fn pair_with_host_with_relay(
                     }
                 }
             }
-            let primary_host = merged_endpoints
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "127.0.0.1".to_owned());
+            let primary_host = merged_endpoints.first().cloned().unwrap_or_else(|| {
+                if resolved_port == 0 {
+                    "relay".to_owned()
+                } else {
+                    "127.0.0.1".to_owned()
+                }
+            });
             let label = if host_name.trim().is_empty() {
                 primary_host.clone()
             } else {

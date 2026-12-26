@@ -7,13 +7,15 @@ import {
   findHostForTarget,
   hostMenuPhaseLabelKey,
   hostPhaseTone,
+  transportSummaryMeta,
   type HostTarget,
   type PairReturn,
   type ProfileEntry,
+  type TransportSnapshot,
 } from "@/hosts/model";
 
 function NavRow(props: {
-  icon: "link" | "folder";
+  icon: "globe" | "link" | "folder";
   testID: string;
   label: string;
   meta: string;
@@ -89,8 +91,10 @@ export function HostDetails(props: {
   target: () => HostTarget;
   profiles: () => ProfileEntry[] | null;
   deviceCount: () => number;
+  transport: () => TransportSnapshot | null;
   blocked: () => boolean;
   onPair: (target: HostTarget, returnTo: PairReturn) => void;
+  onOpenTransport: (target: HostTarget) => void;
   onOpenDevices: (target: HostTarget) => void;
   onOpenProjects: (target: HostTarget) => void;
   onConnect: (hostKeyOrProfileId: string) => void;
@@ -301,6 +305,15 @@ export function HostDetails(props: {
           <If when={showAddressRow()}>
             <View class="h-px w-full bg-border/35" />
           </If>
+          <NavRow
+            icon="globe"
+            testID="host-detail-transport"
+            label={t("navigator-transport-title")}
+            meta={transportSummaryMeta(props.transport(), t)}
+            disabled={props.blocked() || !connected()}
+            onPress={() => props.onOpenTransport(props.target())}
+          />
+          <View class="h-px w-full bg-border/35" />
           <NavRow
             icon="link"
             testID="host-detail-devices"

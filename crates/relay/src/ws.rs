@@ -2,17 +2,45 @@
 //!
 //! Uses `tokio-rustls` + `webpki-roots` for `wss://` (and allows plaintext `ws://`
 //! only for loopback hosts in local development/testing).
-use std::{io, net::IpAddr, sync::Arc};
+use std::{
+    io,
+    net::IpAddr,
+    sync::{Arc, OnceLock},
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use morino_transport::remote_tls::BoxedAsyncStream;
 use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf},
     net::TcpStream,
+    sync::mpsc,
 };
 use tokio_rustls::TlsConnector;
 use url::Url;
+
+pub type WsReadHalf = ReadHalf<BoxedAsyncStream>;
+pub type WsWriteHalf = WriteHalf<BoxedAsyncStream>;
+
+static TLS_CLIENT_CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+
+fn shared_tls_client_config() -> io::Result<Arc<ClientConfig>> {
+    if let Some(config) = TLS_CLIENT_CONFIG.get() {
+        return Ok(config.clone());
+    }
+    let mut roots = RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(io::Error::other)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let arc = Arc::new(config);
+    let _ = TLS_CLIENT_CONFIG.set(arc.clone());
+    Ok(arc)
+}
 
 pub const MAX_WS_FRAME_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_WRITE_CHUNK_BYTES: usize = 32 * 1024;
@@ -120,16 +148,7 @@ pub async fn connect_ws(url: &Url, authorization: &str) -> io::Result<WsConnecti
     let _ = tcp.set_nodelay(true);
 
     let mut stream: BoxedAsyncStream = if use_tls {
-        let mut roots = RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let mut config = ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(io::Error::other)?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        let connector = TlsConnector::from(Arc::new(config));
+        let connector = TlsConnector::from(shared_tls_client_config()?);
         let server_name = ServerName::try_from(clean_host.to_owned())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid TLS server name"))?;
         Box::new(connector.connect(server_name, tcp).await?)
@@ -226,50 +245,88 @@ impl WsConnection {
         read_frame(&mut self.stream, false).await
     }
 
+    pub fn into_parts(self) -> (WsReadHalf, WsWriteHalf) {
+        tokio::io::split(self.stream)
+    }
+
+    /// Spawn a cancel-safe full-duplex byte-stream pump over split WebSocket halves.
+    pub fn spawn_byte_stream(ws_read: WsReadHalf, ws_write: WsWriteHalf) -> BoxedAsyncStream {
+        let (app_end, pump_end) = tokio::io::duplex(256 * 1024);
+        let (pipe_read, pipe_write) = tokio::io::split(pump_end);
+        let (ctrl_tx, ctrl_rx) = mpsc::channel(16);
+        tokio::spawn(pump_ws_reader(ws_read, pipe_write, ctrl_tx));
+        tokio::spawn(pump_ws_writer(ws_write, pipe_read, ctrl_rx));
+        Box::new(app_end)
+    }
+
     /// Turn this WebSocket connection into a bidirectional async byte stream
     /// suitable for Morino's inner TLS 1.3 handshake.
     pub fn into_byte_stream(self) -> BoxedAsyncStream {
-        let (app_end, pump_end) = tokio::io::duplex(256 * 1024);
-        tokio::spawn(async move {
-            pump_ws_duplex(self, pump_end).await;
-        });
-        Box::new(app_end)
+        let (ws_read, ws_write) = self.into_parts();
+        Self::spawn_byte_stream(ws_read, ws_write)
     }
 }
 
-async fn pump_ws_duplex(mut ws: WsConnection, mut pipe: tokio::io::DuplexStream) {
+enum ByteStreamCtrl {
+    Pong(Vec<u8>),
+    Close,
+}
+
+async fn pump_ws_reader(
+    mut ws_read: WsReadHalf,
+    mut pipe_write: WriteHalf<tokio::io::DuplexStream>,
+    ctrl_tx: mpsc::Sender<ByteStreamCtrl>,
+) {
+    while let Ok(Some(frame)) = read_frame(&mut ws_read, false).await {
+        match frame {
+            WsFrame::Binary(data) => {
+                if pipe_write.write_all(&data).await.is_err() {
+                    break;
+                }
+            }
+            WsFrame::Ping(payload) => {
+                let _ = ctrl_tx.try_send(ByteStreamCtrl::Pong(payload));
+            }
+            WsFrame::Text(_) | WsFrame::Pong(_) => {}
+            WsFrame::Close => break,
+        }
+    }
+    let _ = pipe_write.shutdown().await;
+    let _ = ctrl_tx.try_send(ByteStreamCtrl::Close);
+}
+
+async fn pump_ws_writer(
+    mut ws_write: WsWriteHalf,
+    mut pipe_read: ReadHalf<tokio::io::DuplexStream>,
+    mut ctrl_rx: mpsc::Receiver<ByteStreamCtrl>,
+) {
     let mut out_buf = vec![0u8; MAX_WRITE_CHUNK_BYTES];
     loop {
         tokio::select! {
-            frame = ws.recv_frame() => match frame {
-                Ok(Some(WsFrame::Binary(data))) => {
-                    if pipe.write_all(&data).await.is_err() {
-                        let _ = ws.send_close().await;
+            ctrl = ctrl_rx.recv() => match ctrl {
+                Some(ByteStreamCtrl::Pong(payload)) => {
+                    if write_frame(&mut ws_write, 0xA, &payload, true).await.is_err() {
                         break;
                     }
                 }
-                Ok(Some(WsFrame::Ping(payload))) => {
-                    if ws.send_pong(&payload).await.is_err() {
-                        break;
-                    }
+                Some(ByteStreamCtrl::Close) | None => {
+                    let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
+                    break;
                 }
-                Ok(Some(WsFrame::Text(_))) | Ok(Some(WsFrame::Pong(_))) => {}
-                Ok(Some(WsFrame::Close)) | Ok(None) | Err(_) => break,
             },
-            read = pipe.read(&mut out_buf) => match read {
+            read = pipe_read.read(&mut out_buf) => match read {
                 Ok(0) | Err(_) => {
-                    let _ = ws.send_close().await;
+                    let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
                     break;
                 }
                 Ok(n) => {
-                    if ws.send_binary(&out_buf[..n]).await.is_err() {
+                    if write_frame(&mut ws_write, 0x2, &out_buf[..n], true).await.is_err() {
                         break;
                     }
                 }
             }
         }
     }
-    let _ = pipe.shutdown().await;
 }
 
 pub async fn write_frame(
@@ -279,34 +336,31 @@ pub async fn write_frame(
     mask: bool,
 ) -> io::Result<()> {
     let len = payload.len();
-    let mut header = Vec::with_capacity(14);
-    header.push(0x80 | (opcode & 0x0f));
+    let mut frame = Vec::with_capacity(14 + len);
+    frame.push(0x80 | (opcode & 0x0f));
     let mask_bit = if mask { 0x80 } else { 0 };
     if len <= 125 {
-        header.push(mask_bit | len as u8);
+        frame.push(mask_bit | len as u8);
     } else if len <= 65535 {
-        header.push(mask_bit | 126);
-        header.extend_from_slice(&(len as u16).to_be_bytes());
+        frame.push(mask_bit | 126);
+        frame.extend_from_slice(&(len as u16).to_be_bytes());
     } else {
-        header.push(mask_bit | 127);
-        header.extend_from_slice(&(len as u64).to_be_bytes());
+        frame.push(mask_bit | 127);
+        frame.extend_from_slice(&(len as u64).to_be_bytes());
     }
     if mask {
         let mut mask_key = [0u8; 4];
         getrandom::fill(&mut mask_key).map_err(|e| io::Error::other(e.to_string()))?;
-        header.extend_from_slice(&mask_key);
-        stream.write_all(&header).await?;
-        let mut masked = Vec::with_capacity(len);
-        for (i, &b) in payload.iter().enumerate() {
-            masked.push(b ^ mask_key[i & 3]);
+        frame.extend_from_slice(&mask_key);
+        let payload_start = frame.len();
+        frame.extend_from_slice(payload);
+        for (i, byte) in frame[payload_start..].iter_mut().enumerate() {
+            *byte ^= mask_key[i & 3];
         }
-        stream.write_all(&masked).await?;
-    } else {
-        stream.write_all(&header).await?;
-        if !payload.is_empty() {
-            stream.write_all(payload).await?;
-        }
+    } else if !payload.is_empty() {
+        frame.extend_from_slice(payload);
     }
+    stream.write_all(&frame).await?;
     stream.flush().await
 }
 
@@ -521,4 +575,125 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     out[12..16].copy_from_slice(&h3.to_be_bytes());
     out[16..20].copy_from_slice(&h4.to_be_bytes());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+
+    use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+    use super::{WsConnection, WsFrame, read_frame, shared_tls_client_config, write_frame};
+
+    #[derive(Default)]
+    struct RecordingWriter {
+        chunks: Vec<usize>,
+        buf: Vec<u8>,
+    }
+
+    impl AsyncWrite for RecordingWriter {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.chunks.push(buf.len());
+            self.buf.extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[test]
+    fn shared_tls_config_is_cached() {
+        let first = shared_tls_client_config().expect("first tls config");
+        let second = shared_tls_client_config().expect("second tls config");
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+    }
+
+    #[tokio::test]
+    async fn write_frame_emits_single_contiguous_write_and_round_trips() {
+        for &mask in &[false, true] {
+            for &size in &[10usize, 1_000, 70_000] {
+                let payload: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+                let mut writer = RecordingWriter::default();
+                write_frame(&mut writer, 0x2, &payload, mask)
+                    .await
+                    .expect("write frame");
+                assert_eq!(
+                    writer.chunks.len(),
+                    1,
+                    "expected single write for mask={mask} size={size}, got {:?}",
+                    writer.chunks
+                );
+                let mut cursor = std::io::Cursor::new(writer.buf);
+                let frame = read_frame(&mut cursor, mask)
+                    .await
+                    .expect("read frame")
+                    .expect("some frame");
+                assert_eq!(frame, WsFrame::Binary(payload));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn byte_stream_handles_concurrent_full_duplex_io() {
+        let (client_raw, server_raw) = tokio::io::duplex(512 * 1024);
+        let mut client_stream = WsConnection::from_stream(Box::new(client_raw)).into_byte_stream();
+        let client_to_server: Vec<u8> = (0..120_000).map(|i| (i % 241) as u8).collect();
+        let server_to_client: Vec<u8> = (0..120_000).map(|i| (i % 233) as u8).collect();
+        let c2s_expected = client_to_server.clone();
+        let s2c_send = server_to_client.clone();
+
+        let server_task = tokio::spawn(async move {
+            let (mut s_read, mut s_write) = tokio::io::split(server_raw);
+            let recv_task = tokio::spawn(async move {
+                let mut got = Vec::new();
+                while got.len() < c2s_expected.len() {
+                    match read_frame(&mut s_read, true).await.expect("server read") {
+                        Some(WsFrame::Binary(chunk)) => got.extend_from_slice(&chunk),
+                        Some(WsFrame::Pong(_)) => {}
+                        other => panic!("unexpected frame: {other:?}"),
+                    }
+                }
+                assert_eq!(got, c2s_expected);
+            });
+            write_frame(&mut s_write, 0x9, b"hb", false)
+                .await
+                .expect("send ping");
+            for chunk in s2c_send.chunks(16 * 1024) {
+                write_frame(&mut s_write, 0x2, chunk, false)
+                    .await
+                    .expect("server write");
+            }
+            recv_task.await.expect("recv task");
+        });
+
+        let (mut c_read, mut c_write) = tokio::io::split(&mut client_stream);
+        let write_fut = async move {
+            c_write
+                .write_all(&client_to_server)
+                .await
+                .expect("client write");
+            c_write.flush().await.expect("client flush");
+        };
+        let read_fut = async move {
+            let mut got = vec![0u8; server_to_client.len()];
+            c_read.read_exact(&mut got).await.expect("client read");
+            assert_eq!(got, server_to_client);
+        };
+        tokio::join!(write_fut, read_fut);
+        server_task.await.expect("server task");
+    }
 }

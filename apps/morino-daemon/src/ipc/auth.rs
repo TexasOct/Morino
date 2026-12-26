@@ -22,7 +22,7 @@ use morino_protocol::{Refusal, RefusalReason};
 pub(crate) enum AdmissionPolicy {
     LocalToken(Arc<str>),
     LoopbackTls,
-    PairedDevice,
+    PairedDevice(String),
     RemoteNoAuth,
 }
 
@@ -30,7 +30,7 @@ impl AdmissionPolicy {
     pub(crate) fn authorize_handshake(&self, presented: Option<&str>) -> Result<(), Refusal> {
         match self {
             Self::LocalToken(expected) => authorize(expected, presented),
-            Self::LoopbackTls | Self::PairedDevice | Self::RemoteNoAuth => Ok(()),
+            Self::LoopbackTls | Self::PairedDevice(_) | Self::RemoteNoAuth => Ok(()),
         }
     }
 
@@ -38,7 +38,7 @@ impl AdmissionPolicy {
         match self {
             Self::LocalToken(expected) => std::str::from_utf8(presented)
                 .is_ok_and(|token| authorize(expected, Some(token)).is_ok()),
-            Self::LoopbackTls | Self::PairedDevice => presented.is_empty(),
+            Self::LoopbackTls | Self::PairedDevice(_) => presented.is_empty(),
             Self::RemoteNoAuth => true,
         }
     }

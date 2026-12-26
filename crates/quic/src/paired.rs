@@ -97,6 +97,69 @@ pub struct PairedQuicListener {
     endpoint: Endpoint,
 }
 
+fn build_server_config(
+    server_cert_der: &[u8],
+    server_key_der: &[u8],
+    ca_cert_der: &[u8],
+) -> io::Result<quinn::ServerConfig> {
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(ca_cert_der.to_vec()))
+        .map_err(io::Error::other)?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+        .build()
+        .map_err(io::Error::other)?;
+    let mut crypto = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(io::Error::other)?
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(
+            vec![CertificateDer::from(server_cert_der.to_vec())],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key_der.to_vec())),
+        )
+        .map_err(io::Error::other)?;
+    crypto.alpn_protocols = vec![PAIRED_QUIC_ALPN.to_vec()];
+    crypto.send_tls13_tickets = 0;
+
+    let quic_crypto =
+        quinn::crypto::rustls::QuicServerConfig::try_from(crypto).map_err(io::Error::other)?;
+    let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(quic_crypto));
+    server_config.migration(false);
+    server_config.transport_config(Arc::new(paired_transport_config()));
+    Ok(server_config)
+}
+
+fn build_client_config(
+    expected_pin: [u8; 32],
+    client_cert_der: Vec<u8>,
+    client_key_der: Vec<u8>,
+) -> io::Result<quinn::ClientConfig> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = Arc::new(PairedPinVerifier {
+        expected_pin,
+        provider: provider.clone(),
+    });
+    let mut crypto = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(io::Error::other)?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_client_auth_cert(
+            vec![CertificateDer::from(client_cert_der)],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(client_key_der)),
+        )
+        .map_err(io::Error::other)?;
+    crypto.alpn_protocols = vec![PAIRED_QUIC_ALPN.to_vec()];
+    crypto.resumption = rustls::client::Resumption::disabled();
+
+    let quic_crypto =
+        quinn::crypto::rustls::QuicClientConfig::try_from(crypto).map_err(io::Error::other)?;
+    let mut client_config = quinn::ClientConfig::new(Arc::new(quic_crypto));
+    client_config.transport_config(Arc::new(paired_transport_config()));
+    Ok(client_config)
+}
+
 impl PairedQuicListener {
     pub fn bind(
         addr: SocketAddr,
@@ -104,34 +167,26 @@ impl PairedQuicListener {
         server_key_der: &[u8],
         ca_cert_der: &[u8],
     ) -> io::Result<Self> {
-        let mut roots = RootCertStore::empty();
-        roots
-            .add(CertificateDer::from(ca_cert_der.to_vec()))
-            .map_err(io::Error::other)?;
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let verifier =
-            WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
-                .build()
-                .map_err(io::Error::other)?;
-        let mut crypto = ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(io::Error::other)?
-            .with_client_cert_verifier(verifier)
-            .with_single_cert(
-                vec![CertificateDer::from(server_cert_der.to_vec())],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key_der.to_vec())),
-            )
-            .map_err(io::Error::other)?;
-        crypto.alpn_protocols = vec![PAIRED_QUIC_ALPN.to_vec()];
-        crypto.send_tls13_tickets = 0;
-
-        let quic_crypto =
-            quinn::crypto::rustls::QuicServerConfig::try_from(crypto).map_err(io::Error::other)?;
-        let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(quic_crypto));
-        server_config.migration(false);
-        server_config.transport_config(Arc::new(paired_transport_config()));
-
+        let server_config = build_server_config(server_cert_der, server_key_der, ca_cert_der)?;
         let endpoint = Endpoint::server(server_config, addr)?;
+        Ok(Self { endpoint })
+    }
+
+    pub fn bind_abstract_socket(
+        socket: Arc<dyn quinn::AsyncUdpSocket>,
+        server_cert_der: &[u8],
+        server_key_der: &[u8],
+        ca_cert_der: &[u8],
+    ) -> io::Result<Self> {
+        let server_config = build_server_config(server_cert_der, server_key_der, ca_cert_der)?;
+        let runtime = quinn::default_runtime()
+            .ok_or_else(|| io::Error::other("no async runtime available for QUIC"))?;
+        let endpoint = Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            Some(server_config),
+            socket,
+            runtime,
+        )?;
         Ok(Self { endpoint })
     }
 
@@ -309,29 +364,7 @@ impl PairedQuicClient {
                 "invalid QUIC port",
             ));
         }
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let verifier = Arc::new(PairedPinVerifier {
-            expected_pin,
-            provider: provider.clone(),
-        });
-        let mut crypto = ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(io::Error::other)?
-            .dangerous()
-            .with_custom_certificate_verifier(verifier)
-            .with_client_auth_cert(
-                vec![CertificateDer::from(client_cert_der)],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(client_key_der)),
-            )
-            .map_err(io::Error::other)?;
-        crypto.alpn_protocols = vec![PAIRED_QUIC_ALPN.to_vec()];
-        crypto.resumption = rustls::client::Resumption::disabled();
-
-        let quic_crypto =
-            quinn::crypto::rustls::QuicClientConfig::try_from(crypto).map_err(io::Error::other)?;
-        let mut client_config = quinn::ClientConfig::new(Arc::new(quic_crypto));
-        client_config.transport_config(Arc::new(paired_transport_config()));
-
+        let client_config = build_client_config(expected_pin, client_cert_der, client_key_der)?;
         Ok(Self {
             endpoints,
             port,
@@ -339,6 +372,67 @@ impl PairedQuicClient {
             preferred_endpoint: Arc::new(Mutex::new(None)),
             active: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// Construct a P2P-only paired mTLS QUIC client that dials over a punched abstract socket.
+    pub fn new_p2p(
+        expected_pin: [u8; 32],
+        client_cert_der: Vec<u8>,
+        client_key_der: Vec<u8>,
+    ) -> io::Result<Self> {
+        let client_config = build_client_config(expected_pin, client_cert_der, client_key_der)?;
+        Ok(Self {
+            endpoints: Vec::new(),
+            port: 0,
+            client_config,
+            preferred_endpoint: Arc::new(Mutex::new(None)),
+            active: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    /// Connect a paired mTLS QUIC session over an already-punched UDP socket and retain it
+    /// for subsequent [`Self::open_output_lane`] multiplexing calls.
+    pub async fn connect_over_socket(
+        &self,
+        socket: Arc<dyn quinn::AsyncUdpSocket>,
+        remote_addr: SocketAddr,
+        write_timeout: Duration,
+    ) -> Result<FrameLane, TransportError> {
+        let network_gen = current_network_generation();
+        let runtime = quinn::default_runtime().ok_or_else(|| {
+            TransportError::Io(io::Error::other("no async runtime available for QUIC"))
+        })?;
+        let mut endpoint = Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            None,
+            socket,
+            runtime,
+        )
+        .map_err(TransportError::Io)?;
+        endpoint.set_default_client_config(self.client_config.clone());
+        let connecting = endpoint
+            .connect(remote_addr, SERVER_NAME)
+            .map_err(|err| TransportError::Io(io::Error::other(err.to_string())))?;
+        let connection = tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting)
+            .await
+            .map_err(|_| TransportError::Timeout)?
+            .map_err(|err| {
+                TransportError::Io(io::Error::new(
+                    io::ErrorKind::ConnectionRefused,
+                    err.to_string(),
+                ))
+            })?;
+
+        if let Ok(mut slot) = self.active.lock() {
+            if let Some(prev) = slot.replace(ActiveQuicConn {
+                endpoint,
+                connection: connection.clone(),
+                network_gen,
+            }) {
+                prev.endpoint.close(0u32.into(), b"replaced");
+            }
+        }
+        open_bidi_lane(connection, write_timeout).await
     }
 
     pub async fn connect_business(

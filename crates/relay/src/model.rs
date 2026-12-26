@@ -6,7 +6,11 @@ use morino_transport::remote_tls::{BoxedAsyncStream, RelayConnector, RelayDialPu
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::cloudflare::{CloudflareRelayDialer, CloudflareRelayHost};
+use crate::{
+    cloudflare::{CloudflareRelayDialer, CloudflareRelayHost},
+    p2p::ClientP2pDialer,
+    protocol::{ControlFromHost, P2pCandidatePayload, P2pOfferPayload},
+};
 
 /// Supported WAN relay backends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -104,6 +108,24 @@ impl RelayIncoming {
     }
 }
 
+/// Inbound P2P ICE signaling events delivered over the host control channel.
+#[derive(Clone, Debug)]
+pub enum P2pHostEvent {
+    ServerReady {
+        p2p_supported: bool,
+        stun_addr: Option<String>,
+    },
+    Offer(P2pOfferPayload),
+    Candidate(P2pCandidatePayload),
+}
+
+/// Ownership bundle handed once from [`RelayHostControl`] to the host P2P ICE driver.
+pub struct P2pHostSignaling {
+    pub relay_url: String,
+    pub events: mpsc::Receiver<P2pHostEvent>,
+    pub outbound: mpsc::UnboundedSender<ControlFromHost>,
+}
+
 /// Host-side control plane owned by the daemon's `remote_tls::Service`.
 pub trait RelayHostControl: Send + Sync + 'static {
     fn kind(&self) -> RelayProviderKind;
@@ -111,6 +133,9 @@ pub trait RelayHostControl: Send + Sync + 'static {
     fn mint_pairing_endpoint(&self, session_id: &str, ttl_secs: u64) -> io::Result<RelayEndpoint>;
     fn mint_client_grant(&self, device_id: &str) -> io::Result<RelayClientGrant>;
     fn revoke_device(&self, device_id: &str);
+    fn take_p2p_signaling(&self) -> Option<P2pHostSignaling> {
+        None
+    }
 }
 
 /// Client-side dialer for establishing a raw byte stream through a relay.
@@ -184,6 +209,30 @@ pub fn build_relay_dialer(grant: &RelayClientGrant) -> io::Result<Arc<dyn RelayD
             device_relay_key_b64,
         } => {
             let dialer = CloudflareRelayDialer::for_client(
+                url.clone(),
+                host_id.clone(),
+                device_id.clone(),
+                device_relay_key_b64,
+            )?;
+            Ok(Arc::new(dialer))
+        }
+        RelayClientGrant::Tailscale { .. } => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "in-app Tailscale relay provider is reserved for a future release",
+        )),
+    }
+}
+
+/// Construct a client-side P2P ICE dialer from a persisted relay grant.
+pub fn build_p2p_dialer(grant: &RelayClientGrant) -> io::Result<Arc<ClientP2pDialer>> {
+    match grant {
+        RelayClientGrant::CloudflareWorker {
+            url,
+            host_id,
+            device_id,
+            device_relay_key_b64,
+        } => {
+            let dialer = ClientP2pDialer::new(
                 url.clone(),
                 host_id.clone(),
                 device_id.clone(),

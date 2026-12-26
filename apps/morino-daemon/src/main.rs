@@ -10,6 +10,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     panic::AssertUnwindSafe,
     path::Path,
+    process::ExitCode,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -45,6 +46,7 @@ mod ipc;
 mod local_tls;
 mod logging;
 mod metadata;
+mod pair;
 mod remote_tls;
 
 use anyhow::{Context, Result, anyhow};
@@ -59,15 +61,38 @@ use morino_transport::{
     UnixAcceptor, prepare_accept,
 };
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     // Native agent hooks run the daemon executable, never a UI entrypoint.
     if morino_terminal_agents::run_hook_helper() || morino_terminal_agents::run_shell_helper() {
-        return Ok(());
+        return ExitCode::SUCCESS;
     }
-    let listen = match cli::parse()? {
-        cli::Action::Health { socket } => return health::run(socket),
-        cli::Action::Serve(listen) => listen,
+    let listen = match cli::parse() {
+        Ok(cli::Action::Health { socket }) => {
+            return match health::run(socket) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("error: {error:#}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Ok(cli::Action::Pair(action)) => return pair::run(action),
+        Ok(cli::Action::Serve(listen)) => listen,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            return ExitCode::FAILURE;
+        }
     };
+    match run_daemon(listen) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_daemon(listen: ListenConfig) -> Result<()> {
     if let Err(error) = morino_bootstrap::layout::ensure_current_layout() {
         eprintln!("morino-daemon layout upgrade failed: {error}");
         return Err(anyhow!("layout upgrade failed: {error}"));
@@ -467,7 +492,7 @@ impl Connections {
     }
 
     async fn serve_paired_tls(self, peer: remote_tls::IncomingPeer, slot: OwnedSemaphorePermit) {
-        let Some((stream, mut stop, _guard)) = peer.handshake().await else {
+        let Some((stream, mut stop, _guard, device_id)) = peer.handshake().await else {
             return;
         };
         let (socket, relay) = match morino_transport::loopback_tls::bridge(stream) {
@@ -478,7 +503,11 @@ impl Connections {
             }
         };
         let _slot = slot;
-        let serving = self.serve(socket, AdmissionPolicy::PairedDevice, stop.clone());
+        let serving = self.serve(
+            socket,
+            AdmissionPolicy::PairedDevice(device_id),
+            stop.clone(),
+        );
         tokio::pin!(serving);
         {
             tokio::pin!(relay);

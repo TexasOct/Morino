@@ -17,13 +17,15 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use morino_api::{BackendError, ErrorCode, ServiceId};
 use morino_protocol::{ClientIdentity, OutputGrant, OutputMessage};
-use morino_quic::PairedQuicClient;
+use morino_quic::{DemuxUdpSocket, PairedQuicClient, StunSocketHandle};
+use morino_relay::p2p::{ClientP2pDialer, P2pUdpSocket, UdpPacket};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use morino_transport::TransportError;
 use morino_transport::{
     FrameLane, OutputConnector, TcpOutputConnector, Transport, connect_tcp,
     remote_tls::{PairedClient, parse_pin_hex},
 };
+use tokio::sync::watch;
 
 use super::{credentials::CredentialStore, target::DaemonTarget};
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -91,7 +93,37 @@ impl BusinessConnector for RemoteSocketConnector {
 }
 
 const QUIC_HEAD_START: Duration = Duration::from_millis(150);
+const P2P_HEAD_START: Duration = Duration::from_millis(800);
+const P2P_ICE_TIMEOUT: Duration = Duration::from_secs(4);
 const LANE_WRITE_TIMEOUT: Duration = Duration::from_secs(4);
+
+struct StunHandleAdapter(StunSocketHandle);
+
+impl P2pUdpSocket for StunHandleAdapter {
+    fn local_addr(&self) -> std::net::SocketAddr {
+        self.0.local_addr()
+    }
+
+    fn send_to<'a>(
+        &'a self,
+        data: &'a [u8],
+        to: std::net::SocketAddr,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = std::io::Result<usize>> + Send + 'a>>
+    {
+        Box::pin(self.0.send_to(data, to))
+    }
+
+    fn recv_from<'a>(
+        &'a mut self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<UdpPacket>> + Send + 'a>> {
+        Box::pin(async move {
+            self.0.recv_from().await.map(|pkt| UdpPacket {
+                data: pkt.data,
+                from: pkt.from,
+            })
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ActiveCarrier {
@@ -102,6 +134,8 @@ enum ActiveCarrier {
 
 struct PairedRemoteLane {
     quic: Option<PairedQuicClient>,
+    p2p_dialer: Option<Arc<ClientP2pDialer>>,
+    p2p_stop: Mutex<Option<watch::Sender<bool>>>,
     tls: PairedClient,
     carrier: Mutex<ActiveCarrier>,
     has_direct_endpoints: bool,
@@ -137,12 +171,84 @@ impl PairedRemoteLane {
     }
 
     fn dial_business(&self) -> Result<FrameLane, morino_transport::TransportError> {
-        let quic = self.quic.clone().filter(|_| self.has_direct_endpoints);
+        let quic = self.quic.clone();
+        let p2p_dialer = self.p2p_dialer.clone();
+        let has_direct = self.has_direct_endpoints;
         let tls = self.tls.clone();
-        let (winner, lane) = Self::run_blocking(async move {
+        let (winner, lane, next_p2p_stop) = Self::run_blocking(async move {
+            if !has_direct {
+                let Some(quic) = quic else {
+                    let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
+                    return Ok((ActiveCarrier::TcpOrRelay, lane, None));
+                };
+                let Some(p2p) = p2p_dialer else {
+                    let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
+                    return Ok((ActiveCarrier::TcpOrRelay, lane, None));
+                };
+                // Relay mode Happy Eyeballs: give `is` ICE + P2P QUIC an 800ms head-start.
+                // Fast-fail (e.g. Cloudflare Worker / relay-only 503) wakes warm Relay immediately.
+                let p2p_failed = Arc::new(tokio::sync::Notify::new());
+                let p2p_failed_wait = p2p_failed.clone();
+                let mut set = tokio::task::JoinSet::new();
+                set.spawn(async move {
+                    let outcome = async {
+                        let bind_addr = std::net::SocketAddr::new(
+                            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                            0,
+                        );
+                        let (demux_socket, stun_handle) = DemuxUdpSocket::bind(bind_addr)
+                            .map_err(morino_transport::TransportError::Io)?;
+                        let (stop_tx, stop_rx) = watch::channel(false);
+                        let nominated = p2p
+                            .punch(StunHandleAdapter(stun_handle), P2P_ICE_TIMEOUT, stop_rx)
+                            .await
+                            .map_err(morino_transport::TransportError::Io)?;
+                        let lane = match quic
+                            .connect_over_socket(demux_socket, nominated, LANE_WRITE_TIMEOUT)
+                            .await
+                        {
+                            Ok(lane) => lane,
+                            Err(err) => {
+                                stop_tx.send_replace(true);
+                                return Err(err);
+                            }
+                        };
+                        Ok((ActiveCarrier::Quic, lane, Some(stop_tx)))
+                    }
+                    .await;
+                    if outcome.is_err() {
+                        p2p_failed.notify_one();
+                    }
+                    outcome
+                });
+                set.spawn(async move {
+                    tokio::select! {
+                        () = tokio::time::sleep(P2P_HEAD_START) => {}
+                        () = p2p_failed_wait.notified() => {}
+                    }
+                    tls.connect(LANE_WRITE_TIMEOUT)
+                        .await
+                        .map(|lane| (ActiveCarrier::TcpOrRelay, lane, None))
+                });
+                let mut last_err = None;
+                while let Some(joined) = set.join_next().await {
+                    match joined {
+                        Ok(Ok(winner)) => {
+                            set.abort_all();
+                            return Ok(winner);
+                        }
+                        Ok(Err(err)) => {
+                            last_err = Some(err);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                return Err(last_err.unwrap_or(morino_transport::TransportError::Closed));
+            }
+
             let Some(quic) = quic else {
                 let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
-                return Ok((ActiveCarrier::TcpOrRelay, lane));
+                return Ok((ActiveCarrier::TcpOrRelay, lane, None));
             };
             // Happy Eyeballs: start QUIC at 0ms; start TCP+TLS (and optional relay)
             // after 150ms, or immediately if QUIC fails fast (e.g. UDP blocked).
@@ -151,7 +257,7 @@ impl PairedRemoteLane {
             let mut set = tokio::task::JoinSet::new();
             set.spawn(async move {
                 match quic.connect_business(LANE_WRITE_TIMEOUT).await {
-                    Ok(lane) => Ok((ActiveCarrier::Quic, lane)),
+                    Ok(lane) => Ok((ActiveCarrier::Quic, lane, None)),
                     Err(err) => {
                         quic_failed.notify_one();
                         Err(err)
@@ -165,7 +271,7 @@ impl PairedRemoteLane {
                 }
                 tls.connect(LANE_WRITE_TIMEOUT)
                     .await
-                    .map(|lane| (ActiveCarrier::TcpOrRelay, lane))
+                    .map(|lane| (ActiveCarrier::TcpOrRelay, lane, None))
             });
             let mut last_err = None;
             while let Some(joined) = set.join_next().await {
@@ -184,6 +290,11 @@ impl PairedRemoteLane {
         })?;
         if let Ok(mut slot) = self.carrier.lock() {
             *slot = winner;
+        }
+        if let Ok(mut slot) = self.p2p_stop.lock()
+            && let Some(prev) = std::mem::replace(&mut *slot, next_p2p_stop)
+        {
+            prev.send_replace(true);
         }
         Ok(lane)
     }
@@ -209,6 +320,11 @@ impl PairedRemoteLane {
 
 impl Drop for PairedRemoteLane {
     fn drop(&mut self) {
+        if let Ok(mut slot) = self.p2p_stop.lock()
+            && let Some(stop) = slot.take()
+        {
+            stop.send_replace(true);
+        }
         if let Some(quic) = &self.quic {
             quic.close();
         }
@@ -265,6 +381,7 @@ impl BusinessConnector for PairedTlsConnector {
             client_key.clone(),
         )
         .map_err(|error| RemoteError::Transport(morino_transport::TransportError::Io(error)))?;
+        let mut p2p_dialer = None;
         if let Some(wire_grant) = creds.relay {
             let grant = match wire_grant {
                 morino_wire::pairing::WireRelayGrant::CloudflareWorker {
@@ -288,6 +405,7 @@ impl BusinessConnector for PairedTlsConnector {
                     tailnet_id,
                 },
             };
+            p2p_dialer = morino_relay::build_p2p_dialer(&grant).ok();
             if let Ok(dialer) = morino_relay::build_relay_dialer(&grant) {
                 paired = paired.with_relay(morino_relay::to_transport_connector(dialer));
             }
@@ -304,11 +422,15 @@ impl BusinessConnector for PairedTlsConnector {
                 client_key,
             )
             .ok()
+        } else if !has_direct_endpoints && !quic_disabled && p2p_dialer.is_some() {
+            PairedQuicClient::new_p2p(pin, client_cert, client_key).ok()
         } else {
             None
         };
         let lane = Arc::new(PairedRemoteLane {
             quic,
+            p2p_dialer,
+            p2p_stop: Mutex::new(None),
             tls: paired,
             carrier: Mutex::new(ActiveCarrier::Unknown),
             has_direct_endpoints,

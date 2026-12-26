@@ -56,4 +56,6 @@ Authorization: MorinoRelayV1 <base64url(claims_json)>.<base64url(hmac_sha256)>
 5. DO 接受 `host-data` 后立即向客户端发送文本信号 `{"type":"ready"}`；客户端**等待收到该信号后**才交给 `rustls` 发送 `ClientHello`，避免早到 TLS 握手包丢失。
 6. 此后 DO 仅按 `stream:<stream_id>` 标签在两个 socket 之间透明转发二进制帧，任意一端关闭或报错即关闭对端。
 
-自托管部署指南见 [apps/morino-relay/README.md](../../apps/morino-relay/README.md)。
+自托管部署指南见 [apps/morino-relay/README.md](../../apps/morino-relay/README.md)（统一 crate `morino-relay-server`：同时提供集成原生 Rust 二进制与 Cloudflare Worker `wasm32` `cdylib`；原生节点支持 `--mode auto|relay-only|p2p-only`、预热暖备流池 `/v1/host/standby`、P2P ICE 信令 `/v1/p2p/signal` 与内置 RFC 5389 STUN 反射器；`ControlToHost::Ready` 省略新字段时默认为 `0`/`false`/`None`，与 Cloudflare Worker 100% 兼容）。
+
+在 Relay 模式下，客户端优先以 `is`（Sans-IO ICE）+ `morino-quic::DemuxUdpSocket`（RFC 7983 首字节分流，与 QUIC 共享同一 UDP 端口）发起 **800ms Happy Eyeballs 并行竞速**：P2P 打通则全部业务流与 PTY 流直接复用该 P2P QUIC 连接（零中继流量）；若服务端不支持 P2P（如 Cloudflare Worker 或 `relay-only` 返回 `404`/`503`）或超时，则无缝回退至暖备 Relay。

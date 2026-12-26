@@ -292,6 +292,14 @@ runner  = "cargo_nextest_lib"
 surface = "shared-contracts"
 
 [[targets]]
+id      = "L1/relay-server/bin"
+layer   = "L1"
+package = "morino-relay-server"
+runner  = "cargo_nextest_bin"
+surface = "daemon-backend"
+target  = "morino-relay-server"
+
+[[targets]]
 id      = "L1/sync/lib"
 layer   = "L1"
 package = "morino-sync"
@@ -1605,9 +1613,9 @@ targets  = ["L1/relay/lib"]
 
 [[rules]]
 globs    = ["apps/morino-relay/**"]
-name     = "app-relay-worker"
-surfaces = ["experiments"]
-targets  = []
+name     = "app-relay-server"
+surfaces = ["daemon-backend"]
+targets  = ["L1/relay-server/bin"]
 
 [[rules]]
 globs    = ["crates/sync/**"]

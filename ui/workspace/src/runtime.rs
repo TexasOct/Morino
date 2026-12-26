@@ -25,7 +25,10 @@ use morino_wire::{
         WireHostBrowseDirectoriesResult, WireHostCloneRepositoryResult,
         WireHostCreateDirectoryResult,
     },
-    pairing::{WirePairingAck, WirePairingRevokeResult, WirePairingSession, WirePairingStatus},
+    pairing::{
+        WirePairingAck, WirePairingRevokeResult, WirePairingSession, WirePairingStatus,
+        WirePairingTransportSet, WirePairingTransportSetResult, WireTransportSnapshot,
+    },
 };
 use tokio::sync::Notify;
 
@@ -86,12 +89,19 @@ pub enum PairingRequest {
         device_id: String,
         reply: SyncSender<Result<WirePairingRevokeResult, String>>,
     },
+    TransportGet(SyncSender<Result<WireTransportSnapshot, String>>),
+    TransportSet {
+        request: WirePairingTransportSet,
+        reply: SyncSender<Result<WirePairingTransportSetResult, String>>,
+    },
 }
 
 pub type PairingBeginReply = Receiver<Result<WirePairingSession, String>>;
 pub type PairingStatusReply = Receiver<Result<WirePairingStatus, String>>;
 pub type PairingAckReply = Receiver<Result<WirePairingAck, String>>;
 pub type PairingRevokeReply = Receiver<Result<WirePairingRevokeResult, String>>;
+pub type PairingTransportGetReply = Receiver<Result<WireTransportSnapshot, String>>;
+pub type PairingTransportSetReply = Receiver<Result<WirePairingTransportSetResult, String>>;
 
 pub struct HostPathsAction {
     pub service: ServiceId,
@@ -288,6 +298,37 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
                 request: PairingRequest::Revoke { device_id, reply },
             }),
             "Unable to queue device revocation",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn pairing_transport_get(
+        &self,
+        service: ServiceId,
+    ) -> Result<PairingTransportGetReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::TransportGet(reply),
+            }),
+            "Unable to queue transport status query",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn pairing_transport_set(
+        &self,
+        service: ServiceId,
+        request: WirePairingTransportSet,
+    ) -> Result<PairingTransportSetReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::TransportSet { request, reply },
+            }),
+            "Unable to queue transport update",
         )?;
         Ok(receiver)
     }

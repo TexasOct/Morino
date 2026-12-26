@@ -2,8 +2,8 @@
 //!
 //! Mirrors `crates/relay/src/auth.rs` identically so every derived subkey,
 //! claim field, expiry check, and constant-time MAC check matches byte-for-byte.
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use hmac::{Hmac, Mac};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;

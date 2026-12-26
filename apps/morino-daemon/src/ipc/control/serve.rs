@@ -57,6 +57,10 @@ pub(crate) async fn serve(
         streams: StreamRegistry::new(),
         id: origin,
     });
+    let paired_device_id = match &policy {
+        crate::ipc::auth::AdmissionPolicy::PairedDevice(id) => Some(id.clone()),
+        _ => None,
+    };
     let routing = Routing {
         origin,
         session,
@@ -64,8 +68,9 @@ pub(crate) async fn serve(
         can_manage_pairing: matches!(
             policy,
             crate::ipc::auth::AdmissionPolicy::LocalToken(_)
-                | crate::ipc::auth::AdmissionPolicy::PairedDevice
+                | crate::ipc::auth::AdmissionPolicy::PairedDevice(_)
         ),
+        paired_device_id,
         authenticated: !matches!(policy, crate::ipc::auth::AdmissionPolicy::RemoteNoAuth),
         tasks: tasks.clone(),
         writer: writer.clone(),
@@ -137,6 +142,7 @@ struct Routing {
     session: Session,
     can_manage_host: bool,
     can_manage_pairing: bool,
+    paired_device_id: Option<String>,
     authenticated: bool,
     tasks: IpcTasks,
     writer: Writer,
@@ -147,6 +153,7 @@ impl Routing {
         let origin = self.origin.clone();
         let writer = self.writer.clone();
         let (can_manage_host, can_manage_pairing) = (self.can_manage_host, self.can_manage_pairing);
+        let paired_device_id = self.paired_device_id.clone();
         self.tasks
             .origin(move || {
                 if !writer.is_closed() {
@@ -156,6 +163,9 @@ impl Routing {
                         can_manage_host,
                         can_manage_pairing,
                     );
+                    if let Some(device_id) = paired_device_id {
+                        origin.state.register_origin_device(origin.id, device_id);
+                    }
                     origin.state.files.register_origin(origin.id);
                 }
             })
@@ -327,6 +337,8 @@ impl Routing {
                         | wire::pairing::OPERATION_PAIRING_DECIDE
                         | wire::pairing::OPERATION_PAIRING_CANCEL
                         | wire::pairing::OPERATION_PAIRING_REVOKE
+                        | wire::pairing::OPERATION_PAIRING_TRANSPORT_GET
+                        | wire::pairing::OPERATION_PAIRING_TRANSPORT_SET
                 )
             {
                 immediate.send_failed(

@@ -546,3 +546,37 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
     assert_eq!(legacy_err.kind(), io::ErrorKind::PermissionDenied);
     assert!(!container.join(".morino").exists());
 }
+
+#[test]
+fn relay_only_paired_tls_profile_validates_and_drops_direct_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let creds_dir = dir.path().join("creds");
+    let store = ProfileStore::new(dir.path().join("profiles")).unwrap();
+    let pin = format!("sha256:{}", "cd".repeat(32));
+    let backend = BackendId::parse("relay-backend").unwrap();
+    let (id, saved) = store
+        .add_paired(
+            ProfileDraft {
+                label: "Fedora Relay".into(),
+                endpoint: ProfileEndpoint::PairedTls {
+                    host: "relay".into(),
+                    port: 0,
+                    server_pin: pin,
+                    device_id: "dev-relay-1".into(),
+                    endpoints: vec![],
+                },
+            },
+            backend,
+        )
+        .unwrap();
+    let record = saved.get(&id).unwrap();
+    let target = DaemonTarget::from_profile_record_in(record, &creds_dir).unwrap();
+    assert!(matches!(
+        target,
+        DaemonTarget::PairedTls {
+            port: 0,
+            endpoints,
+            ..
+        } if endpoints.is_empty()
+    ));
+}

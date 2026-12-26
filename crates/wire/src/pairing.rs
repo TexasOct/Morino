@@ -12,6 +12,8 @@ pub const OPERATION_PAIRING_STATUS: &str = "host.pairing_status";
 pub const OPERATION_PAIRING_DECIDE: &str = "host.pairing_decide";
 pub const OPERATION_PAIRING_CANCEL: &str = "host.pairing_cancel";
 pub const OPERATION_PAIRING_REVOKE: &str = "host.pairing_revoke";
+pub const OPERATION_PAIRING_TRANSPORT_GET: &str = "host.pairing_transport_get";
+pub const OPERATION_PAIRING_TRANSPORT_SET: &str = "host.pairing_transport_set";
 
 pub const PAIR_URI_PREFIX: &str = "morino-pair://v1?";
 pub const PAIRING_DISCOVERY_PORT: u16 = 47878;
@@ -59,6 +61,142 @@ pub struct WirePairedDevice {
     pub connected: bool,
 }
 
+/// Host-level connection mode (currently strict 2-way; leaves room for future `auto`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireTransportMode {
+    #[default]
+    Direct,
+    Relay,
+}
+
+/// Supported/reserved WAN relay backend providers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireRelayProviderKind {
+    CloudflareWorker,
+    Tailscale,
+}
+
+/// Provider-specific relay configuration submitted by a management client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WireRelayProviderConfig {
+    CloudflareWorker {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secret: Option<String>,
+    },
+    Tailscale {
+        hostname: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth_key: Option<String>,
+    },
+}
+
+/// Live relay connection status reported by the host daemon.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum WireRelayStatus {
+    #[default]
+    Disabled,
+    Connecting,
+    NeedsAuth {
+        auth_url: String,
+    },
+    Connected {
+        endpoint_summary: String,
+    },
+    Reconnecting {
+        attempt: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_error: Option<String>,
+    },
+    Error {
+        message: String,
+    },
+}
+
+/// Availability metadata for a relay provider slot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireRelayProviderAvailability {
+    pub kind: WireRelayProviderKind,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Direct (LAN / TCP / QUIC) listener snapshot.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDirectTransportSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listening_port: Option<u16>,
+    #[serde(default)]
+    pub endpoints: Vec<String>,
+    #[serde(default)]
+    pub advertise_hosts: Vec<String>,
+    #[serde(default)]
+    pub managed_by_env: bool,
+}
+
+/// Sanitized relay configuration and status snapshot (never exposes secrets).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireRelayTransportSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<WireRelayProviderKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub secret_configured: bool,
+    #[serde(default)]
+    pub managed_by_env: bool,
+    pub status: WireRelayStatus,
+}
+
+/// Host transport snapshot returned by `host.pairing_transport_get` and embedded in status.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTransportSnapshot {
+    pub schema: u32,
+    pub mode: WireTransportMode,
+    pub direct: WireDirectTransportSnapshot,
+    pub relay: WireRelayTransportSnapshot,
+    #[serde(default)]
+    pub available_providers: Vec<WireRelayProviderAvailability>,
+}
+
+/// Request payload for `host.pairing_transport_set`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePairingTransportSet {
+    pub schema: u32,
+    pub service: WireServiceId,
+    pub mode: WireTransportMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advertise_hosts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<WireRelayProviderConfig>,
+}
+
+/// Updated endpoint and relay credentials issued to a paired caller during a transport switch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDeviceTransportSync {
+    pub device_id: String,
+    #[serde(default)]
+    pub endpoints: Vec<String>,
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<WireRelayGrant>,
+}
+
+/// Reply payload for `host.pairing_transport_set`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WirePairingTransportSetResult {
+    pub schema: u32,
+    pub transport: WireTransportSnapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_sync: Option<WireDeviceTransportSync>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WirePairingStatus {
@@ -66,6 +204,8 @@ pub struct WirePairingStatus {
     pub active: Option<WirePairingSession>,
     pub pending: Option<WirePendingPair>,
     pub devices: Vec<WirePairedDevice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<WireTransportSnapshot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -422,5 +562,91 @@ mod tests {
         ] {
             assert!(PairingPayload::decode_uri(bad).is_err(), "accepted {bad:?}");
         }
+    }
+
+    #[test]
+    fn transport_wire_types_round_trip_without_exposing_secrets() {
+        let snapshot = WireTransportSnapshot {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            mode: WireTransportMode::Relay,
+            direct: WireDirectTransportSnapshot {
+                listening_port: None,
+                endpoints: vec![],
+                advertise_hosts: vec!["host.example.com".into()],
+                managed_by_env: false,
+            },
+            relay: WireRelayTransportSnapshot {
+                provider: Some(WireRelayProviderKind::CloudflareWorker),
+                url: Some("https://relay.example.com".into()),
+                secret_configured: true,
+                managed_by_env: false,
+                status: WireRelayStatus::Connected {
+                    endpoint_summary: "relay.example.com".into(),
+                },
+            },
+            available_providers: vec![
+                WireRelayProviderAvailability {
+                    kind: WireRelayProviderKind::CloudflareWorker,
+                    available: true,
+                    reason: None,
+                },
+                WireRelayProviderAvailability {
+                    kind: WireRelayProviderKind::Tailscale,
+                    available: false,
+                    reason: Some("coming soon".into()),
+                },
+            ],
+        };
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        let decoded: WireTransportSnapshot = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, snapshot);
+
+        let set_req = WirePairingTransportSet {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            service: WireServiceId {
+                backend: crate::ids::WireBackendId {
+                    value: "backend-1".into(),
+                },
+                epoch: 7,
+            },
+            mode: WireTransportMode::Relay,
+            advertise_hosts: None,
+            relay: Some(WireRelayProviderConfig::CloudflareWorker {
+                url: "https://relay.example.com".into(),
+                secret: Some("top-secret".into()),
+            }),
+        };
+        let decoded_req: WirePairingTransportSet =
+            serde_json::from_value(serde_json::to_value(&set_req).unwrap()).unwrap();
+        assert_eq!(decoded_req, set_req);
+
+        let set_res = WirePairingTransportSetResult {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            transport: snapshot.clone(),
+            client_sync: Some(WireDeviceTransportSync {
+                device_id: "dev-123".into(),
+                endpoints: vec![],
+                port: 0,
+                relay: Some(WireRelayGrant::CloudflareWorker {
+                    url: "https://relay.example.com".into(),
+                    host_id: "ab".repeat(32),
+                    device_id: "dev-123".into(),
+                    device_relay_key_b64: "a2V5".into(),
+                }),
+            }),
+        };
+        let decoded_res: WirePairingTransportSetResult =
+            serde_json::from_value(serde_json::to_value(&set_res).unwrap()).unwrap();
+        assert_eq!(decoded_res, set_res);
+
+        // Older status payloads omitting `transport` deserialize cleanly.
+        let legacy: WirePairingStatus = serde_json::from_value(serde_json::json!({
+            "schema": crate::WIRE_SCHEMA_VERSION,
+            "active": null,
+            "pending": null,
+            "devices": []
+        }))
+        .unwrap();
+        assert_eq!(legacy.transport, None);
     }
 }

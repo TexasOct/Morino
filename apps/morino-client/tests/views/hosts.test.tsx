@@ -8,8 +8,10 @@ import {
   hostPhaseTone,
   normalizePairingCode,
   parsePairingEnvelope,
+  parseTransportEnvelope,
   pairingCodeMatches,
   selectedHostPhase,
+  transportSummaryMeta,
   verifyPairingPin,
 } from "@/hosts/model";
 
@@ -179,4 +181,73 @@ test("host manager workbench navigates host details, projects and layered pairin
   await app.waitFor("id:host-manager-dialog");
   await app.press("id:host-manager-close");
   await app.waitFor("id:host-manager-dialog", { state: "gone" });
+});
+
+test("transport envelope parsing and summary meta cover direct and relay states", () => {
+  const translate = (key: string) => key;
+  const direct = parseTransportEnvelope(JSON.stringify({
+    ok: true,
+    transport: {
+      mode: "direct",
+      direct: { listening_port: 47879, endpoints: ["192.168.1.42"], advertise_hosts: [], managed_by_env: false },
+      relay: { provider: null, url: null, secret_configured: false, managed_by_env: false, status: { state: "disabled" } },
+      available_providers: [],
+    },
+  }));
+  check(direct.ok && direct.transport?.mode === "direct", "direct mode parsed");
+  check(
+    transportSummaryMeta(direct.transport, translate) === "navigator-transport-mode-direct · :47879",
+    "direct summary meta",
+  );
+
+  const relay = parseTransportEnvelope(JSON.stringify({
+    ok: true,
+    synced: true,
+    transport: {
+      mode: "relay",
+      direct: { listening_port: null, endpoints: [], advertise_hosts: [], managed_by_env: false },
+      relay: {
+        provider: "cloudflare_worker",
+        url: "https://relay.example.com",
+        secret_configured: true,
+        managed_by_env: false,
+        status: { state: "connected", endpoint_summary: "relay.example.com" },
+      },
+      available_providers: [
+        { kind: "cloudflare_worker", available: true, reason: null },
+        { kind: "tailscale", available: false, reason: "coming soon" },
+      ],
+    },
+  }));
+  check(relay.ok && relay.synced && relay.transport?.relay.secretConfigured === true, "relay mode parsed");
+  check(
+    transportSummaryMeta(relay.transport, translate) === "navigator-transport-mode-relay · Cloudflare",
+    "relay summary meta",
+  );
+  const embedded = parsePairingEnvelope(JSON.stringify({
+    ok: true,
+    status: {
+      active: null,
+      pending: null,
+      devices: [],
+      transport: {
+        mode: "relay",
+        direct: { listening_port: null, endpoints: [], advertise_hosts: [], managed_by_env: false },
+        relay: {
+          provider: "cloudflare_worker",
+          url: "https://relay.example.com",
+          secret_configured: true,
+          managed_by_env: true,
+          status: { state: "error", message: "401" },
+        },
+        available_providers: [],
+      },
+    },
+  }));
+  check(embedded.status?.transport?.relay.managedByEnv === true, "embedded transport preserved");
+  check(
+    transportSummaryMeta(embedded.status?.transport ?? null, translate)
+      === "navigator-transport-mode-relay · navigator-transport-status-error",
+    "relay error summary meta",
+  );
 });

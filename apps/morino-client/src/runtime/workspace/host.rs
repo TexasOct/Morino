@@ -477,6 +477,19 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                         c.pairing_revoke(&action.service, device_id).map_err(detail)
                     }));
             }
+            PairingRequest::TransportGet(reply) => {
+                let _ =
+                    reply
+                        .try_send(control.and_then(|c| {
+                            c.pairing_transport_get(&action.service).map_err(detail)
+                        }));
+            }
+            PairingRequest::TransportSet { request, reply } => {
+                let _ = reply.try_send(control.and_then(|c| {
+                    c.pairing_transport_set(&action.service, request)
+                        .map_err(detail)
+                }));
+            }
         }
     }
 

@@ -11,7 +11,8 @@ PTY over the protocol.
 | Path | Owns |
 | --- | --- |
 | `main.rs` | logging, store lock, host startup, accept loop, signals |
-| `cli.rs` | CLI argument parsing (`--listen`, `--listen-remote`, `--unix-only`, `health`) |
+| `cli.rs` | CLI argument parsing (`--listen`, `--listen-remote`, `--unix-only`, `health`, `pair`) |
+| `pair.rs` | Headless remote device pairing CLI and inline QR TUI (`pair`, `pair status`, `pair devices`, `pair revoke`, `pair transport`) |
 | `ipc/` | admission policy and token auth, dispatch, control, streams, PTY lane, Unix half |
 | `ipc/outcome.rs` | request outcome retention |
 | `backend/host/` | `Host`, `StoreLock`, lifecycle |
@@ -52,6 +53,9 @@ Persistence: [持久化与身份](../../docs/architecture/persistence.md).
 ```sh
 morino-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <host:port>] [--unix-only]
 morino-daemon health --socket <absolute path>
+morino-daemon pair [--socket <absolute path>] [--no-qr] [--plain] [--no-color]
+morino-daemon pair status|devices|revoke [--socket <absolute path>] [--json]
+morino-daemon pair transport [direct [--advertise <host>]... | relay [--provider cloudflare|tailscale] [--url <url>] [--secret-stdin]] [--socket <absolute path>] [--json]
 ```
 
 See [standalone deployment](../../packaging/daemon/README.md) for supported packaging and service configurations.

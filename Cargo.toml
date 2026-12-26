@@ -1,6 +1,5 @@
 [workspace]
 default-members = ["apps/morino-client", "apps/morino-daemon", "apps/morino-supervisor"]
-exclude         = ["apps/morino-relay"]
 members         = ["apps/*", "crates/*", "plugins/**/Cargo.toml", "ui/*", "agents/*", "tests"]
 resolver        = "3"
 
@@ -67,6 +66,7 @@ alacritty_terminal = "=0.26.0"
 anyhow = "1.0"
 base64 = "=0.23.1"
 clap = { version = "=4.6.10", features = ["derive"] }
+crossterm = { version = "=0.29.0", default-features = false, features = ["events"] }
 errno = "0.3"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
@@ -80,6 +80,7 @@ image = { version = "=0.25.10", default-features = false, features = [
     "tiff",
     "webp",
 ] }
+is = "=0.12.1"
 jiff = "=1.1.1"
 libc = "0.2"
 markdown = "=1.0.0"
@@ -92,11 +93,13 @@ nsh-platform-gpui = { version = "0.11", default-features = false }
 nsh-platform-ios = { version = "0.11", default-features = false }
 nsh-platform-macos = { version = "0.11", default-features = false }
 nsh-updater = "0.11"
+qrcode = { version = "=0.15.0", default-features = false }
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",
     "rustls-aws-lc-rs",
     "log",
 ] }
+ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm_0_29"] }
 rcgen = { version = "=0.14.12", features = ["x509-parser"] }
 redb = "5"
 rust-pty = "=0.6.1"

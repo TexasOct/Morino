@@ -3,7 +3,10 @@
 use std::{sync::mpsc, time::Duration};
 
 use morino_ui_workspace::snapshot::{ATTACHED_DAEMON_ROW, HostChange, LOCAL_DAEMON_ROW};
-use morino_wire::pairing::PairingPayload;
+use morino_wire::pairing::{
+    PairingPayload, WireDeviceTransportSync, WirePairingTransportSet, WireRelayProviderConfig,
+    WireTransportMode,
+};
 use nsh_core::prelude::*;
 
 use self::pairing::CLIENT_PAIRING;
@@ -248,6 +251,113 @@ impl MorinoHosts {
             .ok()
             .and_then(|receiver| receiver.recv_timeout(Duration::from_secs(2)).ok())
             .is_some_and(|result| result.is_ok())
+    }
+
+    /// Reads current host transport configuration (Direct vs Relay) and provider readiness.
+    pub fn pairing_transport_get(host_key: String) -> String {
+        let failure =
+            |message: &str| serde_json::json!({ "ok": false, "error": message }).to_string();
+        let Some(connection) = active_connection() else {
+            return failure("Daemon connection not active");
+        };
+        let Some(snapshot) = latest_snapshot() else {
+            return failure("Host snapshot unavailable");
+        };
+        let Some(service) = snapshot
+            .daemons
+            .iter()
+            .find(|daemon| daemon.key == host_key)
+            .and_then(|daemon| daemon.service.clone())
+        else {
+            return failure("Host service unavailable");
+        };
+        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+            return failure("Workspace runtime unavailable");
+        };
+        match handle.pairing_transport_get(service) {
+            Ok(receiver) => match receiver.recv_timeout(Duration::from_secs(4)) {
+                Ok(Ok(transport)) => {
+                    serde_json::json!({ "ok": true, "transport": transport }).to_string()
+                }
+                Ok(Err(error)) => failure(&error),
+                Err(_) => failure("Transport status timed out"),
+            },
+            Err(error) => failure(&error),
+        }
+    }
+
+    /// Switches host transport mode (Direct vs Relay) with pre-flight verification and
+    /// seamless credential/profile migration when called on an already-paired remote host.
+    pub fn pairing_transport_set(host_key: String, payload_json: String) -> String {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct TransportSetPayload {
+            mode: WireTransportMode,
+            #[serde(default)]
+            advertise_hosts: Option<Vec<String>>,
+            #[serde(default)]
+            relay: Option<WireRelayProviderConfig>,
+        }
+
+        let failure =
+            |message: &str| serde_json::json!({ "ok": false, "error": message }).to_string();
+        let payload: TransportSetPayload = match serde_json::from_str(&payload_json) {
+            Ok(parsed) => parsed,
+            Err(error) => return failure(&format!("Invalid transport payload: {error}")),
+        };
+        let Some(connection) = active_connection() else {
+            return failure("Daemon connection not active");
+        };
+        let Some(snapshot) = latest_snapshot() else {
+            return failure("Host snapshot unavailable");
+        };
+        let Some(service) = snapshot
+            .daemons
+            .iter()
+            .find(|daemon| daemon.key == host_key)
+            .and_then(|daemon| daemon.service.clone())
+        else {
+            return failure("Host service unavailable");
+        };
+        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+            return failure("Workspace runtime unavailable");
+        };
+        let request = WirePairingTransportSet {
+            schema: morino_wire::WIRE_SCHEMA_VERSION,
+            service: morino_wire::ids::WireServiceId {
+                backend: morino_wire::ids::WireBackendId {
+                    value: String::new(),
+                },
+                epoch: 0,
+            },
+            mode: payload.mode,
+            advertise_hosts: payload.advertise_hosts,
+            relay: payload.relay,
+        };
+        match handle.pairing_transport_set(service, request) {
+            Ok(receiver) => match receiver.recv_timeout(Duration::from_secs(12)) {
+                Ok(Ok(result)) => {
+                    let mut synced = false;
+                    let mut sync_error: Option<String> = None;
+                    if let Some(sync) = result.client_sync {
+                        match apply_remote_transport_sync(&connection, &sync) {
+                            Ok(()) => synced = true,
+                            Err(err) => sync_error = Some(err),
+                        }
+                    }
+                    serde_json::json!({
+                        "ok": true,
+                        "transport": result.transport,
+                        "synced": synced,
+                        "syncError": sync_error,
+                    })
+                    .to_string()
+                }
+                Ok(Err(error)) => failure(&error),
+                Err(_) => failure("Transport switch timed out"),
+            },
+            Err(error) => failure(&error),
+        }
     }
 
     /// Loads saved remote daemon profiles from the local profile catalog.
@@ -577,6 +687,7 @@ fn profile_endpoint_text(endpoint: &ProfileEndpoint) -> String {
             format!("tcp://[{host}]:{port}")
         }
         ProfileEndpoint::Remote { host, port, .. } => format!("tcp://{host}:{port}"),
+        ProfileEndpoint::PairedTls { port: 0, .. } => "Relay".to_owned(),
         ProfileEndpoint::PairedTls { host, port, .. }
             if host.contains(':') && !host.starts_with('[') =>
         {
@@ -588,6 +699,7 @@ fn profile_endpoint_text(endpoint: &ProfileEndpoint) -> String {
 
 fn profile_endpoint_hint(record: &ProfileRecord) -> Option<String> {
     match &record.configuration.endpoint {
+        ProfileEndpoint::PairedTls { port: 0, .. } => None,
         ProfileEndpoint::PairedTls { host, port, .. }
         | ProfileEndpoint::Remote { host, port, .. } => Some(format!("{host}:{port}")),
         ProfileEndpoint::Url { url } => Some(url.clone()),
@@ -650,4 +762,74 @@ fn send_host_change(host_key: &str, change: HostChange) -> String {
         },
         Err(err) => failure(&err),
     }
+}
+
+fn apply_remote_transport_sync(
+    connection: &std::rc::Rc<crate::runtime::Connection>,
+    sync: &WireDeviceTransportSync,
+) -> Result<(), String> {
+    let dir = crate::persistence::preferences::paired_credentials_directory();
+    let store = crate::daemon::credentials::CredentialStore::new(&dir);
+    let mut creds = store
+        .load(&sync.device_id)
+        .map_err(|error| format!("Could not load local device credentials: {error}"))?;
+    creds.relay = sync.relay.clone();
+    store
+        .save(&creds)
+        .map_err(|error| format!("Could not save updated device credentials: {error}"))?;
+
+    let catalog = connection
+        .load_daemon_profiles()
+        .map_err(|error| error.to_string())?
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|_| "Loading profiles timed out".to_owned())??;
+    let Some(record) = catalog.profiles.iter().find(|entry| {
+        matches!(
+            &entry.configuration.endpoint,
+            ProfileEndpoint::PairedTls { device_id, .. } if device_id == &sync.device_id
+        )
+    }) else {
+        return Ok(());
+    };
+    let ProfileEndpoint::PairedTls {
+        server_pin,
+        device_id,
+        ..
+    } = &record.configuration.endpoint
+    else {
+        return Ok(());
+    };
+    let primary_host = if sync.port == 0 && sync.endpoints.is_empty() {
+        "relay".to_owned()
+    } else {
+        sync.endpoints
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "127.0.0.1".to_owned())
+    };
+    let updated = ProfileDraft {
+        label: record.configuration.label.clone(),
+        endpoint: ProfileEndpoint::PairedTls {
+            host: primary_host,
+            port: sync.port,
+            server_pin: server_pin.clone(),
+            device_id: device_id.clone(),
+            endpoints: if sync.port == 0 {
+                Vec::new()
+            } else {
+                sync.endpoints.clone()
+            },
+        },
+    };
+    let profile_id = record.id.clone();
+    connection
+        .edit_daemon_profiles(
+            catalog.revision,
+            ProfileChange::Update(profile_id.clone(), updated),
+        )?
+        .recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "Updating host profile timed out".to_owned())??;
+    let _ = connection.disconnect_daemon(profile_id.clone());
+    let _ = connection.connect_daemon(profile_id);
+    Ok(())
 }

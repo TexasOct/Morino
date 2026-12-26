@@ -3,11 +3,13 @@ import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "@/state";
 import { animateDisclosure } from "@/surface/motion";
-import type {
-  ClientPairingSnapshot,
-  PairingSession,
-  PendingPair,
-  ProfileEntry,
+import {
+  transportProviderName,
+  type ClientPairingSnapshot,
+  type PairingSession,
+  type PendingPair,
+  type ProfileEntry,
+  type TransportSnapshot,
 } from "@/hosts/model";
 
 function CodeDigitTile(props: { digit: string }) {
@@ -23,10 +25,12 @@ function CodeDigitTile(props: { digit: string }) {
 export function PairHostDialogBody(props: {
   session: () => PairingSession | null;
   pending: () => PendingPair | null;
+  transport?: () => TransportSnapshot | null;
   remainingSecs: () => number;
   totalSecs: () => number;
   error: () => string | null;
   busy: () => boolean;
+  onOpenTransport?: () => void;
   onRegenerate: () => void;
   onCopyLink: () => void;
   onDecide: (requestId: string, approve: boolean) => void;
@@ -42,6 +46,37 @@ export function PairHostDialogBody(props: {
 
   return (
     <View testID="host-pairing-dialog" class="flex-col w-full gap-3">
+      <If when={Boolean(props.transport?.())}>
+        <View class="flex-row items-center justify-between gap-2 rounded-[10px] bg-inset/60 border border-border/45 px-3 py-2">
+          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+            <Icon
+              name={props.transport?.()?.mode === "relay" ? "cloud" : "globe"}
+              size={13}
+              tintColor={token("muted-foreground")}
+            />
+            <Text class={`${TYPE.caption} text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
+              {props.transport?.()?.mode === "relay"
+                ? t("navigator-transport-pair-relay", {
+                    provider: transportProviderName(props.transport?.()?.relay.provider ?? null),
+                  })
+                : t("navigator-transport-pair-direct")}
+            </Text>
+          </View>
+          <If when={Boolean(props.onOpenTransport)}>
+            <BaseButton
+              testID="pair-host-change-transport"
+              disabled={props.busy()}
+              onPress={() => props.onOpenTransport?.()}
+              class={`px-2 py-0.5 rounded-full hover:bg-foreground/10 ${MOTION_CLASS.button}`}
+            >
+              <Text class={`${TYPE.caption} font-medium text-primary`}>
+                {t("navigator-transport-change")}
+              </Text>
+            </BaseButton>
+          </If>
+        </View>
+      </If>
+
       <If when={Boolean(props.error())}>
         <View class="flex-row items-center gap-2 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3 py-2">
           <Icon name="alert-circle" size={14} tintColor={token("destructive")} />

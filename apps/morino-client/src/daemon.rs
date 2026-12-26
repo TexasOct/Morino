@@ -156,13 +156,18 @@ impl ProfileEndpoint {
                 device_id,
                 endpoints,
             } => {
-                validate_remote_host(host, *port)?;
+                let is_relay_only = *port == 0
+                    && endpoints.iter().all(|ep| ep.trim().is_empty())
+                    && (host.is_empty() || host == "relay");
+                if !is_relay_only {
+                    validate_remote_host(host, *port)?;
+                    for endpoint in endpoints {
+                        validate_remote_host(endpoint, *port)?;
+                    }
+                }
                 morino_transport::remote_tls::parse_pin_hex(server_pin)
                     .map_err(|_| ProfileError::Invalid("invalid server SPKI pin"))?;
                 credentials::validate_device_id(device_id).map_err(ProfileError::Invalid)?;
-                for endpoint in endpoints {
-                    validate_remote_host(endpoint, *port)?;
-                }
             }
             Self::Url { url } => {
                 let parsed = Self::parse_url(url)?;

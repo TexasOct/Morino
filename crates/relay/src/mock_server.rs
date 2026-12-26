@@ -304,7 +304,12 @@ async fn handle_host_control(stream: TcpStream, room: Arc<Mutex<RoomState>>, hos
             let _ = old.send(HostCtrlEvent::Close);
         }
     }
-    if let Ok(ready) = serde_json::to_string(&ControlToHost::Ready { host_id }) {
+    if let Ok(ready) = serde_json::to_string(&ControlToHost::Ready {
+        host_id,
+        standby_target: 0,
+        p2p_supported: false,
+        stun_addr: None,
+    }) {
         let _ = tx.send(HostCtrlEvent::Text(ready));
     }
     let (mut reader, mut writer) = stream.into_split();
@@ -347,6 +352,9 @@ async fn handle_host_control(stream: TcpStream, room: Arc<Mutex<RoomState>>, hos
                                 close_device_streams(&mut guard, &dev);
                             }
                         }
+                        ControlFromHost::P2pAnswer(_)
+                        | ControlFromHost::P2pCandidate(_)
+                        | ControlFromHost::P2pReject { .. } => {}
                     }
                 }
             }

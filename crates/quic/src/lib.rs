@@ -10,6 +10,7 @@
 //! - QUIC 0-RTT and datagrams are disabled; connection migration is disabled in this iteration.
 //! - A lane moves exactly one frame per call and never splits or merges frames.
 //! - QUIC stream identifiers stay inside this crate.
+pub mod demux;
 mod endpoint;
 mod error;
 mod identity;
@@ -17,6 +18,7 @@ pub mod paired;
 mod session;
 mod stream;
 
+pub use demux::{DemuxStunPacket, DemuxUdpSocket, StunSocketHandle, StunSocketSender};
 pub use endpoint::{QuicClient, QuicConnection, QuicServer};
 pub use error::QuicError;
 pub use identity::{

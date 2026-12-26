@@ -339,6 +339,7 @@ fn layered_crates_depend_strictly_downward() {
         // L5: executables
         ("morino-client", 5),
         ("morino-daemon", 5),
+        ("morino-relay-server", 5),
         ("morino-supervisor", 5),
     ]
     .into_iter()

@@ -13,7 +13,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -173,6 +176,12 @@ pub fn sign_authorization(key: &[u8; 32], claims: &RelayClaims) -> String {
     format!("{AUTHORIZATION_SCHEME} {}", encode_token(key, claims))
 }
 
+pub fn generate_relay_secret() -> io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(STANDARD.encode(bytes))
+}
+
 pub fn sign_host_control_header(secret: &[u8], host_id: &str) -> io::Result<String> {
     let host_id = normalize_host_id(host_id)?;
     let now = unix_now();
@@ -189,6 +198,10 @@ pub fn sign_host_control_header(secret: &[u8], host_id: &str) -> io::Result<Stri
     };
     let key = derive_host_key(secret, &host_id);
     Ok(sign_authorization(&key, &claims))
+}
+
+pub fn sign_host_standby_header(secret: &[u8], host_id: &str) -> io::Result<String> {
+    sign_host_control_header(secret, host_id)
 }
 
 pub fn sign_host_stream_header(

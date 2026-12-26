@@ -8,6 +8,37 @@ use morino_bootstrap::LocalPaths;
 pub(crate) enum Action {
     Serve(ListenConfig),
     Health { socket: PathBuf },
+    Pair(PairAction),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PairAction {
+    pub(crate) socket: Option<PathBuf>,
+    pub(crate) json: bool,
+    pub(crate) no_color: bool,
+    pub(crate) command: PairCommand,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PairCommand {
+    Interactive { plain: bool, show_qr: bool },
+    Status,
+    Devices,
+    Revoke { device_id: String, yes: bool },
+    Transport(TransportCommand),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TransportCommand {
+    Show,
+    Direct {
+        advertise: Vec<String>,
+    },
+    Relay {
+        provider: String,
+        url: Option<String>,
+        secret_stdin: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,6 +78,8 @@ struct Cli {
 enum DaemonCommand {
     /// Authenticate against a running daemon socket and exit.
     Health(HealthArgs),
+    /// Pair remote devices or manage paired devices on a running daemon.
+    Pair(PairArgs),
 }
 
 #[derive(Debug, Args)]
@@ -56,10 +89,107 @@ struct HealthArgs {
     socket: PathBuf,
 }
 
+#[derive(Debug, Args)]
+#[command(
+    about = "Pair remote devices or manage paired devices on a running daemon",
+    long_about = "Pair remote devices or manage paired devices on a running daemon.\n\nRuns an inline interactive pairing session by default. Closing the terminal or pressing Ctrl-C immediately ends the session on the daemon.",
+    disable_help_subcommand = true
+)]
+struct PairArgs {
+    /// Absolute path to the running daemon Unix socket [env: MORINO_DAEMON_SOCKET].
+    #[arg(long, global = true, value_name = "PATH")]
+    socket: Option<PathBuf>,
+
+    /// Emit machine-readable JSON (`status`, `devices`, and `revoke`).
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// Disable ANSI colors (also honors NO_COLOR).
+    #[arg(long, global = true)]
+    no_color: bool,
+
+    /// Start with the terminal QR code hidden (toggle anytime with 'v').
+    #[arg(long)]
+    no_qr: bool,
+
+    /// Use line-oriented output without interactive TUI rendering.
+    #[arg(long)]
+    plain: bool,
+
+    #[command(subcommand)]
+    command: Option<PairSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum PairSubcommand {
+    /// Show active pairing state and paired devices.
+    Status,
+    /// List paired devices.
+    Devices,
+    /// Revoke a paired device and close its active mTLS sessions.
+    Revoke(RevokeArgs),
+    /// Inspect or switch host connection mode (Direct vs Relay).
+    Transport(TransportArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(
+    about = "Inspect or switch host connection mode (Direct vs Relay)",
+    disable_help_subcommand = true
+)]
+struct TransportArgs {
+    #[command(subcommand)]
+    command: Option<TransportSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum TransportSubcommand {
+    /// Switch to Direct (LAN / TCP / QUIC) mode.
+    Direct(TransportDirectArgs),
+    /// Switch to Relay (outbound zero-inbound-port) mode.
+    Relay(TransportRelayArgs),
+}
+
+#[derive(Debug, Args)]
+struct TransportDirectArgs {
+    /// Extra reachable host or IP to advertise (repeatable).
+    #[arg(long = "advertise", value_name = "HOST", action = ArgAction::Append)]
+    advertise: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct TransportRelayArgs {
+    /// Relay provider backend (`cloudflare` or `tailscale`).
+    #[arg(long, default_value = "cloudflare", value_name = "PROVIDER")]
+    provider: String,
+
+    /// Relay Worker URL (required when switching to a new Cloudflare Worker).
+    #[arg(long, value_name = "URL")]
+    url: Option<String>,
+
+    /// Read the relay secret from stdin instead of prompting interactively.
+    #[arg(long)]
+    secret_stdin: bool,
+}
+
+#[derive(Debug, Args)]
+struct RevokeArgs {
+    /// Device ID to revoke (e.g. dev-8f1c9a2b01e4).
+    #[arg(value_name = "DEVICE_ID")]
+    device_id: String,
+
+    /// Skip confirmation prompt.
+    #[arg(short, long)]
+    yes: bool,
+}
+
 pub(crate) fn parse() -> Result<Action> {
     let cli = Cli::parse();
     let env_remote = std::env::var("MORINO_LISTEN_REMOTE").ok();
-    resolve(cli, env_remote.as_deref(), || {
+    let env_socket = std::env::var_os("MORINO_DAEMON_SOCKET")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    resolve(cli, env_remote.as_deref(), env_socket, || {
         LocalPaths::discover().socket().to_path_buf()
     })
 }
@@ -67,18 +197,99 @@ pub(crate) fn parse() -> Result<Action> {
 fn resolve(
     cli: Cli,
     env_remote: Option<&str>,
+    env_socket: Option<PathBuf>,
     default_unix: impl FnOnce() -> PathBuf,
 ) -> Result<Action> {
-    if let Some(DaemonCommand::Health(args)) = cli.command {
-        if !args.socket.is_absolute() {
-            bail!(
-                "--socket must be an absolute path: {}",
-                args.socket.display()
-            );
+    match cli.command {
+        Some(DaemonCommand::Health(args)) => {
+            if !args.socket.is_absolute() {
+                bail!(
+                    "--socket must be an absolute path: {}",
+                    args.socket.display()
+                );
+            }
+            return Ok(Action::Health {
+                socket: args.socket,
+            });
         }
-        return Ok(Action::Health {
-            socket: args.socket,
-        });
+        Some(DaemonCommand::Pair(args)) => {
+            let socket = args.socket.or(env_socket);
+            if let Some(ref path) = socket
+                && !path.is_absolute()
+            {
+                bail!("--socket must be an absolute path: {}", path.display());
+            }
+            let command = match args.command {
+                None => {
+                    if args.json {
+                        bail!(
+                            "--json is only supported with `pair status`, `pair devices`, and `pair revoke`"
+                        );
+                    }
+                    PairCommand::Interactive {
+                        plain: args.plain,
+                        show_qr: !args.no_qr,
+                    }
+                }
+                Some(PairSubcommand::Status) => {
+                    if args.plain || args.no_qr {
+                        bail!("--plain and --no-qr cannot be used with `pair status`");
+                    }
+                    PairCommand::Status
+                }
+                Some(PairSubcommand::Devices) => {
+                    if args.plain || args.no_qr {
+                        bail!("--plain and --no-qr cannot be used with `pair devices`");
+                    }
+                    PairCommand::Devices
+                }
+                Some(PairSubcommand::Revoke(revoke)) => {
+                    if args.plain || args.no_qr {
+                        bail!("--plain and --no-qr cannot be used with `pair revoke`");
+                    }
+                    PairCommand::Revoke {
+                        device_id: revoke.device_id,
+                        yes: revoke.yes,
+                    }
+                }
+                Some(PairSubcommand::Transport(transport)) => {
+                    if args.plain || args.no_qr {
+                        bail!("--plain and --no-qr cannot be used with `pair transport`");
+                    }
+                    let sub = match transport.command {
+                        None => TransportCommand::Show,
+                        Some(TransportSubcommand::Direct(direct)) => TransportCommand::Direct {
+                            advertise: direct.advertise,
+                        },
+                        Some(TransportSubcommand::Relay(relay)) => {
+                            let provider = relay.provider.trim().to_ascii_lowercase();
+                            if !matches!(
+                                provider.as_str(),
+                                "cloudflare" | "cloudflare_worker" | "tailscale"
+                            ) {
+                                bail!(
+                                    "unsupported relay provider `{}`; expected `cloudflare` or `tailscale`",
+                                    relay.provider
+                                );
+                            }
+                            TransportCommand::Relay {
+                                provider,
+                                url: relay.url,
+                                secret_stdin: relay.secret_stdin,
+                            }
+                        }
+                    };
+                    PairCommand::Transport(sub)
+                }
+            };
+            return Ok(Action::Pair(PairAction {
+                socket,
+                json: args.json,
+                no_color: args.no_color,
+                command,
+            }));
+        }
+        None => {}
     }
     let mut unix = None;
     let mut remote = None;
@@ -144,8 +355,18 @@ mod tests {
     use super::*;
 
     fn parse_with_env(args: &[&str], env_remote: Option<&str>) -> Result<Action> {
+        parse_with_all_env(args, env_remote, None)
+    }
+
+    fn parse_with_all_env(
+        args: &[&str],
+        env_remote: Option<&str>,
+        env_socket: Option<PathBuf>,
+    ) -> Result<Action> {
         let cli = Cli::try_parse_from(args)?;
-        resolve(cli, env_remote, || PathBuf::from("/default/daemon.sock"))
+        resolve(cli, env_remote, env_socket, || {
+            PathBuf::from("/default/daemon.sock")
+        })
     }
 
     #[test]
@@ -238,7 +459,7 @@ mod tests {
             ])
             .unwrap();
             let Action::Serve(cfg) =
-                resolve(cli, None, || PathBuf::from("/default/daemon.sock")).unwrap()
+                resolve(cli, None, None, || PathBuf::from("/default/daemon.sock")).unwrap()
             else {
                 panic!("expected serve");
             };
@@ -362,10 +583,211 @@ mod tests {
         ])
         .unwrap();
         let Action::Health { socket } =
-            resolve(cli, None, || PathBuf::from("/default/daemon.sock")).unwrap()
+            resolve(cli, None, None, || PathBuf::from("/default/daemon.sock")).unwrap()
         else {
             panic!("expected health");
         };
         assert_eq!(socket, PathBuf::from(raw));
+    }
+
+    #[test]
+    fn pair_subcommand_parses_defaults_flags_and_env_socket() {
+        let Action::Pair(action) = parse_with_env(&["morino-daemon", "pair"], None).unwrap() else {
+            panic!("expected pair");
+        };
+        assert_eq!(
+            action,
+            PairAction {
+                socket: None,
+                json: false,
+                no_color: false,
+                command: PairCommand::Interactive {
+                    plain: false,
+                    show_qr: true,
+                },
+            }
+        );
+
+        let Action::Pair(action) = parse_with_all_env(
+            &["morino-daemon", "pair", "--no-qr", "--plain", "--no-color"],
+            None,
+            Some(PathBuf::from("/env/daemon.sock")),
+        )
+        .unwrap() else {
+            panic!("expected pair");
+        };
+        assert_eq!(
+            action,
+            PairAction {
+                socket: Some(PathBuf::from("/env/daemon.sock")),
+                json: false,
+                no_color: true,
+                command: PairCommand::Interactive {
+                    plain: true,
+                    show_qr: false,
+                },
+            }
+        );
+
+        let Action::Pair(action) = parse_with_all_env(
+            &[
+                "morino-daemon",
+                "pair",
+                "--socket",
+                "/flag/daemon.sock",
+                "status",
+                "--json",
+            ],
+            None,
+            Some(PathBuf::from("/env/daemon.sock")),
+        )
+        .unwrap() else {
+            panic!("expected pair status");
+        };
+        assert_eq!(
+            action,
+            PairAction {
+                socket: Some(PathBuf::from("/flag/daemon.sock")),
+                json: true,
+                no_color: false,
+                command: PairCommand::Status,
+            }
+        );
+
+        let Action::Pair(action) = parse_with_env(
+            &[
+                "morino-daemon",
+                "pair",
+                "devices",
+                "--socket",
+                "/abs/daemon.sock",
+            ],
+            None,
+        )
+        .unwrap() else {
+            panic!("expected pair devices");
+        };
+        assert_eq!(action.socket, Some(PathBuf::from("/abs/daemon.sock")));
+        assert_eq!(action.command, PairCommand::Devices);
+
+        let Action::Pair(action) =
+            parse_with_env(&["morino-daemon", "pair", "revoke", "dev-123", "-y"], None).unwrap()
+        else {
+            panic!("expected pair revoke");
+        };
+        assert_eq!(
+            action.command,
+            PairCommand::Revoke {
+                device_id: "dev-123".into(),
+                yes: true,
+            }
+        );
+
+        for args in [
+            vec!["morino-daemon", "pair", "--json"],
+            vec!["morino-daemon", "pair", "--socket", "relative.sock"],
+            vec!["morino-daemon", "--unix-only", "pair"],
+            vec!["morino-daemon", "pair", "--plain", "devices"],
+            vec!["morino-daemon", "pair", "--no-qr", "status"],
+            vec!["morino-daemon", "pair", "revoke"],
+        ] {
+            assert!(parse_with_env(&args, None).is_err(), "{args:?}");
+        }
+        assert!(
+            parse_with_all_env(
+                &["morino-daemon", "pair"],
+                None,
+                Some(PathBuf::from("relative.sock"))
+            )
+            .is_err()
+        );
+        for args in [
+            vec!["morino-daemon", "pair", "--help"],
+            vec!["morino-daemon", "pair", "revoke", "--help"],
+            vec!["morino-daemon", "pair", "transport", "--help"],
+            vec!["morino-daemon", "pair", "transport", "relay", "--help"],
+        ] {
+            assert_eq!(
+                Cli::try_parse_from(&args).unwrap_err().kind(),
+                ErrorKind::DisplayHelp,
+                "{args:?}"
+            );
+        }
+
+        let Action::Pair(action) =
+            parse_with_env(&["morino-daemon", "pair", "transport", "--json"], None).unwrap()
+        else {
+            panic!("expected transport show");
+        };
+        assert!(action.json);
+        assert_eq!(
+            action.command,
+            PairCommand::Transport(TransportCommand::Show)
+        );
+
+        let Action::Pair(action) = parse_with_env(
+            &[
+                "morino-daemon",
+                "pair",
+                "transport",
+                "direct",
+                "--advertise",
+                "box.example.com",
+                "--advertise",
+                "100.64.0.8",
+            ],
+            None,
+        )
+        .unwrap() else {
+            panic!("expected transport direct");
+        };
+        assert_eq!(
+            action.command,
+            PairCommand::Transport(TransportCommand::Direct {
+                advertise: vec!["box.example.com".into(), "100.64.0.8".into()],
+            })
+        );
+
+        let Action::Pair(action) = parse_with_env(
+            &[
+                "morino-daemon",
+                "pair",
+                "transport",
+                "relay",
+                "--provider",
+                "cloudflare",
+                "--url",
+                "https://relay.example.com",
+                "--secret-stdin",
+            ],
+            None,
+        )
+        .unwrap() else {
+            panic!("expected transport relay");
+        };
+        assert_eq!(
+            action.command,
+            PairCommand::Transport(TransportCommand::Relay {
+                provider: "cloudflare".into(),
+                url: Some("https://relay.example.com".into()),
+                secret_stdin: true,
+            })
+        );
+
+        assert!(
+            parse_with_env(
+                &[
+                    "morino-daemon",
+                    "pair",
+                    "transport",
+                    "relay",
+                    "--provider",
+                    "bad"
+                ],
+                None
+            )
+            .is_err()
+        );
+        assert!(parse_with_env(&["morino-daemon", "pair", "--plain", "transport"], None).is_err());
     }
 }

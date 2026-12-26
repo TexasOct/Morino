@@ -33,7 +33,8 @@ use morino_wire::{
     local_tls::{OPERATION_LOCAL_TLS_ENROLL, OPERATION_LOCAL_TLS_SETTINGS},
     pairing::{
         OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL, OPERATION_PAIRING_DECIDE,
-        OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS,
+        OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS, OPERATION_PAIRING_TRANSPORT_GET,
+        OPERATION_PAIRING_TRANSPORT_SET,
     },
     pty::{
         OPERATION_PTY_CLOSE, OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING,
@@ -124,6 +125,8 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         OPERATION_PAIRING_DECIDE => crate::remote_tls::decide(state, origin, request),
         OPERATION_PAIRING_CANCEL => crate::remote_tls::cancel(state, origin, request),
         OPERATION_PAIRING_REVOKE => crate::remote_tls::revoke(state, request),
+        OPERATION_PAIRING_TRANSPORT_GET => crate::remote_tls::transport_get(state, request),
+        OPERATION_PAIRING_TRANSPORT_SET => crate::remote_tls::transport_set(state, origin, request),
         OPERATION_HOST_BROWSE_DIRECTORIES => {
             crate::backend::host_paths::browse_directories(state, request)
         }

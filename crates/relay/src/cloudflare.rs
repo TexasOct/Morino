@@ -4,28 +4,38 @@ use std::{
     future::Future,
     io,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
 use morino_transport::remote_tls::{BoxedAsyncStream, RelayDialPurpose};
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::{
+    io::{AsyncReadExt, ReadHalf},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
+};
 
 use crate::{
     auth::{
         decode_device_key_b64, derive_device_key, encode_device_key_b64, normalize_host_id,
-        sign_client_connect_header, sign_host_control_header, sign_host_stream_header,
-        sign_pair_token,
+        sign_client_connect_header, sign_host_control_header, sign_host_standby_header,
+        sign_host_stream_header, sign_pair_token,
     },
     model::{
-        RelayClientGrant, RelayDialer, RelayEndpoint, RelayHostControl, RelayIncoming,
-        RelayProviderKind, RelayStatus,
+        P2pHostEvent, P2pHostSignaling, RelayClientGrant, RelayDialer, RelayEndpoint,
+        RelayHostControl, RelayIncoming, RelayProviderKind, RelayStatus,
     },
     protocol::{
-        ClientStreamSignal, ControlFromHost, ControlToHost, PATH_CLIENT_CONNECT, PATH_HOST_CONTROL,
-        PATH_HOST_STREAM_PREFIX, PING_TEXT, PONG_TEXT,
+        ClientStreamSignal, ControlFromHost, ControlToHost, HostStandbySignal, MAX_STANDBY_POOL,
+        PATH_CLIENT_CONNECT, PATH_HOST_CONTROL, PATH_HOST_STANDBY, PATH_HOST_STREAM_PREFIX,
+        PING_TEXT, PONG_TEXT,
     },
-    ws::{WsFrame, build_ws_url, connect_ws},
+    ws::{
+        MAX_WRITE_CHUNK_BYTES, WsConnection, WsFrame, WsReadHalf, WsWriteHalf, build_ws_url,
+        connect_ws, read_frame, write_frame,
+    },
 };
 
 const MAX_CONCURRENT_DATA_STREAMS: usize = 64;
@@ -42,6 +52,7 @@ pub struct CloudflareRelayHost {
     status: Arc<Mutex<RelayStatus>>,
     revoked: Arc<Mutex<BTreeSet<String>>>,
     cmd_tx: mpsc::UnboundedSender<ControlFromHost>,
+    p2p_signaling: Mutex<Option<P2pHostSignaling>>,
     stop_tx: watch::Sender<bool>,
 }
 
@@ -72,7 +83,14 @@ impl CloudflareRelayHost {
         let revoked = Arc::new(Mutex::new(revoked_set));
         let (incoming_tx, incoming_rx) = mpsc::channel(MAX_CONCURRENT_DATA_STREAMS);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (p2p_tx, p2p_rx) = mpsc::channel(64);
         let (stop_tx, stop_rx) = watch::channel(false);
+
+        let p2p_signaling = P2pHostSignaling {
+            relay_url: trimmed_url.clone(),
+            events: p2p_rx,
+            outbound: cmd_tx.clone(),
+        };
 
         let host = Arc::new(Self {
             url: trimmed_url.clone(),
@@ -81,6 +99,7 @@ impl CloudflareRelayHost {
             status: status.clone(),
             revoked: revoked.clone(),
             cmd_tx,
+            p2p_signaling: Mutex::new(Some(p2p_signaling)),
             stop_tx,
         });
 
@@ -91,6 +110,7 @@ impl CloudflareRelayHost {
             status,
             revoked,
             incoming_tx,
+            p2p_tx,
             stream_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_DATA_STREAMS)),
         };
         tokio::spawn(run_control_loop(task_ctx, cmd_rx, stop_rx));
@@ -148,6 +168,10 @@ impl RelayHostControl for CloudflareRelayHost {
             device_id: trimmed.to_owned(),
         });
     }
+
+    fn take_p2p_signaling(&self) -> Option<P2pHostSignaling> {
+        self.p2p_signaling.lock().ok()?.take()
+    }
 }
 
 struct ControlLoopContext {
@@ -157,6 +181,7 @@ struct ControlLoopContext {
     status: Arc<Mutex<RelayStatus>>,
     revoked: Arc<Mutex<BTreeSet<String>>>,
     incoming_tx: mpsc::Sender<BoxedAsyncStream>,
+    p2p_tx: mpsc::Sender<P2pHostEvent>,
     stream_slots: Arc<Semaphore>,
 }
 
@@ -257,6 +282,23 @@ async fn run_control_loop(
             endpoint_summary: ctx.url.clone(),
         });
 
+        let (mut ws_read, mut ws_write) = ws.into_parts();
+        let (frame_tx, mut frame_rx) = mpsc::channel::<io::Result<Option<WsFrame>>>(32);
+        let reader_task = tokio::spawn(async move {
+            loop {
+                let next = read_frame(&mut ws_read, false).await;
+                let done = !matches!(next, Ok(Some(_)));
+                if frame_tx.send(next).await.is_err() || done {
+                    break;
+                }
+            }
+        });
+
+        let (conn_stop_tx, _) = watch::channel(false);
+        let standby_active = Arc::new(AtomicUsize::new(0));
+        let (standby_replenish_tx, mut standby_replenish_rx) = mpsc::unbounded_channel::<()>();
+        let mut standby_target: usize = 0;
+
         let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let _ = heartbeat.tick().await;
@@ -265,37 +307,74 @@ async fn run_control_loop(
             tokio::select! {
                 biased;
                 () = async { let _ = stop_rx.wait_for(|v| *v).await; } => {
-                    let _ = ws.send_close().await;
+                    conn_stop_tx.send_replace(true);
+                    reader_task.abort();
+                    let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
                     return;
                 }
                 cmd = cmd_rx.recv() => {
                     if let Some(cmd) = cmd {
                         if let Ok(json) = serde_json::to_string(&cmd)
-                            && let Err(e) = ws.send_text(&json).await
+                            && let Err(e) = write_frame(&mut ws_write, 0x1, json.as_bytes(), true).await
                         {
                             break Some(e.to_string());
                         }
                     } else {
-                        let _ = ws.send_close().await;
+                        conn_stop_tx.send_replace(true);
+                        reader_task.abort();
+                        let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
                         return;
                     }
                 }
+                Some(()) = standby_replenish_rx.recv() => {
+                    ensure_standby_pool(
+                        &ctx,
+                        standby_target,
+                        &standby_active,
+                        &standby_replenish_tx,
+                        &conn_stop_tx,
+                    );
+                }
                 _ = heartbeat.tick() => {
                     // Uses DO auto-response ("ping" -> "pong") without waking the Durable Object.
-                    if let Err(e) = ws.send_text(PING_TEXT).await {
+                    if let Err(e) = write_frame(&mut ws_write, 0x1, PING_TEXT.as_bytes(), true).await {
                         break Some(e.to_string());
                     }
                 }
-                frame = ws.recv_frame() => match frame {
-                    Ok(Some(WsFrame::Text(text))) => {
+                frame = frame_rx.recv() => match frame {
+                    Some(Ok(Some(WsFrame::Text(text)))) => {
                         if text == PONG_TEXT {
                             continue;
                         }
                         if let Ok(msg) = serde_json::from_str::<ControlToHost>(&text) {
                             match msg {
-                                ControlToHost::Ready { .. } => {}
+                                ControlToHost::Ready {
+                                    standby_target: advertised,
+                                    p2p_supported,
+                                    stun_addr,
+                                    ..
+                                } => {
+                                    let _ = ctx.p2p_tx.try_send(P2pHostEvent::ServerReady {
+                                        p2p_supported,
+                                        stun_addr,
+                                    });
+                                    standby_target = (advertised as usize).min(MAX_STANDBY_POOL as usize);
+                                    ensure_standby_pool(
+                                        &ctx,
+                                        standby_target,
+                                        &standby_active,
+                                        &standby_replenish_tx,
+                                        &conn_stop_tx,
+                                    );
+                                }
                                 ControlToHost::OpenStream { stream_id, .. } => {
                                     spawn_data_stream(&ctx, stream_id);
+                                }
+                                ControlToHost::P2pOffer(offer) => {
+                                    let _ = ctx.p2p_tx.try_send(P2pHostEvent::Offer(offer));
+                                }
+                                ControlToHost::P2pCandidate(candidate) => {
+                                    let _ = ctx.p2p_tx.try_send(P2pHostEvent::Candidate(candidate));
                                 }
                                 ControlToHost::Error { message, .. } => {
                                     ctx.set_status(RelayStatus::Error { message });
@@ -303,18 +382,22 @@ async fn run_control_loop(
                             }
                         }
                     }
-                    Ok(Some(WsFrame::Ping(payload))) => {
-                        if let Err(e) = ws.send_pong(&payload).await {
+                    Some(Ok(Some(WsFrame::Ping(payload)))) => {
+                        if let Err(e) = write_frame(&mut ws_write, 0xA, &payload, true).await {
                             break Some(e.to_string());
                         }
                     }
-                    Ok(Some(WsFrame::Pong(_))) | Ok(Some(WsFrame::Binary(_))) => {}
-                    Ok(Some(WsFrame::Close)) | Ok(None) => break Some("relay control closed".into()),
-                    Err(e) => break Some(e.to_string()),
+                    Some(Ok(Some(WsFrame::Pong(_)))) | Some(Ok(Some(WsFrame::Binary(_)))) => {}
+                    Some(Ok(Some(WsFrame::Close))) | Some(Ok(None)) | None => {
+                        break Some("relay control closed".into());
+                    }
+                    Some(Err(e)) => break Some(e.to_string()),
                 }
             }
         };
 
+        conn_stop_tx.send_replace(true);
+        reader_task.abort();
         attempt = attempt.saturating_add(1);
         ctx.set_status(RelayStatus::Reconnecting {
             attempt,
@@ -333,6 +416,247 @@ async fn sleep_or_stop(duration: Duration, stop_rx: &mut watch::Receiver<bool>) 
         _ = stop_rx.wait_for(|v| *v) => true,
         () = tokio::time::sleep(duration) => false,
     }
+}
+
+struct StandbySlotGuard {
+    active: Arc<AtomicUsize>,
+    released: bool,
+}
+
+impl StandbySlotGuard {
+    fn release(&mut self, replenish_tx: &mpsc::UnboundedSender<()>) {
+        if !self.released {
+            self.released = true;
+            self.active.fetch_sub(1, Ordering::AcqRel);
+            let _ = replenish_tx.send(());
+        }
+    }
+}
+
+impl Drop for StandbySlotGuard {
+    fn drop(&mut self) {
+        if !self.released {
+            self.released = true;
+            self.active.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+enum StandbyWriterCmd {
+    Pong(Vec<u8>),
+    StartPipe(ReadHalf<tokio::io::DuplexStream>),
+    Close,
+}
+
+fn ensure_standby_pool(
+    ctx: &ControlLoopContext,
+    target: usize,
+    active: &Arc<AtomicUsize>,
+    replenish_tx: &mpsc::UnboundedSender<()>,
+    conn_stop_tx: &watch::Sender<bool>,
+) {
+    if target == 0 || *conn_stop_tx.borrow() {
+        return;
+    }
+    while active.load(Ordering::Acquire) < target {
+        let Ok(permit) = ctx.stream_slots.clone().try_acquire_owned() else {
+            return;
+        };
+        active.fetch_add(1, Ordering::AcqRel);
+        let guard = StandbySlotGuard {
+            active: active.clone(),
+            released: false,
+        };
+        tokio::spawn(run_standby_stream(
+            ctx.url.clone(),
+            ctx.secret.clone(),
+            ctx.host_id.clone(),
+            ctx.incoming_tx.clone(),
+            permit,
+            guard,
+            replenish_tx.clone(),
+            conn_stop_tx.subscribe(),
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_standby_stream(
+    url: String,
+    secret: Vec<u8>,
+    host_id: String,
+    incoming_tx: mpsc::Sender<BoxedAsyncStream>,
+    _permit: OwnedSemaphorePermit,
+    mut guard: StandbySlotGuard,
+    replenish_tx: mpsc::UnboundedSender<()>,
+    mut conn_stop_rx: watch::Receiver<bool>,
+) {
+    let Ok(standby_url) = build_ws_url(&url, PATH_HOST_STANDBY) else {
+        return;
+    };
+    let Ok(auth_header) = sign_host_standby_header(&secret, &host_id) else {
+        return;
+    };
+    let connect_res = tokio::select! {
+        biased;
+        _ = conn_stop_rx.wait_for(|v| *v) => return,
+        res = tokio::time::timeout(Duration::from_secs(10), connect_ws(&standby_url, &auth_header)) => res,
+    };
+    let ws = match connect_res {
+        Ok(Ok(ws)) => ws,
+        _ => {
+            if !sleep_or_stop(Duration::from_secs(1), &mut conn_stop_rx).await {
+                guard.release(&replenish_tx);
+            }
+            return;
+        }
+    };
+
+    let (mut ws_read, ws_write) = ws.into_parts();
+    let (ctrl_tx, ctrl_rx) = mpsc::channel::<StandbyWriterCmd>(16);
+    let writer_stop_rx = conn_stop_rx.clone();
+    tokio::spawn(run_standby_writer(ws_write, ctrl_rx, writer_stop_rx));
+
+    let assigned = loop {
+        match read_frame(&mut ws_read, false).await {
+            Ok(Some(WsFrame::Text(text))) if text == PONG_TEXT => continue,
+            Ok(Some(WsFrame::Ping(payload))) => {
+                let _ = ctrl_tx.try_send(StandbyWriterCmd::Pong(payload));
+            }
+            Ok(Some(WsFrame::Text(text))) => {
+                if let Ok(HostStandbySignal::Assigned { .. }) =
+                    serde_json::from_str::<HostStandbySignal>(&text)
+                {
+                    break true;
+                }
+            }
+            Ok(Some(WsFrame::Pong(_))) | Ok(Some(WsFrame::Binary(_))) => {}
+            Ok(Some(WsFrame::Close)) | Ok(None) | Err(_) => break false,
+        }
+    };
+
+    if !assigned {
+        let _ = ctrl_tx.try_send(StandbyWriterCmd::Close);
+        if !sleep_or_stop(Duration::from_secs(1), &mut conn_stop_rx).await {
+            guard.release(&replenish_tx);
+        }
+        return;
+    }
+
+    // Immediately replenish the standby pool before serving the assigned stream.
+    guard.release(&replenish_tx);
+
+    let (app_end, pump_end) = tokio::io::duplex(256 * 1024);
+    let (pipe_read, mut pipe_write) = tokio::io::split(pump_end);
+    if ctrl_tx
+        .send(StandbyWriterCmd::StartPipe(pipe_read))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if incoming_tx.send(Box::new(app_end)).await.is_err() {
+        let _ = ctrl_tx.try_send(StandbyWriterCmd::Close);
+        return;
+    }
+
+    pump_assigned_reader(ws_read, &mut pipe_write, &ctrl_tx).await;
+    use tokio::io::AsyncWriteExt;
+    let _ = pipe_write.shutdown().await;
+    let _ = ctrl_tx.try_send(StandbyWriterCmd::Close);
+}
+
+async fn pump_assigned_reader(
+    mut ws_read: WsReadHalf,
+    pipe_write: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    ctrl_tx: &mpsc::Sender<StandbyWriterCmd>,
+) {
+    use tokio::io::AsyncWriteExt;
+    while let Ok(Some(frame)) = read_frame(&mut ws_read, false).await {
+        match frame {
+            WsFrame::Binary(data) => {
+                if pipe_write.write_all(&data).await.is_err() {
+                    break;
+                }
+            }
+            WsFrame::Ping(payload) => {
+                let _ = ctrl_tx.try_send(StandbyWriterCmd::Pong(payload));
+            }
+            WsFrame::Text(_) | WsFrame::Pong(_) => {}
+            WsFrame::Close => break,
+        }
+    }
+}
+
+async fn run_standby_writer(
+    mut ws_write: WsWriteHalf,
+    mut ctrl_rx: mpsc::Receiver<StandbyWriterCmd>,
+    mut conn_stop_rx: watch::Receiver<bool>,
+) {
+    use tokio::io::AsyncWriteExt;
+    let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let _ = heartbeat.tick().await;
+
+    let mut pipe_read = loop {
+        tokio::select! {
+            biased;
+            () = async { let _ = conn_stop_rx.wait_for(|v| *v).await; } => {
+                let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
+                let _ = ws_write.shutdown().await;
+                return;
+            }
+            cmd = ctrl_rx.recv() => match cmd {
+                Some(StandbyWriterCmd::Pong(payload)) => {
+                    if write_frame(&mut ws_write, 0xA, &payload, true).await.is_err() {
+                        return;
+                    }
+                }
+                Some(StandbyWriterCmd::StartPipe(pipe)) => break pipe,
+                Some(StandbyWriterCmd::Close) | None => {
+                    let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
+                    let _ = ws_write.shutdown().await;
+                    return;
+                }
+            },
+            _ = heartbeat.tick() => {
+                if write_frame(&mut ws_write, 0x1, PING_TEXT.as_bytes(), true).await.is_err() {
+                    return;
+                }
+            }
+        }
+    };
+
+    // Active phase: control-loop reconnects no longer terminate this stream.
+    let mut out_buf = vec![0u8; MAX_WRITE_CHUNK_BYTES];
+    loop {
+        tokio::select! {
+            cmd = ctrl_rx.recv() => match cmd {
+                Some(StandbyWriterCmd::Pong(payload)) => {
+                    if write_frame(&mut ws_write, 0xA, &payload, true).await.is_err() {
+                        break;
+                    }
+                }
+                Some(StandbyWriterCmd::StartPipe(_)) => {}
+                Some(StandbyWriterCmd::Close) | None => {
+                    let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
+                    break;
+                }
+            },
+            read = pipe_read.read(&mut out_buf) => match read {
+                Ok(0) | Err(_) => {
+                    let _ = write_frame(&mut ws_write, 0x8, &[], true).await;
+                    break;
+                }
+                Ok(n) => {
+                    if write_frame(&mut ws_write, 0x2, &out_buf[..n], true).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let _ = ws_write.shutdown().await;
 }
 
 fn spawn_data_stream(ctx: &ControlLoopContext, stream_id: String) {
@@ -360,7 +684,7 @@ fn spawn_data_stream(ctx: &ControlLoopContext, stream_id: String) {
         else {
             return;
         };
-        let byte_stream = ws.into_byte_stream();
+        let byte_stream = WsConnection::into_byte_stream(ws);
         let _ = incoming_tx.send(byte_stream).await;
     });
 }

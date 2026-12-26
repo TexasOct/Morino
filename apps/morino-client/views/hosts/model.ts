@@ -41,10 +41,54 @@ export interface PairedDevice {
   connected: boolean;
 }
 
+export type TransportMode = "direct" | "relay";
+export type RelayProviderKind = "cloudflare_worker" | "tailscale";
+
+export type RelayStatus =
+  | { state: "disabled" }
+  | { state: "connecting" }
+  | { state: "needs_auth"; authUrl: string }
+  | { state: "connected"; endpointSummary: string }
+  | { state: "reconnecting"; attempt: number; lastError: string | null }
+  | { state: "error"; message: string };
+
+export interface RelayProviderAvailability {
+  kind: RelayProviderKind;
+  available: boolean;
+  reason: string | null;
+}
+
+export interface TransportSnapshot {
+  mode: TransportMode;
+  direct: {
+    listeningPort: number | null;
+    endpoints: string[];
+    advertiseHosts: string[];
+    managedByEnv: boolean;
+  };
+  relay: {
+    provider: RelayProviderKind | null;
+    url: string | null;
+    secretConfigured: boolean;
+    managedByEnv: boolean;
+    status: RelayStatus;
+  };
+  availableProviders: RelayProviderAvailability[];
+}
+
+export interface TransportEnvelope {
+  ok: boolean;
+  error: string | null;
+  transport: TransportSnapshot | null;
+  synced: boolean;
+  syncError: string | null;
+}
+
 export interface PairingStatus {
   active: PairingSession | null;
   pending: PendingPair | null;
   devices: PairedDevice[];
+  transport: TransportSnapshot | null;
 }
 
 export interface PairingEnvelope {
@@ -188,6 +232,152 @@ function parsePending(raw: unknown): PendingPair | null {
   };
 }
 
+function parseRelayStatus(raw: unknown): RelayStatus {
+  if (typeof raw !== "object" || raw === null) return { state: "disabled" };
+  const data = raw as Record<string, unknown>;
+  switch (data.state) {
+    case "connecting":
+      return { state: "connecting" };
+    case "needs_auth":
+      return { state: "needs_auth", authUrl: asString(data.auth_url ?? data.authUrl) ?? "" };
+    case "connected":
+      return {
+        state: "connected",
+        endpointSummary: asString(data.endpoint_summary ?? data.endpointSummary) ?? "",
+      };
+    case "reconnecting":
+      return {
+        state: "reconnecting",
+        attempt: typeof data.attempt === "number" ? data.attempt : 1,
+        lastError: asString(data.last_error ?? data.lastError),
+      };
+    case "error":
+      return { state: "error", message: asString(data.message) ?? "" };
+    default:
+      return { state: "disabled" };
+  }
+}
+
+export function parseTransportSnapshot(raw: unknown): TransportSnapshot | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const mode: TransportMode = data.mode === "relay" ? "relay" : "direct";
+  const directRaw = (typeof data.direct === "object" && data.direct !== null
+    ? data.direct
+    : {}) as Record<string, unknown>;
+  const relayRaw = (typeof data.relay === "object" && data.relay !== null
+    ? data.relay
+    : {}) as Record<string, unknown>;
+  const providerRaw = relayRaw.provider;
+  const provider: RelayProviderKind | null =
+    providerRaw === "cloudflare_worker" || providerRaw === "tailscale"
+      ? providerRaw
+      : null;
+  const providers: RelayProviderAvailability[] = Array.isArray(data.available_providers)
+    ? data.available_providers.flatMap((entry) => {
+        if (typeof entry !== "object" || entry === null) return [];
+        const item = entry as Record<string, unknown>;
+        const kind = item.kind;
+        if (kind !== "cloudflare_worker" && kind !== "tailscale") return [];
+        return [{
+          kind,
+          available: item.available === true,
+          reason: asString(item.reason),
+        }];
+      })
+    : [];
+  return {
+    mode,
+    direct: {
+      listeningPort: typeof directRaw.listening_port === "number" ? directRaw.listening_port : null,
+      endpoints: Array.isArray(directRaw.endpoints)
+        ? directRaw.endpoints.filter((item): item is string => typeof item === "string")
+        : [],
+      advertiseHosts: Array.isArray(directRaw.advertise_hosts)
+        ? directRaw.advertise_hosts.filter((item): item is string => typeof item === "string")
+        : [],
+      managedByEnv: directRaw.managed_by_env === true,
+    },
+    relay: {
+      provider,
+      url: asString(relayRaw.url),
+      secretConfigured: relayRaw.secret_configured === true,
+      managedByEnv: relayRaw.managed_by_env === true,
+      status: parseRelayStatus(relayRaw.status),
+    },
+    availableProviders: providers,
+  };
+}
+
+export function parseTransportEnvelope(raw: string): TransportEnvelope {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") {
+      return { ok: false, error: "invalid transport response", transport: null, synced: false, syncError: null };
+    }
+    return {
+      ok: parsed.ok === true,
+      error: typeof parsed.error === "string" ? parsed.error : null,
+      transport: parseTransportSnapshot(parsed.transport),
+      synced: parsed.synced === true,
+      syncError: asString(parsed.syncError),
+    };
+  } catch {
+    return { ok: false, error: "invalid transport response", transport: null, synced: false, syncError: null };
+  }
+}
+
+export function transportProviderName(kind: RelayProviderKind | null): string {
+  if (kind === "tailscale") return "Tailscale";
+  return "Cloudflare Worker";
+}
+
+export function transportStatusTone(snapshot: TransportSnapshot | null): "done" | "running" | "warning" | "error" | "muted" {
+  if (!snapshot) return "muted";
+  if (snapshot.mode === "direct") {
+    return snapshot.direct.listeningPort !== null ? "done" : "muted";
+  }
+  switch (snapshot.relay.status.state) {
+    case "connected":
+      return "done";
+    case "connecting":
+    case "reconnecting":
+      return "running";
+    case "needs_auth":
+      return "warning";
+    case "error":
+      return "error";
+    default:
+      return "muted";
+  }
+}
+
+export function transportSummaryMeta(
+  snapshot: TransportSnapshot | null,
+  translate: (key: string, params?: Record<string, string>) => string,
+): string {
+  if (!snapshot) return "—";
+  if (snapshot.mode === "direct") {
+    const port = snapshot.direct.listeningPort;
+    return port !== null
+      ? `${translate("navigator-transport-mode-direct")} · :${port}`
+      : translate("navigator-transport-mode-direct");
+  }
+  const provider = snapshot.relay.provider === "tailscale" ? "Tailscale" : "Cloudflare";
+  switch (snapshot.relay.status.state) {
+    case "connected":
+      return `${translate("navigator-transport-mode-relay")} · ${provider}`;
+    case "connecting":
+      return `${translate("navigator-transport-mode-relay")} · ${translate("navigator-transport-status-connecting")}`;
+    case "reconnecting":
+      return `${translate("navigator-transport-mode-relay")} · ${translate("navigator-transport-status-reconnecting")}`;
+    case "error":
+      return `${translate("navigator-transport-mode-relay")} · ${translate("navigator-transport-status-error")}`;
+    default:
+      return `${translate("navigator-transport-mode-relay")} · ${provider}`;
+  }
+}
+
 export function parsePairingStatus(raw: unknown): PairingStatus | null {
   if (typeof raw !== "object" || raw === null) return null;
   const data = raw as Record<string, unknown>;
@@ -210,6 +400,7 @@ export function parsePairingStatus(raw: unknown): PairingStatus | null {
     active: parseSession(data.active),
     pending: parsePending(data.pending),
     devices,
+    transport: parseTransportSnapshot(data.transport),
   };
 }
 
@@ -319,6 +510,7 @@ export interface ClientPairingSnapshot {
 export type HostPage =
   | { kind: "list" }
   | { kind: "details"; target: HostTarget }
+  | { kind: "transport"; target: HostTarget }
   | { kind: "devices"; target: HostTarget }
   | { kind: "projects"; target: HostTarget }
   | { kind: "pairHost"; target: HostTarget; returnTo: PairReturn }

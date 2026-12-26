@@ -1,17 +1,93 @@
-# Morino Cloudflare Worker Relay (`workers-rs`)
+# morino-relay-server (`apps/morino-relay`)
 
-Self-hostable WAN relay for Morino built with Cloudflare's official Rust SDK (`worker` crate), Durable Objects (SQLite backend), and the WebSocket Hibernation API.
+Unified L5 server crate providing both the **native Rust binary** (`morino-relay-server`) and the **Cloudflare Worker** (`wasm32` `cdylib`, Durable Objects + WebSocket Hibernation) from a single crate at `apps/morino-relay`.
 
-## Architecture
+- **Native binary** (`cfg(not(target_arch = "wasm32"))`): integrates a `MorinoRelayV1` WebSocket relay (with pre-warmed standby stream pool), P2P ICE signaling (`/v1/p2p/signal`), and an RFC 5389 UDP STUN reflector. Switch roles with `--mode auto|relay-only|p2p-only` (default: `auto`). Depends only on `morino-relay` (zero browser/UI/backend crates).
+- **Cloudflare Worker** (`cfg(target_arch = "wasm32")`): self-hostable `relay-only` edge deployment built with `workers-rs`, SQLite-backed Durable Objects for replay/revocation tracking, and WebSocket Hibernation auto-response (`"ping"` → `"pong"`).
 
-- **Zero-Trust E2EE**: The Worker only forwards opaque binary WebSocket frames. Morino's inner TLS 1.3 + server SPKI pinning + per-device mTLS runs end-to-end between client and daemon.
-- **Outer Edge Auth (`MorinoRelayV1`)**: Every upgrade request is authenticated in the `Authorization` header with domain-separated HMAC-SHA256 subkeys derived from a single `RELAY_SECRET`:
-  - `host` — daemon control (`/v1/host/control`) and data (`/v1/host/stream/:stream_id`) sockets
-  - `client` — paired devices (`/v1/connect`), using per-device derived keys (clients never hold `RELAY_SECRET`)
-  - `pair` — short-lived single-purpose WAN pairing tokens (`/v1/connect`)
-- **Edge Revocation & Hibernation**: Revoked device IDs and recent nonces are persisted in Durable Object SQLite storage. Daemon keepalive `"ping"` → `"pong"` is handled via `set_websocket_auto_response` so idle hosts hibernate at zero active compute duration.
+## Security model
 
-## Quick Start
+- **End-to-end encrypted inner tunnel**: Relays only forward opaque binary WebSocket frames. Morino's inner TLS 1.3 + SPKI pinning + per-device mTLS stays end-to-end between client and daemon.
+- **Outer HMAC auth (`MorinoRelayV1`)**: Domain-separated `host`, `client`, and `pair` roles, nonce replay tracking, and instant device revocation derived from a single shared secret:
+  - `host`: daemon control (`/v1/host/control`), data (`/v1/host/stream/:stream_id`), and standby (`/v1/host/standby`, native) sockets
+  - `client`: paired devices (`/v1/connect`), using per-device derived keys (clients never hold the shared secret)
+  - `pair`: short-lived single-purpose WAN pairing tokens (`/v1/connect`)
+- **No secret in argv**: Supply the shared secret via `--secret-file` (`chmod 600`), `MORINO_RELAY_SECRET`, or Wrangler secret `RELAY_SECRET`.
+
+## Native binary quick start
+
+1. Build the release binary:
+   ```sh
+   cargo build -p morino-relay-server --release --locked
+   ```
+2. Generate a 256-bit shared secret (owner-only file):
+   ```sh
+   install -d -m 700 /etc/morino-relay
+   ./target/release/morino-relay-server --generate-secret > /etc/morino-relay/relay.secret
+   chmod 600 /etc/morino-relay/relay.secret
+   ```
+3. Run behind Caddy (recommended, automatic HTTPS/WSS):
+   ```sh
+   morino-relay-server --listen 127.0.0.1:8787 --secret-file /etc/morino-relay/relay.secret
+   ```
+   Caddyfile:
+   ```text
+   relay.example.com {
+       reverse_proxy 127.0.0.1:8787
+   }
+   ```
+4. Or terminate TLS 1.3 directly (forces HTTP/1.1 ALPN for WebSocket upgrades):
+   ```sh
+   morino-relay-server \
+     --listen 0.0.0.0:443 \
+     --secret-file /etc/morino-relay/relay.secret \
+     --tls-cert /etc/letsencrypt/live/relay.example.com/fullchain.pem \
+     --tls-key /etc/letsencrypt/live/relay.example.com/privkey.pem
+   ```
+5. Point your Morino daemon at the self-hosted URL:
+   ```sh
+   morino-daemon pair transport relay --provider cloudflare --url https://relay.example.com
+   ```
+   (Paste the contents of `/etc/morino-relay/relay.secret` when prompted, or pass `--secret-stdin`.)
+
+### Environment variables
+
+| Variable | CLI flag | Default |
+| --- | --- | --- |
+| `MORINO_RELAY_LISTEN` | `--listen` | `127.0.0.1:8787` |
+| `MORINO_RELAY_MODE` | `--mode` | `auto` (`auto` \| `relay-only` \| `p2p-only`) |
+| `MORINO_RELAY_STUN_LISTEN` | `--stun-listen` | same as `--listen` (when P2P enabled) |
+| `MORINO_RELAY_STUN_PUBLIC_ADDR` | `--stun-public-addr` | auto (`:<port>` when unspecified) |
+| `MORINO_RELAY_SECRET_FILE` | `--secret-file` | — |
+| `MORINO_RELAY_SECRET` | — | — |
+| `MORINO_RELAY_TLS_CERT` | `--tls-cert` | — |
+| `MORINO_RELAY_TLS_KEY` | `--tls-key` | — |
+| `MORINO_RELAY_STANDBY_POOL` | `--standby-pool` | `2` (`0..=4`) |
+| `MORINO_RELAY_MAX_CONNECTIONS` | `--max-connections` | `1024` (`>= 4`) |
+
+> When running behind a reverse proxy (Caddy/Nginx) in `auto` or `p2p-only` mode, also bind and expose UDP STUN directly (e.g. `--stun-listen 0.0.0.0:3478 --stun-public-addr relay.example.com:3478`) and allow UDP `3478` in your VPS firewall.
+
+### systemd example
+
+```ini
+[Unit]
+Description=Morino Native Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=true
+LoadCredential=relay.secret:/etc/morino-relay/relay.secret
+ExecStart=/usr/local/bin/morino-relay-server --listen 127.0.0.1:8787 --secret-file %d/relay.secret
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Cloudflare Worker quick start (`wasm32`)
 
 1. Install local dependencies and `worker-build`:
    ```sh
@@ -23,7 +99,7 @@ Self-hostable WAN relay for Morino built with Cloudflare's official Rust SDK (`w
    ```sh
    openssl rand -base64 32
    ```
-3. Run locally with `workerd` (recommended for experiments):
+3. Run locally with `workerd`:
    ```sh
    cp .dev.vars.example .dev.vars   # paste your secret into .dev.vars (gitignored)
    npm run dev
@@ -47,3 +123,12 @@ Self-hostable WAN relay for Morino built with Cloudflare's official Rust SDK (`w
      "secret": "<same-secret>"
    }
    ```
+
+## Verify
+
+Target (`daemon-backend`): `L1/relay-server/bin`.
+
+```sh
+cargo nextest run -p morino-relay-server --bin morino-relay-server --locked --offline
+cd apps/morino-relay && worker-build --release
+```

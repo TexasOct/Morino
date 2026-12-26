@@ -8,21 +8,22 @@
 //! - Layer 2 (E2EE): Morino's inner TLS 1.3 + SPKI pinning + per-device mTLS
 //!   runs end-to-end inside opaque binary WebSocket frames; this Worker never
 //!   sees plaintext frames, PTY data, files, or pairing secrets.
+#![cfg(target_arch = "wasm32")]
 mod auth;
 mod protocol;
 
 use std::time::Duration;
 
-use auth::{verify_authorization, RelayClaims, RelayRole};
+use auth::{RelayClaims, RelayRole, verify_authorization};
 use protocol::{
-    ClientStreamSignal, ControlFromHost, ControlToHost, StreamPurpose, MAX_PAIRING_STREAMS,
-    PING_TEXT, PONG_TEXT,
+    ClientStreamSignal, ControlFromHost, ControlToHost, MAX_PAIRING_STREAMS, PING_TEXT, PONG_TEXT,
+    StreamPurpose,
 };
 use serde::{Deserialize, Serialize};
 use worker::{
-    durable_object, event, Context, Date, DurableObject, Env, Headers, Request, Response, Result,
-    Router, SqlStorageValue, State, WebSocket, WebSocketIncomingMessage, WebSocketPair,
-    WebSocketRequestResponsePair,
+    Context, Date, DurableObject, Env, Headers, Request, Response, Result, Router, SqlStorageValue,
+    State, WebSocket, WebSocketIncomingMessage, WebSocketPair, WebSocketRequestResponsePair,
+    durable_object, event,
 };
 
 const HEADER_VERIFIED_ROLE: &str = "x-morino-verified-role";

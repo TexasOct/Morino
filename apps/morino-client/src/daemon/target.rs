@@ -98,15 +98,20 @@ impl DaemonTarget {
                 device_id,
                 endpoints,
             } => {
-                let mut list = Vec::with_capacity(endpoints.len() + 1);
-                for ep in endpoints {
-                    if !ep.trim().is_empty() && !list.contains(ep) {
-                        list.push(ep.clone());
+                let list = if *port == 0 {
+                    Vec::new()
+                } else {
+                    let mut list = Vec::with_capacity(endpoints.len() + 1);
+                    for ep in endpoints {
+                        if !ep.trim().is_empty() && !list.contains(ep) {
+                            list.push(ep.clone());
+                        }
                     }
-                }
-                if !host.trim().is_empty() && !list.contains(host) {
-                    list.push(host.clone());
-                }
+                    if !host.trim().is_empty() && !list.contains(host) {
+                        list.push(host.clone());
+                    }
+                    list
+                };
                 Ok(Self::PairedTls {
                     endpoints: list,
                     port: *port,

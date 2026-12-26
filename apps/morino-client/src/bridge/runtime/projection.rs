@@ -316,6 +316,9 @@ pub(super) fn host_endpoint(daemon: &morino_ui_workspace::snapshot::DaemonRow) -
         DaemonEndpointSummary::Remote { host, port } => {
             ("remote".to_owned(), format!("{host}:{port}"))
         }
+        DaemonEndpointSummary::PairedTls { port: 0, .. } => {
+            ("pairedTls".to_owned(), "Relay".to_owned())
+        }
         DaemonEndpointSummary::PairedTls { host, port, .. } => {
             ("pairedTls".to_owned(), format!("{host}:{port}"))
         }

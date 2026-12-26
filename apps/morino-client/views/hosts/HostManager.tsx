@@ -17,6 +17,7 @@ import {
   parseClientPairingSnapshot,
   parsePairingEnvelope,
   parseProfileCatalog,
+  parseTransportEnvelope,
   type ClientPairingSnapshot,
   type HostPage,
   type HostTarget,
@@ -25,10 +26,16 @@ import {
   type PairReturn,
   type PendingPair,
   type ProfileEntry,
+  type TransportSnapshot,
 } from "@/hosts/model";
 import { HostRail } from "@/hosts/HostRail";
 import { HostDetails } from "@/hosts/HostDetails";
-import { DevicesSubpage, ProjectsSubpage } from "@/hosts/HostSubpages";
+import {
+  DevicesSubpage,
+  ProjectsSubpage,
+  TransportSubpage,
+  type TransportSavePayload,
+} from "@/hosts/HostSubpages";
 import {
   EditProfileDialogBody,
   PairClientDialogBody,
@@ -51,6 +58,9 @@ const pairingDevices = signal<PairedDevice[]>([]);
 const pairingRemaining = signal(0);
 const pairingTotal = signal(180);
 const pairingTarget = signal<HostTarget | null>(null);
+const transportSnapshot = signal<TransportSnapshot | null>(null);
+const transportSaving = signal(false);
+const transportError = signal<string | null>(null);
 
 const clientPairing = signal<ClientPairingSnapshot>({
   discovering: false,
@@ -121,6 +131,9 @@ function refreshPairingStatus(target: HostTarget) {
     if (parsed.ok && parsed.status) {
       pairingDevices.set(parsed.status.devices);
       pairingPending.set(parsed.status.pending);
+      if (parsed.status.transport) {
+        transportSnapshot.set(parsed.status.transport);
+      }
       if (parsed.status.active) {
         pairingSession.set(parsed.status.active);
         pairingRemaining.set(parsed.status.active.expiresInSecs);
@@ -131,6 +144,59 @@ function refreshPairingStatus(target: HostTarget) {
     }
   } catch {
     // Keep last status in offline/test harnesses.
+  }
+}
+
+function refreshTransport(target: HostTarget) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  const host = findHostForTarget(workspace(), target);
+  if (!host?.connected || !host.canManagePairing) {
+    transportSnapshot.set(null);
+    return;
+  }
+  try {
+    const parsed = parseTransportEnvelope(MorinoHosts.pairingTransportGet(key));
+    if (parsed.ok && parsed.transport) {
+      transportSnapshot.set(parsed.transport);
+      transportError.set(null);
+    } else if (parsed.error) {
+      transportError.set(parsed.error);
+    }
+  } catch {
+    // Keep last snapshot in offline/test harnesses.
+  }
+}
+
+function handleSaveTransport(target: HostTarget, payload: TransportSavePayload) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  transportSaving.set(true);
+  transportError.set(null);
+  try {
+    const parsed = parseTransportEnvelope(
+      MorinoHosts.pairingTransportSet(key, JSON.stringify(payload)),
+    );
+    if (parsed.ok && parsed.transport) {
+      transportSnapshot.set(parsed.transport);
+      loadProfiles();
+      refreshPairingStatus(target);
+      if (parsed.syncError) {
+        transportError.set(parsed.syncError);
+      } else {
+        void dispatch({
+          type: "ShowToast",
+          message: t("navigator-transport-updated"),
+          level: "info",
+        });
+      }
+    } else {
+      transportError.set(parsed.error ?? t("navigator-transport-unavailable"));
+    }
+  } catch {
+    transportError.set(t("navigator-transport-unavailable"));
+  } finally {
+    transportSaving.set(false);
   }
 }
 
@@ -243,6 +309,7 @@ function subdialogTitle(p: HostPage): string {
   switch (p.kind) {
     case "pairHost": return t("navigator-pair-new-device");
     case "pairClient": return t("navigator-pair-with-host");
+    case "transport": return t("navigator-transport-title");
     case "edit": return t("navigator-host-edit");
     case "remove": return t("navigator-host-delete");
     case "name": return t(p.projectId ? "navigator-rename-project" : "navigator-host-name");
@@ -294,13 +361,19 @@ export function HostManager() {
       page.set(compact ? { kind: "list" } : { kind: "details", target: { kind: "local" } });
       loadProfiles();
       refreshPairingStatus({ kind: "local" });
+      refreshTransport({ kind: "local" });
     });
 
     stopTimers();
     pollTimer = setInterval(() => {
       if (!open()) return;
       const current = page();
-      if (current.kind === "pairHost" || current.kind === "devices" || current.kind === "details") {
+      if (
+        current.kind === "pairHost" ||
+        current.kind === "devices" ||
+        current.kind === "details" ||
+        current.kind === "transport"
+      ) {
         refreshPairingStatus(current.target);
       }
     }, 1500);
@@ -332,8 +405,10 @@ export function HostManager() {
     selectedTarget.set(target);
     showArchived.set(false);
     error.set(null);
+    transportError.set(null);
     page.set({ kind: "details", target });
     refreshPairingStatus(target);
+    refreshTransport(target);
   };
 
   const handleConnect = (hostKeyOrProfileId: string) => {
@@ -438,12 +513,19 @@ export function HostManager() {
 
   const isDetailSubpage = () => {
     const p = page();
-    return p.kind === "devices" || p.kind === "projects";
+    return p.kind === "devices" || p.kind === "projects" || p.kind === "transport";
   };
 
   const subpageTarget = (): HostTarget => {
     const p = page();
-    if (p.kind === "devices" || p.kind === "projects" || p.kind === "details") return p.target;
+    if (
+      p.kind === "devices" ||
+      p.kind === "projects" ||
+      p.kind === "details" ||
+      p.kind === "transport"
+    ) {
+      return p.target;
+    }
     return selectedTarget();
   };
 
@@ -460,10 +542,17 @@ export function HostManager() {
         <PairHostDialogBody
           session={pairingSession}
           pending={pairingPending}
+          transport={transportSnapshot}
           remainingSecs={pairingRemaining}
           totalSecs={pairingTotal}
           error={error}
           busy={busy}
+          onOpenTransport={() => {
+            cancelActivePairing();
+            transportError.set(null);
+            refreshTransport(p.target);
+            page.set({ kind: "transport", target: p.target });
+          }}
           onRegenerate={() => beginHostPairing(p.target, p.returnTo)}
           onCopyLink={() => {
             const uri = pairingSession()?.pairUri;
@@ -669,8 +758,14 @@ export function HostManager() {
                     target={subpageTarget}
                     profiles={profiles}
                     deviceCount={() => pairingDevices().length}
+                    transport={transportSnapshot}
                     blocked={busy}
                     onPair={beginHostPairing}
+                    onOpenTransport={(tgt) => {
+                      transportError.set(null);
+                      refreshTransport(tgt);
+                      page.set({ kind: "transport", target: tgt });
+                    }}
                     onOpenDevices={(tgt) => { refreshPairingStatus(tgt); page.set({ kind: "devices", target: tgt }); }}
                     onOpenProjects={(tgt) => { showArchived.set(false); page.set({ kind: "projects", target: tgt }); }}
                     onConnect={handleConnect}
@@ -681,6 +776,16 @@ export function HostManager() {
                       error.set(null);
                       page.set({ kind: "name", target: tgt, projectId: null, currentName });
                     }}
+                  />
+                </If>
+                <If when={page().kind === "transport"}>
+                  <TransportSubpage
+                    target={subpageTarget}
+                    snapshot={transportSnapshot}
+                    deviceCount={() => pairingDevices().length}
+                    saving={transportSaving}
+                    error={transportError}
+                    onSave={(payload) => handleSaveTransport(subpageTarget(), payload)}
                   />
                 </If>
                 <If when={page().kind === "projects"}>
@@ -842,14 +947,30 @@ export function HostManager() {
                     onArchiveProject={handleArchiveProject}
                   />
                 </If>
-                <If when={page().kind !== "devices" && page().kind !== "projects"}>
+                <If when={page().kind === "transport"}>
+                  <TransportSubpage
+                    target={subpageTarget}
+                    snapshot={transportSnapshot}
+                    deviceCount={() => pairingDevices().length}
+                    saving={transportSaving}
+                    error={transportError}
+                    onSave={(payload) => handleSaveTransport(subpageTarget(), payload)}
+                  />
+                </If>
+                <If when={page().kind !== "devices" && page().kind !== "projects" && page().kind !== "transport"}>
                   <HostDetails
                     snapshot={workspace}
                     target={subpageTarget}
                     profiles={profiles}
                     deviceCount={() => pairingDevices().length}
+                    transport={transportSnapshot}
                     blocked={busy}
                     onPair={beginHostPairing}
+                    onOpenTransport={(tgt) => {
+                      transportError.set(null);
+                      refreshTransport(tgt);
+                      page.set({ kind: "transport", target: tgt });
+                    }}
                     onOpenDevices={(tgt) => { refreshPairingStatus(tgt); page.set({ kind: "devices", target: tgt }); }}
                     onOpenProjects={(tgt) => { showArchived.set(false); page.set({ kind: "projects", target: tgt }); }}
                     onConnect={handleConnect}

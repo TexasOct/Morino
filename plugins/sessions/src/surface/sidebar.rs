@@ -5,6 +5,7 @@
 //! neutral frame facts and localized copy.
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
 };
@@ -735,21 +736,66 @@ fn session_row(
     let drag_spec = drag.map(|(drag, placement)| drag.row_spec(resource.clone(), placement, title));
     let light_visible =
         computed(move || awaiting_perm.get() || status.get() != StatusLight::Normal);
-    let light_indicator = move || {
-        view()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .child(if awaiting_perm.get() {
+    let last_indicator = Cell::new((false, StatusLight::Running));
+    let retained_indicator = computed(move || {
+        let perm = awaiting_perm.get();
+        let current = status.get();
+        if perm || current != StatusLight::Normal {
+            last_indicator.set((perm, current));
+        }
+        last_indicator.get()
+    });
+    let indicator_body = view()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .child(when(
+            move || retained_indicator.get().0,
+            || {
                 style::icon("circle-dot")
                     .size(px(10.0))
                     .text_color(style::color(ColorRole::Warning))
                     .into_element()
-            } else {
-                style::status_light(status).into_element()
-            })
-            .into_element()
-    };
+            },
+        ))
+        .child(when(
+            move || !retained_indicator.get().0,
+            move || {
+                view()
+                    .flex_none()
+                    .w(px(dimension::STATUS_DOT))
+                    .h(px(dimension::STATUS_DOT))
+                    .rounded_full()
+                    .accessibility_elements_hidden(true)
+                    .bg(move || style::color(style::status_role(retained_indicator.get().1)))
+                    .style_when(
+                        || !reduce_motion(),
+                        |s| {
+                            s.transition_colors()
+                                .duration(motion::FEEDBACK_MS)
+                                .ease_out()
+                        },
+                    )
+                    .style_when(
+                        move || {
+                            !awaiting_perm.get()
+                                && status.get() == StatusLight::Running
+                                && style::animations_active()
+                        },
+                        |s| s.animate_pulse(),
+                    )
+            },
+        ));
+    let status_slot = style::animated_leading_slot(
+        light_visible,
+        dimension::SIDEBAR_STATUS_SLOT,
+        dimension::ICON,
+        0.0,
+        space::XS,
+        indicator_body,
+    )
+    .test_id("sidebar-row-status-slot")
+    .into_element();
     sidebar_open_row_button(
         "sidebar-session-row",
         resource,
@@ -759,8 +805,8 @@ fn session_row(
         placement,
         title,
         a11y,
-        light_visible,
-        light_indicator,
+        status_slot,
+        true,
         leading_icon.into_element(),
         drag_spec,
     )
@@ -805,23 +851,29 @@ fn external_panel_row(
     let sidebar_status = summary.as_ref().and_then(|s| s.sidebar_status.clone());
     let has_sidebar_status = sidebar_status.is_some();
     let renders_status = summary.as_ref().is_some_and(|s| s.renders_status);
-    let light_visible = computed(move || {
-        has_sidebar_status
-            || (!renders_status && status.is_some_and(|s| s.get() != StatusLight::Normal))
-    });
-    let light_indicator = move || {
+    let status_slot = if let Some(render) = &sidebar_status {
+        let render = render.clone();
         view()
+            .test_id("sidebar-row-status-slot")
             .flex_none()
+            .w(px(dimension::ICON))
+            .h(px(dimension::ICON))
             .items_center()
             .justify_center()
-            .child(if let Some(render) = &sidebar_status {
-                let render = render.clone();
-                dynamic(move || render()).into_element()
-            } else {
-                status
-                    .map(|s| style::status_light(s).into_element())
-                    .unwrap_or_else(|| view().into_element())
-            })
+            .child(dynamic(move || render()))
+            .into_element()
+    } else if !renders_status
+        && let Some(status) = status
+    {
+        style::animated_status_light(status, dimension::SIDEBAR_STATUS_SLOT, space::XS)
+            .test_id("sidebar-row-status-slot")
+            .into_element()
+    } else {
+        view()
+            .test_id("sidebar-row-status-slot")
+            .flex_none()
+            .w(px(0.0))
+            .h(px(dimension::ICON))
             .into_element()
     };
 
@@ -853,8 +905,8 @@ fn external_panel_row(
         placement,
         title,
         a11y,
-        light_visible,
-        light_indicator,
+        status_slot,
+        !has_sidebar_status,
         leading_icon.into_element(),
         drag_spec,
     )
@@ -870,8 +922,8 @@ fn sidebar_open_row_button(
     placement: Memo<SessionPlacement>,
     title: Memo<String>,
     a11y: Memo<String>,
-    light_visible: Memo<bool>,
-    light_indicator: impl Fn() -> AnyElement + 'static,
+    status_slot: AnyElement,
+    fixed_icon_slot: bool,
     leading_icon: AnyElement,
     drag_spec: Option<RowDragSpec>,
 ) -> impl IntoElement {
@@ -879,31 +931,27 @@ fn sidebar_open_row_button(
     if let Some(spec) = &drag_spec {
         spec.register(row_ref);
     }
+    let icon_slot = view()
+        .test_id("sidebar-row-icon-slot")
+        .flex_none()
+        .h(px(dimension::ICON))
+        .style_when(move || fixed_icon_slot, |s| s.w(px(dimension::ICON)))
+        .items_center()
+        .justify_center()
+        .child(leading_icon);
     let content = view()
         .flex_row()
         .flex_1()
         .min_w(px(0.0))
         .items_center()
-        .gap(px(space::XS))
         .child(
             view()
-                .test_id("sidebar-row-status-slot")
+                .flex_row()
                 .flex_none()
-                .w(px(dimension::ICON))
-                .h(px(dimension::ICON))
                 .items_center()
-                .justify_center()
-                .child(when(move || light_visible.get(), light_indicator)),
-        )
-        .child(
-            view()
-                .test_id("sidebar-row-icon-slot")
-                .flex_none()
-                .w(px(dimension::ICON))
-                .h(px(dimension::ICON))
-                .items_center()
-                .justify_center()
-                .child(leading_icon),
+                .mr(px(dimension::DETAIL_GAP))
+                .child(status_slot)
+                .child(icon_slot),
         )
         .child(
             view()

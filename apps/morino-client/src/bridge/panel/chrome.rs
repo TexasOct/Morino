@@ -51,8 +51,11 @@ fn panel_leading_badges(panel_id: &str) -> AnyElement {
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .gap(px(TAB_STATUS_GAP))
-                    .child(style::status_light(status))
+                    .child(style::animated_status_light(
+                        status,
+                        style::dimension::STATUS_DOT,
+                        TAB_STATUS_GAP,
+                    ))
                     .child(dynamic(move || decoration())),
             );
         }
@@ -60,7 +63,11 @@ fn panel_leading_badges(panel_id: &str) -> AnyElement {
             badges = badges.child(dynamic(move || decoration()));
         }
         (Some(status), None) => {
-            badges = badges.child(style::status_light(status));
+            badges = badges.child(style::animated_status_light(
+                status,
+                style::dimension::STATUS_DOT,
+                0.0,
+            ));
         }
         (None, None) => {}
     }
@@ -153,17 +160,34 @@ pub fn CoreAddMenuIcon(props: CoreAddMenuIconProps) -> impl IntoElement {
 }
 
 fn panel_sidebar_leading(panel_id: &str) -> AnyElement {
-    let Some(render) = with_panel_instance(panel_id, |instance| {
-        instance.tab_sidebar_decoration().or_else(|| {
-            instance
-                .tab_presentation()
-                .map(|presentation| presentation.decoration)
-        })
-    })
-    .flatten() else {
+    let Some((custom, fallback)) = with_panel_instance(panel_id, |instance| {
+        if let Some(render) = instance.tab_sidebar_decoration() {
+            (Some(render), None)
+        } else {
+            (
+                None,
+                instance
+                    .tab_presentation()
+                    .map(|presentation| presentation.decoration),
+            )
+        }
+    }) else {
         return view().into_element();
     };
-    dynamic(move || render()).into_element()
+    if let Some(render) = custom {
+        return dynamic(move || render()).into_element();
+    }
+    if let Some(render) = fallback {
+        return view()
+            .flex_none()
+            .w(px(style::dimension::ICON))
+            .h(px(style::dimension::ICON))
+            .items_center()
+            .justify_center()
+            .child(dynamic(move || render()))
+            .into_element();
+    }
+    view().into_element()
 }
 
 /// Leading decoration for a sidebar row, honoring the provider's sidebar
@@ -186,10 +210,22 @@ fn panel_sidebar_status(panel_id: &str) -> AnyElement {
         return view().into_element();
     };
     if let Some(render) = trailing {
-        return dynamic(move || render()).into_element();
+        return view()
+            .flex_none()
+            .w(px(style::dimension::ICON))
+            .h(px(style::dimension::ICON))
+            .items_center()
+            .justify_center()
+            .child(dynamic(move || render()))
+            .into_element();
     }
     if !renders_status && let Some(status) = status {
-        return style::status_light(status).into_element();
+        return style::animated_status_light(
+            status,
+            style::dimension::SIDEBAR_STATUS_SLOT,
+            space::XS,
+        )
+        .into_element();
     }
     view().into_element()
 }

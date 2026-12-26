@@ -22,6 +22,7 @@ impl SurfaceCore {
             let state = frame.state();
             state
                 .instances()
+                .filter(|instance| !self.is_headless_kind(instance.kind))
                 .map(|instance| {
                     let presentation = instance.instance.tab_presentation();
                     let title = presentation
@@ -239,8 +240,9 @@ impl SurfaceCore {
                 continue;
             }
             let resource = instance.key.resource.clone();
+            let is_native = !self.is_headless_kind(instance.kind);
             if let Some(panel) = view.panels.get_mut(&resource) {
-                panel.native_chrome = true;
+                panel.native_chrome = is_native;
                 continue;
             }
             let descriptor = state.registry().descriptor(instance.kind);
@@ -280,7 +282,7 @@ impl SurfaceCore {
                     mount_mode,
                     dirty: false,
                     status: "idle".to_owned(),
-                    native_chrome: true,
+                    native_chrome: is_native,
                     inline_editor_active: false,
                     tab_menu_entries: Vec::new(),
                 },
@@ -461,7 +463,7 @@ impl SurfaceCore {
                 mount_mode,
                 dirty: false,
                 status: "idle".to_owned(),
-                native_chrome: provider.is_some(),
+                native_chrome: provider.is_some() && !self.is_headless_kind(&kind),
                 inline_editor_active: false,
                 tab_menu_entries: Vec::new(),
             },

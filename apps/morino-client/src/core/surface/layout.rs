@@ -328,7 +328,7 @@ impl SurfaceCore {
                     mount_mode: "retained".to_owned(),
                     dirty: false,
                     status: "idle".to_owned(),
-                    native_chrome: true,
+                    native_chrome: !self.is_headless_kind("session"),
                     inline_editor_active: false,
                     tab_menu_entries: Vec::new(),
                 },

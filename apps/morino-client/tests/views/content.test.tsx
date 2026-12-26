@@ -74,3 +74,52 @@ test("dragging a sidebar session onto another creates a split group", async () =
   await app.waitFor("id:sidebar-split-group");
   check(app.count("id:sidebar-split-group") === 1, "sidebar aggregates the dropped tabs into a group");
 });
+
+test("sidebar panel rows align flush-left when idle and expand status slot when active", async () => {
+  type TreeNode = ReturnType<Awaited<ReturnType<typeof open>>["layoutTree"]>[number];
+  const findById = (nodes: TreeNode[], testID: string): TreeNode | null => {
+    for (const node of nodes) {
+      if (node.testID === testID) return node;
+      const hit = findById(node.children, testID);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const readRowSlots = (app: Awaited<ReturnType<typeof open>>) => {
+    const row = findById(app.layoutTree(), "sidebar-panel-content-a-2");
+    check(row !== null, "expected sidebar-panel-content-a-2 in layoutTree");
+    const status = findById(row.children, "sidebar-row-status-slot");
+    const icon = findById(row.children, "sidebar-row-icon-slot");
+    check(status !== null, "expected sidebar-row-status-slot inside row");
+    check(icon !== null, "expected sidebar-row-icon-slot inside row");
+    return { row: row.frame, status: status.frame, icon: icon.frame };
+  };
+
+  const app = await open("./fixtures/ContentHarness.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "macos",
+  });
+  await app.waitFor("id:sidebar-panel-content-a-2");
+  const idle = readRowSlots(app);
+  check(idle.status.width === 0, `expected idle status slot width 0, got ${idle.status.width}`);
+  const inset = idle.icon.x - idle.row.x;
+  check(inset >= 7 && inset <= 10, `expected flush-left icon inset in [7, 10], got ${inset}`);
+
+  await app.press("id:toggle-content-a-status");
+  await app.waitUntil(() => Math.abs(readRowSlots(app).status.width - 10) <= 0.5, { timeout: 1000 });
+  const running = readRowSlots(app);
+  const shift = running.icon.x - idle.icon.x;
+  check(
+    Math.abs(shift - 14) <= 1,
+    `expected icon to shift right by ~14pt when running, got ${shift}`,
+  );
+
+  await app.press("id:toggle-content-a-status");
+  await app.waitUntil(() => readRowSlots(app).status.width === 0, { timeout: 1000 });
+  const reset = readRowSlots(app);
+  check(
+    Math.abs(reset.icon.x - idle.icon.x) <= 0.5,
+    `expected icon to return to flush-left x=${idle.icon.x}, got ${reset.icon.x}`,
+  );
+});

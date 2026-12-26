@@ -1,11 +1,19 @@
 import { definePlugin } from "@morino/sdk";
 import { mount, Text, View, windowSize } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { Sidebar } from "@/shell/sidebar/Sidebar";
 import { SurfaceCanvas } from "@/surface/views/SurfaceCanvas";
 import { installBuiltinPlugins } from "@/plugins/catalog";
 import { registerPlugin } from "@/plugins/registry";
 import {
+  applyFrameSnapshot,
+  getActiveDrawerId,
+  getActiveStageId,
+  getFocusedLeafId,
+  getOpenPanels,
+  getStages,
+  getTilingRoot,
   openPanel,
   resetFrameForTest,
   retirePanel,
@@ -33,11 +41,32 @@ setFrameViewportMetrics(() => ({
   compact: windowSize().width <= 760,
 }));
 
+function toggleFirstPanelStatus() {
+  const panels = getOpenPanels().map((panel) =>
+    panel.id === "content-a-2"
+      ? { ...panel, status: panel.status === "idle" ? ("running" as const) : ("idle" as const) }
+      : panel,
+  );
+  applyFrameSnapshot({
+    root: getTilingRoot(),
+    panels,
+    focusedLeafId: getFocusedLeafId(),
+    activeDrawerId: getActiveDrawerId(),
+    stages: getStages(),
+    activeStageId: getActiveStageId(),
+  });
+}
+
 function Harness() {
   return (
-    <View class="flex-1 flex-row min-w-0 min-h-0">
-      <Sidebar />
-      <SurfaceCanvas />
+    <View class="flex-1 flex-col min-w-0 min-h-0">
+      <View class="flex-1 flex-row min-w-0 min-h-0">
+        <Sidebar />
+        <SurfaceCanvas />
+      </View>
+      <BaseButton testID="toggle-content-a-status" onPress={toggleFirstPanelStatus}>
+        <Text>Toggle status</Text>
+      </BaseButton>
     </View>
   );
 }

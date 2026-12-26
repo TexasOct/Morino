@@ -833,16 +833,31 @@ impl PanelInstance for TerminalInstance {
             accessibility: self.accessibility,
             dirty: self.dirty,
             decoration: Rc::new(move || {
+                let visible = computed(move || agent.get().is_some());
+                let last = Cell::new(None::<&'static ui_kit::brand::AgentMark>);
+                let retained = computed(move || {
+                    if let Some(mark) = agent.get() {
+                        last.set(Some(mark));
+                    }
+                    last.get()
+                });
+                let mark_slot = style::animated_leading_slot(
+                    visible,
+                    style::dimension::ICON,
+                    style::dimension::ICON,
+                    TAB_MARK_GAP,
+                    0.0,
+                    dynamic(move || match retained.get() {
+                        Some(mark) => ui_kit::brand::mark_icon(mark).into_element(),
+                        None => view().into_element(),
+                    }),
+                );
                 view()
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .gap(px(TAB_MARK_GAP))
                     .child(style::status_glyph(status, "terminal"))
-                    .child(dynamic(move || match agent.get() {
-                        Some(mark) => ui_kit::brand::mark_icon(mark).into_element(),
-                        None => view().into_element(),
-                    }))
+                    .child(mark_slot)
                     .into_element()
             }),
         })
@@ -952,10 +967,28 @@ impl PanelInstance for TerminalInstance {
     fn tab_sidebar_decoration(&self) -> Option<Rc<dyn Fn() -> AnyElement>> {
         let agent = self.agent;
         Some(Rc::new(move || {
-            agent.get().map_or_else(
-                || view().into_element(),
-                |mark| ui_kit::brand::mark_icon(mark).into_element(),
+            let visible = computed(move || agent.get().is_some());
+            let last = Cell::new(None::<&'static ui_kit::brand::AgentMark>);
+            let retained = computed(move || {
+                if let Some(mark) = agent.get() {
+                    last.set(Some(mark));
+                }
+                last.get()
+            });
+            style::animated_leading_slot(
+                visible,
+                style::dimension::ICON,
+                style::dimension::ICON,
+                space::XS,
+                0.0,
+                dynamic(move || {
+                    retained.get().map_or_else(
+                        || view().into_element(),
+                        |mark| ui_kit::brand::mark_icon(mark).into_element(),
+                    )
+                }),
             )
+            .into_element()
         }))
     }
 

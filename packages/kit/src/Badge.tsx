@@ -25,7 +25,7 @@ const PILL_TEXT_CLASS: Record<StatusTone, string> = {
 };
 
 /** Small semantic status dot with subtle breathing pulse while running. */
-export function StatusDot(props: { tone: StatusTone; size?: number }) {
+export function StatusDot(props: { tone: StatusTone; size?: number; pulse?: boolean }) {
   const s = () => props.size ?? 7;
   const spec = () => DOT_TOKEN[props.tone];
   return (
@@ -33,7 +33,7 @@ export function StatusDot(props: { tone: StatusTone; size?: number }) {
       class="relative items-center justify-center flex-none"
       style={{ width: s(), height: s() }}
     >
-      <If when={props.tone === "running"}>
+      <If when={props.tone === "running" && props.pulse !== false}>
         <View
           class="absolute rounded-full bg-status-running/25"
           style={{

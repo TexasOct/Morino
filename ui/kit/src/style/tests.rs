@@ -1228,3 +1228,105 @@ fn floating_surfaces_use_soft_shadows_in_both_themes() {
         }
     }
 }
+
+#[test]
+fn animated_status_light_collapses_when_normal_and_expands_when_active() {
+    use nsh_core::{EventKind, EventPayload};
+
+    #[component]
+    fn Fixture() -> impl IntoElement {
+        let state = signal(StatusLight::Normal);
+        let status = computed(move || state.get());
+        view()
+            .flex_row()
+            .child(
+                animated_status_light(status, dimension::SIDEBAR_STATUS_SLOT, space::XS)
+                    .test_id("animated-status"),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Set running")
+                    .on_press(move || state.set(StatusLight::Running)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Set done")
+                    .on_press(move || state.set(StatusLight::Done)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Set normal")
+                    .on_press(move || state.set(StatusLight::Normal)),
+            )
+    }
+
+    let size = nsh_core::Size::new(Points(300.0), Points(100.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<Fixture>(|| ()));
+
+    let drain = |core: &mut Core<ApproxTextEngine>| {
+        let mut slot_id = None;
+        let mut slot_width = None;
+        let mut labels = HashMap::new();
+        for _ in 0..6 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if props.test_id.as_deref() == Some("animated-status") {
+                                slot_id = Some(id);
+                            }
+                            if let Some(label) = props.accessibility.label {
+                                labels.insert(label.to_string(), id);
+                            }
+                        }
+                        MountItem::Frame { id, frame } if Some(id) == slot_id => {
+                            slot_width = Some(frame.size.width.0);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        (slot_id, slot_width, labels)
+    };
+
+    let (slot_id, initial_w, labels) = drain(&mut core);
+    let slot_id = slot_id.expect("animated-status node");
+    let mut current_width = initial_w;
+    assert_eq!(current_width, Some(0.0));
+
+    let width_after = |core: &mut Core<ApproxTextEngine>,
+                       btn: NodeId,
+                       current_width: &mut Option<f32>| {
+        assert!(core.component_event(btn, EventKind::Press, &EventPayload::None));
+        for _ in 0..6 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    if let MountItem::Frame { id, frame } = item
+                        && id == slot_id
+                    {
+                        *current_width = Some(frame.size.width.0);
+                    }
+                }
+            }
+        }
+        *current_width
+    };
+
+    assert_eq!(
+        width_after(&mut core, labels["Set running"], &mut current_width),
+        Some(dimension::SIDEBAR_STATUS_SLOT)
+    );
+    assert_eq!(
+        width_after(&mut core, labels["Set done"], &mut current_width),
+        Some(dimension::SIDEBAR_STATUS_SLOT)
+    );
+    assert_eq!(
+        width_after(&mut core, labels["Set normal"], &mut current_width),
+        Some(0.0)
+    );
+}

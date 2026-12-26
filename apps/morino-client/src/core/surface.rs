@@ -6,7 +6,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
 };
 
@@ -58,17 +58,23 @@ pub(crate) struct SurfaceCore {
     window_close_result: Cell<i32>,
     locale_cell: Rc<RefCell<I18n>>,
     view_state: RefCell<SurfaceViewState>,
+    headless_kinds: RefCell<HashSet<String>>,
     pending_actions: RefCell<Vec<(String, serde_json::Value)>>,
     pending_close_commands: RefCell<Vec<CloseCommand>>,
 }
 
 impl SurfaceCore {
+    pub(super) fn is_headless_kind(&self, kind: &str) -> bool {
+        self.headless_kinds.borrow().contains(kind)
+    }
+
     fn ensure_provider(&self, state: &mut morino_ui_surface::frame::FrameState, kind: &str) {
         if state.registry().provider(kind).is_some() {
             return;
         }
         let static_kind: &'static str = Box::leak(kind.to_owned().into_boxed_str());
         let _ = state.register_provider(Rc::new(HeadlessProvider { kind: static_kind }));
+        self.headless_kinds.borrow_mut().insert(kind.to_owned());
     }
 
     pub(crate) fn new(frame: Rc<RefCell<WorkspaceFrame>>, locale_cell: Rc<RefCell<I18n>>) -> Self {
@@ -90,6 +96,7 @@ impl SurfaceCore {
             window_close_result: Cell::new(0),
             locale_cell,
             view_state: RefCell::new(SurfaceViewState::default()),
+            headless_kinds: RefCell::new(HashSet::new()),
             pending_actions: RefCell::new(Vec::new()),
             pending_close_commands: RefCell::new(Vec::new()),
         }

@@ -5,7 +5,7 @@
 //! reactive roles, NSH tokens and shared recipes without a second color table.
 //! App page geometry and window material stay with the application shell.
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
 
 use morino_domain::settings::appearance::ThemePreset;
 use nsh_base::{ButtonElement, MenuItemElement, SelectElement, SelectEntry, Theme};
@@ -1697,7 +1697,7 @@ pub enum StatusLight {
     Error,
 }
 
-fn status_role(kind: StatusLight) -> ColorRole {
+pub fn status_role(kind: StatusLight) -> ColorRole {
     match kind {
         StatusLight::Normal => ColorRole::Quiet,
         StatusLight::Running => ColorRole::Accent,
@@ -1739,6 +1739,114 @@ pub fn status_light(status: Memo<StatusLight>) -> impl IntoElement {
     )
 }
 
+/// A collapsible leading slot that reserves zero width when hidden and glides
+/// neighboring icons and labels smoothly when its content appears or leaves.
+pub fn animated_leading_slot(
+    visible: Memo<bool>,
+    slot_width: f32,
+    slot_height: f32,
+    margin_before: f32,
+    margin_after: f32,
+    content: impl IntoElement,
+) -> View {
+    let slot_ref = element_ref();
+    let prev = Cell::new(None::<bool>);
+    effect(move || {
+        let next = visible.get();
+        if let Some(old) = prev.replace(Some(next))
+            && old != next
+            && animations_active()
+        {
+            slot_ref.animate_layout(if next {
+                nsh_core::LayoutTransition::new(
+                    nsh_core::LayoutCurve::Bezier([0.22, 1.0, 0.36, 1.0]),
+                    motion::FAST_MS,
+                )
+            } else {
+                nsh_core::LayoutTransition::new(nsh_core::LayoutCurve::EaseOut, motion::FEEDBACK_MS)
+            });
+        }
+    });
+    view()
+        .element_ref(&slot_ref)
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .w(move || px(if visible.get() { slot_width } else { 0.0 }))
+        .h(px(slot_height))
+        .ml(move || px(if visible.get() { margin_before } else { 0.0 }))
+        .mr(move || px(if visible.get() { margin_after } else { 0.0 }))
+        .opacity(move || if visible.get() { 1.0_f32 } else { 0.0_f32 })
+        .scale(move || {
+            if visible.get() || reduce_motion() {
+                1.0_f32
+            } else {
+                0.45_f32
+            }
+        })
+        .translate_x(move || {
+            px(if visible.get() || reduce_motion() {
+                0.0_f32
+            } else {
+                -3.0_f32
+            })
+        })
+        .style_when(
+            || !reduce_motion(),
+            |s| {
+                s.transition()
+                    .duration(move || {
+                        if visible.get() {
+                            motion::FAST_MS
+                        } else {
+                            motion::FEEDBACK_MS
+                        }
+                    })
+                    .ease_bezier(0.22, 1.0, 0.36, 1.0)
+            },
+        )
+        .child(content)
+}
+
+/// Animated status dot that occupies zero width while `Normal`, retains its
+/// last active color while collapsing, and glides adjacent content smoothly.
+pub fn animated_status_light(
+    status: Memo<StatusLight>,
+    slot_width: f32,
+    margin_after: f32,
+) -> View {
+    let visible = computed(move || status.get() != StatusLight::Normal);
+    let last = Cell::new(StatusLight::Running);
+    let retained_status = computed(move || {
+        let current = status.get();
+        if current != StatusLight::Normal {
+            last.set(current);
+        }
+        last.get()
+    });
+    let dot = view()
+        .flex_none()
+        .w(px(dimension::STATUS_DOT))
+        .h(px(dimension::STATUS_DOT))
+        .rounded_full()
+        .accessibility_elements_hidden(true)
+        .bg(move || color(status_role(retained_status.get())))
+        .style_when(
+            || !reduce_motion(),
+            |s| {
+                s.transition_colors()
+                    .duration(motion::FEEDBACK_MS)
+                    .ease_out()
+            },
+        )
+        .style_when(
+            move || status.get() == StatusLight::Running && animations_active(),
+            |style| style.animate_pulse(),
+        );
+    animated_leading_slot(visible, slot_width, dimension::ICON, 0.0, margin_after, dot)
+}
+
 /// A glyph that carries its own status light (for example the terminal icon in
 /// a tab strip): quiet keeps the normal type mark tone, running holds the theme
 /// accent and pulses when animations are active, done holds success still, and
@@ -1749,6 +1857,14 @@ pub fn status_glyph(status: Memo<StatusLight>, icon_name: &'static str) -> impl 
         .flex_none()
         .accessibility_elements_hidden(true)
         .text_color(move || color(status_glyph_role(status.get())))
+        .style_when(
+            || !reduce_motion(),
+            |s| {
+                s.transition_colors()
+                    .duration(motion::FEEDBACK_MS)
+                    .ease_out()
+            },
+        )
         .style_when(
             move || status.get() == StatusLight::Running && animations_active(),
             |style| style.animate_pulse(),

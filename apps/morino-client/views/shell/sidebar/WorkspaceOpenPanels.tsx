@@ -1,5 +1,5 @@
-import { Icon, MOTION_CLASS, StatusDot, TYPE } from "@morino/kit";
-import { computed, signal, Text, token, View } from "nsh";
+import { asIconName, Icon, LAYOUT, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelSidebarLeading, CorePanelSidebarStatus } from "morino-client/native";
 import { dispatch } from "@/host/actions";
@@ -9,8 +9,56 @@ import { t, uiTypeStyle } from "@/state";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
 import { collectLeaves, findLeaf } from "@/surface/model";
 import { createPanelRenderContext, getOpenPanels, getStages, getTilingRoot, invokeRustTabMenuEntry, readRustTabMenuEntries } from "@/surface/store";
-import { asIconName } from "@morino/kit";
 import { getSidebarDragVisual, sidebarGroupTarget, sidebarRowDrag, sidebarRowTarget } from "./drag";
+
+function AnimatedSidebarStatusSlot(props: { status: () => string }) {
+  let slotRef: ViewRef | null = null;
+  let prevVisible: boolean | null = null;
+  let lastTone: StatusTone = "running";
+  const visible = computed(() => props.status() !== "idle");
+  const tone = computed<StatusTone>(() => {
+    const status = props.status();
+    if (status === "error") lastTone = "error";
+    else if (status === "done") lastTone = "done";
+    else if (status === "running") lastTone = "running";
+    return lastTone;
+  });
+  effect(() => {
+    const next = visible();
+    if (prevVisible !== null && prevVisible !== next && !reduceMotion()) {
+      slotRef?.animateLayout(
+        next
+          ? { type: "bezier", bezier: [0.22, 1, 0.36, 1], duration: MOTION.fastMs }
+          : { type: "easeOut", duration: MOTION.feedbackMs },
+      );
+    }
+    prevVisible = next;
+  });
+  return (
+    <View
+      ref={(node) => { slotRef = node; }}
+      testID="sidebar-row-status-slot"
+      class="flex-none items-center justify-center overflow-hidden"
+      style={{
+        width: visible() ? LAYOUT.sidebarStatusSlot : 0,
+        height: 16,
+        marginRight: visible() ? 4 : 0,
+        opacity: visible() ? 1 : 0,
+        transform: reduceMotion()
+          ? undefined
+          : [
+              { translateX: visible() ? 0 : -3 },
+              { scale: visible() ? 1 : 0.45 },
+            ],
+        transitionProperty: reduceMotion() ? "none" : "opacity, transform",
+        transitionDuration: `${visible() ? MOTION.fastMs : MOTION.feedbackMs}ms`,
+        transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+      }}
+    >
+      <StatusDot tone={tone()} size={6} pulse={visible() && props.status() === "running"} />
+    </View>
+  );
+}
 
 function WorkspacePanelRow(props: {
   item: () => WorkspaceContentItem;
@@ -60,7 +108,7 @@ function WorkspacePanelRow(props: {
         testID={`sidebar-panel-${panel().id}`}
         selected={selected()}
         onPress={() => void dispatch({ type: "FocusPanel", resource: panel().id })}
-        class={`w-full flex-row items-center gap-1 min-h-[39px] rounded-[9px] px-[8.25px] py-1 ${MOTION_CLASS.row} ${
+        class={`w-full flex-row items-center min-h-[39px] rounded-[9px] px-[8.25px] py-1 ${MOTION_CLASS.row} ${
           highlighted()
             ? "bg-primary/10"
             : selected()
@@ -72,40 +120,34 @@ function WorkspacePanelRow(props: {
         onMouseLeave={() => hovered.set(false)}
       >
         <View
-          testID="sidebar-row-status-slot"
-          class="w-[16px] h-[16px] items-center justify-center flex-none"
-        >
-          <If
-            when={panel().nativeChrome}
-            else={
-              <If when={panel().status !== "idle"}>
-                <StatusDot
-                  tone={panel().status === "error" ? "error" : panel().status === "done" ? "done" : "running"}
-                  size={6}
-                />
-              </If>
-            }
-          >
-            <CorePanelSidebarStatus panelId={panel().id} />
-          </If>
-        </View>
-        <View
-          testID="sidebar-row-icon-slot"
-          class={`w-[16px] h-[16px] items-center justify-center flex-none ${
+          class={`flex-row items-center flex-none mr-1.5 ${
             selected() || hovered() ? "text-foreground" : "text-muted-foreground"
           }`}
         >
           <If
             when={panel().nativeChrome}
             else={
-              <Icon
-                name={icon()}
-                size={16}
-                tintColor={token(selected() || hovered() ? "foreground" : "muted-foreground")}
-              />
+              <>
+                <AnimatedSidebarStatusSlot status={() => panel().status} />
+                <View
+                  testID="sidebar-row-icon-slot"
+                  class="w-[16px] h-[16px] items-center justify-center flex-none"
+                >
+                  <Icon
+                    name={icon()}
+                    size={16}
+                    tintColor={token(selected() || hovered() ? "foreground" : "muted-foreground")}
+                  />
+                </View>
+              </>
             }
           >
-            <CorePanelSidebarLeading panelId={panel().id} />
+            <View testID="sidebar-row-status-slot" class="flex-none items-center justify-center">
+              <CorePanelSidebarStatus panelId={panel().id} />
+            </View>
+            <View testID="sidebar-row-icon-slot" class="flex-none items-center justify-center">
+              <CorePanelSidebarLeading panelId={panel().id} />
+            </View>
           </If>
         </View>
         <Text

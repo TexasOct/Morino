@@ -1635,6 +1635,22 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         fn tab_renders_status(&self) -> bool {
             true
         }
+
+        fn tab_sidebar_status(&self) -> Option<Rc<dyn Fn() -> nsh_core::prelude::AnyElement>> {
+            Some(Rc::new(|| {
+                ui_kit::style::icon("terminal").into_element()
+            }))
+        }
+
+        fn tab_sidebar_decoration(&self) -> Option<Rc<dyn Fn() -> nsh_core::prelude::AnyElement>> {
+            Some(Rc::new(|| {
+                nsh_core::prelude::view()
+                    .flex_none()
+                    .w(nsh_core::prelude::px(0.0))
+                    .h(nsh_core::prelude::px(ui_kit::design::dimension::ICON))
+                    .into_element()
+            }))
+        }
     }
 
     struct MockTerminalProvider;
@@ -1753,6 +1769,7 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         let drain_frame = frame.clone();
         let ime_frame = frame.clone();
         let ime_lease: Rc<RefCell<Option<GuardLease>>> = Rc::new(RefCell::new(None));
+        let toggle_state = state.clone();
         nsh_core::prelude::view()
             .w(nsh_core::prelude::px(280.0))
             .flex_col()
@@ -1780,6 +1797,21 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
                                     .acquire(GuardKind::ImeComposition),
                             );
                         }
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Toggle session running")
+                    .on_press(move || {
+                        toggle_state.window.store.update(|store| {
+                            if let Some(row) = store.rows.first_mut() {
+                                row.state = if matches!(row.state, RuntimeState::Running) {
+                                    RuntimeState::Idle
+                                } else {
+                                    RuntimeState::Running
+                                };
+                            }
+                        });
                     }),
             )
     }
@@ -1905,6 +1937,9 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         }
         false
     };
+    let mut session_status_slot = None;
+    let mut session_icon_slot = None;
+    let mut terminal_leading_x = Vec::new();
     for &row_id in &all_rows {
         let status_slot = *status_slots
             .iter()
@@ -1914,40 +1949,109 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
             .iter()
             .find(|&&id| is_descendant(id, row_id))
             .expect("sidebar-row-icon-slot inside row");
-        let content_parent = parents[&status_slot];
+        let leading_group = parents[&status_slot];
         assert_eq!(
             parents.get(&icon_slot).copied(),
-            Some(content_parent),
-            "status slot and icon slot must share the row content container"
+            Some(leading_group),
+            "status slot and icon slot must share the leading chrome container"
         );
-        let siblings = &children[&content_parent];
-        let status_idx = siblings
+        let leading_siblings = &children[&leading_group];
+        let status_idx = leading_siblings
             .iter()
             .position(|&id| id == status_slot)
             .expect("status slot index");
-        let icon_idx = siblings
+        let icon_idx = leading_siblings
             .iter()
             .position(|&id| id == icon_slot)
             .expect("icon slot index");
+        assert!(status_idx < icon_idx, "status slot must precede icon slot");
+        let content_parent = parents[&leading_group];
         assert!(
-            status_idx < icon_idx && icon_idx + 1 < siblings.len(),
-            "status slot must precede icon slot and title container"
+            children[&content_parent].len() >= 2
+                && children[&content_parent][0] == leading_group,
+            "leading chrome container must precede title container"
         );
-        assert_eq!(
-            frames[&status_slot].size.width.0,
-            ui_kit::design::dimension::ICON,
-            "sidebar row status slot must reserve a fixed 16pt width even when idle"
-        );
-        assert_eq!(
-            frames[&icon_slot].size.width.0,
-            ui_kit::design::dimension::ICON,
-            "sidebar row icon slot must keep a fixed 16pt width"
-        );
+        if row_id == session_row_id {
+            session_status_slot = Some(status_slot);
+            session_icon_slot = Some(icon_slot);
+            assert_eq!(
+                frames[&status_slot].size.width.0, 0.0,
+                "idle session row status slot must not reserve empty width"
+            );
+            assert_eq!(
+                frames[&icon_slot].size.width.0,
+                ui_kit::design::dimension::ICON,
+                "session row icon slot must keep a fixed 16pt width"
+            );
+        } else {
+            assert_eq!(
+                frames[&status_slot].size.width.0,
+                ui_kit::design::dimension::ICON,
+                "terminal sidebar glyph must occupy the leading 16pt column"
+            );
+            assert_eq!(
+                frames[&icon_slot].size.width.0, 0.0,
+                "plain-shell terminal row must not reserve a blank icon gap"
+            );
+            terminal_leading_x.push(frames[&status_slot].origin.x.0);
+        }
+    }
+    let session_status_slot = session_status_slot.expect("session status slot");
+    let session_icon_slot = session_icon_slot.expect("session icon slot");
+    for term_x in terminal_leading_x {
         assert!(
-            frames[&status_slot].origin.x.0 < frames[&icon_slot].origin.x.0,
-            "status slot must sit to the left of the icon slot"
+            (frames[&session_icon_slot].origin.x.0 - term_x).abs() <= 0.5,
+            "idle session icon ({}) must align flush-left with terminal glyph ({term_x})",
+            frames[&session_icon_slot].origin.x.0
         );
     }
+
+    // Active status expands the session status slot to SIDEBAR_STATUS_SLOT to the left of the icon.
+    assert!(core.component_event(
+        labels["Toggle session running"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    drain(
+        &mut core,
+        &mut ids,
+        &mut parents,
+        &mut children,
+        &mut frames,
+        &mut labels,
+        &mut texts,
+        &mut opacities,
+        &mut disabled_flags,
+    );
+    assert_eq!(
+        frames[&session_status_slot].size.width.0,
+        ui_kit::design::dimension::SIDEBAR_STATUS_SLOT,
+        "running session row must expand status slot to SIDEBAR_STATUS_SLOT"
+    );
+    assert!(
+        frames[&session_status_slot].origin.x.0 < frames[&session_icon_slot].origin.x.0,
+        "status slot must sit to the left of the icon slot when active"
+    );
+    assert!(core.component_event(
+        labels["Toggle session running"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    drain(
+        &mut core,
+        &mut ids,
+        &mut parents,
+        &mut children,
+        &mut frames,
+        &mut labels,
+        &mut texts,
+        &mut opacities,
+        &mut disabled_flags,
+    );
+    assert_eq!(
+        frames[&session_status_slot].size.width.0, 0.0,
+        "returning to idle must collapse session status slot back to zero width"
+    );
 
     assert!(texts.values().any(|t| t == "Build Terminal (split-term)"));
     assert!(texts.values().any(|t| t == "Build Terminal (solo-term)"));

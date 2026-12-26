@@ -654,6 +654,7 @@ impl PluginSdk {
             backend: RustBackendDescriptor {
                 id: String::new(),
                 name: String::new(),
+                pure_rust: false,
                 capabilities: Vec::new(),
                 panels: Vec::new(),
                 commands: Vec::new(),

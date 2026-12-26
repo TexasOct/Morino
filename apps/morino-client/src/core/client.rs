@@ -1,6 +1,6 @@
 //! The single client business core shared by the Rust NSH shell and TSX shell.
 //!
-//! Both hosts initialize the same connection, plugin registry/worker catalog,
+//! Both hosts initialize the same connection, Rust plugin runtime/worker table,
 //! service container, surface frame and command/event/demand/guard buses here.
 //! Hosts only provide presentation/front-end state around this core.
 
@@ -36,7 +36,9 @@ use nsh_core::prelude::*;
 
 use crate::{
     composition::{
-        daemon_bridge::bridge, plugins::install_plugins, services::install_connection_services,
+        daemon_bridge::bridge,
+        plugins::{install_backend_plugins, install_plugins},
+        services::install_connection_services,
     },
     runtime::Connection,
 };
@@ -142,7 +144,7 @@ impl HostUiSignals {
 /// Generic host assembly for the desktop client.
 ///
 /// Kept public inside the crate so both the shell and TSX adapters observe the
-/// exact same plugin catalog and service container.
+/// exact same plugin runtime and service container.
 pub(crate) struct AppHost {
     pub(crate) registry: PluginRegistry,
     pub(crate) services: FrameServices,
@@ -381,8 +383,8 @@ impl ClientCore {
     /// Starts the one shared core for this process.
     ///
     /// This is the only place that opens the daemon `Connection`, installs the
-    /// plugin catalog/workers and creates the surface `FrameState`. Hosts pass
-    /// only their preference-backed settings/services registrar.
+    /// Rust plugin runtime/workers and creates the surface `FrameState`. Hosts
+    /// pass only their preference-backed settings/services registrar.
     pub(crate) fn start(
         settings: SettingsPanel,
         locale: Locale,
@@ -396,7 +398,7 @@ impl ClientCore {
         let activity_mode = signal(activity_tag(ClientActivityMode::ForegroundActive).to_owned());
         let core_settings = settings.clone();
         let mut rust_plugins = RustPluginRegistry::default();
-        crate::composition::catalog::install_rust_plugins(&mut rust_plugins);
+        install_backend_plugins(&mut rust_plugins);
         let mut host = AppHost::new(settings);
         let occlusion = use_context::<Occlusion>();
         let wake = host_ui.wake;
@@ -753,7 +755,7 @@ impl ClientCore {
             let locale = signal_with(locale_cell.clone(), SignalEquals::Never).read_only();
             let host_ui = HostUiSignals::new_headless();
             let mut rust_plugins = RustPluginRegistry::default();
-            crate::composition::catalog::install_rust_plugins(&mut rust_plugins);
+            install_backend_plugins(&mut rust_plugins);
             let registry = base_registry();
             let mut snapshot = HostSnapshot::new(locale);
             snapshot.compact = host_ui.compact;

@@ -10,12 +10,12 @@ import { TopTabStrip } from "@/shell/TopTabStrip";
 installBuiltinPlugins();
 resetFrameForTest();
 registerPlugin(definePlugin({
-  id: "phase2-inline",
-  name: "Phase2 inline",
+  id: "tabs-inline-editor",
+  name: "Tabs inline editor",
   panels: [
     {
-      kind: "phase2-rename",
-      title: "Rename Panel",
+      kind: "tab-rename",
+      title: "Inline Tab Rename",
       icon: "dots",
       slot: "tiling",
       mountMode: "inline",
@@ -34,7 +34,7 @@ registerPlugin(definePlugin({
     },
   ],
 }));
-openPanel("phase2-rename", null, "leaf-1", "phase2:1");
+openPanel("tab-rename", null, "leaf-1", "tab:rename");
 
 function Harness() {
   return (
@@ -48,7 +48,7 @@ function Harness() {
 }
 
 mount(() => (
-  <Window id="phase2-harness" title="Phase 2 harness" defaultSize={{ width: 900, height: 600 }}>
+  <Window id="tabs-harness" title="Tabs harness" defaultSize={{ width: 900, height: 600 }}>
     <Harness />
   </Window>
 ));

@@ -28,6 +28,23 @@ test("split projection clamps displayed panes to minimum sizes without rewriting
   check(root.ratio === 0.9, "stored ratio is not rewritten by projection");
 });
 
+test("per-panel min sizes constrain split projection", () => {
+  const root: SplitNode = {
+    type: "split",
+    id: "split-1",
+    axis: "horizontal",
+    ratio: 0.5,
+    first: { type: "leaf", id: "leaf-1", tabIds: ["a"], activeTabId: "a" },
+    second: { type: "leaf", id: "leaf-2", tabIds: ["b"], activeTabId: "b" },
+  };
+  const projection = projectSplit(root, 806, (leafId) =>
+    leafId === "leaf-1" ? { width: 200, height: 180 } : { width: 400, height: 180 },
+  );
+  check(projection.minRatio >= 200 / 800 - 1e-6, "left minimum not respected");
+  check(projection.maxRatio <= 400 / 800 + 1e-6, "right minimum not respected");
+  check(projection.ratio <= projection.maxRatio, "ratio escaped max bound");
+});
+
 test("splitter drag obeys minimum pane sizes and context menu flips the split", async () => {
   const app = await open("./fixtures/ContentHarness.tsx", { width: 1180, height: 780, platform: "macos" });
   await app.waitFor("Content B");

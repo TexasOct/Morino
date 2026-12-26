@@ -1,4 +1,5 @@
 import type { HostAction } from "@morino/sdk";
+import { MorinoNotifications } from "morino-client/native";
 import { open, test } from "nsh/test";
 import {
   confirmDialog,
@@ -130,6 +131,14 @@ test("toast channel ignores empty and duplicate rows, caps active rows and queue
   assertEq(getPendingToasts().length, 2, "overflow queued");
 
   resetFeedbackForTest();
+});
+
+test("notification bridge delivers events into the App toast stack", async () => {
+  const app = await open("../../App.tsx", { width: 1180, height: 780 });
+  await app.waitFor("id:session-mounts-1");
+  const sent = MorinoNotifications.publish("Parity notification", "info");
+  assert(sent, "publish returned false");
+  await app.waitFor("Parity notification");
 });
 
 test("drawer shortcuts and dragging the mounted split handle update the window", async () => {

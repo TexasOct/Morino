@@ -1,12 +1,13 @@
-//! Self-contained hybrid JS + Rust plugin descriptor for the Git feature.
+//! Rust backend for the Git hybrid plugin registered from TSX.
 //!
 //! Business state, repository observation and diff/topology views belong to
 //! the shared Rust `ClientCore`/`SurfaceCore`. The TSX host mounts both the
 //! Git tiling panel and the Git drawer through `CorePanelHost`.
+//! The UI manifest itself lives in `plugins/git/tsx/index.tsx`.
 
 use std::{cell::RefCell, collections::HashMap};
 
-use morino_plugin_sdk::{MorinoRustPlugin, RustPanelDescriptor};
+use morino_plugin_sdk::MorinoRustPlugin;
 use serde_json::json;
 
 /// Per-resource lifecycle counters reported through plugin status actions.
@@ -66,37 +67,6 @@ impl MorinoRustPlugin for GitHybridPlugin {
             "daemon-worker".to_owned(),
             "git-diff-engine".to_owned(),
             "topology-canvas".to_owned(),
-        ]
-    }
-
-    fn panels(&self) -> Vec<RustPanelDescriptor> {
-        vec![
-            RustPanelDescriptor {
-                kind: crate::surface::GIT_KIND.to_owned(),
-                title: "Git".to_owned(),
-                icon: "git-branch".to_owned(),
-                slot: "tiling".to_owned(),
-                mount_mode: "inline".to_owned(),
-                primary_candidate: false,
-                singleton: false,
-                requires_backend: true,
-                occludes_native: false,
-                header_divider: "hairline".to_owned(),
-                persisted: true,
-            },
-            RustPanelDescriptor {
-                kind: crate::surface::GIT_DRAWER_KIND.to_owned(),
-                title: "Git".to_owned(),
-                icon: "git-branch".to_owned(),
-                slot: "rightDrawer".to_owned(),
-                mount_mode: "inline".to_owned(),
-                primary_candidate: false,
-                singleton: true,
-                requires_backend: true,
-                occludes_native: false,
-                header_divider: "none".to_owned(),
-                persisted: false,
-            },
         ]
     }
 

@@ -1,9 +1,10 @@
-//! L2 Rust Plugin SDK for Morino hybrid and native-surface plugins.
+//! L2 Rust Plugin SDK for Morino backend and native-surface plugins.
 //!
-//! Each Tier 2 / Tier 3 plugin implements [`MorinoRustPlugin`] inside its own
-//! crate. The client host installs all plugins into one [`RustPluginRegistry`]
-//! and exposes backend capability descriptors to TSX without duplicating UI
-//! panel, drawer, or menu manifests in Rust.
+//! Pure-Rust plugins register from the client's Rust entry and declare their
+//! panel/command manifest here. Hybrid plugins are registered from TSX through
+//! the client's single plugin registry; their Rust backend only supplies
+//! runtime capabilities, native modules and hooks, while the UI manifest stays
+//! in TSX.
 
 use nsh_core::{element::Registry, prelude::*};
 
@@ -32,6 +33,8 @@ pub struct RustBackendDescriptor {
     pub id: String,
     /// User-facing plugin name declared by the Rust plugin.
     pub name: String,
+    /// Whether this backend is a pure-Rust plugin registered from the Rust entry.
+    pub pure_rust: bool,
     /// Capability tokens supplied by this Rust backend.
     pub capabilities: Vec<String>,
     /// Panels declared by a pure-Rust plugin manifest.
@@ -111,12 +114,17 @@ pub trait MorinoRustPlugin {
     /// Capability tokens supplied by this Rust backend.
     fn capabilities(&self) -> Vec<String>;
 
-    /// Panel manifest for a pure-Rust plugin; empty means TSX supplies the UI.
+    /// Whether this plugin is registered by the Rust entry rather than TSX.
+    fn pure_rust(&self) -> bool {
+        false
+    }
+
+    /// Panel manifest for a pure-Rust plugin; hybrid plugins keep this empty.
     fn panels(&self) -> Vec<RustPanelDescriptor> {
         Vec::new()
     }
 
-    /// Command manifest for a pure-Rust plugin; executed through `invoke`.
+    /// Command manifest for a pure-Rust plugin; hybrid plugins keep this empty.
     fn commands(&self) -> Vec<RustCommandDescriptor> {
         Vec::new()
     }
@@ -152,7 +160,11 @@ pub trait MorinoRustPlugin {
     fn on_lifecycle(&self, _resource_id: &str, _event: &str) {}
 }
 
-/// Single catalog owning all installed Rust plugin backends for a host runtime.
+/// Rust backend table for one host runtime.
+///
+/// Pure-Rust plugins surface as plugin entries through [`MorinoRustPlugin::pure_rust`];
+/// hybrid backends support TSX-registered plugins without becoming a second
+/// plugin catalog.
 #[derive(Default)]
 pub struct RustPluginRegistry {
     plugins: Vec<Box<dyn MorinoRustPlugin>>,
@@ -191,6 +203,7 @@ impl RustPluginRegistry {
             .map(|plugin| RustBackendDescriptor {
                 id: plugin.id().to_owned(),
                 name: plugin.name(),
+                pure_rust: plugin.pure_rust(),
                 capabilities: plugin.capabilities(),
                 panels: plugin.panels(),
                 commands: plugin.commands(),

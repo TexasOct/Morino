@@ -10,7 +10,14 @@ import {
   type QuitOutcome,
 } from "morino-client/native";
 import { closeMainWindow } from "@/host/window";
-import { getPanelContribution, getPanelOwner, getPanelSpec, getPrimaryPanelKind, panelHasRustBackend } from "@/plugins/registry";
+import {
+  getPanelContribution,
+  getPanelOwner,
+  getPanelSpec,
+  getPluginRustBackendId,
+  getPrimaryPanelKind,
+  panelHasRustBackend,
+} from "@/plugins/registry";
 import { type TilingNode, findLeaf, findLeafContainingPanel } from "@/surface/model";
 import {
   activatePanel,
@@ -461,7 +468,10 @@ async function runEntry(entry: CloseEntry): Promise<void> {
       }
       let rustDecision: ReturnType<typeof MorinoPlugins.checkClose>;
       try {
-        rustDecision = MorinoPlugins.checkClose(entry.pluginId, current.resourceKey);
+        rustDecision = MorinoPlugins.checkClose(
+          getPluginRustBackendId(entry.pluginId) ?? entry.pluginId,
+          current.resourceKey,
+        );
       } catch {
         finish(entry, false);
         return;

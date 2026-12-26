@@ -1,12 +1,13 @@
-//! Self-contained hybrid JS + Rust plugin descriptor for the Files feature.
+//! Rust backend for the Files hybrid plugin registered from TSX.
 //!
 //! Business state, directory/editor actors and native views belong to the
 //! shared Rust `ClientCore`/`SurfaceCore`. The TSX host mounts both the
 //! retained file editor panel and the Files drawer through `CorePanelHost`.
+//! The UI manifest itself lives in `plugins/files/tsx/index.tsx`.
 
 use std::{cell::RefCell, collections::HashMap};
 
-use morino_plugin_sdk::{MorinoRustPlugin, RustPanelDescriptor};
+use morino_plugin_sdk::MorinoRustPlugin;
 use serde_json::json;
 
 /// Per-panel lifecycle transition counters.
@@ -61,37 +62,6 @@ impl MorinoRustPlugin for FilesHybridPlugin {
             "daemon-worker".to_owned(),
             "tree-sitter-syntax".to_owned(),
             "file-draft-store".to_owned(),
-        ]
-    }
-
-    fn panels(&self) -> Vec<RustPanelDescriptor> {
-        vec![
-            RustPanelDescriptor {
-                kind: crate::surface::FILE_KIND.to_owned(),
-                title: "Files".to_owned(),
-                icon: "files".to_owned(),
-                slot: "tiling".to_owned(),
-                mount_mode: "retained".to_owned(),
-                primary_candidate: false,
-                singleton: false,
-                requires_backend: true,
-                occludes_native: false,
-                header_divider: "hairline".to_owned(),
-                persisted: true,
-            },
-            RustPanelDescriptor {
-                kind: crate::surface::FILES_DRAWER_KIND.to_owned(),
-                title: "Files".to_owned(),
-                icon: "files".to_owned(),
-                slot: "rightDrawer".to_owned(),
-                mount_mode: "inline".to_owned(),
-                primary_candidate: false,
-                singleton: true,
-                requires_backend: true,
-                occludes_native: false,
-                header_divider: "none".to_owned(),
-                persisted: false,
-            },
         ]
     }
 

@@ -1,5 +1,12 @@
-//! Built-in Surface feature plugin catalog and worker registration.
+//! Rust plugin runtime composition.
+//!
+//! The single plugin registry lives in TSX (`views/plugins/registry.ts`). This
+//! module supplies two Rust-side entry roles:
+//! - pure-Rust plugins installed by the Rust entry;
+//! - backend, Surface provider and worker runtime support for hybrid plugins
+//!   whose plugin entries are registered from TSX.
 
+use morino_plugin_sdk::RustPluginRegistry;
 use morino_ui_browser::BrowserPlugin;
 use morino_ui_files::surface::FilesPlugin;
 use morino_ui_git::surface::GitPlugin;
@@ -13,7 +20,26 @@ use morino_ui_terminal::surface::TerminalPlugin;
 
 use crate::{RemoteWorkspace, persistence::preferences::ClientDraftPersistenceHost};
 
-/// Install the built-in feature plugins and register their backend workers.
+/// Rust entry: installs plugins that have no TSX manifest.
+pub(crate) fn install_rust_plugins(registry: &mut RustPluginRegistry) {
+    registry.install(morino_ui_rust_demo::rust_plugin());
+}
+
+/// Installs the Rust backend table for one host runtime: pure-Rust plugins plus
+/// runtime backends for the hybrid plugins registered from TSX.
+pub(crate) fn install_backend_plugins(registry: &mut RustPluginRegistry) {
+    install_rust_plugins(registry);
+    registry
+        .install(morino_ui_sessions::rust_plugin())
+        .install(morino_ui_files::rust_plugin())
+        .install(morino_ui_git::rust_plugin())
+        .install(morino_ui_terminal::rust_plugin())
+        .install(morino_ui_browser::rust_plugin())
+        .install(morino_ui_settings::rust_plugin());
+}
+
+/// Installs Surface providers and workers for the hybrid plugins registered
+/// from TSX. These are runtime supports, not plugin-catalog entries.
 pub(crate) fn install_plugins(
     registry: &mut PluginRegistry,
     services: &FrameServices,
@@ -42,7 +68,7 @@ pub(crate) fn install_plugins(
         registry.install(&sessions),
     ];
     for result in plugins {
-        result.expect("the built-in catalog is unique");
+        result.expect("each built-in Surface plugin is unique");
     }
     registry
         .install(&SettingsPlugin::new(settings))
@@ -71,6 +97,35 @@ mod tests {
     use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
 
     use super::*;
+
+    #[test]
+    fn backend_plugins_keep_pure_rust_and_hybrid_entries_distinct() {
+        let mut registry = RustPluginRegistry::default();
+        install_backend_plugins(&mut registry);
+        let backends = registry.backends();
+        assert_eq!(backends.len(), 7);
+
+        let rust_demo = backends
+            .iter()
+            .find(|backend| backend.id == "rust-demo")
+            .expect("rust-demo backend");
+        assert!(rust_demo.pure_rust);
+        assert!(!rust_demo.panels.is_empty());
+
+        for id in [
+            "sessions", "files", "git", "terminal", "browser", "settings",
+        ] {
+            let backend = backends
+                .iter()
+                .find(|backend| backend.id == id)
+                .unwrap_or_else(|| panic!("missing {id} backend"));
+            assert!(!backend.pure_rust, "{id} must be registered from TSX");
+            assert!(
+                backend.panels.is_empty() && backend.commands.is_empty(),
+                "{id} UI manifest must live in TSX"
+            );
+        }
+    }
 
     thread_local! {
         static VERIFIED: Cell<bool> = const { Cell::new(false) };
@@ -178,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn install_plugins_registers_builtin_catalog_workers_and_services() {
+    fn install_plugins_registers_hybrid_surface_support_and_workers() {
         VERIFIED.with(|verified| verified.set(false));
         let size = Size::new(Points(800.0), Points(600.0));
         let mut core = Core::new(ApproxTextEngine, size);

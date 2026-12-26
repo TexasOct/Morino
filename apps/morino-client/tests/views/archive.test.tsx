@@ -54,6 +54,75 @@ test("archiveProjection uses Rust archiveEntries, chips, loading and error field
   check(filtered.entries.length === 1 && !filtered.entries[0]!.online, "filtered offline entry");
 });
 
+test("archive projection groups hosts and searches workspace/project/host", () => {
+  const snapshot = {
+    connected: true,
+    linkPhase: "connected",
+    status: "observing",
+    serverHostname: "mac",
+    selectedWorkspaceKey: null,
+    error: null,
+    hosts: [
+      {
+        key: ":primary",
+        label: "This Mac",
+        primary: true,
+        connected: true,
+        connecting: false,
+        hostname: "mac",
+        error: null,
+        phase: "connected",
+        endpointKind: "local",
+        endpointAddress: "/tmp/daemon.sock",
+        canManageHost: true,
+        canManagePairing: true,
+        reconnectActive: false,
+        pairedDeviceCount: 0,
+        hostIndex: 0,
+        isLocal: true,
+        isAttached: false,
+        canEditHostName: true,
+      },
+    ],
+    projects: [],
+    archivedProjects: [],
+    archiveLoading: false,
+    archiveError: null,
+    archiveChips: [],
+    archiveEntries: [],
+    archivedWorkspaces: [
+      {
+        key: "\"old\"",
+        hostKey: ":primary",
+        projectId: ":primary::/repo/a",
+        title: "Old Feature",
+        projectTitle: "Alpha",
+        rootPath: "/repo/a",
+        activity: "idle",
+        statusLight: "normal",
+        selected: false,
+        hostLabel: "This Mac",
+        waiting: false,
+        unread: false,
+        attention: false,
+        archived: true,
+        branch: null,
+        worktree: null,
+        linkedWorktree: false,
+      },
+    ],
+    workspaces: [],
+  } satisfies WorkspaceBridgeSnapshot;
+  const all = archiveProjection(snapshot, "");
+  check(
+    all.entries.length === 1 && all.chips.length === 1 && all.chips[0]!.count === 1,
+    "archive projection missing entries/chips",
+  );
+  check(archiveProjection(snapshot, "alpha").entries.length === 1, "project search failed");
+  check(archiveProjection(snapshot, "nomatch").entries.length === 0, "archive search ignored query");
+  check(archiveProjection(snapshot, "mac").entries.length === 1, "host search failed");
+});
+
 test("archive modal filters by host, disables offline restore and resets on Escape", async () => {
   const app = await open("./fixtures/ArchiveHarness.tsx", { width: 1180, height: 780, platform: "macos" });
   await app.waitFor("id:archive-dialog");

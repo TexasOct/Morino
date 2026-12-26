@@ -1,8 +1,10 @@
-//! Thin bridge exposing the client's unified `RustPluginRegistry` to TSX.
+//! Thin bridge exposing the client's Rust backend runtime to TSX.
 //!
-//! All built-in Rust plugin registration lives exclusively in
-//! [`crate::composition::catalog::install_rust_plugins`]. UI panel, drawer, and
-//! menu manifests are owned by TS/TSX plugins via `@morino/sdk`.
+//! Pure-Rust plugin entries are registered by the Rust entry in
+//! [`crate::composition::plugins::install_rust_plugins`]. Hybrid plugins are
+//! registered from TSX through the single plugin registry in
+//! `views/plugins/registry.ts`; their Rust backends here only supply runtime
+//! capabilities, native modules and hooks.
 
 use morino_plugin_sdk::{
     CloseCheckResult, PluginInvokeResult, RustBackendDescriptor, RustPluginRegistry,
@@ -28,7 +30,7 @@ fn build_registry() -> RustPluginRegistry {
         super::runtime::resolve_workspace_access,
     );
     let mut registry = RustPluginRegistry::default();
-    crate::composition::catalog::install_rust_plugins(&mut registry);
+    crate::composition::plugins::install_backend_plugins(&mut registry);
     registry
 }
 
@@ -37,7 +39,7 @@ pub(crate) fn register_native_modules(registry: &mut Registry) {
     REGISTRY.with(|catalog| catalog.register_native_modules(registry));
 }
 
-/// Host catalog exposing installed Rust plugin backend capabilities, close custody, and lifecycle hooks.
+/// Host runtime exposing Rust backend capabilities, close custody, and lifecycle hooks.
 #[module]
 pub struct MorinoPlugins;
 
@@ -71,28 +73,28 @@ impl MorinoPlugins {
                     .map(|backend| backend.panels.into_iter().map(|panel| panel.kind).collect())
                     .unwrap_or_default()
             });
-            if !backend_kinds.is_empty() {
-                let run = || {
-                    let frame = core.surface.frame.borrow();
-                    let state = frame.state();
-                    let exact = state.instances().find(|instance| {
-                        instance.key.resource.to_string() == resource_id
-                            || instance.key.resource.key == resource_id
-                    });
-                    let fallback = if exact.is_none() {
-                        state
-                            .instances()
-                            .filter(|instance| {
-                                backend_kinds.iter().any(|kind| kind == instance.kind)
-                            })
-                            .max_by_key(|instance| instance.last_active_seq)
-                    } else {
-                        None
-                    };
-                    if let Some(instance) = exact.or(fallback)
-                        && let CloseKind::Confirm(prompt) | CloseKind::Decide(prompt) =
-                            instance.instance.close_kind()
-                    {
+            let run = || {
+                let frame = core.surface.frame.borrow();
+                let state = frame.state();
+                let exact = state.instances().find(|instance| {
+                    instance.key.resource.to_string() == resource_id
+                        || instance.key.resource.key == resource_id
+                });
+                let fallback = if exact.is_none() && !backend_kinds.is_empty() {
+                    state
+                        .instances()
+                        .filter(|instance| backend_kinds.iter().any(|kind| kind == instance.kind))
+                        .max_by_key(|instance| instance.last_active_seq)
+                } else {
+                    None
+                };
+                let instance = exact.or(fallback)?;
+                match instance.instance.close_kind() {
+                    CloseKind::Direct => Some(CloseCheckResult {
+                        kind: "direct".to_owned(),
+                        prompt: None,
+                    }),
+                    CloseKind::Confirm(prompt) | CloseKind::Decide(prompt) => {
                         let mut copy = core.locale_cell.borrow_mut();
                         let mut text = copy.render(&prompt.title);
                         if let Some(detail) = &prompt.detail {
@@ -103,21 +105,19 @@ impl MorinoPlugins {
                             }
                         }
                         drop(copy);
-                        return CloseCheckResult {
+                        Some(CloseCheckResult {
                             kind: "confirm".to_owned(),
                             prompt: Some(text),
-                        };
+                        })
                     }
-                    CloseCheckResult {
-                        kind: "direct".to_owned(),
-                        prompt: None,
-                    }
-                };
-                return if core.headless {
-                    crate::core::client::with_headless_runtime(run)
-                } else {
-                    run()
-                };
+                }
+            };
+            if let Some(result) = if core.headless {
+                crate::core::client::with_headless_runtime(run)
+            } else {
+                run()
+            } {
+                return result;
             }
         }
         with_core_registry(|catalog| catalog.check_close(&plugin_id, &resource_id))

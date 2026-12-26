@@ -1,5 +1,6 @@
 import { test } from "nsh/test";
 import { asIconName, materialEnabled, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
+import { MorinoOcclusion } from "morino-client/native";
 import { collectLeaves } from "@/surface/model";
 import { confirmDialog, dismissConfirmation, hasConfirmation, resetFeedbackForTest } from "@/surface/close/feedback";
 import { acquireOcclusion, isDialogModalOpen, occlusionCount, releaseOcclusion, resetOcclusionForTest } from "@/surface/guards/occlusion";
@@ -109,6 +110,26 @@ test("occlusion leases ref-count overlapping modal reasons", () => {
   releaseOcclusion("modal:b");
   check(occlusionCount() === 0 && !isDialogModalOpen(), "all leases cleared");
   resetOcclusionForTest();
+});
+
+test("occlusion bridge ref-counts acquire and release per reason", () => {
+  MorinoOcclusion.clearReasons();
+  try {
+    MorinoOcclusion.acquire("modal:overlay");
+    MorinoOcclusion.acquire("modal:overlay");
+    MorinoOcclusion.acquire("modal:dialog");
+    check(MorinoOcclusion.activeCount("modal:overlay") === 2, "same reason must ref-count");
+    check(MorinoOcclusion.activeCount("") === 3, "total lease count wrong");
+    MorinoOcclusion.release("modal:overlay");
+    check(MorinoOcclusion.activeCount("modal:overlay") === 1, "partial release cleared too much");
+    MorinoOcclusion.release("modal:overlay");
+    check(MorinoOcclusion.activeCount("modal:overlay") === 0, "final release did not clear");
+    check(MorinoOcclusion.activeCount("modal:dialog") === 1, "other reason was affected");
+    MorinoOcclusion.release("modal:dialog");
+    check(MorinoOcclusion.activeCount("") === 0, "all leases should be released");
+  } finally {
+    MorinoOcclusion.clearReasons();
+  }
 });
 
 test("material policy matches Rust floors and gating", () => {

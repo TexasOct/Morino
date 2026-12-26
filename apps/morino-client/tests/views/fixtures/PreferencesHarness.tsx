@@ -50,7 +50,7 @@ function Harness() {
 
 initAppStore(false);
 mount(() => (
-  <Window id="phase3-harness" title="Phase 3" defaultSize={{ width: 640, height: 420 }}>
+  <Window id="preferences-harness" title="Preferences" defaultSize={{ width: 640, height: 420 }}>
     <Harness />
   </Window>
 ));

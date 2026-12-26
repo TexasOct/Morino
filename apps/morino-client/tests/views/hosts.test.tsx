@@ -50,16 +50,41 @@ function snapshot(hosts: HostSummary[], linkPhase = "connected"): WorkspaceBridg
     selectedWorkspaceKey: null,
     error: linkPhase === "connected" ? null : "connection refused",
     hosts,
-    projects: [], workspaces: [], archivedProjects: [], archivedWorkspaces: [],
-    archiveLoading: false, archiveError: null, archiveChips: [], archiveEntries: [],
+    projects: [],
+    workspaces: [],
+    archivedProjects: [],
+    archivedWorkspaces: [],
+    archiveLoading: false,
+    archiveError: null,
+    archiveChips: [],
+    archiveEntries: [],
   };
 }
 
 test("host selector entries and phases follow Rust connection state precedence", () => {
   const snap = snapshot([
     host(),
-    host({ key: "remote", label: "Remote", primary: false, hostname: "remote", connected: false, phase: "reconnecting", endpointKind: "pairedTls", endpointAddress: "10.0.0.2:47879", reconnectActive: true, error: "retrying" }),
-    host({ key: "old", label: "Old", primary: false, hostname: null, connected: false, phase: "unsupported", canManageHost: false }),
+    host({
+      key: "remote",
+      label: "Remote",
+      primary: false,
+      hostname: "remote",
+      connected: false,
+      phase: "reconnecting",
+      endpointKind: "pairedTls",
+      endpointAddress: "10.0.0.2:47879",
+      reconnectActive: true,
+      error: "retrying",
+    }),
+    host({
+      key: "old",
+      label: "Old",
+      primary: false,
+      hostname: null,
+      connected: false,
+      phase: "unsupported",
+      canManageHost: false,
+    }),
   ], "reconnecting");
   const entries = hostMenuEntries(snap);
   check(entries.length === 3, "host entries count");
@@ -83,8 +108,15 @@ test("pairing envelopes, code formatting and pin verification stay pure on the T
   const parsed = parsePairingEnvelope(JSON.stringify({
     ok: true,
     session: {
-      schema: 1, session_id: "s1", code: "123-456", pair_uri: "morino-pair://v1?x",
-      port: 47879, endpoints: ["10.0.0.2"], pin: "AA:BB:CC", host_name: "Remote", expires_in_secs: 120,
+      schema: 1,
+      session_id: "s1",
+      code: "123-456",
+      pair_uri: "morino-pair://v1?x",
+      port: 47879,
+      endpoints: ["10.0.0.2"],
+      pin: "AA:BB:CC",
+      host_name: "Remote",
+      expires_in_secs: 120,
     },
   }));
   check(parsed.ok && parsed.session?.sessionId === "s1" && parsed.session.pin === "AA:BB:CC", "session parse failed");
@@ -97,7 +129,10 @@ test("pairing envelopes, code formatting and pin verification stay pure on the T
       devices: [{ device_id: "d1", device_name: "Laptop", fingerprint: "ff", paired_at_unix: 1, connected: true }],
     },
   }));
-  check(status.ok && status.status?.pending?.requestId === "r1" && status.status.devices.length === 1, "status parse failed");
+  check(
+    status.ok && status.status?.pending?.requestId === "r1" && status.status.devices.length === 1,
+    "status parse failed",
+  );
   check(parsePairingEnvelope("{").ok === false, "invalid JSON accepted");
   check(normalizePairingCode("123456") === "123-456", "code formatting");
   check(pairingCodeMatches("123-456", "123456"), "formatted code mismatch");

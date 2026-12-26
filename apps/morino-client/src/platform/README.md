@@ -7,7 +7,7 @@
 | 路径 | 负责 |
 | --- | --- |
 | `../core.rs`、`../core/` | 共享业务与表面核心 |
-| `../core/client.rs`、`../core/client/` | 唯一 `ClientCore`（连接、插件目录与 worker、共享 `Occlusion`、电源/活动策略、`SyntaxService`）、通知队列（`notifications.rs`）与布局裁剪/启动导航生命周期（`layout_lifecycle.rs`） |
+| `../core/client.rs`、`../core/client/` | 唯一 `ClientCore`（连接、Rust 插件运行时与 worker、共享 `Occlusion`、电源/活动策略、`SyntaxService`）、通知队列（`notifications.rs`）与布局裁剪/启动导航生命周期（`layout_lifecycle.rs`） |
 | `../core/surface.rs`、`../core/surface/` | 共享 headless `SurfaceCore`：DTO 与状态（`types.rs`）、关闭队列（`close.rs`）、Schema V2 布局与工作区切换（`layout.rs`）、投影与状态同步（`projection.rs`）、动作派发（`actions.rs`） |
 | `../core/preferences.rs`、`../core/preferences/` | 偏好信号投影、语言、主题、字体目录注入与语法资源选择（`syntax.rs`） |
 | `../core/updates.rs`、`../core/install_exit.rs` | `Updates` 设置面板桥接、定时检查与 OTA 安装提交/重启协调 |

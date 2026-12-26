@@ -1,6 +1,6 @@
 import { open, test } from "nsh/test";
 import { trayMenuItems } from "@/host/desktop";
-import { t } from "@/state";
+import { hostProfile, quantizeWindowGeometry, t } from "@/state";
 import { MorinoHost } from "morino-client/native";
 
 function check(condition: unknown, message: string): asserts condition {
@@ -213,4 +213,19 @@ test("quit request from tray mode works with the main window closed", async () =
 test("MorinoHost.bootstrap is explicit and idempotent in test mode", () => {
   check(MorinoHost.bootstrap(), "first bootstrap succeeds");
   check(MorinoHost.bootstrap(), "repeated bootstrap stays ready");
+});
+
+test("host profile exposes geometry quantum", () => {
+  const profile = MorinoHost.hostProfile();
+  check(profile.host === "appkit" || profile.host === "gpui", `unexpected host ${profile.host}`);
+  const local = hostProfile();
+  check(local.geometryQuantum === profile.geometryQuantum, "store host profile drifted");
+  if (profile.geometryQuantum > 0) {
+    check(
+      quantizeWindowGeometry(1180.4) === Math.round(1180.4 / profile.geometryQuantum) * profile.geometryQuantum,
+      "geometry quantum did not snap",
+    );
+  } else {
+    check(quantizeWindowGeometry(1180.4) === 1180.4, "exact host must not snap geometry");
+  }
 });

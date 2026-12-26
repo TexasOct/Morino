@@ -15,7 +15,7 @@ crate; its graph excludes the backend execution crates.
 | --- | --- |
 | `main.rs` | the single client entry for macOS and iOS; `cfg(target_os)` selects the platform runner, and the `appkit`/`gpui` features select the desktop host |
 | `lib.rs` | `Connection`, `RemoteClient`, `RemoteWorkspace`, `RemoteBackend` framing boundary, plus the crate-root NSH entries (`App`, `native`, `app_components`) the generated `nsh` hosts and runners call |
-| [`composition/`](src/composition.rs) | L5 plugin-catalog installation (`plugins.rs`), connection draft service adapters (`services.rs`), and business-agnostic `RpcRouter` + `WorkspaceRequestLane` bridge (`daemon_bridge.rs`) |
+| [`composition/`](src/composition.rs) | Rust plugin runtime composition (`plugins.rs`): pure-Rust plugin entry plus backend, Surface provider and worker support for TSX-registered hybrid plugins; connection draft service adapters (`services.rs`); and business-agnostic `RpcRouter` + `WorkspaceRequestLane` bridge (`daemon_bridge.rs`) |
 | [`persistence/`](src/persistence.rs) | client-local bootstrap and persistence: Schema V2 `SurfaceLayoutStore` (`layout.rs`) and local preferences/syntax/draft adapters (`preferences.rs`) |
 | `management.rs` | the one seam onto local daemon management: `morino-daemon-manager` on desktop, attach-only value types on mobile |
 | `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), `observe.surface`/`surface.mutate.v1` (`surface.rs`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
@@ -26,7 +26,7 @@ crate; its graph excludes the backend execution crates.
 | [`core/`](src/core.rs) | 共享业务与表面核心：`ClientCore`（`client.rs`）、headless `SurfaceCore`（`surface.rs`）、偏好（`preferences.rs`）、更新协调（`updates.rs`、`install_exit.rs`）、进程状态（`process.rs`）与启动参数（`launch.rs`） |
 | [`bridge/`](src/bridge.rs) | 导出给 `views/` 的 `morino-client/native` 原生模块与宿主组件（`core`、`surface`、`runtime`、`hosts`、`panel`、`desktop` 等） |
 | [`platform/`](src/platform/README.md) | 平台框架边界：`App` 占位（`app.rs`）、AppKit / GPUI / iOS 宿主适配、保留式原生视图（`native/`）、材质/电源/退出/托盘/系统服务（`os.rs`） |
-| [`views/`](views/README.md) | 客户端 UI 视图与壳层状态（TSX 实现）：资源（`assets/`）、状态切片（`state/`）、宿主适配（`host/`）、表面引擎与视图（`surface/`）、窗口壳与侧栏（`shell/`）、主机管理（`hosts/`）、项目与归档模态（`projects/`）、插件注册（`plugins/`）；设计 Token/材质/图标与插件契约直接由 Rust `morino-ui-kit/native` 与 `morino-plugin-sdk/native` 导出；入口 `App.tsx` 与根配置 `nsh.json`、`theme.json`、`tsconfig.json` 与 `Cargo.toml` 同级，视图测试位于 `tests/views/` |
+| [`views/`](views/README.md) | 客户端 UI 视图与壳层状态（TSX 实现）：资源（`assets/`）、状态切片（`state/`）、宿主适配（`host/`）、表面引擎与视图（`surface/`）、窗口壳与侧栏（`shell/`）、主机管理（`hosts/`）、项目与归档模态（`projects/`）、单一插件注册表与双入口（`plugins/`）；设计 Token/材质/图标与插件契约直接由 Rust `morino-ui-kit/native` 与 `morino-plugin-sdk/native` 导出；入口 `App.tsx` 与根配置 `nsh.json`、`theme.json`、`tsconfig.json` 与 `Cargo.toml` 同级，视图测试位于 `tests/views/` |
 
 ## Boundaries
 

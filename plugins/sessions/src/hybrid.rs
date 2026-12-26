@@ -1,8 +1,11 @@
-//! Self-contained hybrid JS + Rust plugin backend for the Sessions feature.
+//! Rust backend for the Sessions hybrid plugin registered from TSX.
+//!
+//! The UI manifest lives in `plugins/sessions/tsx/index.tsx`; this backend
+//! supplies runtime capabilities, invocation and lifecycle hooks.
 
 use std::{cell::RefCell, collections::HashMap};
 
-use morino_plugin_sdk::{MorinoRustPlugin, RustPanelDescriptor};
+use morino_plugin_sdk::MorinoRustPlugin;
 use serde_json::json;
 
 /// Per-panel lifecycle transition counters.
@@ -58,22 +61,6 @@ impl MorinoRustPlugin for SessionsHybridPlugin {
             "composer-ime".to_owned(),
             "transcript-projection".to_owned(),
         ]
-    }
-
-    fn panels(&self) -> Vec<RustPanelDescriptor> {
-        vec![RustPanelDescriptor {
-            kind: crate::panel_kind::SESSION_KIND.to_owned(),
-            title: "Session".to_owned(),
-            icon: "message".to_owned(),
-            slot: "tiling".to_owned(),
-            mount_mode: "retained".to_owned(),
-            primary_candidate: true,
-            singleton: false,
-            requires_backend: true,
-            occludes_native: false,
-            header_divider: "none".to_owned(),
-            persisted: true,
-        }]
     }
 
     fn invoke(

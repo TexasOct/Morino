@@ -1,12 +1,13 @@
-//! Self-contained hybrid JS + Rust plugin descriptor for the Terminal feature.
+//! Rust backend for the Terminal hybrid plugin registered from TSX.
 //!
 //! PTY custody, terminal observation and the retained native terminal grid
 //! belong to the shared Rust `ClientCore`/`SurfaceCore`. The TSX host mounts
-//! each projected terminal panel through `CorePanelHost`.
+//! each projected terminal panel through `CorePanelHost`; its UI manifest
+//! lives in `plugins/terminal/tsx/index.tsx`.
 
 use std::{cell::RefCell, collections::HashMap};
 
-use morino_plugin_sdk::{CloseCheckResult, MorinoRustPlugin, RustPanelDescriptor};
+use morino_plugin_sdk::{CloseCheckResult, MorinoRustPlugin};
 use serde_json::json;
 
 /// Per-panel lifecycle transition counters.
@@ -62,22 +63,6 @@ impl MorinoRustPlugin for TerminalHybridPlugin {
             "pty-stream".to_owned(),
             "native-terminal-grid".to_owned(),
         ]
-    }
-
-    fn panels(&self) -> Vec<RustPanelDescriptor> {
-        vec![RustPanelDescriptor {
-            kind: "terminal".to_owned(),
-            title: "Terminal".to_owned(),
-            icon: "terminal".to_owned(),
-            slot: "tiling".to_owned(),
-            mount_mode: "retained".to_owned(),
-            primary_candidate: false,
-            singleton: false,
-            requires_backend: true,
-            occludes_native: false,
-            header_divider: "none".to_owned(),
-            persisted: true,
-        }]
     }
 
     fn invoke(

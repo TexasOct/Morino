@@ -1,11 +1,19 @@
-import type {
-  ActionHandler,
-  ActionType,
-  DrawerRenderContext,
-  MorinoPlugin,
-  PanelContribution,
-  PanelRenderContext,
-  PluginDiagnostic,
+/**
+ * Single client plugin registry.
+ *
+ * Entries arrive through two explicit paths: `installRustPlugins` mirrors the
+ * pure-Rust plugins exposed by Rust, while `installTsxPlugins` registers
+ * hybrid and pure-TSX plugins. Hybrid Rust backends only contribute runtime
+ * capabilities and never replace TSX-owned UI manifests.
+ */
+import {
+  type ActionHandler,
+  type ActionType,
+  type DrawerRenderContext,
+  type MorinoPlugin,
+  type PanelContribution,
+  type PanelRenderContext,
+  type PluginDiagnostic,
 } from "@morino/sdk";
 import type { JSX } from "nsh";
 import { signal } from "nsh";
@@ -70,8 +78,8 @@ export interface RegisteredPluginSummary {
 let backends: RustBackendDescriptor[] = [];
 let diagnostics: PluginDiagnostic[] = [];
 let pluginSummaries: RegisteredPluginSummary[] = [];
-const registeredPlugins = new Map<string, MorinoPlugin>();
-const rustOnlyPlugins = new Map<string, MorinoPlugin>();
+type PluginSource = "rust" | "tsx";
+const plugins = new Map<string, { source: PluginSource; plugin: MorinoPlugin }>();
 const panelOwners = new Map<
   string,
   {
@@ -98,8 +106,7 @@ const unregisterActions: (() => void)[] = [];
 
 function allPlugins(): Map<string, MorinoPlugin> {
   const merged = new Map<string, MorinoPlugin>();
-  for (const [id, plugin] of registeredPlugins) merged.set(id, plugin);
-  for (const [id, plugin] of rustOnlyPlugins) merged.set(id, plugin);
+  for (const [id, entry] of plugins) merged.set(id, entry.plugin);
   return merged;
 }
 
@@ -107,57 +114,39 @@ function manifestPanel(slot: string): PanelContribution["slot"] {
   return slot === "rightDrawer" || slot === "mainPage" ? slot : "tiling";
 }
 
-function manifestPlugin(backend: RustBackendDescriptor, base?: MorinoPlugin): MorinoPlugin {
-  const pluginId = base?.id ?? `rust:${backend.id}`;
-  const basePanels = base?.panels ?? [];
-  const panels = (backend.panels.length > 0 ? backend.panels : []).map((panel) => {
-    const basePanel = basePanels.find((entry) => entry.kind === panel.kind);
-    return {
-      ...(basePanel ?? {}),
-      kind: panel.kind,
-      slot: manifestPanel(panel.slot),
-      mountMode: panel.mountMode === "retained" ? "retained" as const : "inline" as const,
-      title: panel.title,
-      icon: panel.icon,
-      primaryCandidate: panel.primaryCandidate,
-      singleton: panel.singleton,
-      requiresBackend: panel.requiresBackend,
-      occludesNative: panel.occludesNative,
-      headerDivider: panel.headerDivider === "none" ? "none" as const : "hairline" as const,
-      persisted: panel.persisted,
-      closeOrderWeight: basePanel?.closeOrderWeight ?? 50,
-      render(ctx: PanelRenderContext) {
-        if (basePanel) return basePanel.render(ctx);
-        return RustPluginPanel({
-          pluginId: backend.id,
-          pluginName: backend.name || backend.id,
-          kind: panel.kind,
-          title: panel.title,
-        });
-      },
-    };
-  });
-  const baseCommands = base?.commands ?? [];
-  const rustCommandIds = new Set(backend.commands.map((command) => command.id));
-  const commands = [
-    ...baseCommands.filter((command) => !rustCommandIds.has(command.id)),
-    ...backend.commands.map((command) => {
-      const baseCommand = baseCommands.find((entry) => entry.id === command.id);
-      if (baseCommand) return baseCommand;
-      return {
-        id: command.id,
-        title: command.title,
-        shortcut: command.shortcut ?? undefined,
-        run() {
-          MorinoPlugins.invoke(backend.id, `command:${command.id}`, null, "{}");
-        },
-      };
-    }),
-  ];
-  const baseAddMenu = base?.addMenu ?? [];
-  const coveredPanels = new Set(baseAddMenu.map((entry) => entry.panelKind));
+function rustManifestPlugin(backend: RustBackendDescriptor): MorinoPlugin {
+  const panels = backend.panels.map((panel) => ({
+    kind: panel.kind,
+    slot: manifestPanel(panel.slot),
+    mountMode: panel.mountMode === "retained" ? "retained" as const : "inline" as const,
+    title: panel.title,
+    icon: panel.icon,
+    primaryCandidate: panel.primaryCandidate,
+    singleton: panel.singleton,
+    requiresBackend: panel.requiresBackend,
+    occludesNative: panel.occludesNative,
+    headerDivider: panel.headerDivider === "none" ? "none" as const : "hairline" as const,
+    persisted: panel.persisted,
+    closeOrderWeight: 50,
+    render() {
+      return RustPluginPanel({
+        pluginId: backend.id,
+        pluginName: backend.name || backend.id,
+        kind: panel.kind,
+        title: panel.title,
+      });
+    },
+  }));
+  const commands = backend.commands.map((command) => ({
+    id: command.id,
+    title: command.title,
+    shortcut: command.shortcut ?? undefined,
+    run() {
+      MorinoPlugins.invoke(backend.id, `command:${command.id}`, null, "{}");
+    },
+  }));
   const generatedAddMenu = panels
-    .filter((panel) => panel.slot === "tiling" && !coveredPanels.has(panel.kind))
+    .filter((panel) => panel.slot === "tiling")
     .map((panel, index) => ({
       id: `rust-add-${backend.id}-${panel.kind}`,
       panelKind: panel.kind,
@@ -167,13 +156,12 @@ function manifestPlugin(backend: RustBackendDescriptor, base?: MorinoPlugin): Mo
       label: panel.title,
     }));
   return {
-    ...(base ?? {}),
-    id: pluginId,
-    name: backend.name || base?.name || backend.id,
-    rustBackend: base?.rustBackend ?? { id: backend.id, requiredCapabilities: backend.capabilities },
-    panels: panels.length > 0 ? panels : base?.panels,
-    commands: commands.length > 0 ? commands : base?.commands,
-    addMenu: [...baseAddMenu, ...generatedAddMenu],
+    id: `rust:${backend.id}`,
+    name: backend.name || backend.id,
+    rustBackend: { id: backend.id, requiredCapabilities: backend.capabilities },
+    panels,
+    commands,
+    addMenu: generatedAddMenu,
   };
 }
 
@@ -217,7 +205,8 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
   const nextAddMenu: AddMenuEntry[] = [];
   const nextSummaries: RegisteredPluginSummary[] = [];
 
-  for (const [pluginId, plugin] of allPlugins().entries()) {
+  for (const [pluginId, entry] of plugins.entries()) {
+    const plugin = entry.plugin;
     const errors: PluginDiagnostic[] = [];
     const req = plugin.rustBackend;
     let resolvedCaps: string[] = [];
@@ -229,6 +218,12 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
           pluginId,
           level: "error",
           message: `Missing required Rust plugin backend '${req.id}'`,
+        });
+      } else if (backend.pureRust && entry.source !== "rust") {
+        errors.push({
+          pluginId,
+          level: "error",
+          message: `Rust backend '${backend.id}' is a pure-Rust plugin registered from Rust; TSX must not register it`,
         });
       } else {
         resolvedCaps = backend.capabilities;
@@ -355,46 +350,81 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
   }
 }
 
-/** Syncs Rust backend capability descriptors and re-validates all registered plugins. */
-export function syncRustBackends(): RustBackendDescriptor[] {
+function syncBackendCapabilities(): RustBackendDescriptor[] {
   const loadedBackends = MorinoPlugins.listBackends() ?? [];
-  rustOnlyPlugins.clear();
-  for (const backend of loadedBackends) {
-    const base = Array.from(registeredPlugins.values()).find(
-      (plugin) => plugin.rustBackend?.id === backend.id,
-    );
-    const hasManifest = backend.panels.length > 0 || backend.commands.length > 0;
-    if (base && !hasManifest) continue;
-    if (!base && !hasManifest) continue;
-    const merged = manifestPlugin(backend, base);
-    rustOnlyPlugins.set(merged.id, merged);
-  }
   rebuildCatalog(loadedBackends);
   return loadedBackends;
 }
 
-/** Registers a single unified `MorinoPlugin` (Tier 1, 2, or 3). */
+/** Rust entry: registers pure-Rust plugins exposed by `MorinoPlugins.listBackends()`. */
+export function installRustPlugins(): RustBackendDescriptor[] {
+  const loadedBackends = MorinoPlugins.listBackends() ?? [];
+  const pureRust = loadedBackends.filter((backend) => backend.pureRust);
+  const pureRustIds = new Set(pureRust.map((backend) => `rust:${backend.id}`));
+  for (const [id, entry] of [...plugins.entries()]) {
+    if (entry.source === "rust" && !pureRustIds.has(id)) plugins.delete(id);
+  }
+  for (const backend of pureRust) {
+    const plugin = rustManifestPlugin(backend);
+    const existing = plugins.get(plugin.id);
+    if (existing && existing.source !== "rust") {
+      throw new Error(`Rust plugin '${plugin.id}' conflicts with a registered TSX plugin`);
+    }
+    plugins.set(plugin.id, { source: "rust", plugin });
+  }
+  validateCatalog([...allPlugins().values()]);
+  rebuildCatalog(loadedBackends);
+  return loadedBackends;
+}
+
+/** TSX entry: registers hybrid and pure-TSX plugins into the single registry. */
+export function installTsxPlugins(nextPlugins: MorinoPlugin[]): RustBackendDescriptor[] {
+  const additions = nextPlugins.filter((plugin) => {
+    const current = plugins.get(plugin.id);
+    return current?.source !== "tsx" || current.plugin !== plugin;
+  });
+  const candidates = allPlugins();
+  for (const plugin of additions) {
+    const existing = plugins.get(plugin.id);
+    if (existing?.source === "rust") {
+      throw new Error(`Pure-Rust plugin '${plugin.id}' must be registered from Rust`);
+    }
+    candidates.set(plugin.id, plugin);
+  }
+  validateCatalog([...candidates.values()]);
+  for (const plugin of additions) plugins.set(plugin.id, { source: "tsx", plugin });
+  return syncBackendCapabilities();
+}
+
+/** Dynamic TSX entry for one runtime-registered `MorinoPlugin`. */
 export function registerPlugin(plugin: MorinoPlugin) {
-  if (registeredPlugins.get(plugin.id) === plugin) return;
+  const existing = plugins.get(plugin.id);
+  if (existing?.source === "tsx" && existing.plugin === plugin) return;
+  if (existing?.source === "rust") {
+    throw new Error(`Pure-Rust plugin '${plugin.id}' must be registered from Rust`);
+  }
   const candidates = allPlugins();
   candidates.set(plugin.id, plugin);
   validateCatalog([...candidates.values()]);
-  registeredPlugins.set(plugin.id, plugin);
-  rebuildCatalog(backends);
+  plugins.set(plugin.id, { source: "tsx", plugin });
+  syncBackendCapabilities();
 }
 
-/** Uniformly installs self-contained plugins (Tier 1/2/3) and validates Rust backend capabilities. */
-export function installPlugins(plugins: MorinoPlugin[]): RustBackendDescriptor[] {
-  const additions = plugins.filter(plugin => registeredPlugins.get(plugin.id) !== plugin);
-  const candidates = allPlugins();
-  for (const plugin of additions) candidates.set(plugin.id, plugin);
-  validateCatalog([...candidates.values()]);
-  for (const plugin of additions) registeredPlugins.set(plugin.id, plugin);
-  return syncRustBackends();
+/** Compatibility bootstrap running both explicit entries. */
+export function installPlugins(nextPlugins: MorinoPlugin[]): RustBackendDescriptor[] {
+  installTsxPlugins(nextPlugins);
+  return installRustPlugins();
+}
+
+/** Compatibility alias for the Rust entry. */
+export function syncRustBackends(): RustBackendDescriptor[] {
+  return installRustPlugins();
 }
 
 export function unregisterPlugin(id: string) {
-  if (!registeredPlugins.delete(id)) return false;
+  const entry = plugins.get(id);
+  if (!entry || entry.source !== "tsx") return false;
+  plugins.delete(id);
   rebuildCatalog(backends);
   return true;
 }
@@ -443,6 +473,11 @@ export function getMainPageKinds(): string[] {
 export function getPanelOwner(kind: string): string | null {
   version();
   return panelOwners.get(kind)?.pluginId ?? null;
+}
+
+export function getPluginRustBackendId(pluginId: string): string | null {
+  version();
+  return plugins.get(pluginId)?.plugin.rustBackend?.id ?? null;
 }
 
 export function panelHasRustBackend(kind: string): boolean {

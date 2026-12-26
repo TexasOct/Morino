@@ -18,6 +18,7 @@ import { getHostContext } from "@/host/context";
 import {
   getPanelOwner,
   getPanelSpec,
+  getPluginRustBackendId,
   panelHasRustBackend,
 } from "@/plugins/registry";
 import {
@@ -215,7 +216,11 @@ function emitPanelLifecycle(
 ) {
   if (!panel || !panelHasRustBackend(panel.kind)) return;
   try {
-    MorinoPlugins.notifyLifecycle(panel.pluginId, panel.id, event);
+    MorinoPlugins.notifyLifecycle(
+      getPluginRustBackendId(panel.pluginId) ?? panel.pluginId,
+      panel.id,
+      event,
+    );
   } catch {
     // Ignore when running outside a linked Rust backend.
   }
@@ -636,8 +641,9 @@ export function createPanelRenderContext(
         };
       }
       const wsKey = getHostContext().workspace.snapshot().selectedWorkspaceKey ?? null;
+      const pluginId = panelAccessor().pluginId;
       return MorinoPlugins.invoke(
-        panelAccessor().pluginId,
+        getPluginRustBackendId(pluginId) ?? pluginId,
         action,
         wsKey,
         JSON.stringify(payload ?? {}),

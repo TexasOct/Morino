@@ -5,15 +5,19 @@ import samplePureTsxPlugin from "@morino/plugin-pure-tsx";
 import sessionsPlugin from "@morino/plugin-sessions";
 import settingsPlugin from "@morino/plugin-settings";
 import terminalPlugin from "@morino/plugin-terminal";
-import { installPlugins } from "@/plugins/registry";
+import { installRustPlugins, installTsxPlugins } from "@/plugins/registry";
 
 let installed = false;
 
-/** Sole L5 TSX composition root installing all built-in Tier 1, 2, and 3 plugins. */
+/**
+ * Boots the single plugin registry through its two entries:
+ * - TSX entry: hybrid and pure-TSX plugins;
+ * - Rust entry: pure-Rust plugins exposed by `MorinoPlugins.listBackends()`.
+ */
 export function installBuiltinPlugins() {
   if (installed) return;
   installed = true;
-  installPlugins([
+  installTsxPlugins([
     sessionsPlugin,
     filesPlugin,
     gitPlugin,
@@ -22,4 +26,5 @@ export function installBuiltinPlugins() {
     settingsPlugin,
     samplePureTsxPlugin,
   ]);
+  installRustPlugins();
 }

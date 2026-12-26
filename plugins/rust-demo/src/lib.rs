@@ -1,7 +1,8 @@
-//! Pure-Rust plugin experiment: registered in `composition::catalog` with no TSX file.
+//! Pure-Rust plugin experiment: registered from the client's Rust entry with no TSX file.
 //!
-//! The TSX framework reads this crate through `MorinoPlugins.listBackends()` and
-//! auto-mounts the declared panel and command using the generic Rust plugin host.
+//! The TSX framework mirrors this Rust-registered plugin through
+//! `MorinoPlugins.listBackends()` and auto-mounts the declared panel and command
+//! using the generic Rust plugin host.
 
 use morino_plugin_sdk::{MorinoRustPlugin, RustCommandDescriptor, RustPanelDescriptor};
 
@@ -14,6 +15,10 @@ impl MorinoRustPlugin for RustDemoPlugin {
 
     fn name(&self) -> String {
         "Rust Demo Plugin".to_owned()
+    }
+
+    fn pure_rust(&self) -> bool {
+        true
     }
 
     fn capabilities(&self) -> Vec<String> {
@@ -70,4 +75,28 @@ impl MorinoRustPlugin for RustDemoPlugin {
 /// Constructs the pure-Rust demo plugin backend for host registration.
 pub fn rust_plugin() -> Box<dyn MorinoRustPlugin> {
     Box::new(RustDemoPlugin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pure_rust_plugin_declares_its_manifest_from_the_rust_entry() {
+        let plugin = rust_plugin();
+        assert_eq!(plugin.id(), "rust-demo");
+        assert!(plugin.pure_rust());
+        assert!(
+            plugin
+                .panels()
+                .iter()
+                .any(|panel| panel.kind == "rust-demo")
+        );
+        assert!(
+            plugin
+                .commands()
+                .iter()
+                .any(|command| command.id == "rust-demo-ping")
+        );
+    }
 }

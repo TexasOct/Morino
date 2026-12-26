@@ -406,6 +406,30 @@ fn client_has_one_shared_core_runtime_entry() {
 }
 
 #[test]
+fn tsx_plugin_registry_has_two_entries_for_one_registry() {
+    let client = client_root();
+    let registry = source(&client.join("views/plugins/registry.ts"));
+    let catalog = source(&client.join("views/plugins/catalog.ts"));
+    assert!(
+        registry.contains("export function installRustPlugins")
+            && registry.contains("export function installTsxPlugins"),
+        "the single plugin registry must expose explicit Rust and TSX entries"
+    );
+    assert!(
+        catalog.contains("installTsxPlugins([") && catalog.contains("installRustPlugins()"),
+        "the TSX bootstrap must call both plugin entry points"
+    );
+    assert!(
+        !catalog.contains("rust-demo"),
+        "pure-Rust plugins must not be listed in the TSX catalog"
+    );
+    assert!(
+        !client.join("src/composition/catalog.rs").exists(),
+        "Rust plugin composition must live in one runtime module"
+    );
+}
+
+#[test]
 fn sessions_console_uses_shared_core_and_generic_bridge_only() {
     let root = client_root().join("../..");
     let tsx = source(&root.join("plugins/sessions/tsx/index.tsx"));

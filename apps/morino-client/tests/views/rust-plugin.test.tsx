@@ -32,16 +32,23 @@ test("pure Rust plugin manifest mounts a panel and invokes its backend without T
 });
 
 
-test("real Sessions plugin is mounted from the Rust manifest into the TSX framework", async () => {
+test("real Sessions plugin is registered from TSX and paired with its Rust backend", async () => {
   const sessions = MorinoPlugins.listBackends().find((backend) => backend.id === "sessions");
   check(sessions, "sessions Rust backend not registered");
+  check(!sessions.pureRust, "sessions must be registered from TSX");
   check(
-    sessions.panels.some((panel) => panel.kind === "session"),
-    "sessions Rust manifest did not declare the real session panel",
+    sessions.panels.length === 0,
+    "hybrid sessions UI manifest must stay in TSX",
   );
   check(
     sessions.capabilities.includes("transcript-projection"),
     "sessions Rust capabilities missing",
+  );
+  const rustDemo = MorinoPlugins.listBackends().find((backend) => backend.id === "rust-demo");
+  check(rustDemo?.pureRust === true, "rust-demo must be registered from Rust");
+  check(
+    rustDemo.panels.some((panel) => panel.kind === "rust-demo"),
+    "pure-Rust plugin manifest missing",
   );
 
   const app = await open("../../App.tsx", { width: 1180, height: 780, platform: "macos" });

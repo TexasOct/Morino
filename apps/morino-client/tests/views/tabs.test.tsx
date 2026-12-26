@@ -1,8 +1,8 @@
 import { definePlugin } from "@morino/sdk";
 import { View } from "nsh";
-import { test } from "nsh/test";
+import { open, test } from "nsh/test";
 import { requestCloseLeaf, requestClosePanel } from "@/surface/close/custody";
-import { findLeaf, collectLeaves } from "@/surface/model";
+import { findLeaf, collectLeaves, moveTabInTree, type TilingNode } from "@/surface/model";
 import {
   activePanel,
   getFocusedLeafId,
@@ -67,6 +67,17 @@ test("ActivePane appends and selects tabs, and an exact resource key focuses ins
     leaf = findLeaf(getTilingRoot(), "leaf-1")!;
     assertEq(leaf.tabIds.join(","), `session-1,${a.id},${b.id}`, "selection does not reorder tabs");
   } finally { stop(); }
+});
+
+test("same-leaf tab reorder adjusts a pre-removal drop index", () => {
+  const root: TilingNode = {
+    type: "leaf",
+    id: "leaf-1",
+    tabIds: ["a", "b", "c"],
+    activeTabId: "a",
+  };
+  const moved = moveTabInTree(root, "a", "leaf-1", 2);
+  assert(moved.type === "leaf" && moved.tabIds.join(",") === "b,a,c", "same-leaf index was not adjusted");
 });
 
 test("closing active tabs picks right neighbor else last, and moving preserves source fallback", async () => {
@@ -177,4 +188,17 @@ test("narrow viewport folds to the active leaf and restores all leaves when wide
     setFrameViewportMetrics(() => ({ width: 1200, height: 600 }));
     assertEq(collectLeaves(getVisibleRoot()).length, 2, "wide viewport shows full tiling tree");
   } finally { stop(); }
+});
+
+test("inline tab editor replaces the draggable tab and exposes top-strip context menu", async () => {
+  const app = await open("./fixtures/TabsHarness.tsx", {
+    width: 900,
+    height: 600,
+    platform: "macos",
+  });
+  await app.waitFor("id:tab-inline-rename");
+  await app.waitFor("id:inline-editor-body");
+  assertEq(app.count("id:pane-tab"), 0, "static draggable tab remained while inline editor was active");
+  await app.rightClick("id:top-tab-standalone");
+  await app.waitFor("id:top-tab-menu-custom");
 });

@@ -6,6 +6,8 @@ import {
   cancelRetiredClose,
   confirmClosePanel,
   getPendingClose,
+  isCloseCustodyBusy,
+  resetCloseCustodyForFrameReset,
   requestCloseLeaf,
   requestCloseOtherPanels,
   requestClosePanel,
@@ -45,6 +47,7 @@ interface TestPanel {
   kind: string;
   title?: string;
   weight?: number;
+  closeSummary?: (ctx: PanelRenderContext) => string | null;
   canClose?: (ctx: PanelRenderContext) => CloseDecision | Promise<CloseDecision>;
 }
 
@@ -64,6 +67,7 @@ function registerTestPlugin(id: string, panels: TestPanel[]) {
           <Text>{panel.title ?? panel.kind}</Text>
         </View>
       ),
+      ...(panel.closeSummary ? { closeSummary: panel.closeSummary } : {}),
       ...(panel.canClose ? { canClose: panel.canClose } : {}),
     })),
   });
@@ -198,6 +202,40 @@ test("aggregate close dialog sorts by weight, cancels all, then confirms all", a
     assertEq(calls.heavy, 2, "heavy guard called again");
     assertEq(calls.light, 2, "light guard called again");
   } finally {
+    stop();
+    resetFrameForTest();
+  }
+});
+
+test("close custody gates while a guard is running and aggregates close summaries", async () => {
+  installBuiltinPlugins();
+  resetFrameForTest();
+  const releaseRef: { fn: (() => void) | null } = { fn: null };
+  const stop = registerTestPlugin("close-summary-plugin", [{
+    kind: "close-summary-panel",
+    title: "Summary Panel",
+    closeSummary: () => "one summary row",
+    canClose: async () => {
+      await new Promise<void>((resolve) => { releaseRef.fn = resolve; });
+      return { kind: "confirm", prompt: "Confirm summary close" };
+    },
+  }]);
+  try {
+    const first = openPanel("close-summary-panel", null, "leaf-1", "close-summary:1");
+    const pending = requestClosePanel(first.id);
+    assert(isCloseCustodyBusy(), "running close guard did not gate surface");
+    releaseRef.fn?.();
+    await settle();
+    const pendingClose = getPendingClose();
+    if (pendingClose === null) throw new Error("close confirmation did not open");
+    assert(
+      pendingClose.items.length === 1 && pendingClose.items[0]!.prompt === "one summary row",
+      "close summary row missing",
+    );
+    resetCloseCustodyForFrameReset();
+    await pending.catch(() => {});
+  } finally {
+    resetCloseCustodyForFrameReset();
     stop();
     resetFrameForTest();
   }

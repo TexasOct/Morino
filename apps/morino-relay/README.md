@@ -39,7 +39,7 @@ Self-hostable WAN relay for Morino built with Cloudflare's official Rust SDK (`w
    export MORINO_RELAY_URL="https://morino-relay.<your-subdomain>.workers.dev"
    export MORINO_RELAY_SECRET="<same-secret>"
    ```
-   Or write owner-only (`chmod 600`) `~/.morino/remote-tls/relay.json`:
+   Or write owner-only (`chmod 600`) `~/.morino/secrets/daemon/remote-tls/relay.json`:
    ```json
    {
      "kind": "cloudflare_worker",

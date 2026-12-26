@@ -3,9 +3,7 @@
 //! Early builds kept every daemon artifact directly in `~/.morino`, mixed
 //! client documents with caches, and stored credentials beside UI state. This
 //! module moves an existing default layout into the lifecycle-based layout
-//! derived by [`morino_paths::UserPaths`]. Explicit legacy overrides
-//! (`MORINO_UI_DATA_DIR`, `MORINO_CLIENT_DATA_DIR`, `MORINO_SESSION_DIR` without
-//! `MORINO_HOME`) keep their historical layout and are not migrated here.
+//! derived by [`morino_paths::UserPaths`].
 //!
 //! No file is overwritten. If both the legacy and target paths exist, the
 //! upgrade stops with an actionable error instead of guessing which copy is
@@ -38,9 +36,6 @@ pub fn ensure_current_layout() -> io::Result<bool> {
 
 /// Adopt the current layout for `paths`. Returns `true` when files moved.
 pub fn ensure_current_layout_for(paths: &UserPaths) -> io::Result<bool> {
-    if paths.legacy_layout() {
-        return Ok(false);
-    }
     let root = paths.root();
     if has_current_layout_marker(root) {
         return Ok(false);
@@ -206,6 +201,9 @@ fn migration_pairs(paths: &UserPaths) -> Vec<(PathBuf, PathBuf)> {
             paths.update_coordination(),
         ),
     ]
+    .into_iter()
+    .filter(|(source, target)| source != target)
+    .collect()
 }
 
 fn migrate_daemon(paths: &UserPaths) -> io::Result<()> {

@@ -20,6 +20,8 @@
     </array>
     <key>EnvironmentVariables</key>
     <dict>
+        <key>MORINO_HOME</key>
+        <string>/Users/REPLACE_ME/.morino-standalone/home</string>
         <key>MORINO_UI_DATA_DIR</key>
         <string>/Users/REPLACE_ME/.morino-standalone/data</string>
         <key>MORINO_LOG_DIR</key>

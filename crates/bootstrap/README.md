@@ -13,7 +13,7 @@ Daemon bootstrap profiles shared by the client and its daemons.
 ## Boundaries
 
 - The client and daemon must derive the same default socket without either trusting a
-  world-writable shared directory. Default is `$HOME/.morino/run`.
+  world-writable shared directory. Default is `$HOME/.morino/runtime/daemon`.
 - Token publication is atomic and owner-only; an explicit data root isolates its
   runtime socket too.
 - The launch `PATH` unions the ambient `PATH`, the home-relative install directories from

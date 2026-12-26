@@ -396,6 +396,10 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertIn(str(self.home / ".local/bin/morino-daemon"), arguments)
         self.assertNotIn("--unix-only", arguments)
         self.assertEqual(
+            parsed["EnvironmentVariables"]["MORINO_HOME"],
+            str(self.home / ".morino-standalone/home"),
+        )
+        self.assertEqual(
             parsed["EnvironmentVariables"]["MORINO_UI_DATA_DIR"],
             str(self.home / ".morino-standalone/data"),
         )

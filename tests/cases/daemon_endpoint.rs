@@ -59,6 +59,7 @@ fn isolated_daemon() -> (tempfile::TempDir, PathBuf, Daemon) {
             .arg("--listen")
             .arg(&socket)
             .env("MORINO_LISTEN_REMOTE", "invalid-for-a-tcp-listener")
+            .env("MORINO_HOME", dir.path().join("home"))
             .env("MORINO_UI_DATA_DIR", &data)
             .env("MORINO_SESSION_DIR", data.join("sessions"))
             .env("MORINO_LOG_DIR", data.join("logs"))

@@ -8,8 +8,9 @@ use std::{
 };
 
 /// Per-user owned paths. Native agent configuration and credentials are not
-/// relocated here. Explicit data/session/client overrides retain their old
-/// meaning and keep the legacy layout when no layout root is selected.
+/// relocated here. `MORINO_HOME` selects the layout root, while
+/// `MORINO_UI_DATA_DIR`, `MORINO_SESSION_DIR`, and `MORINO_CLIENT_DATA_DIR`
+/// override only their own subtrees without changing the layout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserPaths {
     home: PathBuf,
@@ -17,7 +18,6 @@ pub struct UserPaths {
     data: PathBuf,
     sessions: PathBuf,
     client: PathBuf,
-    legacy_layout: bool,
 }
 
 impl UserPaths {
@@ -57,38 +57,16 @@ impl UserPaths {
         let client_override = get("MORINO_CLIENT_DATA_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
-        let legacy_layout = explicit_root.is_none()
-            && (data_override.is_some()
-                || sessions_override.is_some()
-                || client_override.is_some());
-        let data = data_override.unwrap_or_else(|| {
-            if legacy_layout {
-                root.clone()
-            } else {
-                root.join("data").join("daemon")
-            }
-        });
-        let sessions = sessions_override.unwrap_or_else(|| {
-            if legacy_layout {
-                data.join("sessions")
-            } else {
-                root.join("data").join("agents").join("sessions")
-            }
-        });
-        let client = client_override.unwrap_or_else(|| {
-            if legacy_layout {
-                data.join("client")
-            } else {
-                root.join("data").join("client")
-            }
-        });
+        let data = data_override.unwrap_or_else(|| root.join("data").join("daemon"));
+        let sessions =
+            sessions_override.unwrap_or_else(|| root.join("data").join("agents").join("sessions"));
+        let client = client_override.unwrap_or_else(|| root.join("data").join("client"));
         Self {
             home,
             root,
             data,
             sessions,
             client,
-            legacy_layout,
         }
     }
 
@@ -104,90 +82,47 @@ impl UserPaths {
     pub fn client(&self) -> &Path {
         &self.client
     }
-    pub fn legacy_layout(&self) -> bool {
-        self.legacy_layout
-    }
     pub fn surface(&self) -> PathBuf {
         self.data.join("surface")
     }
     pub fn runtime(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.data.join("run")
-        } else {
-            self.root.join("runtime").join("daemon")
-        }
+        self.root.join("runtime").join("daemon")
     }
     pub fn supervisor_runtime(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.data.join("manager").join("local")
-        } else {
-            self.root.join("runtime").join("supervisor")
-        }
+        self.root.join("runtime").join("supervisor")
     }
     pub fn update_coordination(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.root.join("update-coordination")
-        } else {
-            self.root.join("runtime").join("update-coordination")
-        }
+        self.root.join("runtime").join("update-coordination")
     }
     pub fn runtime_history_store(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.data.join("runtime-history-store")
-        } else {
-            self.root
-                .join("cache")
-                .join("runtime-history")
-                .join("store")
-        }
+        self.root
+            .join("cache")
+            .join("runtime-history")
+            .join("store")
     }
     pub fn runtime_history_cache(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.data.join("runtime-history-cache")
-        } else {
-            self.root
-                .join("cache")
-                .join("runtime-history")
-                .join("cache")
-        }
+        self.root
+            .join("cache")
+            .join("runtime-history")
+            .join("cache")
     }
     pub fn worktrees(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.data.join("worktrees")
-        } else {
-            self.root.join("worktrees")
-        }
+        self.root.join("worktrees")
     }
     pub fn remote_tls(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.data.join("remote-tls")
-        } else {
-            self.root.join("secrets").join("daemon").join("remote-tls")
-        }
+        self.root.join("secrets").join("daemon").join("remote-tls")
     }
     pub fn paired_credentials(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.client.join("paired-credentials")
-        } else {
-            self.root
-                .join("secrets")
-                .join("client")
-                .join("paired-credentials")
-        }
+        self.root
+            .join("secrets")
+            .join("client")
+            .join("paired-credentials")
     }
     pub fn updater_cache(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.client.join("updates").join("downloads")
-        } else {
-            self.root.join("cache").join("updater").join("downloads")
-        }
+        self.root.join("cache").join("updater").join("downloads")
     }
     pub fn updater_channel_file(&self) -> PathBuf {
-        if self.legacy_layout {
-            self.client.join("updates").join("channel-v1")
-        } else {
-            self.client.join("updates").join("channel")
-        }
+        self.client.join("updates").join("channel")
     }
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
@@ -337,7 +272,6 @@ mod tests {
             expected_root.join("runtime/update-coordination")
         );
         assert_eq!(paths.logs(), expected_root.join("logs"));
-        assert!(!paths.legacy_layout());
     }
 
     #[test]
@@ -365,18 +299,21 @@ mod tests {
             "MORINO_CLIENT_DATA_DIR" => Some("/isolated/client".into()),
             _ => None,
         });
+        let expected_root = default_root(Path::new("/users/example"), cfg!(target_os = "ios"));
         assert_eq!(paths.data(), Path::new("/isolated/data"));
         assert_eq!(paths.client(), Path::new("/isolated/client"));
-        assert!(paths.legacy_layout());
-        assert_eq!(paths.runtime(), Path::new("/isolated/data/run"));
+        assert_eq!(paths.runtime(), expected_root.join("runtime/daemon"));
         assert_eq!(
             paths.supervisor_runtime(),
-            Path::new("/isolated/data/manager/local")
+            expected_root.join("runtime/supervisor")
         );
-        assert_eq!(paths.remote_tls(), Path::new("/isolated/data/remote-tls"));
+        assert_eq!(
+            paths.remote_tls(),
+            expected_root.join("secrets/daemon/remote-tls")
+        );
         assert_eq!(
             paths.paired_credentials(),
-            Path::new("/isolated/client/paired-credentials")
+            expected_root.join("secrets/client/paired-credentials")
         );
     }
 
@@ -388,7 +325,6 @@ mod tests {
             "MORINO_UI_DATA_DIR" => Some("/isolated/daemon".into()),
             _ => None,
         });
-        assert!(!paths.legacy_layout());
         assert_eq!(paths.root(), Path::new("/isolated/morino"));
         assert_eq!(paths.data(), Path::new("/isolated/daemon"));
         assert_eq!(paths.client(), Path::new("/isolated/morino/data/client"));
@@ -423,9 +359,11 @@ mod tests {
             "MORINO_SESSION_DIR" => Some("/isolated/history".into()),
             _ => None,
         });
+        let expected_root = default_root(Path::new("/users/example"), cfg!(target_os = "ios"));
+        assert_eq!(paths.data(), Path::new("/isolated/data"));
         assert_eq!(paths.sessions(), Path::new("/isolated/history"));
-        assert_eq!(paths.client(), Path::new("/isolated/data/client"));
-        assert_eq!(paths.runtime(), Path::new("/isolated/data/run"));
+        assert_eq!(paths.client(), expected_root.join("data/client"));
+        assert_eq!(paths.runtime(), expected_root.join("runtime/daemon"));
         let paths = UserPaths::from_environment(|name| match name {
             "USERPROFILE" => Some("/users/windows".into()),
             _ => None,

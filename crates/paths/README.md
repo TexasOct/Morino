@@ -6,13 +6,19 @@ derivation: no IO, no directory creation.
 **Layer**: L0.
 
 ```text
-~/.morino/                    root
-  <data>/ui-metadata.json       legacy v3 document
-  <data>/sessions/              native agent session storage
-  <data>/client/                client-owned data
-  <data>/run/                   runtime directory (socket, token)
-  <data>/manager/local/         supervisor state (locks, status, store binding)
-  ~/.morino/logs/             paired log segments
+~/.morino/                         root (override with MORINO_HOME)
+  data/daemon/                     backend store (activation-v1.json, generations/, surface/)
+  data/agents/sessions/            native agent session storage
+  data/client/                     client-owned data (preferences.json, hosts/, layout/, drafts/, shell/)
+  runtime/daemon/                  runtime directory (socket, token)
+  runtime/supervisor/              supervisor state (locks, status, store binding)
+  runtime/update-coordination/     desktop startup/update lock
+  cache/runtime-history/           disposable runtime-history store & cache
+  cache/updater/downloads/         downloaded update packages
+  secrets/daemon/remote-tls/       daemon remote TLS CA, devices, and relay config
+  secrets/client/paired-credentials/ paired remote host credentials
+  worktrees/                       daemon-managed isolated checkouts
+  logs/                            paired log segments
 ```
 
 `bin_directories` derives the install directories a launcher-inherited `PATH` misses
@@ -21,8 +27,8 @@ directory exists is the caller's probe.
 
 ## Boundary
 
-- Overrides keep their original meaning: `MORINO_UI_DATA_DIR`,
-  `MORINO_SESSION_DIR`, `MORINO_CLIENT_DATA_DIR`.
+- `MORINO_HOME` selects the layout root; `MORINO_UI_DATA_DIR`, `MORINO_SESSION_DIR`,
+  and `MORINO_CLIENT_DATA_DIR` override only their own subtrees without switching layout.
 - On iOS, the default root is `$HOME/Library/Application Support/Morino/`
   inside the writable app sandbox container; desktop and other platforms keep
   `~/.morino/`.

@@ -7,29 +7,43 @@ Morino 的持久状态都在 `$HOME/.morino` 下，由 daemon 或客户端各自
 
 ```
 $HOME/.morino/
-  activation-v1.json        当前生效的 generation
-  generations/
-    <generation>/           一次原子发布的 S2 分片目录
-      registry/
-        registry.json              项目、工作区、会话成员关系与归档状态（v2）
-      bindings/
-        session_bindings.json      原生会话身份绑定
-      naming/
-        workspace_naming.json      工作区命名修订与已定稿状态
-  sessions/                 agent 原生会话记录（按 agent 产品布局）
-  worktrees/                daemon 分配的隔离 checkout（owner-only）
-  surface/
-    surface-state-v1.json   daemon 权威的五类平铺标签、焦点、端型隔离布局与侧栏排序
-  client/                   客户端全局数据：偏好（`client-state-v4.json`）、`client-drafts/`
-                            （按 backend/workspace/session 隔离的 redb 文件草稿）、
-                            daemon 注册（`daemon-profiles-v1.json`）、
-                            shell 本地状态（`shell/storage.json`：主窗口放置与左侧抽屉）
-  run/                      owner-only 运行时目录：socket 与 token
-  logs/                     成对的文本/JSONL 日志段
+  layout.json                    当前统一布局标记（version=1）
+  data/
+    daemon/
+      activation-v1.json         当前生效的 generation
+      generations/
+        <generation>/            一次原子发布的 S2 分片目录
+          registry/
+            registry.json            项目、工作区、会话成员关系与归档状态
+          bindings/
+            session_bindings.json    原生会话身份绑定
+          naming/
+            workspace_naming.json    工作区命名修订与已定稿状态
+      surface/
+        surface-state-v1.json    daemon 权威的五类平铺标签、焦点、端型隔离布局与侧栏排序
+    agents/
+      sessions/                  agent 原生会话记录（按 agent 产品布局）
+    client/                      客户端全局数据：偏好（`preferences.json`）、`drafts/`、
+                                 daemon 注册（`hosts/profiles.json`）、
+                                 布局（`layout/`）、
+                                 shell 本地状态（`shell/storage.json`、`shell/tsx-storage.json`）
+  runtime/
+    daemon/                      owner-only 运行时目录：socket 与 token
+    supervisor/                  supervisor 运行时状态与绑定（`backend.json`）
+    update-coordination/         桌面启动与更新协同锁
+  cache/
+    runtime-history/             可重建的运行时历史缓存
+    updater/downloads/           更新包下载缓存
+  secrets/
+    daemon/remote-tls/           daemon 远程 TLS CA、已配对设备与 relay 配置
+    client/paired-credentials/   客户端已配对主机凭据
+  worktrees/                     daemon 分配的隔离 checkout（owner-only）
+  logs/                          成对的文本/JSONL 日志段
 ```
 
-路径只由 `morino-paths` 计算：`MORINO_UI_DATA_DIR`、`MORINO_SESSION_DIR`、
-`MORINO_CLIENT_DATA_DIR` 保留原语义，未设置时全部落在 `~/.morino` 之下。
+路径只由 `morino-paths` 计算：`MORINO_HOME` 覆盖根目录，`MORINO_UI_DATA_DIR`、
+`MORINO_SESSION_DIR`、`MORINO_CLIENT_DATA_DIR` 仅覆盖各自对应的子树，不再切换回旧布局。
+未设置时全部落在 `~/.morino` 之下。
 
 管理目录与文件的判定只写在 `morino-paths`，各进程不各写一套：目录必须是绝对路径且
 不含 `..`，每一级祖先只能是本人或 root 拥有、且不能被组/他人写（root 的 sticky 临时
@@ -48,7 +62,7 @@ $HOME/.morino/
 | 生效校验 | manifest 里的 `backend_id` 必须等于当前活跃 backend 的身份 |
 | 写锁 | 每个 store 根一个进程写锁；第二个写入者失败而不是排队 |
 
-daemon 的后端状态与客户端的 `client-state-v4.json` 彻底解耦，各自独立校验和持久化，
+daemon 的后端状态与客户端的 `preferences.json` 彻底解耦，各自独立校验和持久化，
 没有共享文档或历史格式迁移路径。
 
 ## 谁写什么

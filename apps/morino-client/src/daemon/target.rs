@@ -188,7 +188,7 @@ pub fn managed_profile_from_environment() -> LocalProfile {
     // configuration: they are resolved beside the running executable on every
     // launch, so an upgrade, a moved app or a copied home keeps working and no
     // environment variable can redirect which binary the client starts.
-    let mut launch = crate::management::LocalLaunch::new(
+    let launch = crate::management::LocalLaunch::new(
         crate::management::bundled_daemon(),
         crate::management::bundled_supervisor(),
         paths.data(),
@@ -197,12 +197,9 @@ pub fn managed_profile_from_environment() -> LocalProfile {
     .capture_environment()
     // A packaged app inherits the launcher's minimal `PATH`; everything the user
     // installed lives on their login shell's path instead.
-    .with_path(morino_bootstrap::launch_path());
-    if !paths.legacy_layout() {
-        launch = launch
-            .with_state_dir(paths.supervisor_runtime())
-            .with_layout_root(paths.root());
-    }
+    .with_path(morino_bootstrap::launch_path())
+    .with_state_dir(paths.supervisor_runtime())
+    .with_layout_root(paths.root());
     LocalProfile::managed(default_socket_path(), launch)
 }
 

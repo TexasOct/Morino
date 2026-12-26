@@ -38,9 +38,9 @@ morino
 - `morino` 是唯一入口，host 在编译期由 feature 选定：默认 `appkit`，`gpui` 走 GPUI Fast host
   （用 `--client-host gpui` 打包）。两者共享 `apps/morino-client/src/platform/`，
   不共享滚回旧工具包的路径。GPUI host 的菜单栏、退出请求与 reopen 由 app 侧与上游的通用接缝组成。
-- 客户端偏好与草稿直接读本地 store（`client-state-v4.json`），不依赖 daemon 身份或
+- 客户端偏好与草稿直接读本地 store（`data/client/preferences.json`），不依赖 daemon 身份或
   工作区注册表。
-- daemon 注册是**离线**的：写在客户端目录的 `daemon-profiles-v1.json`（带锁与字节上限）。
+- daemon 注册是**离线**的：写在客户端目录的 `data/client/hosts/profiles.json`（带锁与字节上限）。
   注册不授予进程管理权，运行期回执与工作区租约从不落盘。
 - [`morino-ui-core::runtime`](../../ui/core/README.md) 持有无业务、无 NSH 的纯运行时内核（`tasks`、`scope`、`WorkerPlugin`、`profile`、`reconnect`、`mailbox`）；[`morino-ui-workspace`](../../ui/workspace/README.md) 作为独立低耦合的工作区基础框架 crate 持有 `controller`、`observation`、`snapshot` 与 `WorkspaceRuntime`；Git、Terminal、Files 和 Sessions 的运行时协调各自运行在所属 `ui/*` crate 的 `runtime` 模块中，而 `apps/morino-client/src/runtime/` 仅保留 daemon 管理、连接生命期与 `WorkspaceRuntimeHost` 端口适配。
 - 显式连接（`--socket PATH`、已保存的远程条目）是 attach-only：不启动、不重启、
@@ -50,9 +50,9 @@ morino
 
 | 项 | 位置 / 规则 |
 | --- | --- |
-| 数据根 | `$HOME/.morino`（可用 `MORINO_UI_DATA_DIR` 覆盖） |
-| 运行时目录 | `<data>/run`，owner-only `0700` |
-| 默认 socket | `<run>/daemon.sock` |
+| 数据根 | `$HOME/.morino`（可用 `MORINO_HOME` 覆盖；`MORINO_UI_DATA_DIR` 等仅覆盖对应子树） |
+| 运行时目录 | `<root>/runtime/daemon`，owner-only `0700` |
+| 默认 socket | `<root>/runtime/daemon/daemon.sock` |
 | 认证 token | socket 旁的 owner-only `0600` 文件，首次启动原子发布 |
 | 远程监听 | `--listen tcp://host:port` / `--listen-remote`；目前 `RemoteNoAuth`，只作开发链路 |
 | 本机 TLS 监听 | 可选、默认关闭；开关文件 `<data>/secure-listener.enabled`，只在纯 Unix 端点时提供 |
@@ -83,9 +83,9 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 桌面端宿主与移动端/远端客户端通过统一的 TLS 1.3 + SPKI 固定 + 单设备 mTLS 证书完成配对与访问：
 
 - **配对监听与双向 ALPN**：非 `--unix-only` 的 daemon（含默认独立宿主 `systemd`/`launchd` 模板；容器镜像保留 `--unix-only`）按需启动远程 TLS 监听（默认端口 `47879`，可通过 `MORINO_PAIR_BIND` 覆盖；仅在存在已配对设备或活跃配对会话时打开）。重启时若已存在配对设备，监听绑定对 `AddrInUse` 做有界重试且不漂移至随机端口，恢复失败会后台重试。同一端口通过 ALPN 区分配对通道（`morino-pair/1`，校验服务端 SPKI pin、允许无客户端证书）与业务/PTY 通道（`morino-remote-tls/1`，强制校验由 daemon 持久 CA 签发的设备叶子证书）。
-- **发起与确认**：宿主机或已配对的 mTLS 设备通过受 `can_manage_pairing` 限制的 IPC（`host.pairing_*`）发起 180 秒一次性配对会话，生成 6 位配对码、一次性 token 和 `morino-pair://v1?...` 链接，并在局域网与回环 UDP `47878` 响应发现探测；连错 3 次自动作废。新设备提交 CSR 后须经宿主或已配对管理端显式允许才签发证书并写入 `0600` 的 `<data>/remote-tls/devices.json`。
+- **发起与确认**：宿主机或已配对的 mTLS 设备通过受 `can_manage_pairing` 限制的 IPC（`host.pairing_*`）发起 180 秒一次性配对会话，生成 6 位配对码、一次性 token 和 `morino-pair://v1?...` 链接，并在局域网与回环 UDP `47878` 响应发现探测；连错 3 次自动作废。新设备提交 CSR 后须经宿主或已配对管理端显式允许才签发证书并写入 `0600` 的 `<root>/secrets/daemon/remote-tls/devices.json`。
 - **地址通告、多网卡发现与并发建连**：宿主端端点列表优先包含 `MORINO_PAIR_ADVERTISE_HOSTS`（逗号分隔的公网域名或 IP），其次是过滤掉 `docker`/`virbr`/`br-`/`veth`/`podman`/`cni`/`flannel` 等虚拟网桥后的活动 IPv4 局域网/VPN 地址（保留 `utun`/`tailscale`/`wg` 等 VPN），最后才是 `127.0.0.1`。客户端 UDP 发现除回环与 `255.255.255.255` 外还会探测各活动 IPv4 子网定向广播地址，并在非回环响应中剔除 loopback 端点；TLS 建连并发竞速所有候选端点（存在非回环候选时回环延迟 `75ms`，成功端点记录为 sticky 优先目标并给予 `120ms` 先手窗口；全部失败时按 `InvalidData/PermissionDenied > ConnectionRefused > 其他 > UnexpectedEof > TimedOut` 返回带 `host:port` 的最佳诊断错误）。客户端与服务端 TCP 套接字均开启 `TCP_NODELAY` 与内核 keepalive（空闲 `15s`、间隔 `5s`、探测 `3` 次）。通过配对链接连接公网端口映射宿主时，可填写可选的自定义主机地址（`host[:port]` 或 `[ipv6]:port`）覆盖连接目标与重连端口，仍保留完整 SPKI pin 校验。
-- **凭据与实时撤销**：客户端将设备私钥与证书原子写入 `0600` 的 `<client_dir>/paired-credentials/<device_id>.json`（移除主机登记时同步删除）。宿主撤销设备后立即触发对应 `watch` 信号断开所有在册业务与 PTY 流，并拒绝后续重连。
+- **凭据与实时撤销**：客户端将设备私钥与证书原子写入 `0600` 的 `<root>/secrets/client/paired-credentials/<device_id>.json`（移除主机登记时同步删除）。宿主撤销设备后立即触发对应 `watch` 信号断开所有在册业务与 PTY 流，并拒绝后续重连。
 
 ## 安装与启动解析
 
@@ -99,7 +99,7 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 - 客户端每次启动按 `current_exe()` 的兄弟文件解析 supervisor 与 daemon，没有环境变量
   能改变启动哪一个二进制。
 - supervisor 同样按自己的 `current_exe()` 解析 daemon。
-- 部署目录（`<data>/manager/local`）只保存进程状态、日志尾巴和 store 绑定
+- 部署目录（`<root>/runtime/supervisor`）只保存进程状态、日志尾巴和 store 绑定
   （`backend.json`）。端点、可执行体与环境快照都不落盘，所以整棵 `~/.morino` 复制到
   另一台主机后仍能启动。
 - 启动环境每次重新捕获：`PATH` 取「环境 `PATH` ⊕ `morino-paths` 推导的安装目录

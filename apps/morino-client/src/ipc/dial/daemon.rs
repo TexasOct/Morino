@@ -74,6 +74,7 @@ impl LocalDaemon {
         command
             .arg("--listen")
             .arg(socket)
+            .env("MORINO_HOME", data_dir.join("morino-home"))
             .env("MORINO_UI_DATA_DIR", data_dir)
             .env("MORINO_SESSION_DIR", sessions);
         for (name, value) in environment {

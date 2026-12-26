@@ -6,6 +6,7 @@ Type=exec
 RuntimeDirectory=morino-daemon
 RuntimeDirectoryMode=0700
 UMask=0077
+Environment=MORINO_HOME=%h/.morino-standalone/home
 Environment=MORINO_UI_DATA_DIR=%h/.morino-standalone/data
 Environment=MORINO_LOG_DIR=%h/.morino-standalone/logs
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"

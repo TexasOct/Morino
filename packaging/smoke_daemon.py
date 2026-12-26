@@ -14,6 +14,7 @@ def main(binary):
         root = Path(tmp)
         socket = root / "run/daemon.sock"
         env = os.environ | {
+            "MORINO_HOME": str(root / "home"),
             "MORINO_UI_DATA_DIR": str(root / "data"),
             "MORINO_SESSION_DIR": str(root / "data/sessions"),
             "MORINO_LOG_DIR": str(root / "logs"),

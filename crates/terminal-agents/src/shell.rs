@@ -729,7 +729,7 @@ mod tests {
             root.path().canonicalize().unwrap().to_str().unwrap()
         );
         let mut socket = UnixStream::connect(endpoint[0]).unwrap();
-        socket.write_all(serde_json::to_string(&serde_json::json!({"token":endpoint[1],"event":"observer.state","state":{"working":true,"input":[],"permission":[],"session_name":"Dynamic"}})).unwrap().as_bytes()).unwrap();
+        socket.write_all(serde_json::to_string(&serde_json::json!({"token":endpoint[1],"event":"observer.state","state":{"working":true,"input":[],"permission":[]}})).unwrap().as_bytes()).unwrap();
         socket.shutdown(Shutdown::Write).unwrap();
         let events = native.drain();
         assert!(
@@ -737,7 +737,7 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, Observation::Connected { .. }))
         );
-        assert!(events.iter().any(|event| matches!(event, Observation::SessionName { name: Some(name) } if name == "Dynamic")));
+        assert!(events.iter().any(|event| matches!(event, Observation::State { working: true, .. })));
         assert!(native.is_foreground(shell, group));
         assert_eq!(native.process_id(), child.id());
         child.stdin.take().unwrap().write_all(b"done\n").unwrap();

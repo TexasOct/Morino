@@ -44,4 +44,7 @@ pub use surface::{
     SyncedTabKey, SyncedTabPayload, SyncedTabRecord, SyncedTerminalStatus, WorkspaceFocusState,
     WorkspaceTabsState,
 };
-pub use terminal::{TerminalAgentKind, TerminalAgentRestore};
+pub use terminal::{
+    MAX_OSC_TITLE_BYTES, TerminalAgentKind, TerminalAgentRestore, normalize_osc_title,
+    sanitize_osc_title, strip_osc_title_activity_prefix,
+};

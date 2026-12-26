@@ -6,12 +6,10 @@ use morino_domain::workspace::TerminalAgentKind;
 use crate::{
     adapter::{TerminalAgentAdapter, adapter},
     hooks::Frame,
-    names::{Source, Watch},
 };
 
 pub(crate) struct Codec {
     adapter: &'static dyn TerminalAgentAdapter,
-    configured_name_source: Option<Source>,
     kind: TerminalAgentKind,
     resume_enabled: bool,
     resume_observed: bool,
@@ -22,15 +20,12 @@ pub(crate) struct Codec {
     sequence: Option<u64>,
     stream: String,
     retired_streams: Vec<String>,
-    name: Option<String>,
-    name_watch: Option<Watch>,
 }
 
 impl Codec {
     pub fn new(kind: TerminalAgentKind) -> Self {
         Self {
             adapter: adapter(kind),
-            configured_name_source: adapter(kind).configured_name_source(),
             kind,
             resume_enabled: false,
             resume_observed: false,
@@ -41,8 +36,6 @@ impl Codec {
             sequence: None,
             stream: String::new(),
             retired_streams: Vec::new(),
-            name: None,
-            name_watch: None,
         }
     }
     pub(crate) fn enable_resume(&mut self) {
@@ -51,14 +44,6 @@ impl Codec {
     pub(crate) fn expect_resume(&mut self, session: String) {
         self.enable_resume();
         self.expected_resume = Some(session);
-    }
-    pub(crate) fn watch_resume_name(&mut self, transcript: Option<&Path>) {
-        // The validated saved target is enough to read display metadata. It is
-        // not evidence that the CLI has loaded it or that observation is live.
-        self.name_watch = self
-            .adapter
-            .session_name_source(transcript, self.configured_name_source.as_ref())
-            .map(Watch::from_source);
     }
     fn observe_locator(
         &mut self,
@@ -102,9 +87,6 @@ impl Codec {
                     (!frame.session.is_empty()).then_some(frame.session),
                     &mut result,
                 );
-            }
-            if let Some(name) = frame.name {
-                self.observe_name(name, &mut result);
             }
             result.push(Observation::Lost);
             return result;
@@ -194,12 +176,6 @@ impl Codec {
                 &mut result,
             );
             self.observe_locator(&frame.session, frame.transcript.as_deref(), &mut result);
-            if let Some(name) = state.session_name {
-                self.observe_name(
-                    name.and_then(|name| crate::names::clean(&name)),
-                    &mut result,
-                );
-            }
             result.push(Observation::State {
                 working: state.working,
                 input: state.input,
@@ -229,24 +205,6 @@ impl Codec {
             }
         }
         self.observe_locator(&frame.session, frame.transcript.as_deref(), &mut result);
-        if let Some(source) = self.adapter.session_name_source(
-            frame.transcript.as_deref(),
-            self.configured_name_source.as_ref(),
-        ) && self
-            .name_watch
-            .as_ref()
-            .is_none_or(|watch| watch.source() != &source)
-        {
-            // A new native locator owns its own current metadata. Checkpoint
-            // only a name supplied by this frame, not a prior path's history.
-            self.name_watch = Some(Watch::from_source(source));
-        }
-        if let Some(name) = self.adapter.hook_session_name(&frame) {
-            if let Some(watch) = &mut self.name_watch {
-                watch.seed(name.clone());
-            }
-            self.observe_name(name, &mut result);
-        }
         if !self.connected {
             self.connected = true;
             result.push(Observation::Connected { complete: false });
@@ -261,7 +219,6 @@ impl Codec {
         } else if let Some(observation) = self.adapter.observation(&frame.event) {
             result.push(request_scoped(observation, &request));
         }
-        result.extend(self.poll_name());
         result
     }
 
@@ -289,30 +246,7 @@ impl Codec {
             if self.resume_enabled && self.resume_locator.take().is_some() {
                 result.push(Observation::ResumeLocator { locator: None });
             }
-            if !adopting_saved {
-                self.name_watch = None;
-                self.observe_name(None, result);
-            }
         }
-    }
-
-    fn observe_name(&mut self, name: Option<String>, result: &mut Vec<Observation>) {
-        if self.name != name {
-            self.name = name.clone();
-            result.push(Observation::SessionName { name });
-        }
-    }
-
-    pub(crate) fn poll_name(&mut self) -> Vec<Observation> {
-        let mut result = Vec::new();
-        if let (Some(watch), Some(session)) = (
-            &mut self.name_watch,
-            self.session.as_ref().or(self.expected_resume.as_ref()),
-        ) && let Some(name) = watch.poll(self.adapter, session)
-        {
-            self.observe_name(name, &mut result);
-        }
-        result
     }
 }
 
@@ -336,10 +270,7 @@ mod tests {
     use morino_api::terminal_agents::TerminalAgentTurn as AgentTurn;
 
     use super::*;
-    use crate::{
-        hooks::{CurrentState, ObservedTurn},
-        names::Source,
-    };
+    use crate::hooks::{CurrentState, ObservedTurn};
 
     fn frame(event: &str, session: &str, seq: u64) -> Frame {
         Frame {
@@ -351,7 +282,6 @@ mod tests {
             stream: String::new(),
             state: None,
             transcript: None,
-            name: None,
         }
     }
 
@@ -365,7 +295,6 @@ mod tests {
             stream: String::new(),
             state: None,
             transcript: None,
-            name: None,
         }
     }
 
@@ -587,7 +516,6 @@ mod tests {
                 input: vec![],
                 permission: vec![],
                 last_turn: ObservedTurn::Unknown,
-                session_name: None,
             });
             assert_eq!(
                 codec.decode(state).last(),
@@ -604,7 +532,6 @@ mod tests {
                 input: vec!["prompt".into()],
                 permission: vec![],
                 last_turn: ObservedTurn::InProgress,
-                session_name: None,
             });
             assert_eq!(
                 codec.decode(state),
@@ -643,239 +570,31 @@ mod tests {
     }
 
     #[test]
-    fn session_names_follow_authoritative_selection_and_reject_stale_frames() {
-        for kind in [TerminalAgentKind::OpenCode, TerminalAgentKind::Pi] {
-            let mut codec = Codec::new(kind);
-            let named = |session: &str, seq: u64, name: Option<&str>| {
-                let mut value = frame("observer.state", session, seq);
-                value.state = Some(CurrentState {
-                    working: false,
-                    input: vec![],
-                    permission: vec![],
-                    last_turn: ObservedTurn::Unknown,
-                    session_name: Some(name.map(str::to_owned)),
-                });
-                value
-            };
-            assert!(codec.decode(named("s1", 1, Some(" First\n "))).contains(
-                &Observation::SessionName {
-                    name: Some("First".into()),
-                }
-            ));
-            assert!(codec.decode(named("s1", 2, Some("Renamed"))).contains(
-                &Observation::SessionName {
-                    name: Some("Renamed".into()),
-                }
-            ));
-            assert!(
-                codec
-                    .decode(named("s2", 3, None))
-                    .contains(&Observation::SessionName { name: None })
-            );
-            assert!(codec.decode(named("s1", 2, Some("Stale"))).is_empty());
-            assert_eq!(codec.name, None);
-        }
-    }
-
-    #[test]
-    fn missing_names_preserve_metadata_and_null_clears_it() {
+    fn stale_handshakes_and_retired_producers_cannot_override_current_stream() {
         let mut codec = Codec::new(TerminalAgentKind::Pi);
-        let state = |seq: u64, name: serde_json::Value| {
-            serde_json::from_value::<Frame>(serde_json::json!({
-                "token": "t", "event": "observer.state", "session": "s1", "seq": seq,
-                "state": name,
-            }))
-            .unwrap()
-        };
-        let mut value = serde_json::json!({"working": false, "input": [], "permission": [], "session_name": "Known"});
-        codec.decode(state(1, value.clone()));
-        value.as_object_mut().unwrap().remove("session_name");
-        assert!(
-            !codec
-                .decode(state(2, value.clone()))
-                .iter()
-                .any(|o| matches!(o, Observation::SessionName { .. }))
-        );
-        assert_eq!(codec.name.as_deref(), Some("Known"));
-        value["session_name"] = serde_json::Value::Null;
-        assert!(
-            codec
-                .decode(state(3, value))
-                .contains(&Observation::SessionName { name: None })
-        );
-    }
-
-    #[test]
-    fn stale_handshakes_and_retired_producers_cannot_replace_the_current_name() {
-        let mut codec = Codec::new(TerminalAgentKind::Pi);
-        let named = |stream: &str, session: &str, seq: u64, name: &str| {
+        let state = |stream: &str, session: &str, seq: u64, working: bool| {
             serde_json::from_value::<Frame>(serde_json::json!({
                 "token": "t", "event": "observer.state", "session": session, "seq": seq,
                 "stream": stream,
-                "state": {"working": false, "input": [], "permission": [], "session_name": name},
+                "state": {"working": working, "input": [], "permission": []},
             }))
             .unwrap()
         };
-        codec.decode(named("first", "s2", 10, "Current"));
+        codec.decode(state("first", "s2", 10, true));
         let mut stale = frame("observer.connected", "s1", 2);
         stale.stream = "first".into();
         assert!(codec.decode(stale).is_empty());
-        assert!(codec.decode(named("first", "s1", 3, "Stale")).is_empty());
-        assert_eq!(codec.name.as_deref(), Some("Current"));
-        // A reloaded extension starts a fresh sequence without losing the title.
-        codec.decode(named("reloaded", "s2", 1, "Renamed after reload"));
-        assert!(
-            codec
-                .decode(named("first", "s1", 11, "Old producer"))
-                .is_empty()
-        );
-        assert_eq!(codec.name.as_deref(), Some("Renamed after reload"));
-    }
-
-    #[test]
-    fn hook_name_watch_follows_rename_without_a_new_hook_and_resets_on_switch() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("transcript.jsonl");
-        std::fs::write(
-            &path,
-            b"{\"type\":\"custom-title\",\"sessionId\":\"s1\",\"customTitle\":\"First\"}\n",
-        )
-        .unwrap();
-        let mut codec = Codec::new(TerminalAgentKind::ClaudeCode);
-        let mut initial = hook_frame("SessionReady", "s1");
-        initial.transcript = Some(path);
-        assert!(codec.decode(initial).contains(&Observation::SessionName {
-            name: Some("First".into())
-        }));
-        assert!(
-            codec
-                .decode(hook_frame("UserPromptSubmit", "foreign"))
-                .is_empty()
-        );
-        assert_eq!(codec.name.as_deref(), Some("First"));
-        assert!(
-            codec
-                .decode(hook_frame("SessionReady", "s2"))
-                .contains(&Observation::SessionName { name: None })
-        );
-        assert!(codec.name_watch.is_none());
-        assert!(codec.poll_name().is_empty());
-    }
-
-    #[test]
-    fn validated_restore_can_read_a_name_without_claiming_native_readiness() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("session_index.jsonl");
-        std::fs::write(
-            &path,
-            b"{\"id\":\"saved-codex\",\"thread_name\":\"Name before first hook\"}\n",
-        )
-        .unwrap();
-        let mut codec = Codec::new(TerminalAgentKind::Codex);
-        codec.expect_resume("saved-codex".into());
-        codec.configured_name_source = Some(Source::index(path));
-        codec.watch_resume_name(None);
-        assert!(
-            codec.name_watch.is_some(),
-            "restore starts metadata observation before a hook arrives"
-        );
-        assert_eq!(
-            codec.poll_name(),
-            vec![Observation::SessionName {
-                name: Some("Name before first hook".into())
-            }]
-        );
-        assert!(codec.session.is_none());
-        assert!(!codec.connected);
-        assert_eq!(codec.expected_resume.as_deref(), Some("saved-codex"));
-        assert_eq!(
-            codec.decode(hook_frame("SessionReady", "foreign")),
-            vec![Observation::StartFailed]
-        );
-        assert!(codec.session.is_none());
-    }
-
-    #[test]
-    fn a_matching_first_hook_without_a_path_keeps_the_saved_name_watch() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("saved.jsonl");
-        std::fs::write(
-            &path,
-            b"{\"type\":\"custom-title\",\"sessionId\":\"saved\",\"customTitle\":\"Saved name\"}\n",
-        )
-        .unwrap();
-        let mut codec = Codec::new(TerminalAgentKind::ClaudeCode);
-        codec.expect_resume("saved".into());
-        codec.watch_resume_name(Some(&path));
-        assert_eq!(
-            codec.poll_name(),
-            vec![Observation::SessionName {
-                name: Some("Saved name".into())
-            }]
-        );
-        let events = codec.decode(hook_frame("SessionReady", "saved"));
-        assert!(!events.contains(&Observation::SessionName { name: None }));
-        assert_eq!(
-            codec
-                .name_watch
-                .as_ref()
-                .and_then(|watch| watch.source().index.as_deref()),
-            Some(path.as_path())
-        );
-        assert_eq!(codec.name.as_deref(), Some("Saved name"));
-        assert!(codec.expected_resume.is_none());
-        assert!(codec.connected);
-    }
-
-    #[test]
-    fn claude_startup_title_is_available_before_the_transcript_exists() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut codec = Codec::new(TerminalAgentKind::ClaudeCode);
-        let observations = codec.decode(crate::hooks::frame_from_hook(
-            &serde_json::json!({
-                "hook_event_name": "SessionStart", "source": "startup", "session_id": "s1",
-                "session_title": " Native startup title\n ",
-                "transcript_path": directory.path().join("not-created.jsonl"),
-                "prompt": "never publish this",
-            }),
-            "t".into(),
+        assert!(codec.decode(state("first", "s1", 3, false)).is_empty());
+        // A reloaded extension starts a fresh sequence cleanly.
+        assert!(codec.decode(state("reloaded", "s2", 1, false)).contains(
+            &Observation::State {
+                working: false,
+                input: vec![],
+                permission: vec![],
+                last_turn: AgentTurn::Unknown,
+            }
         ));
-        assert!(
-            observations.contains(&Observation::SessionName {
-                name: Some("Native startup title".into()),
-            }),
-            "{observations:?}"
-        );
-        assert!(observations.contains(&Observation::Idle));
-        assert_eq!(codec.name.as_deref(), Some("Native startup title"));
-    }
-
-    #[test]
-    fn hook_name_watch_migrates_when_the_same_session_moves_its_transcript() {
-        let directory = tempfile::tempdir().unwrap();
-        let first = directory.path().join("first.jsonl");
-        let second = directory.path().join("second.jsonl");
-        std::fs::write(
-            &first,
-            b"{\"type\":\"custom-title\",\"sessionId\":\"s1\",\"customTitle\":\"First\"}\n",
-        )
-        .unwrap();
-        std::fs::write(
-            &second,
-            b"{\"type\":\"custom-title\",\"sessionId\":\"s1\",\"customTitle\":\"Moved\"}\n",
-        )
-        .unwrap();
-        let mut codec = Codec::new(TerminalAgentKind::ClaudeCode);
-        let mut initial = hook_frame("SessionReady", "s1");
-        initial.transcript = Some(first);
-        initial.name = Some(Some("Hook startup name".into()));
-        codec.decode(initial);
-        let mut moved = hook_frame("PreToolUse", "s1");
-        moved.transcript = Some(second);
-        assert!(codec.decode(moved).contains(&Observation::SessionName {
-            name: Some("Moved".into()),
-        }));
-        assert_eq!(codec.name.as_deref(), Some("Moved"));
+        assert!(codec.decode(state("first", "s1", 11, true)).is_empty());
     }
 
     #[test]

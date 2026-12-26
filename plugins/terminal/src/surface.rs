@@ -370,16 +370,18 @@ impl PanelProvider for TerminalProvider {
                     let remote_title = info
                         .osc_title
                         .as_deref()
-                        .map(str::trim)
+                        .map(morino_domain::workspace::normalize_osc_title)
                         .filter(|value| !value.is_empty())
                         .or_else(|| {
-                            let trimmed = info.title.trim();
-                            (!trimmed.is_empty()).then_some(trimmed)
+                            let normalized =
+                                morino_domain::workspace::normalize_osc_title(&info.title);
+                            (!normalized.is_empty()).then_some(normalized)
                         });
                     if let Some(remote_title) = remote_title {
-                        label.title = remote_title.to_owned();
-                        label.close_title = remote_title.to_owned();
-                        label.accessibility = remote_title.to_owned();
+                        label.agent = ui_kit::brand::match_osc_title(&remote_title);
+                        label.title = remote_title.clone();
+                        label.close_title = remote_title.clone();
+                        label.accessibility = remote_title;
                     }
                 }
                 label
@@ -582,7 +584,7 @@ struct TerminalInstance {
     title: Memo<String>,
     close_title: Memo<String>,
     accessibility: Memo<String>,
-    agent: Memo<Option<TerminalAgentKind>>,
+    agent: Memo<Option<&'static ui_kit::brand::AgentMark>>,
     dirty: Memo<bool>,
     status: Memo<StatusLight>,
     reading_guard: Rc<Cell<bool>>,
@@ -843,7 +845,7 @@ impl PanelInstance for TerminalInstance {
                     .gap(px(TAB_MARK_GAP))
                     .child(style::status_glyph(status, "terminal"))
                     .child(dynamic(move || match agent.get() {
-                        Some(kind) => ui_kit::brand::agent_icon(kind).into_element(),
+                        Some(mark) => ui_kit::brand::mark_icon(mark).into_element(),
                         None => view().into_element(),
                     }))
                     .into_element()
@@ -957,7 +959,7 @@ impl PanelInstance for TerminalInstance {
         Some(Rc::new(move || {
             agent.get().map_or_else(
                 || view().into_element(),
-                |kind| ui_kit::brand::agent_icon(kind).into_element(),
+                |mark| ui_kit::brand::mark_icon(mark).into_element(),
             )
         }))
     }

@@ -82,21 +82,22 @@ fn status_tracks_agent_metadata_without_a_new_frame() {
     };
     let initial = Status::of(&view);
     assert_eq!(initial, Status::of(&view));
-    snapshot.session_name = Some("Review changes".into());
+    snapshot.resume_locator = Some("native-locator".into());
+    snapshot.resume_observed = true;
     view.agent = Some(Arc::new(snapshot.clone()));
-    let renamed = Status::of(&view);
-    assert_ne!(initial, renamed);
+    let updated = Status::of(&view);
+    assert_ne!(initial, updated);
     assert_eq!(
-        renamed.agent.as_ref().unwrap().session_name.as_deref(),
-        Some("Review changes")
+        updated.agent.as_ref().unwrap().resume_locator.as_deref(),
+        Some("native-locator")
     );
     view.agent = None;
     let shell = Status::of(&view);
-    assert_ne!(renamed, shell);
+    assert_ne!(updated, shell);
     assert!(shell.agent.is_none());
     snapshot.run = TerminalAgentRunId::new(service, terminal, 2);
     snapshot.kind = TerminalAgentKind::Codex;
-    snapshot.session_name = None;
+    snapshot.resume_locator = None;
     view.agent = Some(Arc::new(snapshot));
     let replaced = Status::of(&view);
     assert_ne!(initial, replaced);

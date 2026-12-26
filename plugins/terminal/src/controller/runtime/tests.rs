@@ -67,32 +67,13 @@ fn metadata_updates_rename_clear_and_replace_without_dirtying_the_emulator() {
         },
         TerminalAgentKind::ClaudeCode,
     );
-    for name in [Some("first"), Some("renamed"), None] {
-        agent.session_name = name.map(str::to_owned);
-        events
-            .state
-            .observe_agent(Some(agent.clone()), &terminal)
-            .unwrap();
-        assert_eq!(
-            events
-                .state
-                .agent
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .session_name
-                .as_deref(),
-            name
-        );
-        assert!(!events.state.dirty.load(Ordering::Acquire));
-    }
     agent.resume_observed = true;
     agent.resume_locator = Some("native-locator".into());
     events
         .state
         .observe_agent(Some(agent.clone()), &terminal)
         .unwrap();
+    assert!(!events.state.dirty.load(Ordering::Acquire));
     events.state.observe_agent(None, &terminal).unwrap();
     assert!(events.state.agent.lock().unwrap().is_none());
     assert_eq!(

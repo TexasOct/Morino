@@ -207,7 +207,7 @@ test("OpenCode observes selected native work, parallel blockers, outcomes and se
   const dispose = plugin.setup(native.api);
   t.after(dispose);
   const home = await wire.next(state);
-  assert.deepEqual(home.state, { working: false, input: [], permission: [], last_turn: "unknown", session_name: null });
+  assert.deepEqual(home.state, { working: false, input: [], permission: [], last_turn: "unknown" });
   assert.equal(home.session, "");
 
   let mark = wire.frames.length;
@@ -239,7 +239,7 @@ test("OpenCode observes selected native work, parallel blockers, outcomes and se
   // A different selected root has no inherited outcome or blockers.
   native.route("other");
   const other = await wire.next((f) => state(f) && f.session === "other", mark);
-  assert.deepEqual(other.state, { working: false, input: [], permission: [], last_turn: "unknown", session_name: null });
+  assert.deepEqual(other.state, { working: false, input: [], permission: [], last_turn: "unknown" });
   for (const [event, turn] of [["failed", "failed"], ["interrupted", "interrupted"]]) {
     mark = wire.frames.length;
     native.emit(`session.execution.${event}`, { sessionID: "other" });
@@ -247,95 +247,6 @@ test("OpenCode observes selected native work, parallel blockers, outcomes and se
   }
   dispose();
   assert.equal(native.listeners.size, 0);
-});
-
-test("OpenCode follows idle renames and selected root titles, not child or previous session names", async (t) => {
-  const wire = await transport(t, "OPENCODE");
-  const native = openCodeApi();
-  native.sessions.get("root").title = "Root task";
-  native.sessions.get("child").title = "Child task";
-  native.route("child");
-  const dispose = (await load("opencode/tui.mjs")).setup(native.api);
-  t.after(dispose);
-  const first = await wire.next((f) => state(f) && f.state.session_name === "Root task");
-  assert.equal(first.session, "root");
-  assert.equal(first.state.working, false);
-  let mark = wire.frames.length;
-  native.sessions.get("root").title = "  Renamed while idle\n  ";
-  const renamed = await wire.next((f) => state(f) && f.state.session_name === "Renamed while idle", mark);
-  assert.equal(renamed.state.working, false);
-  mark = wire.frames.length;
-  native.route("other");
-  await wire.next((f) => state(f) && f.session === "other" && f.state.session_name === null, mark);
-  mark = wire.frames.length;
-  native.sessions.get("other").title = "New session";
-  await wire.next((f) => state(f) && f.state.session_name === "New session", mark);
-  mark = wire.frames.length;
-  native.sessions.get("other").title = "";
-  await wire.next((f) => state(f) && f.state.session_name === null, mark);
-});
-
-test("Pi republishes idle renames and clears names on session change", async (t) => {
-  const wire = await transport(t, "PI");
-  const native = piApi();
-  (await load("pi/extension.mjs"))(native.api);
-  let ctx = native.context("named", true, "Pi task");
-  t.after(() => native.emit("session_shutdown", {}, ctx));
-  await native.emit("session_start", {}, ctx);
-  await wire.next((f) => state(f) && f.state.session_name === "Pi task");
-  let mark = wire.frames.length;
-  ctx.setName("  Renamed while idle\t ");
-  const renamed = await wire.next((f) => state(f) && f.state.session_name === "Renamed while idle", mark);
-  assert.equal(renamed.state.working, false);
-  const readName = ctx.sessionManager.getSessionName;
-  for (const unavailable of [undefined, () => { throw new Error("metadata unavailable"); }]) {
-    mark = wire.frames.length;
-    ctx.sessionManager.getSessionName = unavailable;
-    await native.emit("ui_prompt_end", { kind: "input" }, ctx);
-    const missing = await wire.next((f) => state(f), mark);
-    assert.equal(Object.hasOwn(missing.state, "session_name"), false);
-    assert.equal(missing.state.working, false);
-  }
-  ctx.sessionManager.getSessionName = readName;
-  ctx.setName("");
-  mark = wire.frames.length;
-  await native.emit("ui_prompt_end", { kind: "input" }, ctx);
-  await wire.next((f) => state(f) && f.state.session_name === null, mark);
-  mark = wire.frames.length;
-  await native.emit("session_shutdown", {}, ctx);
-  ctx = native.context("unnamed");
-  await native.emit("session_start", {}, ctx);
-  await wire.next((f) => state(f) && f.session === "unnamed" && f.state.session_name === null, mark);
-});
-
-test("Pi uses the native session-list fallback and immediately observes renames", async (t) => {
-  const wire = await transport(t, "PI");
-  const native = piApi();
-  (await load("pi/extension.mjs"))(native.api);
-  const ctx = native.context("native-list-name");
-  const entries = [
-    { type: "message", message: { role: "assistant", content: "not the session name" } },
-    { type: "message", message: { role: "user", content: [{ type: "image", data: "not a title" }] } },
-    { type: "message", message: { role: "user", content: [{ type: "text", text: "First user" }, { type: "text", text: "task" }] } },
-  ];
-  ctx.sessionManager.getEntries = () => entries;
-  t.after(() => native.emit("session_shutdown", {}, ctx));
-  await native.emit("session_start", {}, ctx);
-  await wire.next((f) => state(f) && f.state.session_name === "First user task");
-  let mark = wire.frames.length;
-  ctx.setName("Explicit native name");
-  await native.emit("session_info_changed", {}, ctx);
-  await wire.next((f) => state(f) && f.state.session_name === "Explicit native name", mark);
-  mark = wire.frames.length;
-  ctx.setName("");
-  await native.emit("session_info_changed", {}, ctx);
-  await wire.next((f) => state(f) && f.state.session_name === "First user task", mark);
-  mark = wire.frames.length;
-  await native.emit("session_shutdown", {}, ctx);
-  const next = native.context("new-empty-session");
-  next.sessionManager.getEntries = () => [];
-  await native.emit("session_start", {}, next);
-  await wire.next((f) => state(f) && f.session === "new-empty-session" && f.state.session_name === null, mark);
 });
 
 test("OpenCode hydrates unknown blocker lists and retries a failed transport with a full state", async (t) => {
@@ -401,7 +312,7 @@ test("Pi initializes from isIdle, restores prompt base state and settles only af
   t.after(() => native.emit("session_shutdown", {}, ctx));
   await native.emit("session_start", {}, ctx);
   const idle = await wire.next(state);
-  assert.deepEqual(idle.state, { working: false, input: [], permission: [], last_turn: "unknown", session_name: null });
+  assert.deepEqual(idle.state, { working: false, input: [], permission: [], last_turn: "unknown" });
 
   let mark = wire.frames.length;
   await native.emit("ui_prompt_start", { kind: "confirm", title: "private prompt" }, ctx);
@@ -544,7 +455,7 @@ test("Kilo observes only the selected route and requires explicit native status"
   status = { type: "idle" };
   const idle = await wire.next((f) => state(f) && !f.state.working);
   assert.equal(idle.session, "selected");
-  assert.equal(idle.state.session_name, "A session");
+  assert.equal(Object.hasOwn(idle.state, "session_name"), false);
   status = { type: "busy" };
   questions.push({ id: "choice" });
   permissions.push({ id: "allow" });

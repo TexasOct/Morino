@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use vte::{Params, Parser, Perform};
 
 const PENDING_BYTES: usize = 512;
-const MAX_TITLE_BYTES: usize = 256;
 // Only persistent input/screen modes, never transient synchronized-output mode.
 const MODES: &[u16] = &[
     1, 6, 7, 12, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1042, 1049, 2004,
@@ -26,16 +25,7 @@ struct Protocol {
 }
 
 pub(super) fn sanitize_title(raw: &str) -> String {
-    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
-    let trimmed = cleaned.trim();
-    if trimmed.len() <= MAX_TITLE_BYTES {
-        return trimmed.to_owned();
-    }
-    let mut end = MAX_TITLE_BYTES;
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    trimmed[..end].trim_end().to_owned()
+    morino_domain::workspace::sanitize_osc_title(raw)
 }
 impl Replay {
     pub(super) fn evict(&mut self, bytes: &[u8]) {
@@ -367,6 +357,6 @@ mod tests {
         let prelude = replay.prelude();
         assert!(prelude.len() <= morino_wire::pty::PTY_REPLAY_PRELUDE_BYTES);
         let parsed = parse_title(&[&prelude]);
-        assert!(!parsed.is_empty() && parsed.len() <= MAX_TITLE_BYTES);
+        assert!(!parsed.is_empty() && parsed.len() <= morino_domain::workspace::MAX_OSC_TITLE_BYTES);
     }
 }

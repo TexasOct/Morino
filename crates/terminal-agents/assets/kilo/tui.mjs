@@ -25,8 +25,7 @@ export default {
         const working = status === "busy" || status === "retry";
         const input = selected ? keys(api.state.session.question(session), "question:") : [];
         const permission = selected ? keys(api.state.session.permission(session), "permission:") : [];
-        const title = typeof selected?.title === "string" ? [...selected.title].slice(0, 256).join("") : null;
-        const state = { working, input, permission, last_turn: working ? "in_progress" : "unknown", session_name: title };
+        const state = { working, input, permission, last_turn: working ? "in_progress" : "unknown" };
         frame = { event: "observer.state", session, state };
       }
       let signature = JSON.stringify(frame);

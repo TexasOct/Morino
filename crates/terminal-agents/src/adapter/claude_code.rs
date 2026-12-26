@@ -1,18 +1,16 @@
 //! Claude Code hook adapter.
 
-use std::{ffi::OsString, fs, io::ErrorKind, path::Path};
+use std::{ffi::OsString, fs};
 
 use morino_api::terminal_agents::{
     TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{
     LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
 };
 use crate::{
-    hooks::Frame,
-    names::{Cache, CurrentName, Name, Source},
     restore::{Context, NativeSession},
     version_at_least,
 };
@@ -98,156 +96,6 @@ impl TerminalAgentAdapter for ClaudeCode {
     fn adopts_session(&self, event: &str) -> bool {
         matches!(event, "SessionStart" | "SessionReady" | "UserPromptSubmit")
     }
-
-    fn hook_session_name(&self, frame: &Frame) -> Name {
-        frame.name.clone()
-    }
-
-    fn session_name_source(
-        &self,
-        transcript: Option<&Path>,
-        _configured: Option<&Source>,
-    ) -> Option<Source> {
-        transcript
-            .filter(|path| path.is_absolute())
-            .map(|path| Source::index(path.to_owned()))
-    }
-
-    fn current_session_name(&self, source: &Source, session: &str) -> Option<CurrentName> {
-        use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _, path::Component};
-        let path = source.index.as_deref()?;
-        // Native Claude also writes a title-only sidecar, including when the
-        // transcript has not been created yet. Never treat a session ID as a
-        // path: it must be exactly one ordinary directory component.
-        let mut components = Path::new(session).components();
-        if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
-            return None;
-        }
-        let sidecar = path.parent()?.join(session).join("custom-title.json");
-        let file = match fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(sidecar)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Some(CurrentName {
-                    explicit: None,
-                    automatic: None,
-                    use_index_automatic: true,
-                });
-            }
-            Err(_) => return None,
-        };
-        let metadata = file.metadata().ok()?;
-        if !metadata.is_file() || metadata.len() > 8192 {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        file.take(8193).read_to_end(&mut bytes).ok()?;
-        if bytes.len() > 8192 {
-            return None;
-        }
-        let value: Value = serde_json::from_slice(&bytes).ok()?;
-        let name = crate::names::clean(value.get("customTitle")?.as_str()?);
-        Some(CurrentName {
-            explicit: Some(name),
-            automatic: None,
-            use_index_automatic: true,
-        })
-    }
-
-    fn session_name(&self, bytes: &[u8], session: &str, cache: &mut Cache) -> Name {
-        let mut custom = None;
-        let mut automatic = None;
-        let mut summary = None;
-        let mut last_prompt = None;
-        let mut first_prompt = None;
-        for record in crate::names::records(bytes) {
-            if record.get("sessionId").and_then(Value::as_str) != Some(session) {
-                continue;
-            }
-            match record.get("type").and_then(Value::as_str) {
-                Some("custom-title") => {
-                    if let Some(value) = record.get("customTitle").and_then(Value::as_str) {
-                        custom = Some(crate::names::clean(value));
-                    }
-                }
-                Some("ai-title") => {
-                    if let Some(value) = record.get("aiTitle").and_then(Value::as_str) {
-                        automatic = Some(crate::names::clean(value));
-                    }
-                }
-                Some("summary") => {
-                    if let Some(value) = record.get("summary").and_then(Value::as_str) {
-                        summary = Some(crate::names::clean(value));
-                    }
-                }
-                Some("last-prompt") => {
-                    if let Some(value) = record.get("lastPrompt").and_then(Value::as_str) {
-                        last_prompt = Some(native_prompt_label(value));
-                    }
-                }
-                Some("user") if first_prompt.is_none() => {
-                    first_prompt = first_user_label(&record);
-                }
-                _ => {}
-            }
-        }
-        // Match native session-list priority, not a generated summary:
-        // custom title, AI title, stored summary, last-prompt checkpoint, first
-        // meaningful user text. Explicit metadata always beats this fallback.
-        cache.update_claude(custom, automatic, summary, last_prompt, first_prompt)
-    }
-}
-
-fn native_prompt_label(text: &str) -> Option<String> {
-    let text = text.replace(['\n', '\r'], " ");
-    let text = text.trim();
-    let mut chars = text.chars();
-    let prefix: String = chars.by_ref().take(200).collect();
-    let label = if chars.next().is_some() {
-        format!("{}…", prefix.trim_end())
-    } else {
-        prefix
-    };
-    crate::names::clean(&label)
-}
-
-fn first_user_label(record: &Value) -> Option<String> {
-    if ["isMeta", "isCompactSummary", "isSidechain"]
-        .iter()
-        .any(|field| record.get(field).and_then(Value::as_bool) == Some(true))
-    {
-        return None;
-    }
-    let content = record.get("message")?.get("content")?;
-    let texts: Vec<&str> = if let Some(text) = content.as_str() {
-        vec![text]
-    } else {
-        let blocks = content.as_array()?;
-        if blocks
-            .iter()
-            .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))
-        {
-            return None;
-        }
-        blocks
-            .iter()
-            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
-            .collect()
-    };
-    texts.into_iter().find_map(|text| {
-        let text = text.trim();
-        // Internal command/task wrappers are not ordinary user display text.
-        // Prefer their persisted last-prompt label rather than parsing markup.
-        if text.starts_with('<') || text.starts_with("[Request interrupted by user") {
-            None
-        } else {
-            native_prompt_label(text)
-        }
-    })
 }
 
 #[cfg(test)]
@@ -255,56 +103,7 @@ mod tests {
     use morino_domain::workspace::TerminalAgentKind;
 
     use super::*;
-    use crate::{
-        adapter::{adapter, resume},
-        names::Cache,
-    };
-
-    #[test]
-    fn unnamed_session_uses_native_display_fallbacks_without_overriding_titles() {
-        let reader = adapter(TerminalAgentKind::ClaudeCode);
-        let record = |value: Value| format!("{value}\n").into_bytes();
-        let mut cache = Cache::default();
-        let bytes = [
-            record(json!({"type":"user","sessionId":"s1","isMeta":true,"message":{"content":"Hidden metadata"}})),
-            record(json!({"type":"user","sessionId":"other","message":{"content":"Foreign"}})),
-            record(json!({"type":"user","sessionId":"s1","message":{"content":[{"type":"tool_result","content":"Tool result"}]}})),
-            record(json!({"type":"user","sessionId":"s1","message":{"content":[{"type":"text","text":"Native default\nlabel"}]}})),
-        ].concat();
-        assert_eq!(
-            reader.session_name(&bytes, "s1", &mut cache),
-            Some(Some("Native default label".into()))
-        );
-        assert_eq!(reader.session_name(&record(json!({"type":"user","sessionId":"s1","message":{"content":"Not the first prompt"}})), "s1", &mut cache), None);
-        assert_eq!(reader.session_name(&record(json!({"type":"last-prompt","sessionId":"s1","lastPrompt":"Native latest checkpoint"})), "s1", &mut cache), Some(Some("Native latest checkpoint".into())));
-        assert_eq!(
-            reader.session_name(
-                &record(json!({"type":"summary","sessionId":"s1","summary":"Native summary"})),
-                "s1",
-                &mut cache
-            ),
-            Some(Some("Native summary".into()))
-        );
-        assert_eq!(
-            reader.session_name(
-                &record(json!({"type":"ai-title","sessionId":"s1","aiTitle":"Generated title"})),
-                "s1",
-                &mut cache
-            ),
-            Some(Some("Generated title".into()))
-        );
-        assert_eq!(
-            reader.session_name(
-                &record(
-                    json!({"type":"custom-title","sessionId":"s1","customTitle":"Explicit title"})
-                ),
-                "s1",
-                &mut cache
-            ),
-            Some(Some("Explicit title".into()))
-        );
-        assert_eq!(reader.session_name(&record(json!({"type":"summary","sessionId":"s1","summary":"New lower-priority summary"})), "s1", &mut cache), Some(Some("Explicit title".into())));
-    }
+    use crate::adapter::{adapter, resume};
 
     #[test]
     fn resume_uses_continue_and_native_id() {

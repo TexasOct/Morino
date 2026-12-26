@@ -1793,12 +1793,22 @@ async fn drive(
                         live_osc::Event::Reset => output.programs.reset(),
                         live_osc::Event::WindowTitle(body) => {
                             let decoded = String::from_utf8_lossy(body);
-                            let title = replay::sanitize_title(&decoded);
-                            if !title.is_empty()
-                                && output.last_title.as_deref() != Some(title.as_str())
-                            {
-                                output.last_title = Some(title.clone());
-                                title_update = Some(title);
+                            let sanitized = morino_domain::workspace::sanitize_osc_title(&decoded);
+                            if sanitized.is_empty() {
+                                if output.last_title.take().is_some() {
+                                    title_update = Some(String::new());
+                                }
+                            } else {
+                                let stripped =
+                                    morino_domain::workspace::strip_osc_title_activity_prefix(
+                                        &sanitized,
+                                    );
+                                if !stripped.is_empty()
+                                    && output.last_title.as_deref() != Some(stripped)
+                                {
+                                    output.last_title = Some(stripped.to_owned());
+                                    title_update = Some(stripped.to_owned());
+                                }
                             }
                         }
                         live_osc::Event::ResumeReport(body) => {

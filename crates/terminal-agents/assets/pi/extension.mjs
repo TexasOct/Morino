@@ -84,31 +84,6 @@ export default function (pi) {
   // that work. A user-initiated fork/new session starts while idle and is adopted.
   const isCurrent = (ctx) => sessionId(ctx) === session;
 
-  const cleanName = (value) => typeof value === "string"
-    ? [...value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ")].slice(0, 256).join("").trim() || null
-    : null;
-  const sessionName = (ctx) => {
-    try {
-      const manager = ctx?.sessionManager;
-      if (typeof manager?.getSessionName !== "function") return undefined;
-      const explicit = cleanName(manager.getSessionName());
-      if (explicit) return explicit;
-      // Match Pi's session selector: explicit name, then the first nonempty
-      // user text across all entries (not just the current branch). This is
-      // native display metadata, not an invented summary or a resume identity.
-      if (typeof manager.getEntries !== "function") return null;
-      for (const entry of manager.getEntries()) {
-        if (entry.type !== "message" || entry.message?.role !== "user") continue;
-        const content = entry.message.content;
-        const text = typeof content === "string" ? content : Array.isArray(content)
-          ? content.filter((part) => part.type === "text").map((part) => part.text).join(" ") : "";
-        const name = cleanName(text);
-        if (name) return name;
-      }
-      return null;
-    } catch { return undefined; }
-  };
-
   const snapshot = (ctx) => {
     // isIdle includes automatic continuation/compaction. Missing APIs are not
     // idle evidence; keep the lifecycle events as the conservative fallback.
@@ -116,13 +91,11 @@ export default function (pi) {
     if (typeof idle !== "boolean") return;
     working = !idle;
     lastSnapshot = Date.now();
-    const name = sessionName(ctx);
     void send("observer.state", "", {
       working,
       input: [...prompts],
       permission: [],
       last_turn: working ? "in_progress" : lastTurn,
-      ...(name === undefined ? {} : { session_name: name }),
     });
   };
 

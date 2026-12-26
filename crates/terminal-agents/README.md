@@ -13,18 +13,18 @@ of native TUI signals without managed resume. See the
 | Module | Owns |
 | --- | --- |
 | `adapter/` | per-product executable, version line, resume syntax, event vocabulary |
-| `adapter/codex/name.rs` | reading Codex's own session names from its native storage |
 | `hooks.rs` | hook helper entry, invoked by the daemon executable |
 | `shell.rs` | invocation-scoped observation for ordinary interactive shells |
 | `restore.rs` | restore/resume plans and cancellable preparation |
 | `inbox.rs` | observation inbox and drain |
 | `codec.rs` | helper wire format |
-| `names.rs` | native session naming lookup |
 
 ## Boundaries
 
 - No native CLI schema escapes this crate; callers see `PreparedAgent`,
   `TerminalAgentResume` and `TerminalAgentObservation`.
+- Does not extract or report session display names; terminal titles and brand
+  icons are driven by OSC (`OSC 0/2` and `OSC 7501`).
 - Never writes user startup or configuration files. Ordinary-shell observation does not
   parse output.
 - Helper entrypoints run early in `morino-daemon` main and never start a UI.

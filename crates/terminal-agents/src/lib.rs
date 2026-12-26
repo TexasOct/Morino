@@ -18,7 +18,6 @@ mod adapter;
 mod codec;
 mod hooks;
 mod inbox;
-mod names;
 mod restore;
 mod shell;
 
@@ -173,7 +172,6 @@ impl PreparedAgent {
         prepared.restore_context = Some(context);
         if let Some(receiver) = &mut prepared.receiver {
             receiver.expect_resume(session.id);
-            receiver.watch_resume_name(session.file.as_deref());
         }
         check_cancelled(cancelled)?;
         Ok(prepared)
@@ -350,7 +348,7 @@ impl PreparedAgent {
     }
 }
 
-/// Adapter state events that OSC 7501 supersedes. Identity, naming, recovery,
+/// Adapter state events that OSC 7501 supersedes. Identity, recovery,
 /// lifecycle and coverage keep flowing from the adapter.
 fn reports_activity(event: &Observation) -> bool {
     matches!(
@@ -1068,7 +1066,6 @@ mod tests {
             Observation::Started,
             Observation::StartFailed,
             Observation::SessionSelected,
-            Observation::SessionName { name: None },
             Observation::ResumeLocator { locator: None },
             Observation::Connected { complete: true },
             Observation::Lost,

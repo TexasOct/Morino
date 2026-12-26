@@ -196,12 +196,9 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
     assert_eq!(current.kind, TerminalAgentKind::Codex);
     assert_ne!(current.run, first.run);
     assert_eq!(current.run.terminal, first.run.terminal);
-    // Stale old evidence cannot re-open or rename the newly admitted target.
+    // Stale old evidence cannot re-open or update the newly admitted target.
     old.observe(TerminalAgentObservation::Started);
     old.observe(TerminalAgentObservation::Working);
-    old.observe(TerminalAgentObservation::SessionName {
-        name: Some("obsolete".into()),
-    });
     assert_ne!(old.snapshot().run, current.run);
 
     let stale = ServiceId {

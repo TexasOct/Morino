@@ -419,7 +419,6 @@ pub struct WireTerminalAgentSnapshot {
     pub last_turn: String,
     pub revision: u64,
     pub exit_code: Option<u32>,
-    pub session_name: Option<String>,
     pub resume_locator: Option<String>,
     pub resume_observed: bool,
 }
@@ -438,7 +437,6 @@ impl WireTerminalAgentSnapshot {
             last_turn: terminal_turn_name(&value.last_turn)?,
             revision: value.revision,
             exit_code: value.exit_code,
-            session_name: value.session_name.clone(),
             resume_locator: value.resume_locator.clone(),
             resume_observed: value.resume_observed,
         })
@@ -462,7 +460,6 @@ impl WireTerminalAgentSnapshot {
         snapshot.last_turn = terminal_turn_from_wire(&self.last_turn)?;
         snapshot.revision = self.revision;
         snapshot.exit_code = self.exit_code;
-        snapshot.session_name = self.session_name.clone();
         snapshot.resume_locator = self.resume_locator.clone();
         snapshot.resume_observed = self.resume_observed;
         Ok(snapshot)

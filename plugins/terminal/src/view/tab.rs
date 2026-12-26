@@ -3,17 +3,24 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use morino_api::{WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
-use morino_domain::{settings::locale::SupportedLocale, workspace::TerminalAgentKind};
+use morino_domain::{
+    settings::locale::SupportedLocale,
+    workspace::{TerminalAgentKind, normalize_osc_title},
+};
 use morino_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use morino_ui_kit::brand::AgentMark;
+use morino_ui_kit::brand::{self, AgentMark};
 use morino_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
 use nsh_core::prelude::*;
 
 use super::{TerminalActions, TerminalPageText, TerminalTabState, localize_terminal_page_text};
-use crate::{controller::TerminalController, perf::Counter, pty::ProgramStatus};
+use crate::{
+    controller::TerminalController,
+    perf::Counter,
+    pty::{ProgramState, ProgramStatus},
+};
 
 /// What a tab needs from one retained terminal binding. The host builds it from
 /// the connection; the Dock reads it without owning the binding.
@@ -89,9 +96,10 @@ impl TerminalTab {
         }
     }
 
-    /// The identity mark this tab shows: the observed agent, else its intent.
+    /// The identity mark this tab shows, resolved from OSC 7501 `app` first,
+    /// then OSC 0/2 title matching, with startup `intent` only before running.
     pub fn agent(&self) -> Option<&'static AgentMark> {
-        self.label().agent.map(morino_ui_kit::brand::adapted_mark)
+        self.label().agent
     }
 
     /// The same rule for a controller view, which has no tab projection yet.
@@ -200,30 +208,17 @@ pub const KIND: Kind = Kind;
 /// The confirmation copy for a terminal that may still be running.
 pub fn terminal_close_prompt(projection: Option<&TabProjection>) -> ClosePrompt {
     let name = projection.and_then(|projection| {
-        projection
-            .agent
-            .get()
-            .and_then(|snapshot| {
-                snapshot
-                    .session_name
-                    .clone()
-                    .filter(|name| !name.trim().is_empty())
-                    .or_else(|| Some(agent_product_name(snapshot.kind).to_owned()))
-            })
-            .or_else(|| {
-                let reported = projection.program_status.and_then(|status| status.get());
-                reported
-                    .as_ref()
-                    .and_then(|report| {
-                        TerminalAgentKind::from_program_status_app(report.app.as_deref()?)
-                    })
-                    .or_else(|| {
-                        (projection.state.get() != TerminalTabState::Running)
-                            .then_some(projection.agent_kind)
-                            .flatten()
-                    })
-                    .map(|kind| agent_product_name(kind).to_owned())
-            })
+        let normalized = normalize_osc_title(&projection.title.get());
+        if !normalized.is_empty() {
+            return Some(normalized);
+        }
+        matches!(
+            projection.state.get(),
+            TerminalTabState::NotStarted | TerminalTabState::Starting
+        )
+        .then_some(projection.agent_kind)
+        .flatten()
+        .map(|kind| agent_product_name(kind).to_owned())
     });
     let title = match name {
         Some(name) if !name.trim().is_empty() => {
@@ -297,18 +292,76 @@ pub struct TerminalTabLabel {
     pub title: String,
     pub close_title: String,
     pub accessibility: String,
-    pub agent: Option<TerminalAgentKind>,
+    pub agent: Option<&'static AgentMark>,
 }
 
-/// Intent supplies the brand until observed metadata arrives. Work and turn
-/// status always come from the observation.
+fn is_live_program_state(state: ProgramState) -> bool {
+    matches!(
+        state,
+        ProgramState::Idle
+            | ProgramState::Working
+            | ProgramState::WaitingForInput
+            | ProgramState::WaitingForPermission
+            | ProgramState::WaitingForAuth
+    )
+}
+
+fn is_active_program_state(state: ProgramState) -> bool {
+    matches!(
+        state,
+        ProgramState::Working
+            | ProgramState::WaitingForInput
+            | ProgramState::WaitingForPermission
+            | ProgramState::WaitingForAuth
+    )
+}
+
+/// Resolve the brand mark shown on a terminal tab or sidebar row.
+///
+/// Priority:
+/// 1. Live OSC 7501 `app=` (matches all 40+ bundled marks; excludes `Done`/`Error`
+///    because daemon retains those after returning to the shell).
+/// 2. OSC 0/2 title matching (Herdr-style spinner stripping + word/phrase/prefix rules).
+/// 3. Startup `intent` only while `NotStarted`/`Starting` and `osc_title` is empty.
+pub fn resolve_terminal_agent_mark(
+    osc_title: &str,
+    program: Option<&ProgramStatus>,
+    state: TerminalTabState,
+    intent: Option<TerminalAgentKind>,
+) -> Option<&'static AgentMark> {
+    match state {
+        TerminalTabState::Running => {
+            if let Some(report) = program
+                && is_live_program_state(report.state)
+                && let Some(mark) = report.app.as_deref().and_then(brand::agent_mark)
+            {
+                return Some(mark);
+            }
+            brand::match_osc_title(osc_title)
+        }
+        TerminalTabState::NotStarted | TerminalTabState::Starting => {
+            if let Some(mark) = brand::match_osc_title(osc_title) {
+                return Some(mark);
+            }
+            if normalize_osc_title(osc_title).is_empty() {
+                return intent.map(brand::adapted_mark);
+            }
+            None
+        }
+        TerminalTabState::Closing | TerminalTabState::Exited | TerminalTabState::Failed => None,
+    }
+}
+
+/// OSC 0/2 drives the displayed title (with leading spinner glyphs stripped);
+/// OSC 7501 `app=` then OSC 0/2 drives the icon. Work and turn status keep
+/// following live program status / observation evidence.
 pub fn terminal_tab_label(
     copy: &mut I18n,
     state: TerminalTabState,
     intent: Option<TerminalAgentKind>,
     observed: Option<&TerminalAgentSnapshot>,
 ) -> TerminalTabLabel {
-    label_with_program(copy, state, intent, observed, None)
+    label_with_program_and_title(copy, state, intent, observed, None, "")
 }
 
 fn label_with_program(
@@ -329,70 +382,51 @@ fn label_with_program_and_title(
     program: Option<&ProgramStatus>,
     terminal_title: &str,
 ) -> TerminalTabLabel {
-    let matching_program = program
-        .filter(|_| state == TerminalTabState::Running)
-        .and_then(|report| {
-            // Done and error are one-shot light states; the tab keeps the
-            // product's live activity text instead of repeating a result.
-            if !matches!(
-                report.state,
-                crate::pty::ProgramState::Working
-                    | crate::pty::ProgramState::WaitingForInput
-                    | crate::pty::ProgramState::WaitingForPermission
-                    | crate::pty::ProgramState::WaitingForAuth
-            ) {
-                return None;
-            }
-            let kind = TerminalAgentKind::from_program_status_app(report.app.as_deref()?)?;
-            observed.is_none_or(|agent| agent.kind == kind).then_some((
-                kind,
-                report.state,
-                report.progress,
-            ))
-        });
-    let intent = (state != TerminalTabState::Running)
-        .then_some(intent)
-        .flatten();
-    let (close_title, status, agent) = if let Some((kind, activity, progress)) = matching_program {
-        let title = observed
-            .and_then(|agent| {
-                agent
-                    .session_name
-                    .as_deref()
-                    .filter(|name| !name.trim().is_empty())
-            })
-            .unwrap_or_else(|| agent_product_name(kind));
-        // The tab light carries the state; the accessible name keeps the
-        // reported progress without a second inline strip.
-        let mut status =
-            localize_terminal_page_text(copy, TerminalPageText::ProgramStatus(activity));
-        if let Some(progress) = progress {
-            status.push_str(&format!(" · {progress}%"));
-        }
-        (title.to_owned(), status, Some(kind))
+    let normalized = normalize_osc_title(terminal_title);
+    let close_title = if !normalized.is_empty() {
+        normalized
+    } else if matches!(
+        state,
+        TerminalTabState::NotStarted | TerminalTabState::Starting
+    ) {
+        intent
+            .map(|kind| agent_product_name(kind).to_owned())
+            .unwrap_or_default()
     } else {
-        match observed {
-            Some(agent) => {
-                let (title, status) = agent_label(copy, agent);
-                (title, status, Some(agent.kind))
-            }
-            None => {
-                let title = match intent {
-                    Some(kind) => agent_product_name(kind).to_owned(),
-                    None => terminal_title.trim().to_owned(),
-                };
-                (
-                    title,
-                    localize_terminal_page_text(copy, state_copy(state)),
-                    intent,
-                )
-            }
-        }
+        String::new()
     };
     let title = if close_title.is_empty() {
         DEFAULT_TERMINAL_TAB_TITLE.to_owned()
     } else {
         close_title.clone()
+    };
+    let agent = resolve_terminal_agent_mark(terminal_title, program, state, intent);
+    let matching_program = program
+        .filter(|_| state == TerminalTabState::Running)
+        .and_then(|report| {
+            // Done and error are one-shot light states; the tab keeps the
+            // product's live activity text instead of repeating a result.
+            if !is_active_program_state(report.state) {
+                return None;
+            }
+            let app = report.app.as_deref()?;
+            brand::agent_mark(app)?;
+            let kind = TerminalAgentKind::from_program_status_app(app);
+            observed
+                .is_none_or(|agent| kind == Some(agent.kind))
+                .then_some((report.state, report.progress))
+        });
+    let status = if let Some((activity, progress)) = matching_program {
+        let mut status =
+            localize_terminal_page_text(copy, TerminalPageText::ProgramStatus(activity));
+        if let Some(progress) = progress {
+            status.push_str(&format!(" · {progress}%"));
+        }
+        status
+    } else if let Some(observed) = observed {
+        agent_status(copy, observed)
+    } else {
+        localize_terminal_page_text(copy, state_copy(state))
     };
     TerminalTabLabel {
         accessibility: format!("{title} · {status}"),
@@ -406,15 +440,10 @@ pub fn agent_product_name(kind: TerminalAgentKind) -> &'static str {
     kind.name()
 }
 
-fn agent_label(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> (String, String) {
+fn agent_status(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> String {
     use morino_api::terminal_agents::{
         TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentWork,
     };
-    let title = agent
-        .session_name
-        .clone()
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| agent_product_name(agent.kind).into());
     let work = match agent.lifecycle {
         TerminalAgentLifecycle::Starting => MessageId::TerminalAgentStarting,
         TerminalAgentLifecycle::Stopping => MessageId::TerminalAgentStopping,
@@ -458,7 +487,7 @@ fn agent_label(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> (String, Strin
         TerminalAgentTurn::Failed => MessageId::TerminalAgentTurnFailed,
         TerminalAgentTurn::Interrupted => MessageId::TerminalAgentTurnInterrupted,
     };
-    (title, format!("{status} · {}", copy.tr(turn, &[])))
+    format!("{status} · {}", copy.tr(turn, &[]))
 }
 
 fn state_copy(state: TerminalTabState) -> TerminalPageText {

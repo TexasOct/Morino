@@ -9,12 +9,9 @@ use super::{
     LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
 };
 use crate::{
-    names::{Cache, CurrentName, Name, Source},
     restore::{Context, NativeSession},
     version_at_least,
 };
-
-mod name;
 
 pub(super) struct Codex;
 
@@ -100,29 +97,6 @@ impl TerminalAgentAdapter for Codex {
     fn adopts_session(&self, event: &str) -> bool {
         matches!(event, "SessionStart" | "SessionReady" | "UserPromptSubmit")
     }
-
-    fn configured_name_source(&self) -> Option<Source> {
-        name::source(
-            std::env::var_os("MORINO_CODEX_SESSION_INDEX").as_deref(),
-            std::env::var_os("MORINO_CODEX_STATE_DB").as_deref(),
-        )
-    }
-
-    fn current_session_name(&self, source: &Source, session: &str) -> Option<CurrentName> {
-        name::read(source.metadata.as_deref()?, session)
-    }
-
-    fn session_name(&self, bytes: &[u8], session: &str, _cache: &mut Cache) -> Name {
-        for record in crate::names::records(bytes).rev() {
-            if record.get("id").and_then(Value::as_str) == Some(session) {
-                return record
-                    .get("thread_name")
-                    .and_then(Value::as_str)
-                    .map(crate::names::clean);
-            }
-        }
-        None
-    }
 }
 
 fn toml_groups(_groups: &Value, command: &str) -> String {
@@ -134,4 +108,87 @@ fn toml_groups(_groups: &Value, command: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use morino_domain::workspace::TerminalAgentKind;
+
+    use super::*;
+    use crate::adapter::{adapter, resume};
+
+    #[test]
+    fn resume_uses_resume_subcommand_and_last() {
+        assert_eq!(
+            resume(TerminalAgentKind::Codex, &TerminalAgentResume::Last),
+            ["resume", "--last"]
+        );
+        assert_eq!(
+            resume(
+                TerminalAgentKind::Codex,
+                &TerminalAgentResume::session("thread-1")
+            ),
+            ["resume", "thread-1"]
+        );
+    }
+
+    #[test]
+    fn maps_hook_lifecycle_and_interrupt() {
+        let adapter = adapter(TerminalAgentKind::Codex);
+        assert_eq!(
+            adapter.observation("session.execution.started"),
+            None,
+            "Codex must not accept OpenCode event names"
+        );
+        assert_eq!(
+            adapter.observation("UserPromptSubmit"),
+            Some(Observation::Working)
+        );
+        assert_eq!(
+            adapter.observation("PermissionRequest"),
+            Some(Observation::WaitingForPermission {
+                request: String::new()
+            })
+        );
+        assert_eq!(
+            adapter.observation("PostToolUse"),
+            Some(Observation::RequestResolved {
+                request: String::new()
+            })
+        );
+        assert_eq!(adapter.observation("Stop"), Some(Observation::StopAttempt));
+        assert_eq!(
+            adapter.observation("Interrupt"),
+            Some(Observation::Interrupted)
+        );
+        assert_eq!(
+            adapter.observation("SessionEnd"),
+            Some(Observation::SessionEnded)
+        );
+        assert!(adapter.adopts_session("SessionStart"));
+        assert!(!adapter.adopts_session("Stop"));
+    }
+
+    #[test]
+    fn hook_toml_quotes_the_command() {
+        let groups = json!([{"hooks": [{"type": "command"}]}]);
+        let text = toml_groups(&groups, "/tmp/it's here");
+        assert!(text.contains(r#"command="/tmp/it's here""#));
+    }
+
+    #[test]
+    fn skips_hook_injection_for_modern_codex_versions() {
+        let adapter = adapter(TerminalAgentKind::Codex);
+        for legacy in [
+            "codex-cli 0.150.0",
+            "codex-cli 0.166.0",
+            "codex-cli 0.173.9",
+        ] {
+            assert!(adapter.version_supported(legacy), "{legacy}");
+            assert!(adapter.inject_hooks(legacy), "{legacy}");
+        }
+        for modern in ["codex-cli 0.174.0", "codex-cli 0.177.4", "0.177.4"] {
+            assert!(!adapter.inject_hooks(modern), "{modern}");
+        }
+        assert!(adapter.version_supported("codex-cli 0.174.0"));
+        assert!(adapter.version_supported("codex-cli 0.177.4"));
+        assert!(adapter.version_supported("0.177.4"));
+    }
+}

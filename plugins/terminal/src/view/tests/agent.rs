@@ -10,20 +10,16 @@ pub(super) fn title(
     agent: Option<&TerminalAgentSnapshot>,
     fallback: &str,
 ) -> String {
+    let normalized = morino_domain::workspace::normalize_osc_title(fallback);
+    if !normalized.is_empty() {
+        return normalized;
+    }
     if state == TerminalState::Running
         && let Some(agent) = agent
     {
-        let product = agent.kind.name();
-        return agent
-            .session_name
-            .as_ref()
-            .map_or_else(|| product.to_owned(), |name| format!("{product} · {name}"));
+        return agent.kind.name().to_owned();
     }
-    if fallback.is_empty() {
-        "Terminal".into()
-    } else {
-        fallback.into()
-    }
+    "Terminal".into()
 }
 
 pub(super) fn state(
@@ -109,25 +105,20 @@ mod tests {
     }
 
     #[test]
-    fn native_rename_wait_and_clear_are_independent_of_terminal_title() {
+    fn wait_and_coverage_are_independent_of_terminal_title() {
         let mut agent = snapshot();
-        agent.session_name = Some("Review changes".into());
         agent.coverage = TerminalAgentCoverage::Healthy;
         agent.work = TerminalAgentWork::WaitingForPermission;
-        assert_eq!(
-            title(TerminalState::Running, Some(&agent), "shell"),
-            "Claude Code · Review changes"
-        );
+        assert_eq!(title(TerminalState::Running, Some(&agent), "shell"), "shell");
         assert_eq!(
             state(TerminalState::Running, Some(&agent), None),
             "Waiting for permission"
         );
-        agent.session_name = None;
         agent.coverage = TerminalAgentCoverage::Partial;
         agent.work = TerminalAgentWork::Working;
         assert_eq!(
-            title(TerminalState::Running, Some(&agent), "shell"),
-            "Claude Code"
+            title(TerminalState::Running, Some(&agent), "⠋ Working"),
+            "Working"
         );
         assert_eq!(
             state(TerminalState::Running, Some(&agent), None),

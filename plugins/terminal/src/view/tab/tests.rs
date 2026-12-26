@@ -9,6 +9,7 @@ use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId},
 };
+use morino_ui_kit::brand::agent_mark;
 
 use super::*;
 
@@ -32,40 +33,32 @@ fn snapshot(kind: TerminalAgentKind) -> TerminalAgentSnapshot {
 }
 
 #[test]
-fn terminal_tab_label_uses_session_name_without_product_prefix() {
+fn osc_title_drives_tab_label_and_strips_leading_spinners() {
     for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
         let mut copy = I18n::new(locale);
-        for (kind, product) in [
-            (TerminalAgentKind::Pi, "Pi"),
-            (TerminalAgentKind::Codex, "Codex"),
-            (TerminalAgentKind::ClaudeCode, "Claude Code"),
-            (TerminalAgentKind::OpenCode, "OpenCode"),
-        ] {
-            let mut agent = snapshot(kind);
-            for name in [
-                Some("分析当前的 daemon 的占用"),
-                Some("Pi project"),
-                Some("  "),
-                None,
-            ] {
-                agent.session_name = name.map(str::to_owned);
-                let label =
-                    terminal_tab_label(&mut copy, TerminalTabState::Running, None, Some(&agent));
-                let expected = name
-                    .filter(|name| !name.trim().is_empty())
-                    .unwrap_or(product);
-                assert_eq!(label.title, expected);
-                assert_eq!(label.close_title, expected);
-                assert_eq!(label.agent, Some(kind));
-                assert!(label.accessibility.starts_with(&format!("{expected} · ")));
-            }
-        }
+        let agent = snapshot(TerminalAgentKind::ClaudeCode);
+        let label = label_with_program_and_title(
+            &mut copy,
+            TerminalTabState::Running,
+            None,
+            Some(&agent),
+            None,
+            "⠋ Fix relay auth — Claude Code",
+        );
+        assert_eq!(label.title, "Fix relay auth — Claude Code");
+        assert_eq!(label.close_title, "Fix relay auth — Claude Code");
+        assert_eq!(label.agent, agent_mark("claude-code"));
+        assert!(
+            label
+                .accessibility
+                .starts_with("Fix relay auth — Claude Code · ")
+        );
         assert!(copy.diagnostics().is_empty());
     }
 }
 
 #[test]
-fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
+fn terminal_tab_label_keeps_intent_only_before_running_and_without_osc_title() {
     for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
         let mut copy = I18n::new(locale);
         let fallback = terminal_tab_label(&mut copy, TerminalTabState::NotStarted, None, None);
@@ -83,11 +76,23 @@ fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
         Some(TerminalAgentKind::Pi),
         None,
     );
-    assert_eq!(intended.agent, Some(TerminalAgentKind::Pi));
+    assert_eq!(intended.title, "Pi");
+    assert_eq!(intended.agent, agent_mark("pi"));
     assert_eq!(
         intended.accessibility,
         format!("Pi · {}", copy.tr(MessageId::TerminalStarting, &[]))
     );
+
+    let running_no_osc = label_with_program_and_title(
+        &mut copy,
+        TerminalTabState::Running,
+        Some(TerminalAgentKind::Pi),
+        None,
+        None,
+        "",
+    );
+    assert_eq!(running_no_osc.title, "Terminal");
+    assert_eq!(running_no_osc.agent, None);
 
     let mut agent = snapshot(TerminalAgentKind::Codex);
     agent.lifecycle = TerminalAgentLifecycle::StartFailed;
@@ -114,11 +119,11 @@ fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
         agent.lifecycle = lifecycle;
         let observed =
             terminal_tab_label(&mut copy, state, Some(TerminalAgentKind::Pi), Some(&agent));
-        assert_eq!(observed.agent, Some(TerminalAgentKind::Codex));
+        assert_eq!(observed.agent, None);
         assert_eq!(
             observed.accessibility,
             format!(
-                "Codex · {} · {} · {}",
+                "Terminal · {} · {} · {}",
                 copy.tr(status, &[]),
                 copy.tr(MessageId::TerminalAgentDisconnected, &[]),
                 copy.tr(MessageId::TerminalAgentTurnFailed, &[]),
@@ -166,27 +171,14 @@ fn a_plain_terminal_tab_uses_its_osc_title_like_iterm2() {
 }
 
 #[test]
-fn an_agent_or_program_report_takes_over_the_terminal_title() {
+fn osc_7501_app_takes_priority_for_icon_while_osc_0_2_owns_title() {
     use crate::pty::ProgramState;
     let mut copy = I18n::new(SupportedLocale::EnUs);
-    let mut agent = snapshot(TerminalAgentKind::Codex);
-    agent.session_name = Some("Review changes".into());
-
-    let observed = label_with_program_and_title(
-        &mut copy,
-        TerminalTabState::Running,
-        None,
-        Some(&agent),
-        None,
-        "user@host: ~/project",
-    );
-    assert_eq!(observed.title, "Review changes");
-    assert_eq!(observed.agent, Some(TerminalAgentKind::Codex));
-
+    let agent = snapshot(TerminalAgentKind::Codex);
     let program = ProgramStatus {
         state: ProgramState::Working,
         app: Some("codex".into()),
-        progress: None,
+        progress: Some(42),
     };
     let reported = label_with_program_and_title(
         &mut copy,
@@ -194,72 +186,69 @@ fn an_agent_or_program_report_takes_over_the_terminal_title() {
         None,
         Some(&agent),
         Some(&program),
-        "user@host: ~/project",
+        "✳ Fix auth bug",
     );
-    assert_eq!(reported.title, "Review changes");
-    assert_eq!(reported.agent, Some(TerminalAgentKind::Codex));
+    assert_eq!(reported.title, "Fix auth bug");
+    assert_eq!(reported.agent, agent_mark("codex"));
+    assert!(reported.accessibility.contains("Working"));
+    assert!(reported.accessibility.contains("42%"));
 
-    let intended = label_with_program_and_title(
-        &mut copy,
-        TerminalTabState::Starting,
-        Some(TerminalAgentKind::Pi),
-        None,
-        None,
-        "user@host: ~/project",
-    );
-    assert_eq!(intended.title, "Pi");
-    assert_eq!(intended.agent, Some(TerminalAgentKind::Pi));
-}
-
-#[test]
-fn shell_osc_activity_projects_the_matching_agent_without_a_profile() {
-    use crate::pty::ProgramState;
-    let mut copy = I18n::new(SupportedLocale::EnUs);
-    let program = ProgramStatus {
-        state: ProgramState::Working,
-        app: Some("claude-code".into()),
-        progress: Some(42),
+    // Unadapted brand marks from OSC 7501 `app=` still resolve directly.
+    let gemini_program = ProgramStatus {
+        state: ProgramState::Idle,
+        app: Some("gemini".into()),
+        progress: None,
     };
-    let shell = label_with_program(
+    let gemini = label_with_program_and_title(
         &mut copy,
         TerminalTabState::Running,
         None,
         None,
-        Some(&program),
+        Some(&gemini_program),
+        "Refactor tests",
     );
-    assert_eq!(shell.agent, Some(TerminalAgentKind::ClaudeCode));
-    assert!(shell.accessibility.contains("Working"));
-    assert!(shell.accessibility.contains("42%"));
+    assert_eq!(gemini.title, "Refactor tests");
+    assert_eq!(gemini.agent, agent_mark("gemini"));
 
-    let mut seen = snapshot(TerminalAgentKind::ClaudeCode);
-    seen.session_name = Some("Local session".into());
-    let observed = label_with_program(
-        &mut copy,
-        TerminalTabState::Running,
-        None,
-        Some(&seen),
-        Some(&program),
-    );
-    assert_eq!(observed.title, "Local session");
-    assert!(observed.accessibility.contains("Working"));
+    // OSC 7501 `Done` / `Error` must not pin an old icon after returning to shell.
+    for finished_state in [ProgramState::Done, ProgramState::Error] {
+        let finished = ProgramStatus {
+            state: finished_state,
+            app: Some("claude-code".into()),
+            progress: None,
+        };
+        let back_in_shell = label_with_program_and_title(
+            &mut copy,
+            TerminalTabState::Running,
+            None,
+            None,
+            Some(&finished),
+            "user@host: ~/Octarium",
+        );
+        assert_eq!(back_in_shell.agent, None);
+        assert_eq!(back_in_shell.title, "user@host: ~/Octarium");
+    }
 
-    let different = snapshot(TerminalAgentKind::Pi);
-    let conflicting = label_with_program(
+    // Returning to shell without 7501 clears the icon too.
+    let shell_after_exit = label_with_program_and_title(
         &mut copy,
         TerminalTabState::Running,
         None,
-        Some(&different),
-        Some(&program),
+        None,
+        None,
+        "user@host: ~/Octarium",
     );
-    assert_eq!(conflicting.agent, Some(TerminalAgentKind::Pi));
-    let finished = label_with_program(
+    assert_eq!(shell_after_exit.agent, None);
+
+    // Exited tab drops the icon even if a live 7501 report remained.
+    let exited = label_with_program(
         &mut copy,
         TerminalTabState::Exited,
         None,
         None,
         Some(&program),
     );
-    assert_eq!(finished.agent, None);
+    assert_eq!(exited.agent, None);
 }
 
 #[test]

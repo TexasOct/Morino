@@ -674,9 +674,6 @@ impl SurfaceService {
         id: &WorkspaceTerminalId,
         title: String,
     ) {
-        if title.is_empty() {
-            return;
-        }
         let changed = {
             let mut runtime = self.0.state.lock_or_recover();
             let Some(ws_state) = runtime.doc.workspaces.get_mut(&workspace.workspace) else {
@@ -695,7 +692,7 @@ impl SurfaceService {
                 return;
             };
             let next_payload = SyncedTabPayload::Terminal {
-                osc_title: Some(title.clone()),
+                osc_title: (!title.is_empty()).then(|| title.clone()),
                 agent_kind: *agent_kind,
                 status: status.clone(),
             };
@@ -897,6 +894,25 @@ mod tests {
         ));
         let term_id = WorkspaceTerminalId::new();
         service.on_terminal_opened(&workspace, term_id.clone(), None);
+        service.on_terminal_title(&workspace, &term_id, "vim".into());
+        service.on_terminal_title(&workspace, &term_id, String::new());
+        let cleared = service
+            .0
+            .state
+            .lock_or_recover()
+            .doc
+            .workspaces
+            .get(&workspace.workspace)
+            .and_then(|ws| {
+                ws.tab(&SyncedTabKey::Terminal {
+                    terminal: term_id.clone(),
+                })
+            })
+            .and_then(|record| match &record.payload {
+                SyncedTabPayload::Terminal { osc_title, .. } => Some(osc_title.clone()),
+                _ => None,
+            });
+        assert_eq!(cleared, Some(None));
         service.on_terminal_title(&workspace, &term_id, "vim".into());
         service.on_terminal_exited(
             &workspace,

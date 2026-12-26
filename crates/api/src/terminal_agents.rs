@@ -70,8 +70,6 @@ pub struct TerminalAgentSnapshot {
     pub last_turn: TerminalAgentTurn,
     pub revision: u64,
     pub exit_code: Option<u32>,
-    /// Native display metadata only; never an execution or resume identity.
-    pub session_name: Option<String>,
     /// Adapter-owned exact native resume locator, never a display name or Last.
     pub resume_locator: Option<String>,
     /// False until a native selection (including an explicit clear) was observed.
@@ -94,7 +92,6 @@ impl TerminalAgentSnapshot {
             last_turn: TerminalAgentTurn::Unknown,
             revision: 0,
             exit_code: None,
-            session_name: None,
             resume_locator: None,
             resume_observed: false,
         }
@@ -110,11 +107,6 @@ pub enum TerminalAgentObservation {
     StartFailed,
     /// Native selection changed, without evidence of readiness or a turn outcome.
     SessionSelected,
-    /// Replaces the selected native session's display name, including a clear.
-    /// This is independent of activity, coverage and last-turn evidence.
-    SessionName {
-        name: Option<String>,
-    },
     /// Replaces or clears the selected session's exact adapter-owned locator.
     ResumeLocator {
         locator: Option<String>,

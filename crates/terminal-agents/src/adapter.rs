@@ -13,11 +13,7 @@ use morino_api::terminal_agents::TerminalAgentObservation as Observation;
 use morino_domain::workspace::TerminalAgentKind;
 use serde_json::{Value, json};
 
-use crate::{
-    hooks::Frame,
-    names::{Cache, CurrentName, Name, Source},
-    restore::{Context, NativeSession},
-};
+use crate::restore::{Context, NativeSession};
 
 mod claude_code;
 mod codex;
@@ -138,7 +134,7 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
     fn version_supported(&self, version: &str) -> bool;
     /// True when the CLI reports the Program Status Protocol (OSC 7501) for
     /// this version. Activity then comes from the program itself; the adapter
-    /// keeps supplying identity, session names, resume locators and lifecycle.
+    /// keeps supplying identity, resume locators and lifecycle.
     fn activity_from_program(&self, _version: &str) -> bool {
         false
     }
@@ -171,27 +167,6 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
     fn adopts_session(&self, event: &str) -> bool;
     fn selects_session(&self, event: &str) -> bool {
         event == "SessionReady"
-    }
-    fn hook_session_name(&self, _frame: &Frame) -> Name {
-        None
-    }
-    /// Capture explicit display-metadata authority once per launch. Native
-    /// session evidence can supply a different source without guessing a home.
-    fn configured_name_source(&self) -> Option<Source> {
-        None
-    }
-    fn session_name_source(
-        &self,
-        _transcript: Option<&Path>,
-        configured: Option<&Source>,
-    ) -> Option<Source> {
-        configured.cloned()
-    }
-    fn current_session_name(&self, _source: &Source, _session: &str) -> Option<CurrentName> {
-        None
-    }
-    fn session_name(&self, _bytes: &[u8], _session: &str, _cache: &mut Cache) -> Name {
-        None
     }
 }
 

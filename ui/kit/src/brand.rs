@@ -121,6 +121,196 @@ pub fn agent_mark(key: &str) -> Option<&'static AgentMark> {
     MARKS.iter().find(|mark| mark.answers_to(key))
 }
 
+const OSC_TITLE_PHRASES: &[(&[&str], &str)] = &[
+    (&["claude", "code"], "claude-code"),
+    (&["github", "copilot"], "github-copilot"),
+    (&["factory", "droid"], "factory-droid"),
+    (&["kilo", "code"], "kilo"),
+    (&["gemini", "cli"], "gemini"),
+    (&["cursor", "agent"], "cursor"),
+    (&["cursor", "cli"], "cursor"),
+    (&["mistral", "vibe"], "mistral-vibe"),
+    (&["qwen", "code"], "qwen-code"),
+    (&["kimi", "code"], "kimi"),
+    (&["kimi", "cli"], "kimi"),
+    (&["minimax", "code"], "minimax-code"),
+    (&["minion", "code"], "minion-code"),
+    (&["cortex", "code"], "cortex-code"),
+    (&["corust", "agent"], "corust-agent"),
+    (&["crow", "cli"], "crow-cli"),
+    (&["fast", "agent"], "fast-agent"),
+    (&["grok", "build"], "grok-build"),
+    (&["jetbrains", "junie"], "junie"),
+    (&["muse", "code"], "muse-code"),
+    (&["codebuddy", "code"], "codebuddy-code"),
+    (&["open", "code"], "opencode"),
+    (&["glm", "agent"], "glm-acp-agent"),
+];
+
+const OSC_TITLE_TOKENS: &[(&str, &str)] = &[
+    ("claude-code", "claude-code"),
+    ("claude_code", "claude-code"),
+    ("claude-acp", "claude-code"),
+    ("claude", "claude-code"),
+    ("codex-acp", "codex"),
+    ("codex", "codex"),
+    ("opencode-acp", "opencode"),
+    ("opencode", "opencode"),
+    ("antigravity-acp", "antigravity-acp"),
+    ("antigravity", "antigravity-acp"),
+    ("github-copilot-cli", "github-copilot"),
+    ("github-copilot", "github-copilot"),
+    ("copilot", "github-copilot"),
+    ("kilo-code", "kilo"),
+    ("kilocode", "kilo"),
+    ("kilo", "kilo"),
+    ("gemini-cli", "gemini"),
+    ("gemini", "gemini"),
+    ("cursor-agent", "cursor"),
+    ("cursor-cli", "cursor"),
+    ("cursor", "cursor"),
+    ("factory-droid", "factory-droid"),
+    ("droid", "factory-droid"),
+    ("cline", "cline"),
+    ("codebuddy-code", "codebuddy-code"),
+    ("codebuddy", "codebuddy-code"),
+    ("goose", "goose"),
+    ("kiro", "kiro"),
+    ("qoder", "qoder"),
+    ("kimi-code", "kimi"),
+    ("kimi-cli", "kimi"),
+    ("kimi", "kimi"),
+    ("qwen-code", "qwen-code"),
+    ("qwen", "qwen-code"),
+    ("minimax-code", "minimax-code"),
+    ("minimax", "minimax-code"),
+    ("mistral-vibe", "mistral-vibe"),
+    ("mistral", "mistral-vibe"),
+    ("devin", "devin"),
+    ("jetbrains-junie", "junie"),
+    ("junie", "junie"),
+    ("auggie", "auggie"),
+    ("autohand", "autohand"),
+    ("deepagents", "deepagents"),
+    ("dimcode", "dimcode"),
+    ("grok-build", "grok-build"),
+    ("grok", "grok-build"),
+    ("harn", "harn"),
+    ("kimchi", "kimchi"),
+    ("poolside", "poolside"),
+    ("sigit", "sigit"),
+    ("stakpak", "stakpak"),
+    ("agoragentic-acp", "agoragentic-acp"),
+    ("agoragentic", "agoragentic-acp"),
+];
+
+const OSC_TITLE_ANCHORED_PREFIXES: &[(&str, &str)] = &[
+    ("pi", "pi"),
+    ("agy", "antigravity-acp"),
+    ("amp", "amp-acp"),
+    ("bob", "bob"),
+    ("glm", "glm-acp-agent"),
+    ("nova", "nova"),
+];
+
+fn is_osc_title_boundary(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '(' | ')' | '[' | ']' | '{' | '}' | ':' | ';' | ',' | '|' | '—' | '–' | '·' | '"' | '\'' | '!' | '?'
+        )
+}
+
+fn matches_anchored_prefix(lower: &str, prefix: &str) -> bool {
+    let Some(rest) = lower.strip_prefix(prefix) else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let trimmed = rest.trim_start();
+    if trimmed
+        .chars()
+        .next()
+        .is_some_and(|ch| matches!(ch, '-' | '—' | '–' | '·' | ':' | '|' | '/'))
+    {
+        return true;
+    }
+    if rest.starts_with(char::is_whitespace) {
+        let after_v = trimmed.strip_prefix('v').unwrap_or(trimmed);
+        return after_v.chars().next().is_some_and(|ch| ch.is_ascii_digit());
+    }
+    false
+}
+
+/// Match an OSC 0/2 terminal title to a bundled [`AgentMark`] using Herdr-style
+/// spinner stripping and word/phrase/anchored-prefix rules so short keys like
+/// `pi`, `amp`, and `bob` do not false-match ordinary paths, hostnames, or words.
+pub fn match_osc_title(raw_title: &str) -> Option<&'static AgentMark> {
+    let normalized = morino_domain::workspace::normalize_osc_title(raw_title);
+    if normalized.is_empty() {
+        return None;
+    }
+    // Tier 1: unambiguous leading symbols/prefixes.
+    if let Some(rest) = normalized.strip_prefix('π')
+        && (rest.is_empty()
+            || rest.starts_with(char::is_whitespace)
+            || rest
+                .trim_start()
+                .chars()
+                .next()
+                .is_some_and(|ch| matches!(ch, '-' | '—' | '–' | '·' | ':' | '|' | '/')))
+    {
+        return agent_mark("pi");
+    }
+    let lower = normalized.to_lowercase();
+    if let Some(rest) = lower.strip_prefix("oc") {
+        let trimmed = rest.trim_start();
+        if trimmed
+            .chars()
+            .next()
+            .is_some_and(|ch| matches!(ch, '|' | ':' | '—' | '–' | '·'))
+            || (rest.starts_with(char::is_whitespace) && trimmed.starts_with('-'))
+        {
+            return agent_mark("opencode");
+        }
+    }
+
+    // Tier 2: multi-word brand phrases on word boundaries.
+    let phrase_tokens: Vec<&str> = lower
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '@' && ch != '/' && ch != '.')
+        .filter(|token| !token.is_empty())
+        .collect();
+    for &(phrase, key) in OSC_TITLE_PHRASES {
+        if phrase_tokens
+            .windows(phrase.len())
+            .any(|window| window == phrase)
+        {
+            return agent_mark(key);
+        }
+    }
+
+    // Tier 3: standalone brand tokens (keeping @, /, ., - inside tokens to
+    // avoid matching hostnames like `user@codex`, paths, or `my-pi-project`).
+    for token in lower
+        .split(is_osc_title_boundary)
+        .map(|part| part.trim_matches(|ch: char| ch == '-' || ch == '_'))
+        .filter(|part| !part.is_empty())
+    {
+        if let Some((_, key)) = OSC_TITLE_TOKENS.iter().find(|&&(name, _)| name == token) {
+            return agent_mark(key);
+        }
+    }
+
+    // Tier 4: strict anchored prefixes for short/ambiguous names.
+    for &(prefix, key) in OSC_TITLE_ANCHORED_PREFIXES {
+        if matches_anchored_prefix(&lower, prefix) {
+            return agent_mark(key);
+        }
+    }
+    None
+}
+
 /// The mark of an adapted agent. Every [`TerminalAgentKind`] has one.
 pub fn adapted_mark(kind: TerminalAgentKind) -> &'static AgentMark {
     MARKS
@@ -752,5 +942,54 @@ mod tests {
             assert_eq!(mark.adapted, None, "{key} is not an adapted agent");
         }
         assert_eq!(agent_mark("  Gemini ").map(|mark| mark.key), Some("gemini"));
+    }
+
+    #[test]
+    fn match_osc_title_matches_brands_and_avoids_short_word_false_positives() {
+        for (title, expected) in [
+            ("✳ Claude Code", Some("claude-code")),
+            ("⠋ Fix bug — Claude Code", Some("claude-code")),
+            ("◐ Working on relay: codex", Some("codex")),
+            ("codex", Some("codex")),
+            ("OC | Refactor relay", Some("opencode")),
+            ("OC - Fix session", Some("opencode")),
+            ("opencode", Some("opencode")),
+            ("π - Octarium", Some("pi")),
+            ("pi - session", Some("pi")),
+            ("pi: chat", Some("pi")),
+            ("pi v1.4", Some("pi")),
+            ("pi", Some("pi")),
+            ("Gemini CLI", Some("gemini")),
+            ("Cursor Agent", Some("cursor")),
+            ("GitHub Copilot", Some("github-copilot")),
+            ("Kilo Code", Some("kilo")),
+            ("Factory Droid", Some("factory-droid")),
+            ("Antigravity", Some("antigravity-acp")),
+            ("agy - chat", Some("antigravity-acp")),
+            ("Kimi Code", Some("kimi")),
+            ("Qwen Code", Some("qwen-code")),
+            ("Goose", Some("goose")),
+            ("Cline", Some("cline")),
+            ("amp - task", Some("amp-acp")),
+            ("", None),
+            ("   ", None),
+            ("⠋", None),
+            ("user@host: ~/Workspace/api", None),
+            ("vim pipeline.rs", None),
+            ("pip install foo", None),
+            ("bob@macbook: ~/example", None),
+            ("my-pi-project", None),
+            ("user@pi: ~", None),
+            ("vim api.rs", None),
+            ("docker compose up", None),
+            ("git status", None),
+            ("zsh", None),
+        ] {
+            assert_eq!(
+                match_osc_title(title).map(|mark| mark.key),
+                expected,
+                "title={title:?}"
+            );
+        }
     }
 }

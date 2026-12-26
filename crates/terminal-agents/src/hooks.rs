@@ -10,7 +10,7 @@ use morino_api::terminal_agents::{
     TerminalAgentObservation as Observation, TerminalAgentTurn as AgentTurn,
 };
 use morino_domain::workspace::TerminalAgentKind;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{codec::Codec, inbox::Inbox};
@@ -36,13 +36,6 @@ pub(crate) struct Frame {
     /// Only the adapter reads this path; never forwarded to the Backend or UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<PathBuf>,
-    /// Native display metadata only; absent and explicitly unnamed differ.
-    #[serde(
-        default,
-        deserialize_with = "present_name",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub name: Option<Option<String>>,
 }
 
 /// Full native activity, not inferred from output or transport health.
@@ -54,19 +47,6 @@ pub(crate) struct CurrentState {
     pub permission: Vec<String>,
     #[serde(default)]
     pub last_turn: ObservedTurn,
-    /// Missing on older observers; null means the selected session is unnamed.
-    #[serde(
-        default,
-        deserialize_with = "present_name",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub session_name: Option<Option<String>>,
-}
-
-fn present_name<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -117,9 +97,6 @@ impl Receiver {
     pub(crate) fn expect_resume(&mut self, session: String) {
         self.codec.expect_resume(session);
     }
-    pub(crate) fn watch_resume_name(&mut self, transcript: Option<&Path>) {
-        self.codec.watch_resume_name(transcript);
-    }
     pub fn drain(&mut self) -> Vec<Observation> {
         let mut result = Vec::new();
         for frame in self.inbox.drain(16) {
@@ -139,7 +116,6 @@ impl Receiver {
         if self.expire_snapshot(Instant::now()) {
             result.push(Observation::Lost);
         }
-        result.extend(self.codec.poll_name());
         result
     }
 
@@ -319,12 +295,6 @@ fn agy_status(value: &Value, token: String) -> Frame {
         return frame;
     }
     frame.session = session.into();
-    frame.name = Some(
-        value
-            .get("conversation_title")
-            .and_then(|v| v.as_str())
-            .and_then(crate::names::clean),
-    );
     // `reviewing` alone doesn't identify a permission wait. The explicit flag does.
     let working = match status {
         Some("working" | "tool_use") => true,
@@ -342,7 +312,6 @@ fn agy_status(value: &Value, token: String) -> Frame {
             Vec::new()
         },
         last_turn: ObservedTurn::Unknown,
-        session_name: frame.name.take(),
     });
     frame
 }
@@ -357,11 +326,6 @@ pub(crate) fn frame_from_hook(value: &Value, token: String) -> Frame {
             .to_string()
     };
     Frame {
-        name: value.get("session_title").and_then(|title| match title {
-            Value::String(title) => Some(crate::names::clean(title)),
-            Value::Null => Some(None),
-            _ => None,
-        }),
         token,
         event: hook_event(value),
         session: text("session_id"),
@@ -430,7 +394,6 @@ mod tests {
             stream: String::new(),
             state: None,
             transcript: None,
-            name: None,
         };
         send(&path, serde_json::to_vec(&frame).unwrap().as_slice());
         assert_eq!(
@@ -447,48 +410,24 @@ mod tests {
             stream: String::new(),
             state: None,
             transcript: None,
-            name: None,
         };
         send(&path, serde_json::to_vec(&frame).unwrap().as_slice());
         assert_eq!(receiver.drain(), vec![Observation::Lost]);
     }
 
     #[test]
-    fn hook_display_name_is_bounded_whitelisted_and_distinguishes_missing_from_clear() {
-        for (value, expected) in [
-            (serde_json::json!({}), None),
-            (serde_json::json!({"session_title":null}), Some(None)),
-            (serde_json::json!({"session_title":" \n "}), Some(None)),
-            (serde_json::json!({"session_title":42}), None),
-            (
-                serde_json::json!({"session_title":" Native\n title "}),
-                Some(Some("Native title".into())),
-            ),
-        ] {
-            let frame = frame_from_hook(&value, "secret".into());
-            let round_trip: Frame =
-                serde_json::from_slice(&serde_json::to_vec(&frame).unwrap()).unwrap();
-            assert_eq!(round_trip.name, expected);
-        }
+    fn hook_frame_omits_private_prompt_and_tool_content() {
         let frame = frame_from_hook(
             &serde_json::json!({
-                "session_title":"界".repeat(300),"prompt":"private prompt", "tool_input":"private input"
+                "session_title": "Ignored title",
+                "prompt": "private prompt",
+                "tool_input": "private input",
             }),
             "secret".into(),
         );
-        assert_eq!(
-            frame
-                .name
-                .as_ref()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .chars()
-                .count(),
-            256
-        );
         let wire = serde_json::to_string(&frame).unwrap();
         assert!(!wire.contains("private"));
+        assert!(!wire.contains("Ignored title"));
     }
 
     #[test]
@@ -831,15 +770,10 @@ mod tests {
                         [Observation::SessionSelected, Observation::Lost],
                     ),
                     Step::new(
-                        "report native activity and title",
+                        "report native activity",
                         status,
                         json!({"agent_state":"tool_use", "conversation_id":"one", "conversation_title":"Example"}),
-                        [
-                            Observation::SessionName {
-                                name: Some("Example".into()),
-                            },
-                            state(true, false),
-                        ],
+                        [state(true, false)],
                     ),
                     Step::new(
                         "report an explicit tool confirmation",
@@ -866,12 +800,11 @@ mod tests {
                         [state(false, false)],
                     ),
                     Step::new(
-                        "clear the title on explicit deselection",
+                        "deselect explicitly",
                         status,
                         json!({"agent_state":"initializing", "conversation_id":""}),
                         [
                             Observation::SessionSelected,
-                            Observation::SessionName { name: None },
                             Observation::Lost,
                         ],
                     ),

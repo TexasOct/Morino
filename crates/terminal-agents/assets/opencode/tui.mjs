@@ -94,9 +94,7 @@ export default {
       // A newly selected but unhydrated session must not inherit the old idle
       // state. A later full snapshot recovers from this explicit uncertainty.
       if (id === undefined) { unavailable(); return; }
-      const title = id ? api.data.session.get(id)?.title : undefined;
-      const name = typeof title === "string" ? [...title].filter((c) => !/[\u0000-\u001f\u007f-\u009f]/u.test(c)).slice(0, 256).join("").trim() : "";
-      const state = { working: false, input: [], permission: [], last_turn: lastTurn, session_name: name || null };
+      const state = { working: false, input: [], permission: [], last_turn: lastTurn };
       if (id) {
         state.working = api.data.session.status(id) === "running";
         // Listener ordering is not a cache barrier. Retain the native event

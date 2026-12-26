@@ -31,8 +31,7 @@ pub(in crate::backend) enum Message {
 pub(in crate::backend) struct Watch {
     snapshot: Mutex<Arc<TerminalAgentSnapshot>>,
     overflow: AtomicBool,
-    // A full activity queue must not lose a rename, native selection or clear.
-    name: Mutex<Option<Option<String>>>,
+    // A full activity queue must not lose a native selection or clear.
     locator: Mutex<Option<Option<String>>>,
     // Physical settlement must survive a saturated activity queue. Otherwise
     // replaced foreground runs remain live forever and cannot be pruned.
@@ -97,16 +96,9 @@ impl TerminalAgentReporter {
             }
             return;
         }
-        match observation {
-            TerminalAgentObservation::SessionName { name } => {
-                *self.watch.name.lock().unwrap_or_else(|e| e.into_inner()) = Some(clean_name(name));
-                return;
-            }
-            TerminalAgentObservation::ResumeLocator { locator } => {
-                *self.watch.locator.lock().unwrap_or_else(|e| e.into_inner()) = Some(locator);
-                return;
-            }
-            _ => {}
+        if let TerminalAgentObservation::ResumeLocator { locator } = observation {
+            *self.watch.locator.lock().unwrap_or_else(|e| e.into_inner()) = Some(locator);
+            return;
         }
         if self
             .sender
@@ -146,7 +138,6 @@ impl LocalBackend {
                 kind,
             ))),
             overflow: AtomicBool::new(false),
-            name: Mutex::new(None),
             locator: Mutex::new(None),
             lifecycle: Mutex::new(None),
         });
@@ -253,34 +244,17 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     }
 }
 
-fn clean_name(name: Option<String>) -> Option<String> {
-    name.and_then(|name| {
-        let clean: String = name.chars().filter(|c| !c.is_control()).take(256).collect();
-        let clean = clean.trim();
-        (!clean.is_empty()).then(|| clean.to_owned())
-    })
-}
-
 impl Run {
     fn drain_metadata(&mut self) -> bool {
-        let name = self
-            .watch
-            .name
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
         let locator = self
             .watch
             .locator
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        let renamed =
-            name.is_some_and(|name| self.reduce(TerminalAgentObservation::SessionName { name }));
-        let relocated = locator.is_some_and(|locator| {
+        locator.is_some_and(|locator| {
             self.reduce(TerminalAgentObservation::ResumeLocator { locator })
-        });
-        renamed || relocated
+        })
     }
 
     pub(in crate::backend) fn snapshot(&self) -> Arc<TerminalAgentSnapshot> {
@@ -315,11 +289,7 @@ impl Run {
 
     fn reduce(&mut self, observation: TerminalAgentObservation) -> bool {
         if self.settled()
-            && !matches!(
-                observation,
-                TerminalAgentObservation::SessionName { .. }
-                    | TerminalAgentObservation::ResumeLocator { .. }
-            )
+            && !matches!(observation, TerminalAgentObservation::ResumeLocator { .. })
         {
             return false;
         }
@@ -335,9 +305,6 @@ impl Run {
                 self.state.resume_locator = locator.filter(|value| {
                     !value.is_empty() && value.len() <= 8192 && !value.chars().any(char::is_control)
                 });
-            }
-            TerminalAgentObservation::SessionName { name } => {
-                self.state.session_name = clean_name(name);
             }
             TerminalAgentObservation::Started => {
                 if self.state.lifecycle != TerminalAgentLifecycle::Stopping {
@@ -532,7 +499,6 @@ mod tests {
         let watch = Arc::new(Watch {
             snapshot: Mutex::new(Arc::new(state.clone())),
             overflow: AtomicBool::new(false),
-            name: Mutex::new(None),
             locator: Mutex::new(None),
             lifecycle: Mutex::new(None),
         });
@@ -640,12 +606,6 @@ mod tests {
                 Err(mpsc::TrySendError::Full(_))
             ));
             let before = reporter.snapshot();
-            reporter.observe(TerminalAgentObservation::SessionName {
-                name: Some("coalesced obsolete name".into()),
-            });
-            reporter.observe(TerminalAgentObservation::SessionName {
-                name: expected.map(str::to_owned),
-            });
             reporter.observe(TerminalAgentObservation::ResumeLocator {
                 locator: Some("obsolete-locator".into()),
             });
@@ -658,7 +618,6 @@ mod tests {
                 "only the worker publishes snapshots"
             );
             worker.pump();
-            assert_eq!(reporter.snapshot().session_name.as_deref(), expected);
             assert!(reporter.snapshot().resume_observed);
             assert_eq!(reporter.snapshot().resume_locator.as_deref(), expected);
             assert!(Arc::ptr_eq(&retained, &unchanged.snapshot()));
@@ -676,8 +635,8 @@ mod tests {
                 .unwrap();
             assert!(Arc::ptr_eq(&retained, event_snapshot));
             let current = reporter.snapshot();
-            reporter.observe(TerminalAgentObservation::SessionName {
-                name: expected.map(str::to_owned),
+            reporter.observe(TerminalAgentObservation::ResumeLocator {
+                locator: expected.map(str::to_owned),
             });
             worker.pump();
             assert!(
@@ -703,7 +662,7 @@ mod tests {
             );
             assert_eq!(reporter.snapshot().exit_code, Some(7));
         }
-        assert!(reporter.watch.name.lock().unwrap().is_none());
+        assert!(reporter.watch.locator.lock().unwrap().is_none());
 
         // Dynamic foreground replacement can fill history while the oldest PTY
         // still retains its reporter. Settlement must reach it even if evicted.
@@ -778,36 +737,6 @@ mod tests {
         run.reduce(TerminalAgentObservation::Exited { code: None });
         assert!(!run.reduce(TerminalAgentObservation::Started));
         assert_eq!(run.state.lifecycle, TerminalAgentLifecycle::Exited);
-    }
-
-    #[test]
-    fn session_name_changes_are_presentation_only_and_clear_explicitly() {
-        let mut run = run();
-        run.reduce(TerminalAgentObservation::Started);
-        run.reduce(TerminalAgentObservation::Working);
-        let work = run.state.work;
-        let coverage = run.state.coverage;
-        let turn = run.state.last_turn;
-        let lifecycle = run.state.lifecycle;
-        assert!(run.reduce(TerminalAgentObservation::SessionName {
-            name: Some("  会话\n名称\t ".into()),
-        }));
-        assert_eq!(run.state.session_name.as_deref(), Some("会话名称"));
-        assert!(!run.reduce(TerminalAgentObservation::SessionName {
-            name: Some("会话名称".into()),
-        }));
-        assert_eq!(
-            (
-                run.state.work,
-                run.state.coverage,
-                run.state.last_turn,
-                run.state.lifecycle
-            ),
-            (work, coverage, turn, lifecycle)
-        );
-        assert!(run.reduce(TerminalAgentObservation::SessionName { name: None }));
-        assert_eq!(run.state.session_name, None);
-        assert_eq!(run.state.work, work);
     }
 
     #[test]

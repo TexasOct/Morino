@@ -9,6 +9,7 @@ QUIC endpoint, identity pinning and a framed lane for a remote backend.
 
 | Module | Owns |
 | --- | --- |
+| `paired.rs` | async paired mTLS LAN QUIC listener/client (`morino-remote-quic/1`) with multiplexed business and PTY `FrameLane` streams |
 | `endpoint.rs` | client/server endpoint construction, ALPN |
 | `identity.rs` | certificate generation and SPKI pin verification |
 | `session.rs` | connection setup and lifetime |
@@ -21,8 +22,7 @@ QUIC endpoint, identity pinning and a framed lane for a remote backend.
 - 0-RTT and datagrams are disabled; connection migration is disabled in this iteration.
 - A lane moves exactly one frame per call and never splits or merges frames.
 - QUIC stream identifiers stay inside this crate.
-- Remote authentication on the daemon listener is still a development stub; do not
-  present this crate as a shipped remote product.
+- Paired LAN connections share UDP port `47879` with TCP+TLS using the same persistent identity and client CA (`remote_tls`), racing QUIC (0ms) against TCP+TLS/Relay (150ms head-start). Set `MORINO_DISABLE_QUIC=1` on the client to force TCP/Relay.
 
 ## Verify
 

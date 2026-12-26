@@ -26,6 +26,8 @@ morino-logging.workspace         = true
 morino-paths.workspace           = true
 morino-pi.workspace              = true
 morino-protocol.workspace        = true
+morino-quic.workspace            = true
+morino-relay.workspace           = true
 morino-store.workspace           = true
 morino-sync.workspace            = true
 morino-terminal-agents.workspace = true
@@ -42,6 +44,7 @@ vte.workspace                    = true
 
 [dev-dependencies]
 alacritty_terminal.workspace  = true
+morino-relay                  = { workspace = true, features = ["test-support"] }
 morino-test-support.workspace = true
 process-supervisor            = { workspace = true, features = ["host"] }
 tempfile.workspace            = true

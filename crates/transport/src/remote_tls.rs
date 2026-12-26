@@ -8,10 +8,12 @@
 use std::{
     fmt::Write as _,
     fs::{self, OpenOptions},
+    future::Future,
     io,
     net::{IpAddr, SocketAddr},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
+    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -34,6 +36,7 @@ use rustls::{
     server::WebPkiClientVerifier,
 };
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::TcpStream,
     task::{JoinHandle, JoinSet},
 };
@@ -276,6 +279,8 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub struct RemoteServerIdentity {
     acceptor: TlsAcceptor,
     server_cert: CertificateDer<'static>,
+    server_key_der: Vec<u8>,
+    ca_cert_der: Vec<u8>,
     pin: [u8; 32],
     client_ca: Issuer<'static, KeyPair>,
 }
@@ -338,7 +343,7 @@ impl RemoteServerIdentity {
 
         let pin = spki_sha256(&server_cert_der)?;
         let server_cert = CertificateDer::from(server_cert_der);
-        let ca_cert = CertificateDer::from(ca_cert_der);
+        let ca_cert = CertificateDer::from(ca_cert_der.clone());
         let ca_key = KeyPair::from_der_and_sign_algo(
             &PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ca_key_der)),
             &PKCS_ECDSA_P256_SHA256,
@@ -360,7 +365,7 @@ impl RemoteServerIdentity {
             .with_client_cert_verifier(verifier)
             .with_single_cert(
                 vec![server_cert.clone()],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key_der)),
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key_der.clone())),
             )
             .map_err(io::Error::other)?;
         config.alpn_protocols = vec![BUSINESS_ALPN.to_vec(), PAIRING_ALPN.to_vec()];
@@ -369,6 +374,8 @@ impl RemoteServerIdentity {
         Ok(Self {
             acceptor: TlsAcceptor::from(Arc::new(config)),
             server_cert,
+            server_key_der,
+            ca_cert_der,
             pin,
             client_ca,
         })
@@ -384,6 +391,14 @@ impl RemoteServerIdentity {
 
     pub fn server_cert_der(&self) -> &[u8] {
         self.server_cert.as_ref()
+    }
+
+    pub fn server_key_der(&self) -> &[u8] {
+        &self.server_key_der
+    }
+
+    pub fn ca_cert_der(&self) -> &[u8] {
+        &self.ca_cert_der
     }
 
     pub fn acceptor(&self) -> RemoteAcceptor {
@@ -421,13 +436,47 @@ impl RemoteServerIdentity {
     }
 }
 
+/// Byte stream capable of carrying Morino's inner TLS 1.3 handshake.
+pub trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncStream for T {}
+
+/// Type-erased async byte stream returned by direct TCP or relay connectors.
+pub type BoxedAsyncStream = Box<dyn AsyncStream>;
+
+/// Which inner ALPN exchange the relay stream will carry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RelayDialPurpose {
+    Business,
+    Pairing,
+}
+
+/// Pluggable relay transport seam used by Happy Eyeballs TLS dialing.
+///
+/// The relay only provides a raw bidirectional byte pipe; server SPKI pinning
+/// and per-device mTLS still run end-to-end inside that pipe.
+pub trait RelayConnector: Send + Sync + 'static {
+    fn dial(
+        &self,
+        purpose: RelayDialPurpose,
+    ) -> Pin<Box<dyn Future<Output = io::Result<BoxedAsyncStream>> + Send + '_>>;
+
+    fn head_start_delay(&self, has_direct_endpoints: bool) -> Duration {
+        if has_direct_endpoints {
+            Duration::from_millis(300)
+        } else {
+            Duration::ZERO
+        }
+    }
+}
+
 pub enum AcceptedRemote {
     Business {
-        stream: server::TlsStream<TcpStream>,
+        stream: server::TlsStream<BoxedAsyncStream>,
         client_fingerprint: String,
     },
     Pairing {
-        stream: server::TlsStream<TcpStream>,
+        stream: server::TlsStream<BoxedAsyncStream>,
     },
 }
 
@@ -436,7 +485,12 @@ pub struct RemoteAcceptor(TlsAcceptor);
 
 impl RemoteAcceptor {
     pub async fn accept(&self, socket: TcpStream) -> io::Result<AcceptedRemote> {
-        let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.0.accept(socket)).await??;
+        self.accept_stream(socket).await
+    }
+
+    pub async fn accept_stream<S: AsyncStream>(&self, stream: S) -> io::Result<AcceptedRemote> {
+        let boxed: BoxedAsyncStream = Box::new(stream);
+        let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.0.accept(boxed)).await??;
         let conn = stream.get_ref().1;
         match conn.alpn_protocol() {
             Some(BUSINESS_ALPN) => {
@@ -568,6 +622,11 @@ pub fn notify_network_changed() -> u64 {
         .wrapping_add(1)
 }
 
+/// Current monotonic network-path generation used to invalidate stale sticky endpoints.
+pub fn current_network_generation() -> u64 {
+    NETWORK_GENERATION.load(Ordering::Acquire)
+}
+
 /// Enable TCP_NODELAY and kernel TCP keepalive probes (15s idle, 5s interval, 3 probes).
 pub fn configure_tcp_keepalive(stream: &TcpStream) {
     let _ = stream.set_nodelay(true);
@@ -679,6 +738,7 @@ pub fn configure_tcp_keepalive(stream: &TcpStream) {
     }
 }
 
+#[cfg(test)]
 async fn race_endpoints<T, F, Fut>(
     endpoints: &[String],
     port: u16,
@@ -804,39 +864,180 @@ async fn dial_tcp(ep: &str, port: u16, timeout: Duration) -> io::Result<TcpStrea
     }
 }
 
-/// Race the full TCP + TLS 1.3 + SPKI-pin + ALPN handshake across endpoints so
-/// a TUN/proxy that ACKs raw TCP SYN to a fake or unreachable IP cannot win the
-/// race and abort the real LAN or loopback host.
+const RELAY_WINNER_LABEL: &str = "relay";
+
+/// Race the full TCP + TLS 1.3 + SPKI-pin + ALPN handshake across direct endpoints
+/// (and optionally a delayed relay connector) so a TUN/proxy that ACKs raw TCP SYN
+/// to a fake or unreachable IP cannot win the race and abort the real host.
 async fn connect_tls_first(
     endpoints: &[String],
     port: u16,
     preferred: Option<&str>,
     connector: TlsConnector,
     expected_alpn: &'static [u8],
-) -> io::Result<(String, client::TlsStream<TcpStream>)> {
-    race_endpoints(endpoints, port, preferred, move |ep, port, timeout| {
-        let connector = connector.clone();
-        async move {
-            let socket = dial_tcp(&ep, port, timeout).await?;
-            let stream = tokio::time::timeout(
-                HANDSHAKE_TIMEOUT,
-                connector.connect(
-                    ServerName::try_from(SERVER_NAME).expect("valid server name"),
-                    socket,
-                ),
-            )
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"))??;
-            if stream.get_ref().1.alpn_protocol() != Some(expected_alpn) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unexpected remote TLS ALPN protocol",
-                ));
+    relay: Option<(Arc<dyn RelayConnector>, RelayDialPurpose)>,
+) -> io::Result<(String, client::TlsStream<BoxedAsyncStream>)> {
+    let mut candidates = Vec::new();
+    if port != 0 {
+        for ep in endpoints {
+            let trimmed = ep.trim();
+            if trimmed.is_empty()
+                || candidates
+                    .iter()
+                    .any(|existing: &String| existing == trimmed)
+            {
+                continue;
             }
-            Ok(stream)
+            candidates.push(trimmed.to_owned());
+            if candidates.len() >= 12 {
+                break;
+            }
         }
-    })
-    .await
+    }
+    if candidates.is_empty() && relay.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "no host endpoints",
+        ));
+    }
+
+    let has_direct_endpoints = !candidates.is_empty();
+    let has_non_loopback = candidates.iter().any(|ep| !is_loopback_endpoint(ep));
+    let preferred_present = preferred
+        .filter(|p| !p.trim().is_empty())
+        .is_some_and(|p| candidates.iter().any(|ep| ep == p.trim()));
+    let preferred_trimmed = preferred.map(str::trim);
+    let mut set = JoinSet::new();
+
+    for ep in candidates {
+        let loopback = is_loopback_endpoint(&ep);
+        let stagger = if preferred_present && preferred_trimmed != Some(ep.as_str()) {
+            Some(Duration::from_millis(120))
+        } else if has_non_loopback && loopback && preferred_trimmed != Some(ep.as_str()) {
+            Some(Duration::from_millis(75))
+        } else {
+            None
+        };
+        let timeout = if loopback {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_secs(4)
+        };
+        let connector = connector.clone();
+        set.spawn(async move {
+            if let Some(delay) = stagger {
+                tokio::time::sleep(delay).await;
+            }
+            let result = async {
+                let socket = dial_tcp(&ep, port, timeout).await?;
+                let boxed: BoxedAsyncStream = Box::new(socket);
+                let stream = tokio::time::timeout(
+                    HANDSHAKE_TIMEOUT,
+                    connector.connect(
+                        ServerName::try_from(SERVER_NAME).expect("valid server name"),
+                        boxed,
+                    ),
+                )
+                .await
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out")
+                })??;
+                if stream.get_ref().1.alpn_protocol() != Some(expected_alpn) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected remote TLS ALPN protocol",
+                    ));
+                }
+                Ok::<_, io::Error>(stream)
+            }
+            .await;
+            result
+                .map(|stream| (ep.clone(), stream))
+                .map_err(|error| (ep, error))
+        });
+    }
+
+    if let Some((relay_connector, purpose)) = relay {
+        let delay = relay_connector.head_start_delay(has_direct_endpoints);
+        let connector = connector.clone();
+        set.spawn(async move {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            let result = async {
+                let raw_stream =
+                    tokio::time::timeout(Duration::from_secs(12), relay_connector.dial(purpose))
+                        .await
+                        .map_err(|_| {
+                            io::Error::new(io::ErrorKind::TimedOut, "relay dial timed out")
+                        })??;
+                let stream = tokio::time::timeout(
+                    HANDSHAKE_TIMEOUT,
+                    connector.connect(
+                        ServerName::try_from(SERVER_NAME).expect("valid server name"),
+                        raw_stream,
+                    ),
+                )
+                .await
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "relay TLS handshake timed out")
+                })??;
+                if stream.get_ref().1.alpn_protocol() != Some(expected_alpn) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected remote TLS ALPN protocol",
+                    ));
+                }
+                Ok::<_, io::Error>(stream)
+            }
+            .await;
+            result
+                .map(|stream| (RELAY_WINNER_LABEL.to_owned(), stream))
+                .map_err(|error| (RELAY_WINNER_LABEL.to_owned(), error))
+        });
+    }
+
+    let mut best_err: Option<(u8, String, io::Error)> = None;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok(value)) => {
+                set.abort_all();
+                return Ok(value);
+            }
+            Ok(Err((ep, error))) => {
+                let rank = error_priority(&error);
+                if best_err
+                    .as_ref()
+                    .is_none_or(|(best_rank, _, _)| rank > *best_rank)
+                {
+                    best_err = Some((rank, ep, error));
+                }
+            }
+            Err(error) => {
+                let err = io::Error::other(error);
+                let rank = error_priority(&err);
+                if best_err
+                    .as_ref()
+                    .is_none_or(|(best_rank, _, _)| rank > *best_rank)
+                {
+                    best_err = Some((rank, String::new(), err));
+                }
+            }
+        }
+    }
+    match best_err {
+        Some((_, ep, err)) if ep == RELAY_WINNER_LABEL => {
+            Err(io::Error::new(err.kind(), format!("relay: {err}")))
+        }
+        Some((_, ep, err)) if !ep.is_empty() => {
+            Err(io::Error::new(err.kind(), format!("{ep}:{port}: {err}")))
+        }
+        Some((_, _, err)) => Err(err),
+        None => Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "no host endpoints",
+        )),
+    }
 }
 
 /// Dial a host's pairing ALPN with SPKI pinning (no client certificate yet).
@@ -844,7 +1045,17 @@ pub async fn connect_pairing(
     endpoints: &[String],
     port: u16,
     expected_pin: [u8; 32],
-) -> io::Result<client::TlsStream<TcpStream>> {
+) -> io::Result<client::TlsStream<BoxedAsyncStream>> {
+    connect_pairing_with_relay(endpoints, port, expected_pin, None).await
+}
+
+/// Dial a host's pairing ALPN with SPKI pinning, racing direct endpoints and an optional relay.
+pub async fn connect_pairing_with_relay(
+    endpoints: &[String],
+    port: u16,
+    expected_pin: [u8; 32],
+    relay: Option<Arc<dyn RelayConnector>>,
+) -> io::Result<client::TlsStream<BoxedAsyncStream>> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(PinnedServerVerifier {
         expected_pin,
@@ -860,8 +1071,15 @@ pub async fn connect_pairing(
     config.resumption = rustls::client::Resumption::disabled();
     let connector = TlsConnector::from(Arc::new(config));
 
-    let (_winner, stream) =
-        connect_tls_first(endpoints, port, None, connector, PAIRING_ALPN).await?;
+    let (_winner, stream) = connect_tls_first(
+        endpoints,
+        port,
+        None,
+        connector,
+        PAIRING_ALPN,
+        relay.map(|r| (r, RelayDialPurpose::Pairing)),
+    )
+    .await?;
     Ok(stream)
 }
 
@@ -872,6 +1090,7 @@ pub struct PairedClient {
     port: u16,
     connector: TlsConnector,
     preferred_endpoint: Arc<Mutex<Option<(u64, String)>>>,
+    relay: Option<Arc<dyn RelayConnector>>,
 }
 
 impl PairedClient {
@@ -882,12 +1101,6 @@ impl PairedClient {
         client_cert_der: Vec<u8>,
         client_key_der: Vec<u8>,
     ) -> io::Result<Self> {
-        if port == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid remote TLS port",
-            ));
-        }
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let verifier = Arc::new(PinnedServerVerifier {
             expected_pin,
@@ -910,10 +1123,22 @@ impl PairedClient {
             port,
             connector: TlsConnector::from(Arc::new(config)),
             preferred_endpoint: Arc::new(Mutex::new(None)),
+            relay: None,
         })
     }
 
+    pub fn with_relay(mut self, relay: Arc<dyn RelayConnector>) -> Self {
+        self.relay = Some(relay);
+        self
+    }
+
     pub async fn connect(&self, write_timeout: Duration) -> Result<FrameLane, TransportError> {
+        if self.port == 0 && self.relay.is_none() {
+            return Err(TransportError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid remote TLS port",
+            )));
+        }
         let network_gen = NETWORK_GENERATION.load(Ordering::Acquire);
         let preferred = self.preferred_endpoint.lock().ok().and_then(|slot| {
             slot.as_ref()
@@ -926,6 +1151,7 @@ impl PairedClient {
             preferred.as_deref(),
             self.connector.clone(),
             BUSINESS_ALPN,
+            self.relay.clone().map(|r| (r, RelayDialPurpose::Business)),
         )
         .await
         .map_err(|e| {
@@ -935,7 +1161,10 @@ impl PairedClient {
                 TransportError::Io(e)
             }
         })?;
-        if let Ok(mut slot) = self.preferred_endpoint.lock() {
+        // Never pin the relay as the sticky direct endpoint so LAN always wins when reachable.
+        if winner != RELAY_WINNER_LABEL
+            && let Ok(mut slot) = self.preferred_endpoint.lock()
+        {
             *slot = Some((network_gen, winner));
         }
         let (socket, relay) = loopback_tls::bridge(stream)?;
@@ -1194,5 +1423,128 @@ mod tests {
         let next = notify_network_changed();
         assert!(next > initial);
         assert_eq!(current(next), None);
+    }
+
+    struct DuplexRelay {
+        tx: tokio::sync::mpsc::Sender<(RelayDialPurpose, BoxedAsyncStream)>,
+        delay: Duration,
+    }
+
+    impl RelayConnector for DuplexRelay {
+        fn dial(
+            &self,
+            purpose: RelayDialPurpose,
+        ) -> Pin<Box<dyn Future<Output = io::Result<BoxedAsyncStream>> + Send + '_>> {
+            let tx = self.tx.clone();
+            Box::pin(async move {
+                let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+                tx.send((purpose, Box::new(server_end)))
+                    .await
+                    .map_err(|_| io::Error::new(io::ErrorKind::ConnectionReset, "relay closed"))?;
+                Ok(Box::new(client_end) as BoxedAsyncStream)
+            })
+        }
+
+        fn head_start_delay(&self, has_direct_endpoints: bool) -> Duration {
+            if has_direct_endpoints {
+                self.delay
+            } else {
+                Duration::ZERO
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_connector_carries_pairing_and_mtls_and_respects_direct_priority() {
+        let dir = std::env::temp_dir().join(format!("morino-rtls-relay-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let server = RemoteServerIdentity::load_or_generate(&dir).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let relay: Arc<dyn RelayConnector> = Arc::new(DuplexRelay {
+            tx,
+            delay: Duration::from_millis(20),
+        });
+
+        // Pairing over relay with zero direct endpoints.
+        let acceptor = server.acceptor();
+        let accept_pair = async move {
+            let (purpose, stream) = rx.recv().await.unwrap();
+            assert_eq!(purpose, RelayDialPurpose::Pairing);
+            let accepted = acceptor.accept_stream(stream).await.unwrap();
+            (matches!(accepted, AcceptedRemote::Pairing { .. }), rx)
+        };
+        let ((pair_ok, mut rx), pair_client) = tokio::join!(
+            accept_pair,
+            connect_pairing_with_relay(&[], 0, server.pin_bytes(), Some(relay.clone()))
+        );
+        assert!(pair_ok);
+        assert!(pair_client.is_ok());
+        drop(pair_client);
+
+        // Business mTLS over relay falls back when direct port is closed.
+        let (key, csr) = ClientKeyPair::generate().unwrap();
+        let (client_cert, fp) = server.issue_client_cert(&csr, "dev-relay").unwrap();
+        let closed_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let closed_port = closed_listener.local_addr().unwrap().port();
+        drop(closed_listener);
+
+        let paired = PairedClient::new(
+            vec!["127.0.0.1".to_owned()],
+            closed_port,
+            server.pin_bytes(),
+            client_cert.clone(),
+            key.key_der(),
+        )
+        .unwrap()
+        .with_relay(relay.clone());
+        let acceptor = server.acceptor();
+        let accept_biz = async move {
+            let (purpose, stream) = rx.recv().await.unwrap();
+            assert_eq!(purpose, RelayDialPurpose::Business);
+            match acceptor.accept_stream(stream).await.unwrap() {
+                AcceptedRemote::Business {
+                    client_fingerprint, ..
+                } => Some(client_fingerprint),
+                _ => None,
+            }
+        };
+        let (accepted_fp, client_biz) =
+            tokio::join!(accept_biz, paired.connect(Duration::from_secs(2)));
+        assert_eq!(accepted_fp.as_deref(), Some(fp.as_str()));
+        assert!(client_biz.is_ok());
+        drop(client_biz);
+
+        // With a live direct TCP listener and a delayed relay, direct wins and relay is skipped.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let live_port = listener.local_addr().unwrap().port();
+        let (tx2, mut rx2) = tokio::sync::mpsc::channel(2);
+        let slow_relay: Arc<dyn RelayConnector> = Arc::new(DuplexRelay {
+            tx: tx2,
+            delay: Duration::from_secs(2),
+        });
+        let paired_direct = PairedClient::new(
+            vec!["127.0.0.1".to_owned()],
+            live_port,
+            server.pin_bytes(),
+            client_cert,
+            key.key_der(),
+        )
+        .unwrap()
+        .with_relay(slow_relay);
+        let acceptor = server.acceptor();
+        let accept_direct = async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            matches!(
+                acceptor.accept(sock).await,
+                Ok(AcceptedRemote::Business { .. })
+            )
+        };
+        let (direct_ok, client_direct) =
+            tokio::join!(accept_direct, paired_direct.connect(Duration::from_secs(2)));
+        assert!(direct_ok);
+        assert!(client_direct.is_ok());
+        assert!(rx2.try_recv().is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

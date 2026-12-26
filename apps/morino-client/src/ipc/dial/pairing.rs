@@ -10,15 +10,16 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use morino_api::{BackendError, BackendId, ErrorCode, ServiceId};
-use morino_transport::remote_tls::{ClientKeyPair, connect_pairing, parse_pin_hex};
+use morino_transport::remote_tls::{ClientKeyPair, connect_pairing_with_relay, parse_pin_hex};
 use morino_ui_core::ipc::request::{RequestError, Requests};
 use morino_wire::{
     pairing::{
         OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL, OPERATION_PAIRING_DECIDE,
         OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS, PAIRING_DISCOVERY_PORT,
         PAIRING_DISCOVERY_PROBE, PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest, PairWireResponse,
-        PairingDiscoveryBeacon, WirePairingAck, WirePairingDecide, WirePairingRevoke,
-        WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession, WirePairingStatus,
+        PairingDiscoveryBeacon, WirePairingAck, WirePairingDecide, WirePairingRelay,
+        WirePairingRevoke, WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession,
+        WirePairingStatus,
     },
     schema_is_supported,
 };
@@ -378,6 +379,15 @@ pub fn pair_with_host(
     input: PairInput,
     credentials_directory: &Path,
 ) -> Result<CompletedPairing, String> {
+    pair_with_host_with_relay(input, None, credentials_directory)
+}
+
+/// Complete the TLS 1.3 pinned pairing exchange with an optional WAN relay fallback.
+pub fn pair_with_host_with_relay(
+    input: PairInput,
+    relay: Option<WirePairingRelay>,
+    credentials_directory: &Path,
+) -> Result<CompletedPairing, String> {
     let expected_pin = parse_pin_hex(&input.pin).map_err(|e| format!("Invalid host pin: {e}"))?;
     let (client_key, csr) =
         ClientKeyPair::generate().map_err(|e| format!("Could not generate device key: {e}"))?;
@@ -391,7 +401,7 @@ pub fn pair_with_host(
     let port = input.port;
     let (tx, rx) = mpsc::sync_channel(1);
     morino_ui_core::ipc::async_runtime::io_runtime().spawn(async move {
-        let result = run_pair_exchange(endpoints, port, expected_pin, request).await;
+        let result = run_pair_exchange(endpoints, port, expected_pin, relay, request).await;
         let _ = tx.send(result);
     });
     let response = rx
@@ -408,6 +418,7 @@ pub fn pair_with_host(
             client_cert_der_b64,
             endpoints: host_endpoints,
             port: host_port,
+            relay: relay_grant,
         } => {
             let received_pin = parse_pin_hex(&server_pin)
                 .map_err(|e| format!("Host returned invalid pin: {e}"))?;
@@ -424,6 +435,7 @@ pub fn pair_with_host(
                 server_pin: input.pin.clone(),
                 client_cert_der_b64,
                 client_key_der_b64: STANDARD.encode(client_key.key_der()),
+                relay: relay_grant,
             };
             CredentialStore::new(credentials_directory)
                 .save(&creds)
@@ -497,9 +509,36 @@ async fn run_pair_exchange(
     endpoints: Vec<String>,
     port: u16,
     expected_pin: [u8; 32],
+    relay: Option<WirePairingRelay>,
     request: PairWireRequest,
 ) -> io::Result<PairWireResponse> {
-    let mut stream = connect_pairing(&endpoints, port, expected_pin).await?;
+    let relay_connector = relay.and_then(|wire| {
+        let endpoint = match wire {
+            WirePairingRelay::CloudflareWorker {
+                url,
+                host_id,
+                pair_token,
+            } => morino_relay::RelayEndpoint::CloudflareWorker {
+                url,
+                host_id,
+                pair_token,
+            },
+            WirePairingRelay::Tailscale {
+                target,
+                port,
+                tailnet_id,
+            } => morino_relay::RelayEndpoint::Tailscale {
+                target,
+                port,
+                tailnet_id,
+            },
+        };
+        morino_relay::build_pairing_dialer(&endpoint)
+            .ok()
+            .map(morino_relay::to_transport_connector)
+    });
+    let mut stream =
+        connect_pairing_with_relay(&endpoints, port, expected_pin, relay_connector).await?;
     let payload = serde_json::to_vec(&request).map_err(io::Error::other)?;
     let len = (payload.len() as u32).to_be_bytes();
     tokio::time::timeout(Duration::from_secs(10), async {

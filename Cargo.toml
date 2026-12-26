@@ -1,5 +1,6 @@
 [workspace]
 default-members = ["apps/morino-client", "apps/morino-daemon", "apps/morino-supervisor"]
+exclude         = ["apps/morino-relay"]
 members         = ["apps/*", "crates/*", "plugins/**/Cargo.toml", "ui/*", "agents/*", "tests"]
 resolver        = "3"
 
@@ -15,6 +16,8 @@ morino-client-store = { path = "crates/client-store" }
 morino-domain       = { path = "crates/domain" }
 morino-logging      = { path = "crates/logging" }
 morino-protocol     = { path = "crates/protocol" }
+morino-quic         = { path = "crates/quic" }
+morino-relay        = { path = "crates/relay" }
 morino-store        = { path = "crates/store" }
 morino-sync         = { path = "crates/sync" }
 morino-test-support = { path = "crates/test-support" }
@@ -102,6 +105,7 @@ rustls = { version = "=0.23.47", default-features = false, features = ["ring", "
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 sha2 = "0.11"
+subtle = "=2.6.1"
 tempfile = "3.15"
 tokio = { version = "=1.54.1", features = [
     "rt-multi-thread",
@@ -121,6 +125,7 @@ unic-langid = "=0.9.6"
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "gzip"] }
 url = "2.5"
 vte = "=0.15.0"
+webpki-roots = "=1.0.12"
 x509-parser = "=0.18.1"
 
 # 本地迭代：保留行号信息，丢掉依赖的完整调试信息。

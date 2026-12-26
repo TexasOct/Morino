@@ -23,7 +23,8 @@ pub(crate) use dial::connect_local;
 pub(crate) use dial::connect_local_at;
 pub use dial::{
     CompletedPairing, DiscoveredHost, LocalDaemon, PairInput, default_device_name,
-    discover_nearby_hosts, hello_for_socket, pair_with_host, parse_host_port_override,
+    discover_nearby_hosts, hello_for_socket, pair_with_host, pair_with_host_with_relay,
+    parse_host_port_override,
 };
 pub use morino_ui_core::ipc::{Connection, ConnectionError, hello};
 pub use remote::{

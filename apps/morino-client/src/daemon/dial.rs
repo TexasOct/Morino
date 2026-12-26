@@ -8,11 +8,16 @@
 //! returned connection.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use std::path::Path;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use morino_api::{BackendError, ErrorCode, ServiceId};
 use morino_protocol::{ClientIdentity, OutputGrant, OutputMessage};
+use morino_quic::PairedQuicClient;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use morino_transport::TransportError;
 use morino_transport::{
@@ -85,16 +90,37 @@ impl BusinessConnector for RemoteSocketConnector {
     }
 }
 
-struct PairedTlsLane(PairedClient);
+const QUIC_HEAD_START: Duration = Duration::from_millis(150);
+const LANE_WRITE_TIMEOUT: Duration = Duration::from_secs(4);
 
-impl PairedTlsLane {
-    fn dial(&self) -> Result<FrameLane, morino_transport::TransportError> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ActiveCarrier {
+    Unknown,
+    Quic,
+    TcpOrRelay,
+}
+
+struct PairedRemoteLane {
+    quic: Option<PairedQuicClient>,
+    tls: PairedClient,
+    carrier: Mutex<ActiveCarrier>,
+    has_direct_endpoints: bool,
+}
+
+impl PairedRemoteLane {
+    fn run_blocking<T>(
+        fut: impl std::future::Future<Output = Result<T, morino_transport::TransportError>>
+        + Send
+        + 'static,
+    ) -> Result<T, morino_transport::TransportError>
+    where
+        T: Send + 'static,
+    {
         use tokio::runtime::{Handle, RuntimeFlavor};
 
-        let client = self.0.clone();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         morino_ui_core::ipc::async_runtime::io_runtime().spawn(async move {
-            let _ = sender.send(client.connect(Duration::from_secs(4)).await);
+            let _ = sender.send(fut.await);
         });
         let wait = || {
             receiver
@@ -109,9 +135,87 @@ impl PairedTlsLane {
             wait()?
         }
     }
+
+    fn dial_business(&self) -> Result<FrameLane, morino_transport::TransportError> {
+        let quic = self.quic.clone().filter(|_| self.has_direct_endpoints);
+        let tls = self.tls.clone();
+        let (winner, lane) = Self::run_blocking(async move {
+            let Some(quic) = quic else {
+                let lane = tls.connect(LANE_WRITE_TIMEOUT).await?;
+                return Ok((ActiveCarrier::TcpOrRelay, lane));
+            };
+            // Happy Eyeballs: start QUIC at 0ms; start TCP+TLS (and optional relay)
+            // after 150ms, or immediately if QUIC fails fast (e.g. UDP blocked).
+            let quic_failed = Arc::new(tokio::sync::Notify::new());
+            let quic_failed_wait = quic_failed.clone();
+            let mut set = tokio::task::JoinSet::new();
+            set.spawn(async move {
+                match quic.connect_business(LANE_WRITE_TIMEOUT).await {
+                    Ok(lane) => Ok((ActiveCarrier::Quic, lane)),
+                    Err(err) => {
+                        quic_failed.notify_one();
+                        Err(err)
+                    }
+                }
+            });
+            set.spawn(async move {
+                tokio::select! {
+                    () = tokio::time::sleep(QUIC_HEAD_START) => {}
+                    () = quic_failed_wait.notified() => {}
+                }
+                tls.connect(LANE_WRITE_TIMEOUT)
+                    .await
+                    .map(|lane| (ActiveCarrier::TcpOrRelay, lane))
+            });
+            let mut last_err = None;
+            while let Some(joined) = set.join_next().await {
+                match joined {
+                    Ok(Ok(winner)) => {
+                        set.abort_all();
+                        return Ok(winner);
+                    }
+                    Ok(Err(err)) => {
+                        last_err = Some(err);
+                    }
+                    Err(_) => {}
+                }
+            }
+            Err(last_err.unwrap_or(morino_transport::TransportError::Closed))
+        })?;
+        if let Ok(mut slot) = self.carrier.lock() {
+            *slot = winner;
+        }
+        Ok(lane)
+    }
+
+    fn dial_output(&self) -> Result<FrameLane, morino_transport::TransportError> {
+        let active = self
+            .carrier
+            .lock()
+            .map(|s| *s)
+            .unwrap_or(ActiveCarrier::Unknown);
+        let quic = self.quic.clone().filter(|_| active == ActiveCarrier::Quic);
+        let tls = self.tls.clone();
+        Self::run_blocking(async move {
+            if let Some(quic) = quic
+                && let Ok(lane) = quic.open_output_lane(LANE_WRITE_TIMEOUT).await
+            {
+                return Ok(lane);
+            }
+            tls.connect(LANE_WRITE_TIMEOUT).await
+        })
+    }
 }
 
-impl OutputConnector for PairedTlsLane {
+impl Drop for PairedRemoteLane {
+    fn drop(&mut self) {
+        if let Some(quic) = &self.quic {
+            quic.close();
+        }
+    }
+}
+
+impl OutputConnector for PairedRemoteLane {
     fn connect(&self, grant: OutputGrant) -> Result<FrameLane, morino_transport::TransportError> {
         let frame = OutputMessage::Bind {
             grant,
@@ -119,7 +223,7 @@ impl OutputConnector for PairedTlsLane {
         }
         .encode()
         .map_err(|_| morino_transport::TransportError::Closed)?;
-        let mut lane = self.dial()?;
+        let mut lane = self.dial_output()?;
         lane.send(&frame)?;
         Ok(lane)
     }
@@ -153,17 +257,64 @@ impl BusinessConnector for PairedTlsConnector {
         let client_key = STANDARD
             .decode(creds.client_key_der_b64.trim())
             .map_err(|_| RemoteError::Unauthorized("invalid paired client key encoding".into()))?;
-        let paired = PairedClient::new(
+        let mut paired = PairedClient::new(
             self.endpoints.clone(),
             self.port,
             pin,
-            client_cert,
-            client_key,
+            client_cert.clone(),
+            client_key.clone(),
         )
         .map_err(|error| RemoteError::Transport(morino_transport::TransportError::Io(error)))?;
-        let lane = Arc::new(PairedTlsLane(paired));
+        if let Some(wire_grant) = creds.relay {
+            let grant = match wire_grant {
+                morino_wire::pairing::WireRelayGrant::CloudflareWorker {
+                    url,
+                    host_id,
+                    device_id,
+                    device_relay_key_b64,
+                } => morino_relay::RelayClientGrant::CloudflareWorker {
+                    url,
+                    host_id,
+                    device_id,
+                    device_relay_key_b64,
+                },
+                morino_wire::pairing::WireRelayGrant::Tailscale {
+                    target,
+                    port,
+                    tailnet_id,
+                } => morino_relay::RelayClientGrant::Tailscale {
+                    target,
+                    port,
+                    tailnet_id,
+                },
+            };
+            if let Ok(dialer) = morino_relay::build_relay_dialer(&grant) {
+                paired = paired.with_relay(morino_relay::to_transport_connector(dialer));
+            }
+        }
+        let has_direct_endpoints =
+            self.port != 0 && self.endpoints.iter().any(|ep| !ep.trim().is_empty());
+        let quic_disabled = std::env::var_os("MORINO_DISABLE_QUIC").is_some_and(|v| v == "1");
+        let quic = if has_direct_endpoints && !quic_disabled {
+            PairedQuicClient::new(
+                self.endpoints.clone(),
+                self.port,
+                pin,
+                client_cert,
+                client_key,
+            )
+            .ok()
+        } else {
+            None
+        };
+        let lane = Arc::new(PairedRemoteLane {
+            quic,
+            tls: paired,
+            carrier: Mutex::new(ActiveCarrier::Unknown),
+            has_direct_endpoints,
+        });
         let (client, bootstrap) = RemoteClient::connect_lane(
-            lane.dial().map_err(RemoteError::Transport)?,
+            lane.dial_business().map_err(RemoteError::Transport)?,
             &hello(&self.identity.name, &self.identity.version),
             Some(lane),
         )?;

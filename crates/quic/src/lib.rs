@@ -13,6 +13,7 @@
 mod endpoint;
 mod error;
 mod identity;
+pub mod paired;
 mod session;
 mod stream;
 
@@ -21,6 +22,10 @@ pub use error::QuicError;
 pub use identity::{
     ClientAuthority, ClientIdentity, ClientKey, PinnedServerVerifier, ServerIdentity, pin_hex,
     spki_fingerprint,
+};
+pub use paired::{
+    AcceptedQuicConnection, IncomingQuicPeer, PAIRED_QUIC_ALPN, PairedQuicClient,
+    PairedQuicListener, QuicBidiStream,
 };
 pub use session::{QuicClientSession, QuicServerSession};
 pub use stream::QuicStream;

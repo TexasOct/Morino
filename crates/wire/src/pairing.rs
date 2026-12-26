@@ -99,6 +99,103 @@ pub struct WirePairingRevokeResult {
     pub revoked: bool,
 }
 
+/// Relay endpoint metadata embedded in a pairing URI (`morino-pair://v1?...`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WirePairingRelay {
+    CloudflareWorker {
+        url: String,
+        host_id: String,
+        pair_token: String,
+    },
+    Tailscale {
+        target: String,
+        port: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tailnet_id: Option<String>,
+    },
+}
+
+impl WirePairingRelay {
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::CloudflareWorker {
+                url,
+                host_id,
+                pair_token,
+            } => {
+                validate_relay_url(url)?;
+                if host_id.len() != 64 || !host_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("Pairing link relay host_id is invalid".into());
+                }
+                if pair_token.trim().is_empty() || pair_token.chars().any(char::is_control) {
+                    return Err("Pairing link relay token is invalid".into());
+                }
+                Ok(())
+            }
+            Self::Tailscale {
+                target,
+                port,
+                tailnet_id,
+            } => {
+                if target.trim().is_empty() || target.chars().any(char::is_control) || *port == 0 {
+                    return Err("Pairing link Tailscale target is invalid".into());
+                }
+                if let Some(id) = tailnet_id
+                    && (id.trim().is_empty() || id.chars().any(char::is_control))
+                {
+                    return Err("Pairing link Tailscale tailnet_id is invalid".into());
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Long-lived per-device relay grant returned inside `PairWireResponse::Approved`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WireRelayGrant {
+    CloudflareWorker {
+        url: String,
+        host_id: String,
+        device_id: String,
+        device_relay_key_b64: String,
+    },
+    Tailscale {
+        target: String,
+        port: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tailnet_id: Option<String>,
+    },
+}
+
+fn validate_relay_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
+        return Err("Relay URL is invalid".into());
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return Err("Relay URL must include scheme".into());
+    };
+    let lower = scheme.to_ascii_lowercase();
+    if matches!(lower.as_str(), "https" | "wss") {
+        return Ok(());
+    }
+    if matches!(lower.as_str(), "http" | "ws") {
+        let authority = rest.split('/').next().unwrap_or_default();
+        let host = if let Some(inner) = authority.strip_prefix('[') {
+            inner.split_once(']').map(|(h, _)| h).unwrap_or_default()
+        } else {
+            authority.split(':').next().unwrap_or_default()
+        };
+        if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
+            return Ok(());
+        }
+    }
+    Err("Relay URL must use https:// or wss://".into())
+}
+
 /// Shareable pairing URI payload (`morino-pair://v1?<base64url-json>`).
 /// Contains only non-long-term secrets: a single-use token/code and the server SPKI pin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +208,8 @@ pub struct PairingPayload {
     pub pin: String,
     pub token: String,
     pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<WirePairingRelay>,
 }
 
 impl PairingPayload {
@@ -136,10 +235,13 @@ impl PairingPayload {
         if payload.v != 1 {
             return Err("Unsupported pairing link version".into());
         }
-        if payload.port == 0 {
+        if let Some(relay) = &payload.relay {
+            relay.validate()?;
+        }
+        if payload.port == 0 && payload.relay.is_none() {
             return Err("Pairing link port is invalid".into());
         }
-        if payload.endpoints.is_empty()
+        if (payload.endpoints.is_empty() && payload.relay.is_none())
             || payload
                 .endpoints
                 .iter()
@@ -191,6 +293,8 @@ pub enum PairWireResponse {
         client_cert_der_b64: String,
         endpoints: Vec<String>,
         port: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<WireRelayGrant>,
     },
     Rejected {
         reason: String,
@@ -275,11 +379,38 @@ mod tests {
             pin: format!("sha256:{}", "ab".repeat(32)),
             token: "0123456789abcdef0123456789abcdef".into(),
             code: "482917".into(),
+            relay: None,
         };
         let uri = payload.encode_uri();
         assert!(uri.starts_with(PAIR_URI_PREFIX));
         let decoded = PairingPayload::decode_uri(&uri).expect("valid URI");
         assert_eq!(decoded, payload);
+
+        let relay_payload = PairingPayload {
+            endpoints: Vec::new(),
+            port: 0,
+            relay: Some(WirePairingRelay::CloudflareWorker {
+                url: "https://relay.example.com".into(),
+                host_id: "ab".repeat(32),
+                pair_token: "abc.def".into(),
+            }),
+            ..payload
+        };
+        let relay_uri = relay_payload.encode_uri();
+        assert_eq!(
+            PairingPayload::decode_uri(&relay_uri).expect("valid relay URI"),
+            relay_payload
+        );
+
+        let bad_relay = PairingPayload {
+            relay: Some(WirePairingRelay::CloudflareWorker {
+                url: "http://evil.example.com".into(),
+                host_id: "ab".repeat(32),
+                pair_token: "abc.def".into(),
+            }),
+            ..relay_payload
+        };
+        assert!(PairingPayload::decode_uri(&bad_relay.encode_uri()).is_err());
 
         for bad in [
             "",

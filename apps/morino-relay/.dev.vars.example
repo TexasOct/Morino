@@ -1,0 +1,2 @@
+# Generate a local secret with: openssl rand -base64 32
+RELAY_SECRET=replace-with-32-byte-random-secret

@@ -1,0 +1,28 @@
+{
+  "name": "morino-relay",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-12-26",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RELAY_ROOM",
+        "class_name": "RelayRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["RelayRoom"]
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "build": {
+    "command": "worker-build --release"
+  }
+}

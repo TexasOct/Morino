@@ -11,5 +11,5 @@ quinn.workspace            = true
 rcgen.workspace            = true
 rustls.workspace           = true
 sha2.workspace             = true
-tokio.workspace            = true
+tokio                      = { workspace = true, features = ["io-util"] }
 x509-parser.workspace      = true

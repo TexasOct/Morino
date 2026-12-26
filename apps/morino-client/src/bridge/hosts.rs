@@ -15,7 +15,7 @@ use crate::{
     daemon::{ProfileCatalog, ProfileDraft, ProfileEndpoint, ProfileId, ProfileRecord},
     ipc::{
         PairInput, default_device_name, discover_nearby_hosts, pair_with_host,
-        parse_host_port_override,
+        pair_with_host_with_relay, parse_host_port_override,
     },
     runtime::{ProfileChange, WorkspaceHandle},
 };
@@ -532,8 +532,9 @@ impl MorinoHosts {
             let dir = crate::persistence::preferences::paired_credentials_directory();
             let (tx, rx) = mpsc::sync_channel(1);
             bridge.pair_rx = Some((label, rx));
+            let relay = payload.relay;
             std::thread::spawn(move || {
-                let result = pair_with_host(
+                let result = pair_with_host_with_relay(
                     PairInput {
                         endpoints,
                         port,
@@ -542,6 +543,7 @@ impl MorinoHosts {
                         token: Some(payload.token),
                         device_name: resolved_name,
                     },
+                    relay,
                     &dir,
                 );
                 let _ = tx.send(result);

@@ -195,9 +195,10 @@ morino-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
 
 ## 远程
 
-远程链路（QUIC + SPKI 固定、`morino-quic`）已有可运行的传输切片：一条双向流包装成
-`Transport`，复用同一套握手与编解码。当前状态：
+远程链路已支持三条互补传输路径，均复用同一套服务端 SPKI Pinning + 单设备 mTLS 身份与业务/PTY 帧协议：
 
-- 已实现：SPKI pin 信任、单流 framed lane、禁 0-RTT/datagram、禁连接迁移。
-- 未实现：远程认证（监听端 `RemoteNoAuth`）、远程生命周期管理、远程 workspace 管理。
-- 客户端可以保存远程条目，但**不能**据此声称可以连接。
+- **局域网 QUIC（`morino-quic::paired`，默认优先）**：与 TCP 共享 UDP `47879` 端口（ALPN `morino-remote-quic/1`，强制 mTLS，禁 0-RTT/datagram/连接迁移）。单条 QUIC 连接复用业务流与所有 PTY 输出双向流；客户端可通过 `MORINO_DISABLE_QUIC=1` 禁用。
+- **TCP + TLS 1.3 mTLS（`morino-remote-tls/1`，兜底与配对）**：同一 `47879` 端口同时承载配对（`morino-pair/1`）与业务/PTY；客户端按 Happy Eyeballs 竞速（QUIC `0ms` 起拨，TCP+TLS 在 `150ms` 后或 QUIC 快速失败时立即补发）。
+- **WAN Relay（`morino-relay`，广域网兜底）**：详见 [WAN Relay 与鉴权设计](relay.md)。
+
+早期的开发用明文 TCP 监听（`--listen-remote`，`RemoteNoAuth`）仍仅作本地调试用。

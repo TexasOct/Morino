@@ -285,6 +285,13 @@ runner  = "cargo_nextest_lib"
 surface = "shared-contracts"
 
 [[targets]]
+id      = "L1/relay/lib"
+layer   = "L1"
+package = "morino-relay"
+runner  = "cargo_nextest_lib"
+surface = "shared-contracts"
+
+[[targets]]
 id      = "L1/sync/lib"
 layer   = "L1"
 package = "morino-sync"
@@ -1589,6 +1596,18 @@ globs    = ["crates/transport/**"]
 name     = "crate-transport"
 surfaces = ["shared-contracts"]
 targets  = ["L1/transport/lib"]
+
+[[rules]]
+globs    = ["crates/relay/**"]
+name     = "crate-relay"
+surfaces = ["shared-contracts"]
+targets  = ["L1/relay/lib"]
+
+[[rules]]
+globs    = ["apps/morino-relay/**"]
+name     = "app-relay-worker"
+surfaces = ["experiments"]
+targets  = []
 
 [[rules]]
 globs    = ["crates/sync/**"]

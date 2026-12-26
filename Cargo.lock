@@ -4095,6 +4095,8 @@ dependencies = [
  "morino-paths",
  "morino-plugin-sdk",
  "morino-protocol",
+ "morino-quic",
+ "morino-relay",
  "morino-store",
  "morino-sync",
  "morino-transport",
@@ -4194,6 +4196,8 @@ dependencies = [
  "morino-paths",
  "morino-pi",
  "morino-protocol",
+ "morino-quic",
+ "morino-relay",
  "morino-store",
  "morino-sync",
  "morino-terminal-agents",
@@ -4352,6 +4356,26 @@ dependencies = [
  "sha2",
  "tokio",
  "x509-parser",
+]
+
+[[package]]
+name = "morino-relay"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "hmac",
+ "morino-transport",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]

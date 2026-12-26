@@ -36,7 +36,7 @@ supervisor 只管理进程，不实现业务；`morino-daemon-manager` 是共享
 | L5 应用 | 进程入口与组合根 | `morino-client`、`morino-daemon`、`morino-supervisor` |
 | L4 进程组合 | 一个 daemon 进程拥有的东西 | `morino-host` |
 | L3 运行时 | 会话调度、后端状态机、目录与证据 | `morino-service`、`morino-sessions`、`morino-agents` |
-| L2 实现 | 持久化、业务 wire、传输扩展、具体能力、后端证据 | `morino-client-store`、`morino-store`、`morino-wire`、`morino-quic`、`morino-git`、`morino-terminal-agents`、`morino-telemetry`、`morino-daemon-manager` |
+| L2 实现 | 持久化、业务 wire、传输扩展、具体能力、后端证据 | `morino-client-store`、`morino-store`、`morino-wire`、`morino-quic`、`morino-relay`、`morino-git`、`morino-terminal-agents`、`morino-telemetry`、`morino-daemon-manager` |
 | L1 契约 | 与传输无关的接口与基础机制 | `morino-api`、`morino-agent-protocol`、`morino-transport`、`morino-bootstrap`、`morino-logging` |
 | L0 值类型 | 纯数据、纯路径、纯锁策略 | `morino-domain`、`morino-protocol`、`morino-sync`、`morino-paths` |
 | agent 适配 | 具体 agent 产品 | `morino-pi`、`morino-codex`、`morino-claude`、`morino-acp`（都只依赖 L1 及以下） |

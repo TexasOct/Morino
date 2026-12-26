@@ -23,8 +23,13 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use morino_protocol::{OperationRequest, Outcome};
+use morino_quic::PairedQuicListener;
+use morino_relay::{
+    RelayClientGrant, RelayEndpoint, RelayHostConfig, RelayHostControl, RelayIncoming,
+    normalize_host_id, start_relay_host,
+};
 use morino_transport::remote_tls::{
-    AcceptedRemote, RemoteAcceptor, RemoteServerIdentity, hex_encode, server,
+    AcceptedRemote, BoxedAsyncStream, RemoteAcceptor, RemoteServerIdentity, hex_encode, server,
 };
 use morino_wire::{
     WIRE_SCHEMA_VERSION,
@@ -32,15 +37,15 @@ use morino_wire::{
     pairing::{
         PAIRING_DEFAULT_PORT, PAIRING_DISCOVERY_PORT, PAIRING_DISCOVERY_PROBE,
         PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest, PairWireResponse, PairingDiscoveryBeacon,
-        PairingPayload, WirePairedDevice, WirePairingAck, WirePairingDecide, WirePairingRevoke,
-        WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession, WirePairingStatus,
-        WirePendingPair,
+        PairingPayload, WirePairedDevice, WirePairingAck, WirePairingDecide, WirePairingRelay,
+        WirePairingRevoke, WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession,
+        WirePairingStatus, WirePendingPair, WireRelayGrant,
     },
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream, UdpSocket},
+    net::{TcpListener, UdpSocket},
     sync::{mpsc, mpsc::error::TrySendError, oneshot, watch},
     time::Instant,
 };
@@ -114,6 +119,8 @@ struct PersistedDevices {
     port: u16,
     #[serde(default)]
     devices: Vec<PersistedDevice>,
+    #[serde(default)]
+    revoked_device_ids: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -170,13 +177,22 @@ struct PendingPair {
     reply: oneshot::Sender<PairWireResponse>,
 }
 
-/// Incoming socket accepted on the remote TLS listener.
-pub(crate) struct IncomingPeer {
-    pub socket: TcpStream,
-    pub acceptor: RemoteAcceptor,
-    control: mpsc::Sender<Request>,
-    device_registry: DeviceLookup,
-    stop: watch::Receiver<bool>,
+/// Incoming stream accepted on the remote TLS listener, WAN relay, or LAN QUIC listener.
+pub(crate) struct IncomingPeer(IncomingPeerKind);
+
+enum IncomingPeerKind {
+    Tls {
+        socket: BoxedAsyncStream,
+        acceptor: RemoteAcceptor,
+        control: mpsc::Sender<Request>,
+        device_registry: DeviceLookup,
+        stop: watch::Receiver<bool>,
+    },
+    QuicStream {
+        stream: BoxedAsyncStream,
+        device_stop: watch::Receiver<bool>,
+        guard: ConnGuard,
+    },
 }
 
 /// Shared lookup for admitting verified mTLS business peers without blocking the service loop.
@@ -221,41 +237,50 @@ impl Drop for ConnGuard {
 impl IncomingPeer {
     pub(crate) async fn handshake(
         self,
-    ) -> Option<(
-        server::TlsStream<TcpStream>,
-        watch::Receiver<bool>,
-        ConnGuard,
-    )> {
-        let mut shutdown = self.stop;
-        let accepted = tokio::select! {
-            biased;
-            _ = shutdown.wait_for(|v| *v) => return None,
-            result = self.acceptor.accept(self.socket) => match result {
-                Ok(accepted) => accepted,
-                Err(_) => return None,
-            }
-        };
-        match accepted {
-            AcceptedRemote::Business {
+    ) -> Option<(BoxedAsyncStream, watch::Receiver<bool>, ConnGuard)> {
+        match self.0 {
+            IncomingPeerKind::QuicStream {
                 stream,
-                client_fingerprint,
+                device_stop,
+                guard,
+            } => Some((stream, device_stop, guard)),
+            IncomingPeerKind::Tls {
+                socket,
+                acceptor,
+                control,
+                device_registry,
+                mut stop,
             } => {
-                let (device_stop, guard) = self.device_registry.admit(&client_fingerprint)?;
-                Some((stream, device_stop, guard))
-            }
-            AcceptedRemote::Pairing { stream } => {
-                let control = self.control;
-                tokio::spawn(async move {
-                    serve_pairing_stream(stream, control).await;
-                });
-                None
+                let accepted = tokio::select! {
+                    biased;
+                    () = async { let _ = stop.wait_for(|v| *v).await; } => return None,
+                    result = acceptor.accept_stream(socket) => match result {
+                        Ok(accepted) => accepted,
+                        Err(_) => return None,
+                    }
+                };
+                match accepted {
+                    AcceptedRemote::Business {
+                        stream,
+                        client_fingerprint,
+                    } => {
+                        let (device_stop, guard) = device_registry.admit(&client_fingerprint)?;
+                        Some((Box::new(stream), device_stop, guard))
+                    }
+                    AcceptedRemote::Pairing { stream } => {
+                        tokio::spawn(async move {
+                            serve_pairing_stream(stream, control).await;
+                        });
+                        None
+                    }
+                }
             }
         }
     }
 }
 
 async fn serve_pairing_stream(
-    mut stream: server::TlsStream<TcpStream>,
+    mut stream: server::TlsStream<BoxedAsyncStream>,
     control: mpsc::Sender<Request>,
 ) {
     let read_result = tokio::time::timeout(PAIR_IO_TIMEOUT, async {
@@ -307,7 +332,7 @@ async fn serve_pairing_stream(
 }
 
 async fn write_pair_response(
-    stream: &mut server::TlsStream<TcpStream>,
+    stream: &mut server::TlsStream<BoxedAsyncStream>,
     response: &PairWireResponse,
 ) -> io::Result<()> {
     let bytes = serde_json::to_vec(response).map_err(io::Error::other)?;
@@ -329,12 +354,19 @@ pub(crate) struct Service {
     identity: Option<Arc<RemoteServerIdentity>>,
     saved_port: u16,
     listener: Option<TcpListener>,
+    quic_listener: Option<PairedQuicListener>,
+    quic_streams_tx: mpsc::Sender<IncomingPeer>,
+    quic_streams_rx: mpsc::Receiver<IncomingPeer>,
     listener_port: u16,
     listener_stop: watch::Sender<bool>,
     accept_after: Instant,
     restore_retry_at: Option<Instant>,
     devices: HashMap<String, DeviceEntry>,
+    revoked_device_ids: Vec<String>,
     device_lookup: DeviceLookup,
+    relay_config_override: Option<RelayHostConfig>,
+    relay_host: Option<Arc<dyn RelayHostControl>>,
+    relay_incoming: Option<RelayIncoming>,
     active_session: Option<ActivePairingSession>,
     pending: Option<PendingPair>,
 }
@@ -346,6 +378,7 @@ impl Service {
         host_name_fn: Arc<dyn Fn() -> String + Send + Sync>,
     ) -> (Control, Self) {
         let (tx, rx) = mpsc::channel(32);
+        let (quic_streams_tx, quic_streams_rx) = mpsc::channel(128);
         let service = Self {
             dir,
             backend_id,
@@ -355,16 +388,29 @@ impl Service {
             identity: None,
             saved_port: 0,
             listener: None,
+            quic_listener: None,
+            quic_streams_tx,
+            quic_streams_rx,
             listener_port: 0,
             listener_stop: watch::channel(false).0,
             accept_after: Instant::now(),
             restore_retry_at: None,
             devices: HashMap::new(),
+            revoked_device_ids: Vec::new(),
             device_lookup: DeviceLookup::default(),
+            relay_config_override: None,
+            relay_host: None,
+            relay_incoming: None,
             active_session: None,
             pending: None,
         };
         (Control(tx), service)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_relay_config(mut self, config: RelayHostConfig) -> Self {
+        self.relay_config_override = Some(config);
+        self
     }
 
     pub(crate) fn restore(&mut self) {
@@ -426,17 +472,93 @@ impl Service {
                 match (socket, self.identity.as_ref()) {
                     (Ok((socket, _)), Some(identity)) => {
                         morino_transport::remote_tls::configure_tcp_keepalive(&socket);
-                        Some(IncomingPeer {
-                            socket,
+                        Some(IncomingPeer(IncomingPeerKind::Tls {
+                            socket: Box::new(socket),
                             acceptor: identity.acceptor(),
                             control: self.control_tx.clone(),
                             device_registry: self.device_lookup.clone(),
                             stop: self.listener_stop.subscribe(),
-                        })
+                        }))
                     }
                     (Err(error), _) => {
                         eprintln!("remote TLS accept failed: {error}");
                         self.accept_after = Instant::now() + Duration::from_secs(1);
+                        None
+                    }
+                    _ => None,
+                }
+            }
+            quic_incoming = async {
+                self.quic_listener.as_ref().expect("quic listener active").accept().await
+            }, if self.quic_listener.is_some() => {
+                if let Some(incoming) = quic_incoming {
+                    let device_lookup = self.device_lookup.clone();
+                    let streams_tx = self.quic_streams_tx.clone();
+                    let mut listener_stop = self.listener_stop.subscribe();
+                    tokio::spawn(async move {
+                        let conn = tokio::select! {
+                            biased;
+                            () = async { let _ = listener_stop.wait_for(|v| *v).await; } => return,
+                            result = incoming.handshake() => match result {
+                                Ok(conn) => conn,
+                                Err(_) => return,
+                            }
+                        };
+                        let fingerprint = conn.client_fingerprint().to_owned();
+                        let Some((mut device_stop, _conn_guard)) = device_lookup.admit(&fingerprint) else {
+                            conn.close(4003, b"device revoked");
+                            return;
+                        };
+                        loop {
+                            tokio::select! {
+                                biased;
+                                () = async { let _ = listener_stop.wait_for(|v| *v).await; } => {
+                                    conn.close(0, b"host shutdown");
+                                    break;
+                                }
+                                () = async { let _ = device_stop.wait_for(|v| *v).await; } => {
+                                    conn.close(4003, b"device revoked");
+                                    break;
+                                }
+                                stream = conn.accept_bi() => match stream {
+                                    Ok(bidi) => {
+                                        let Some((stream_stop, guard)) = device_lookup.admit(&fingerprint) else {
+                                            conn.close(4003, b"device revoked");
+                                            break;
+                                        };
+                                        let peer = IncomingPeer(IncomingPeerKind::QuicStream {
+                                            stream: Box::new(bidi),
+                                            device_stop: stream_stop,
+                                            guard,
+                                        });
+                                        if streams_tx.send(peer).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                        }
+                    });
+                } else {
+                    self.quic_listener = None;
+                }
+                None
+            }
+            Some(peer) = self.quic_streams_rx.recv() => Some(peer),
+            relayed = async {
+                self.relay_incoming.as_mut().expect("relay active").accept().await
+            }, if self.relay_incoming.is_some() => {
+                match (relayed, self.identity.as_ref()) {
+                    (Some(stream), Some(identity)) => Some(IncomingPeer(IncomingPeerKind::Tls {
+                        socket: stream,
+                        acceptor: identity.acceptor(),
+                        control: self.control_tx.clone(),
+                        device_registry: self.device_lookup.clone(),
+                        stop: self.listener_stop.subscribe(),
+                    })),
+                    (None, _) => {
+                        self.relay_incoming = None;
                         None
                     }
                     _ => None,
@@ -456,6 +578,7 @@ impl Service {
         let persisted: PersistedDevices =
             serde_json::from_slice(&bytes).map_err(io::Error::other)?;
         self.saved_port = persisted.port;
+        self.revoked_device_ids = persisted.revoked_device_ids;
         self.devices.clear();
         for record in persisted.devices {
             self.devices.insert(
@@ -487,6 +610,7 @@ impl Service {
                 self.saved_port
             },
             devices,
+            revoked_device_ids: self.revoked_device_ids.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&persisted).map_err(io::Error::other)?;
         let tmp = self.dir.join("devices.json.tmp");
@@ -516,7 +640,8 @@ impl Service {
             return Ok((identity, self.listener_port));
         }
         let std_listener = bind_remote_listener(self.saved_port, !self.devices.is_empty())?;
-        let port = std_listener.local_addr()?.port();
+        let local_addr = std_listener.local_addr()?;
+        let port = local_addr.port();
         std_listener.set_nonblocking(true)?;
         self.listener = Some(TcpListener::from_std(std_listener)?);
         self.listener_port = port;
@@ -524,14 +649,70 @@ impl Service {
         self.restore_retry_at = None;
         self.listener_stop = watch::channel(false).0;
         self.accept_after = Instant::now();
+        if self.quic_listener.is_none() {
+            match PairedQuicListener::bind(
+                local_addr,
+                identity.server_cert_der(),
+                identity.server_key_der(),
+                identity.ca_cert_der(),
+            ) {
+                Ok(quic) => self.quic_listener = Some(quic),
+                Err(error) => {
+                    eprintln!("could not start LAN QUIC listener on {local_addr}: {error}");
+                }
+            }
+        }
+        if self.relay_host.is_none()
+            && let Some(config) = self.load_relay_config()
+            && let Ok(host_id) = normalize_host_id(&identity.pin_hex())
+        {
+            match start_relay_host(config, host_id, self.revoked_device_ids.clone()) {
+                Ok((host, incoming)) => {
+                    self.relay_host = Some(host);
+                    self.relay_incoming = Some(incoming);
+                }
+                Err(error) => {
+                    eprintln!("could not start WAN relay host: {error}");
+                }
+            }
+        }
         Ok((identity, port))
+    }
+
+    fn load_relay_config(&self) -> Option<RelayHostConfig> {
+        if let Some(config) = &self.relay_config_override {
+            return Some(config.clone());
+        }
+        if let (Ok(url), Ok(secret)) = (
+            std::env::var("MORINO_RELAY_URL"),
+            std::env::var("MORINO_RELAY_SECRET"),
+        ) && !url.trim().is_empty()
+            && !secret.trim().is_empty()
+        {
+            return Some(RelayHostConfig::CloudflareWorker {
+                url: url.trim().to_owned(),
+                secret: secret.trim().to_owned(),
+            });
+        }
+        let path = self.dir.join("relay.json");
+        let metadata = fs::symlink_metadata(&path).ok()?;
+        if !metadata.is_file() || metadata.permissions().mode() & 0o022 != 0 {
+            return None;
+        }
+        let bytes = fs::read(&path).ok()?;
+        serde_json::from_slice::<RelayHostConfig>(&bytes).ok()
     }
 
     fn maybe_stop_listener(&mut self) {
         if self.active_session.is_none() && self.devices.is_empty() {
             self.listener_stop.send_replace(true);
             self.listener = None;
+            if let Some(quic) = self.quic_listener.take() {
+                quic.close();
+            }
             self.listener_port = 0;
+            self.relay_host = None;
+            self.relay_incoming = None;
         }
     }
 
@@ -646,6 +827,11 @@ impl Service {
         let endpoints = collect_ipv4_endpoints();
         let pin = identity.pin_hex();
         let host_name = (self.host_name_fn)();
+        let relay = self.relay_host.as_ref().and_then(|host| {
+            host.mint_pairing_endpoint(&session_id, PAIRING_TTL.as_secs())
+                .ok()
+                .map(relay_endpoint_to_wire)
+        });
         let payload = PairingPayload {
             v: 1,
             name: host_name.clone(),
@@ -654,6 +840,7 @@ impl Service {
             pin: pin.clone(),
             token: token.clone(),
             code: code.clone(),
+            relay,
         };
         let pair_uri = payload.encode_uri();
         let discovery_stop = spawn_discovery_responder(PairingDiscoveryBeacon {
@@ -870,6 +1057,11 @@ impl Service {
                 format!("could not persist paired device: {error}"),
             ));
         }
+        let relay = self.relay_host.as_ref().and_then(|host| {
+            host.mint_client_grant(&device_id)
+                .ok()
+                .map(relay_grant_to_wire)
+        });
         let response = PairWireResponse::Approved {
             device_id,
             host_name: session.host_name.clone(),
@@ -878,6 +1070,7 @@ impl Service {
             client_cert_der_b64: STANDARD.encode(&cert_der),
             endpoints: session.endpoints.clone(),
             port: session.port,
+            relay,
         };
         let _ = pending.reply.send(response);
         self.expire_session("Pairing complete");
@@ -895,6 +1088,12 @@ impl Service {
             });
         };
         entry.stop.send_replace(true);
+        if !self.revoked_device_ids.iter().any(|id| id == device_id) {
+            self.revoked_device_ids.push(device_id.to_owned());
+        }
+        if let Some(relay_host) = &self.relay_host {
+            relay_host.revoke_device(device_id);
+        }
         self.device_lookup.sync(&self.devices);
         let save_result = self.save_devices();
         self.maybe_stop_listener();
@@ -1149,6 +1348,54 @@ fn constant_time_eq_str(a: &str, b: &str) -> bool {
         diff |= ab[i] ^ bb[i];
     }
     diff == 0
+}
+
+fn relay_endpoint_to_wire(endpoint: RelayEndpoint) -> WirePairingRelay {
+    match endpoint {
+        RelayEndpoint::CloudflareWorker {
+            url,
+            host_id,
+            pair_token,
+        } => WirePairingRelay::CloudflareWorker {
+            url,
+            host_id,
+            pair_token,
+        },
+        RelayEndpoint::Tailscale {
+            target,
+            port,
+            tailnet_id,
+        } => WirePairingRelay::Tailscale {
+            target,
+            port,
+            tailnet_id,
+        },
+    }
+}
+
+fn relay_grant_to_wire(grant: RelayClientGrant) -> WireRelayGrant {
+    match grant {
+        RelayClientGrant::CloudflareWorker {
+            url,
+            host_id,
+            device_id,
+            device_relay_key_b64,
+        } => WireRelayGrant::CloudflareWorker {
+            url,
+            host_id,
+            device_id,
+            device_relay_key_b64,
+        },
+        RelayClientGrant::Tailscale {
+            target,
+            port,
+            tailnet_id,
+        } => WireRelayGrant::Tailscale {
+            target,
+            port,
+            tailnet_id,
+        },
+    }
 }
 
 fn unavailable() -> WireBackendError {
@@ -1707,5 +1954,300 @@ mod tests {
         service.apply(Request::ReleaseOrigin(7));
         assert!(service.status().active.is_none());
         drop(control);
+    }
+
+    #[tokio::test]
+    async fn daemon_relay_pairing_grants_key_connects_and_revokes_at_edge() {
+        let mock = morino_relay::mock_server::MockCloudflareRelay::start("daemon-relay-secret")
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (control, service) = Service::new(
+            dir.path().to_path_buf(),
+            "backend-relay".into(),
+            Arc::new(|| "Relay Mac".into()),
+        );
+        let mut service = service.with_relay_config(RelayHostConfig::CloudflareWorker {
+            url: mock.url().to_owned(),
+            secret: mock.secret().to_owned(),
+        });
+        let service_task = tokio::spawn(async move {
+            loop {
+                if let Some(peer) = service.next().await {
+                    tokio::spawn(async move {
+                        if let Some((_stream, mut stop, _guard)) = peer.handshake().await {
+                            let _ = stop.wait_for(|v| *v).await;
+                        }
+                    });
+                }
+            }
+        });
+
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Begin {
+                origin: 1,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        let session = rx.await.unwrap().unwrap();
+        let payload = PairingPayload::decode_uri(&session.pair_uri).unwrap();
+        let relay_ep = payload.relay.expect("pairing URI must include relay");
+        let pin = parse_pin_hex(&payload.pin).unwrap();
+
+        // Wait until the daemon's outbound control WS registers on the mock relay.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        let dial_ep = match relay_ep {
+            WirePairingRelay::CloudflareWorker {
+                url,
+                host_id,
+                pair_token,
+            } => RelayEndpoint::CloudflareWorker {
+                url,
+                host_id,
+                pair_token,
+            },
+            WirePairingRelay::Tailscale { .. } => panic!("unexpected tailscale relay"),
+        };
+        let pair_dialer = morino_relay::build_pairing_dialer(&dial_ep).unwrap();
+        let pair_connector = morino_relay::to_transport_connector(pair_dialer);
+        let (client_key, csr) = ClientKeyPair::generate().unwrap();
+        let mut tls_pair = morino_transport::remote_tls::connect_pairing_with_relay(
+            &[],
+            0,
+            pin,
+            Some(pair_connector),
+        )
+        .await
+        .unwrap();
+        let body = serde_json::to_vec(&PairWireRequest {
+            token: Some(payload.token),
+            code: Some(payload.code),
+            device_name: "WAN Client".into(),
+            csr_der_b64: STANDARD.encode(&csr),
+        })
+        .unwrap();
+        tls_pair
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .await
+            .unwrap();
+        tls_pair.write_all(&body).await.unwrap();
+        tls_pair.flush().await.unwrap();
+
+        let pending = {
+            let mut found = None;
+            for _ in 0..200 {
+                let (tx, rx) = oneshot::channel();
+                control.0.send(Request::Status(tx)).await.unwrap();
+                if let Some(p) = rx.await.unwrap().unwrap().pending {
+                    found = Some(p);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            found.expect("timed out waiting for pending WAN pair request")
+        };
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Decide {
+                origin: 1,
+                request_id: pending.request_id,
+                approve: true,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().unwrap().ok);
+
+        let mut len_buf = [0u8; 4];
+        tls_pair.read_exact(&mut len_buf).await.unwrap();
+        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
+        tls_pair.read_exact(&mut resp_buf).await.unwrap();
+        let PairWireResponse::Approved {
+            device_id,
+            client_cert_der_b64,
+            relay:
+                Some(WireRelayGrant::CloudflareWorker {
+                    url,
+                    host_id,
+                    device_id: grant_device_id,
+                    device_relay_key_b64,
+                }),
+            ..
+        } = serde_json::from_slice(&resp_buf).unwrap()
+        else {
+            panic!("expected Approved with CloudflareWorker relay grant");
+        };
+        assert_eq!(grant_device_id, device_id);
+        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
+        let biz_dialer = morino_relay::build_relay_dialer(&RelayClientGrant::CloudflareWorker {
+            url,
+            host_id,
+            device_id: grant_device_id,
+            device_relay_key_b64,
+        })
+        .unwrap();
+        let biz_connector = morino_relay::to_transport_connector(biz_dialer);
+        let paired_client =
+            PairedClient::new(Vec::new(), 0, pin, client_cert, client_key.key_der())
+                .unwrap()
+                .with_relay(biz_connector.clone());
+
+        let lane = paired_client.connect(Duration::from_secs(2)).await.unwrap();
+        drop(lane);
+
+        // Revoke device on daemon -> relay edge immediately blocks further dials.
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Revoke {
+                device_id,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().unwrap().revoked);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(
+            biz_connector
+                .dial(morino_transport::remote_tls::RelayDialPurpose::Business)
+                .await
+                .is_err()
+        );
+
+        service_task.abort();
+    }
+
+    #[tokio::test]
+    async fn daemon_lan_quic_accepts_multiplexed_streams_and_enforces_revocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let (control, mut service) = Service::new(
+            dir.path().to_path_buf(),
+            "backend-quic".into(),
+            Arc::new(|| "QUIC Mac".into()),
+        );
+        let service_task = tokio::spawn(async move {
+            loop {
+                if let Some(peer) = service.next().await {
+                    tokio::spawn(async move {
+                        if let Some((_stream, mut stop, _guard)) = peer.handshake().await {
+                            let _ = stop.wait_for(|v| *v).await;
+                        }
+                    });
+                }
+            }
+        });
+
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Begin {
+                origin: 1,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        let session = rx.await.unwrap().unwrap();
+        let pin = parse_pin_hex(&session.pin).unwrap();
+
+        // Pair over TCP `morino-pair/1`.
+        let (client_key, csr) = ClientKeyPair::generate().unwrap();
+        let mut tls_pair = connect_pairing(&["127.0.0.1".into()], session.port, pin)
+            .await
+            .unwrap();
+        let body = serde_json::to_vec(&PairWireRequest {
+            token: None,
+            code: Some(session.code.clone()),
+            device_name: "QUIC Phone".into(),
+            csr_der_b64: STANDARD.encode(&csr),
+        })
+        .unwrap();
+        tls_pair
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .await
+            .unwrap();
+        tls_pair.write_all(&body).await.unwrap();
+        tls_pair.flush().await.unwrap();
+
+        let pending = {
+            let mut found = None;
+            for _ in 0..200 {
+                let (tx, rx) = oneshot::channel();
+                control.0.send(Request::Status(tx)).await.unwrap();
+                if let Some(p) = rx.await.unwrap().unwrap().pending {
+                    found = Some(p);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            found.expect("timed out waiting for pending QUIC pair request")
+        };
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Decide {
+                origin: 1,
+                request_id: pending.request_id,
+                approve: true,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().unwrap().ok);
+
+        let mut len_buf = [0u8; 4];
+        tls_pair.read_exact(&mut len_buf).await.unwrap();
+        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
+        tls_pair.read_exact(&mut resp_buf).await.unwrap();
+        let PairWireResponse::Approved {
+            device_id,
+            client_cert_der_b64,
+            ..
+        } = serde_json::from_slice(&resp_buf).unwrap()
+        else {
+            panic!("expected Approved");
+        };
+        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
+
+        // Connect business + multiplexed output stream over LAN QUIC on the same port.
+        let quic = morino_quic::PairedQuicClient::new(
+            vec!["127.0.0.1".into()],
+            session.port,
+            pin,
+            client_cert,
+            client_key.key_der(),
+        )
+        .unwrap();
+        let _biz = quic.connect_business(Duration::from_secs(2)).await.unwrap();
+        let _out = quic.open_output_lane(Duration::from_secs(2)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+
+        let (tx, rx) = oneshot::channel();
+        control.0.send(Request::Status(tx)).await.unwrap();
+        let status = rx.await.unwrap().unwrap();
+        assert_eq!(status.devices.len(), 1);
+        assert!(status.devices[0].connected);
+
+        // Revoking immediately closes the QUIC connection and refuses reconnect.
+        let (tx, rx) = oneshot::channel();
+        control
+            .0
+            .send(Request::Revoke {
+                device_id,
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        assert!(rx.await.unwrap().unwrap().revoked);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(quic.open_output_lane(Duration::from_secs(1)).await.is_err());
+        assert!(quic.connect_business(Duration::from_secs(1)).await.is_err());
+        quic.close();
+
+        service_task.abort();
     }
 }

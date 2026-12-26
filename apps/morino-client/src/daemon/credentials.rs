@@ -12,6 +12,7 @@ use std::{
 };
 
 use morino_paths::private::{ensure_private_directory, validate_private_directory};
+use morino_wire::pairing::WireRelayGrant;
 use serde::{Deserialize, Serialize};
 
 const MAX_CREDENTIAL_BYTES: usize = 32 * 1024;
@@ -23,6 +24,8 @@ pub(crate) struct PairedCredentials {
     pub(crate) server_pin: String,
     pub(crate) client_cert_der_b64: String,
     pub(crate) client_key_der_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) relay: Option<WireRelayGrant>,
 }
 
 /// Strictly validate `device_id` before joining it to the credentials directory.
@@ -156,6 +159,7 @@ mod tests {
             server_pin: format!("sha256:{}", "ab".repeat(32)),
             client_cert_der_b64: "AQID".into(),
             client_key_der_b64: "BAUG".into(),
+            relay: None,
         };
         store.save(&creds).unwrap();
         let mode = fs::metadata(store.dir.join("dev-abc123_4.json"))

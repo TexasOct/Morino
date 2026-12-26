@@ -13,7 +13,7 @@ use morino_client::{
     daemon::{ProfileEndpoint, ProfileStore},
     service_tests::{
         ClientDraftPersistenceHost, ClientInstaller, Connection, DeviceFileTreePreferences,
-        PairInput, ios_client_directory, pair_with_host,
+        PairInput, ios_client_directory, pair_with_host, pair_with_host_with_relay,
     },
 };
 use morino_domain::{
@@ -1618,4 +1618,549 @@ fn paired_tls_persists_credentials_and_profiles_inside_readonly_ios_container() 
         std::io::ErrorKind::PermissionDenied
     );
     cold.stop();
+}
+
+#[test]
+#[ignore = "requires live Cloudflare Worker relay via MORINO_LIVE_RELAY_URL and MORINO_LIVE_RELAY_SECRET"]
+fn paired_relay_live_business_workflows_run_over_cloudflare_worker() {
+    use morino_api::{
+        Command, CommandResult, ErrorCode, RequestPoll,
+        commands::PromptMode,
+        git::{
+            GitCommitTarget, GitDiffContent, GitDiffSide, GitGraphQuery, GitWorktreeDiffRequest,
+        },
+    };
+    use morino_domain::workspace::WorkspaceTerminalId;
+    use morino_ui_git::{
+        plugin::GitHandle,
+        reader::{GitAction, GitIntent, GitView},
+    };
+    use morino_ui_terminal::binding::BindingOwner;
+    use morino_wire::{pairing::PairingPayload, pty::WirePtySize};
+
+    let relay_url = std::env::var("MORINO_LIVE_RELAY_URL").expect("MORINO_LIVE_RELAY_URL");
+    let relay_secret = std::env::var("MORINO_LIVE_RELAY_SECRET").expect("MORINO_LIVE_RELAY_SECRET");
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let dir = tempfile::Builder::new()
+        .prefix("relay-live-biz-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let project_dir = dir.path().join("relay-project");
+    std::fs::create_dir_all(project_dir.join("src")).unwrap();
+    let project_root = project_dir.canonicalize().unwrap();
+    std::fs::write(project_root.join("README.md"), "# Relay Demo\n").unwrap();
+    std::fs::write(
+        project_root.join("src/lib.rs"),
+        "pub fn hello() -> &'static str { \"relay\" }\n",
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&project_root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    git(&["add", "README.md", "src/lib.rs"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "--no-gpg-sign",
+        "-m",
+        "initial commit",
+    ]);
+
+    let socket_a = dir.path().join("a.sock");
+    let socket_b = dir.path().join("b.sock");
+    let _daemon_a = SpawnedDaemon::from_local(
+        LocalDaemon::start(
+            program.clone(),
+            &socket_a,
+            dir.path().join("data-a"),
+            None,
+            "relay-biz-a",
+            "test",
+        )
+        .unwrap(),
+    );
+    let daemon_b = SpawnedDaemon::from_local(
+        LocalDaemon::start_with_environment(
+            program,
+            &socket_b,
+            dir.path().join("data-b"),
+            None,
+            "relay-biz-b",
+            "test",
+            &[
+                ("MORINO_DAEMON_FIXTURE_AGENT", "1"),
+                ("HOME", dir.path().to_str().unwrap()),
+                ("MORINO_RELAY_URL", relay_url.as_str()),
+                ("MORINO_RELAY_SECRET", relay_secret.as_str()),
+            ],
+        )
+        .unwrap(),
+    );
+    let control_b = daemon_b.control();
+    control_b
+        .register_project(&project_root, "Relay Project", None)
+        .unwrap();
+    control_b
+        .select_project_agent(&project_root, "fixture")
+        .unwrap();
+    let ws = control_b
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-relay".into(),
+            project: WirePath::from_path(&project_root).unwrap(),
+            checkout: None,
+            name: "Relay Workspace".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+
+    // Begin pairing on daemon_b and verify the URI includes Cloudflare relay metadata.
+    let service_b = control_b.daemon_service_id().unwrap();
+    let pairing = control_b.pairing_begin(&service_b).unwrap();
+    let payload = PairingPayload::decode_uri(&pairing.pair_uri).unwrap();
+    let relay_ep = payload
+        .relay
+        .clone()
+        .expect("pairing URI must include Cloudflare Worker relay");
+    // Give daemon_b's outbound control WebSocket a moment to register at the Cloudflare edge.
+    thread::sleep(Duration::from_secs(2));
+
+    // Pair strictly over the Cloudflare Worker (empty direct endpoints, port 0).
+    let client_dir = dir.path().join("client");
+    std::fs::create_dir_all(&client_dir).unwrap();
+    let pref_dir = client_dir.clone();
+    let pair_dir = client_dir.join("paired-credentials");
+    let pair_input = PairInput {
+        endpoints: Vec::new(),
+        port: 0,
+        pin: payload.pin,
+        code: Some(payload.code),
+        token: Some(payload.token),
+        device_name: "Relay Phone".into(),
+    };
+    let pair_thread =
+        thread::spawn(move || pair_with_host_with_relay(pair_input, Some(relay_ep), &pair_dir));
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let request_id = loop {
+        let status = control_b.pairing_status(&service_b).unwrap();
+        if let Some(pending) = status
+            .pending
+            .iter()
+            .find(|p| p.device_name == "Relay Phone")
+        {
+            break pending.request_id.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "relay pairing approval request timed out"
+        );
+        thread::sleep(Duration::from_millis(50));
+    };
+    control_b
+        .pairing_decide(&service_b, request_id, true)
+        .unwrap();
+    let mut completed = pair_thread
+        .join()
+        .expect("relay pairing thread panicked")
+        .expect("relay pairing failed");
+    eprintln!("[relay-live] pairing OK");
+    let device_id = match &mut completed.draft.endpoint {
+        ProfileEndpoint::PairedTls {
+            host,
+            port,
+            device_id,
+            endpoints,
+            ..
+        } => {
+            // Point direct TCP/QUIC at an unreachable closed port (127.0.0.1:1) so 100% of
+            // business and PTY traffic is forced through the live Cloudflare Worker.
+            *host = "127.0.0.1".into();
+            *port = 1;
+            *endpoints = vec!["127.0.0.1".into()];
+            device_id.clone()
+        }
+        other => panic!("expected PairedTls endpoint, got {other:?}"),
+    };
+
+    // Start production client runtime with Git, Files, and Sessions plugins.
+    let installer: ClientInstaller = Box::new(|env, owner, workers| {
+        let (git, git_feature) = morino_ui_git::plugin::install(env)?;
+        owner.git = Some(git);
+        workers.register(git_feature);
+        let (files, files_feature) =
+            morino_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
+        owner.files = Some(files);
+        workers.register(Box::new(files_feature));
+        let (sessions, sessions_feature) = morino_ui_sessions::plugin::build::<RemoteWorkspace>(
+            env,
+            async_runtime::runtime().clone(),
+            None,
+        );
+        owner.sessions = Some(sessions);
+        workers.register(Box::new(sessions_feature));
+        Ok(())
+    });
+    let connection = Connection::start_isolated_with(socket_a, client_dir, installer).unwrap();
+    connection
+        .feature::<FilesHandle<RemoteWorkspace>>()
+        .unwrap()
+        .install_preferences(Arc::new(DeviceFileTreePreferences::load(&pref_dir)));
+    let wait_snapshot = |predicate: &dyn Fn(&Snapshot) -> bool, label: &str| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(model) = connection.take() {
+                assert!(
+                    model.error.is_none(),
+                    "worker failed at {label}: {:?}",
+                    model.error
+                );
+                if predicate(&model) {
+                    return model;
+                }
+            }
+            assert!(Instant::now() < deadline, "snapshot deadline: {label}");
+            thread::sleep(Duration::from_millis(15));
+        }
+    };
+    wait_snapshot(&|m| m.connected, "daemon_a connected");
+
+    connection
+        .add_paired_and_connect(completed.draft, completed.expected_backend)
+        .unwrap()
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap()
+        .unwrap();
+
+    let paired_ready = wait_snapshot(
+        &|m| {
+            m.daemon_for_backend(&ws.backend).is_some_and(|row| {
+                row.connected
+                    && matches!(row.endpoint, DaemonEndpointSummary::PairedTls { .. })
+                    && row.workspaces.iter().any(|w| w.key == ws)
+            })
+        },
+        "paired host connected via live Cloudflare Worker",
+    );
+    let profile_id = paired_ready
+        .daemon_for_backend(&ws.backend)
+        .unwrap()
+        .id
+        .clone()
+        .expect("paired profile id");
+    let select_req = connection.select(ws.clone()).unwrap();
+    let observed = wait_snapshot(
+        &|m| {
+            m.request == select_req
+                && m.status == Status::Observing
+                && m.selected.as_ref() == Some(&ws)
+        },
+        "observe workspace over live Cloudflare Worker",
+    );
+    let current_service = observed.service.clone().expect("active service id");
+    let lane = connection
+        .workspace_lane(&ws)
+        .expect("relay workspace lane");
+    eprintln!("[relay-live] workspace observe OK");
+
+    // 1. Sessions workflow over live Cloudflare Worker.
+    let complete = |handle: RequestHandle<CommandResult>| -> CommandResult {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match handle.try_poll() {
+                Ok(RequestPoll::Ready(result)) => return result.unwrap(),
+                Ok(RequestPoll::Pending) => {}
+                Err(error) if error.code == ErrorCode::Busy => {}
+                Err(error) => panic!("command receipt failed: {error}"),
+            }
+            assert!(Instant::now() < deadline, "relay session command deadline");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let backend = lane.backend();
+    let CommandResult::SessionCreated(session_key) = complete(
+        backend
+            .command(Command::CreateSession {
+                workspace: ws.clone(),
+            })
+            .unwrap(),
+    ) else {
+        panic!("expected SessionCreated");
+    };
+    complete(
+        backend
+            .command(Command::OpenSession {
+                session: session_key.clone(),
+            })
+            .unwrap(),
+    );
+    let mut detail = lane
+        .observe_session_detail(session_key.clone(), NonZeroU64::new(32).unwrap())
+        .unwrap();
+    complete(
+        backend
+            .command(Command::Prompt {
+                session: session_key,
+                text: "Hello over Cloudflare Relay fixture-live".into(),
+                mode: PromptMode::Prompt,
+            })
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(snap) = detail.poll().expect("relay session detail poll") {
+            let saw_assistant = snap.conversation.timeline.iter().any(|item| {
+                matches!(
+                    item,
+                    TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg)
+                        if msg.role == MessageRole::Assistant
+                            && msg.blocks.iter().any(|b| {
+                                matches!(b, ContentBlock::Text(text) if text.contains("fixture response"))
+                            })
+                )
+            });
+            if saw_assistant {
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "relay session reply deadline");
+        thread::sleep(Duration::from_millis(15));
+    }
+    drop(detail);
+    eprintln!("[relay-live] sessions OK");
+
+    // 2. Files workflow: browse tree, open, edit, save over live Cloudflare Worker.
+    let files = connection
+        .feature::<FilesHandle<RemoteWorkspace>>()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let files_scope = loop {
+        let _ = files.try_take();
+        let view = files.snapshot().value.view;
+        assert!(view.error.is_none(), "relay files error: {:?}", view.error);
+        if let (Some(scope), Some(tree)) = (view.scope, view.tree)
+            && scope.workspace == ws
+            && tree.children.iter().any(|c| c.name == "README.md")
+        {
+            break scope;
+        }
+        assert!(Instant::now() < deadline, "relay files tree deadline");
+        thread::sleep(Duration::from_millis(15));
+    };
+    let editor = files.editor(&ws).expect("relay file editor");
+    let readme_id = WorkspaceFileId::new("README.md").unwrap();
+    editor.open(files_scope.clone(), readme_id.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let incarnation = loop {
+        let ev = editor.view();
+        if let Some(doc) = ev
+            .documents
+            .iter()
+            .find(|d| d.file == readme_id && d.loaded)
+        {
+            assert_eq!(doc.text, "# Relay Demo\n");
+            assert!(doc.editable);
+            break doc.incarnation;
+        }
+        assert!(Instant::now() < deadline, "relay file open deadline");
+        thread::sleep(Duration::from_millis(15));
+    };
+    let updated_readme = "# Relay Demo\nUpdated over Cloudflare Relay\n";
+    editor
+        .edit(readme_id.clone(), incarnation, updated_readme.into())
+        .unwrap();
+    editor
+        .submit(EditorIntent {
+            scope: files_scope,
+            file: readme_id,
+            incarnation,
+            action: EditorAction::Save,
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if std::fs::read_to_string(project_root.join("README.md"))
+            .ok()
+            .as_deref()
+            == Some(updated_readme)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "relay file save did not reach host disk"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    eprintln!("[relay-live] files OK");
+
+    // 3. Git workflow: status, graph, and diff over live Cloudflare Worker.
+    let git_handle = connection.feature::<GitHandle>().unwrap();
+    let wait_git = |predicate: &dyn Fn(&GitView) -> bool, label: &str| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let _ = git_handle.try_take();
+            let view = git_handle.snapshot().view;
+            if predicate(&view) {
+                return view;
+            }
+            assert!(Instant::now() < deadline, "relay git deadline: {label}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    git_handle.set_demand(select_req, Some(current_service));
+    let git_ready = wait_git(
+        &|view| {
+            view.scope.as_ref().is_some_and(|s| s.workspace == ws)
+                && view.status().is_some_and(|st| {
+                    st.head.branch.as_deref() == Some("main")
+                        && st.paths.iter().any(|p| p.path.as_bytes() == b"README.md")
+                })
+        },
+        "relay git status",
+    );
+    let git_status = git_ready.status().unwrap();
+    let status_version = git_status.version();
+    let readme_path = git_status
+        .paths
+        .iter()
+        .find(|p| p.path.as_bytes() == b"README.md")
+        .unwrap()
+        .path
+        .clone();
+    let git_scope = git_ready.scope.clone().unwrap();
+    git_handle
+        .submit(GitIntent {
+            scope: git_scope.clone(),
+            generation: git_ready.generation,
+            action: GitAction::Graph(GitGraphQuery {
+                filter: Default::default(),
+                cursor: None,
+                limit: 10,
+                topology: false,
+            }),
+        })
+        .unwrap();
+    let graph_view = wait_git(
+        &|view| view.generation > git_ready.generation && !view.loading,
+        "relay git graph",
+    );
+    let page = graph_view.graph.as_ref().unwrap();
+    let commit_target = GitCommitTarget {
+        workspace: page.workspace.clone(),
+        service: page.service.clone(),
+        repository: page.repository.clone(),
+        commit: page.value.commits[0].clone(),
+        range_base: None,
+    };
+    git_handle
+        .submit(GitIntent {
+            scope: git_scope,
+            generation: graph_view.generation,
+            action: GitAction::WorktreeDiff(GitWorktreeDiffRequest {
+                workspace: ws.clone(),
+                repository: commit_target.repository,
+                path: readme_path,
+                side: GitDiffSide::Unstaged,
+                status_version,
+                ignore_whitespace: false,
+            }),
+        })
+        .unwrap();
+    let diff_view = wait_git(
+        &|view| view.generation > graph_view.generation && !view.loading,
+        "relay git worktree diff",
+    );
+    let diff = diff_view
+        .worktree_diff
+        .as_ref()
+        .expect("relay worktree diff loaded");
+    assert!(
+        matches!(&diff.content, GitDiffContent::Sides { patch, .. } | GitDiffContent::Text(patch) if patch.contains("Updated over Cloudflare Relay")),
+        "unexpected relay diff content: {:?}",
+        diff.content
+    );
+    eprintln!("[relay-live] git OK");
+
+    // 4. PTY terminal workflow over a second concurrent WebSocket stream through the Worker.
+    let terminal_id = WorkspaceTerminalId::new();
+    let remote_pty = lane
+        .pty_opener()
+        .open_terminal(
+            WirePtySize {
+                rows: 24,
+                columns: 80,
+                pixel_width: 640,
+                pixel_height: 480,
+            },
+            &terminal_id,
+        )
+        .expect("open PTY over live Cloudflare Worker");
+    let mut cursor = 0_u64;
+    let mut pty_output = Vec::new();
+    remote_pty
+        .write(b"printf 'MORINO_%s_OK\\n' RELAY_PTY\n")
+        .expect("write PTY input over relay");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Ok(chunk) = remote_pty.read(cursor) {
+            cursor = chunk.next;
+            pty_output.extend_from_slice(&chunk.bytes);
+            if String::from_utf8_lossy(&pty_output).contains("MORINO_RELAY_PTY_OK") {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "did not observe PTY output over relay; got: {:?}",
+            String::from_utf8_lossy(&pty_output)
+        );
+        thread::sleep(Duration::from_millis(40));
+    }
+    drop(remote_pty);
+    eprintln!("[relay-live] pty OK");
+
+    // 5. Revocation: revoke on daemon_b -> Worker edge disconnects and blocks reconnect.
+    control_b.pairing_revoke(&service_b, device_id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        if let Some(model) = connection.take()
+            && model
+                .daemon_for_backend(&ws.backend)
+                .is_some_and(|row| !row.connected)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "relay host did not disconnect after revoke"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let reconnect = connection
+        .connect_daemon(profile_id)
+        .unwrap()
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap();
+    assert!(
+        reconnect.is_err(),
+        "revoked relay device must be rejected on reconnect"
+    );
+    eprintln!("[relay-live] revoke OK");
+    connection.stop();
 }

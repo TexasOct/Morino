@@ -506,6 +506,7 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
         server_pin: format!("sha256:{}", "ab".repeat(32)),
         client_cert_der_b64: "AQID".into(),
         client_key_der_b64: "BAUG".into(),
+        relay: None,
     };
     let cred_store = credentials::CredentialStore::new(&credentials_dir);
     cred_store.save(&creds).unwrap();

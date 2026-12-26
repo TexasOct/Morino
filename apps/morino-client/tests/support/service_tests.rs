@@ -43,7 +43,7 @@ pub use crate::{
 };
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use crate::{
-    ipc::{CompletedPairing, PairInput, pair_with_host},
+    ipc::{CompletedPairing, PairInput, pair_with_host, pair_with_host_with_relay},
     runtime::{ClientInstaller, Feature, FeatureOwner},
 };
 

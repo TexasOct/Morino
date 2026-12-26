@@ -300,11 +300,12 @@ fn layered_crates_depend_strictly_downward() {
         ("morino-bootstrap", 1),
         ("morino-transport", 1),
         ("morino-agent-protocol", 1),
-        // L2: stores, wire, quic, git, terminal-agents, telemetry, daemon-manager, i18n, agent adapters
+        // L2: stores, wire, quic, relay, git, terminal-agents, telemetry, daemon-manager, i18n, agent adapters
         ("morino-client-store", 2),
         ("morino-store", 2),
         ("morino-wire", 2),
         ("morino-quic", 2),
+        ("morino-relay", 2),
         ("morino-git", 2),
         ("morino-terminal-agents", 2),
         ("morino-telemetry", 2),

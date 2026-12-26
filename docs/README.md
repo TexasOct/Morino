@@ -13,6 +13,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 任务 | 读 | 代码 owner | 验证（surface / 目标 ID） |
 | --- | --- | --- | --- |
 | 理解进程、分层、依赖方向 | [架构总览](architecture/README.md) | 根 `Cargo.toml`、各 crate `lib.rs` | `shared-contracts` · `L0/workspace/architecture` |
+| 广域网中继、鉴权与自托管 Worker | [WAN Relay 与鉴权设计](architecture/relay.md) | `crates/relay`、`crates/transport`、`apps/morino-relay` | `shared-contracts` · `L1/relay/lib` |
 | 改启动、连接、握手、关闭、崩溃恢复 | [运行时与生命周期](architecture/runtime.md) | `crates/daemon-manager`、`crates/host`、`apps/morino-daemon`、`apps/morino-client/src/ipc` | `daemon-backend` / `client-rust` · `L1/daemon/bin` · `L3/service/handshake` |
 | 改息屏、休眠、长失焦、移动端后台/切网同步与断流自愈 | [运行时与生命周期](architecture/runtime.md#失败与恢复) · [同步韧性后续计划](sync-resilience-plan.md) | `ui/core`、`crates/transport`、`apps/morino-client`、`plugins/git`、`plugins/files`、`plugins/terminal`、`plugins/sessions`、`plugins/browser` | `L3/service/sync_resilience`（方案内验证矩阵） |
 | 改多端标签同步、聚焦恢复与按端型隔离的布局/排序 | [工作区与文件](business/workspaces.md#dock-与布局) · [持久化与身份](architecture/persistence.md) | `crates/domain`、`crates/store`、`crates/wire`、`apps/morino-daemon`、`ui/surface`、`plugins/*`、`apps/morino-client` | `L3/service/surface_sync` |

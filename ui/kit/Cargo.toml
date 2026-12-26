@@ -6,8 +6,8 @@ version.workspace = true
 [dependencies]
 nsh-base.workspace = true
 # `svg`: product icons draw as vector canvases in the current text color.
-nsh-core                  = { workspace = true, features = ["svg"] }
 morino-domain.workspace = true
+nsh-core                = { workspace = true, features = ["svg"] }
 
 [build-dependencies]
 serde.workspace      = true

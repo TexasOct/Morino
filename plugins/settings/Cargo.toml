@@ -4,8 +4,6 @@ name              = "morino-ui-settings"
 version.workspace = true
 
 [dependencies]
-nsh-base.workspace              = true
-nsh-core.workspace              = true
 morino-api.workspace          = true
 morino-client-store.workspace = true
 morino-domain.workspace       = true
@@ -14,9 +12,11 @@ morino-plugin-sdk.workspace   = true
 morino-ui-kit.workspace       = true
 morino-ui-surface.workspace   = true
 morino-ui-syntax.workspace    = true
-tokio.workspace                 = true
+nsh-base.workspace            = true
+nsh-core.workspace            = true
+tokio.workspace               = true
 
 [dev-dependencies]
 morino-api.workspace = true
 morino-client-store  = { workspace = true, features = ["test-support"] }
-tempfile.workspace     = true
+tempfile.workspace   = true

@@ -4,15 +4,15 @@ name              = "morino-claude"
 version.workspace = true
 
 [dependencies]
-getrandom.workspace               = true
-libc.workspace                    = true
-nix.workspace                     = true
+getrandom.workspace             = true
+libc.workspace                  = true
 morino-agent-protocol.workspace = true
 morino-domain.workspace         = true
 morino-logging.workspace        = true
 morino-sync.workspace           = true
-serde_json.workspace              = true
-sha2.workspace                    = true
+nix.workspace                   = true
+serde_json.workspace            = true
+sha2.workspace                  = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -11,7 +11,7 @@ test-support = [
 ]
 
 [dependencies]
-anyhow.workspace                  = true
+anyhow.workspace                = true
 morino-agent-protocol.workspace = true
 morino-agents.workspace         = true
 morino-api.workspace            = true
@@ -25,10 +25,10 @@ morino-sync.workspace           = true
 morino-telemetry.workspace      = true
 
 [dev-dependencies]
-morino-agents      = { workspace = true, features = ["test-support"] }
-morino-pi          = { workspace = true, features = ["test-support"] }
-morino-service     = { workspace = true, features = ["test-support"] }
-morino-sessions    = { workspace = true, features = ["test-support"] }
-morino-store       = { workspace = true, features = ["test-support"] }
+morino-agents        = { workspace = true, features = ["test-support"] }
+morino-pi            = { workspace = true, features = ["test-support"] }
+morino-service       = { workspace = true, features = ["test-support"] }
+morino-sessions      = { workspace = true, features = ["test-support"] }
+morino-store         = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
 tempfile.workspace   = true

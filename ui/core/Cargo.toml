@@ -4,7 +4,7 @@ name              = "morino-ui-core"
 version.workspace = true
 
 [dependencies]
-getrandom.workspace             = true
+getrandom.workspace           = true
 morino-api.workspace          = true
 morino-client-store.workspace = true
 morino-domain.workspace       = true
@@ -12,10 +12,10 @@ morino-protocol.workspace     = true
 morino-sync.workspace         = true
 morino-transport.workspace    = true
 morino-wire.workspace         = true
-serde.workspace                 = true
-serde_json.workspace            = true
-sha2.workspace                  = true
-tokio.workspace                 = true
+serde.workspace               = true
+serde_json.workspace          = true
+sha2.workspace                = true
+tokio.workspace               = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

@@ -5,8 +5,8 @@ version.workspace = true
 
 [dependencies]
 libc.workspace               = true
-morino-bootstrap.workspace = true
-morino-paths.workspace     = true
+morino-bootstrap.workspace   = true
+morino-paths.workspace       = true
 process-supervisor.workspace = true
 serde.workspace              = true
 serde_json.workspace         = true

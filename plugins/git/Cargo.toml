@@ -4,9 +4,7 @@ name              = "morino-ui-git"
 version.workspace = true
 
 [dependencies]
-libc.workspace                = true
-nsh-base.workspace            = true
-nsh-core.workspace            = true
+libc.workspace              = true
 morino-api.workspace        = true
 morino-domain.workspace     = true
 morino-i18n.workspace       = true
@@ -17,9 +15,11 @@ morino-ui-core.workspace    = true
 morino-ui-kit.workspace     = true
 morino-ui-surface.workspace = true
 morino-wire.workspace       = true
-serde.workspace               = true
-serde_json.workspace          = true
-tokio.workspace               = true
+nsh-base.workspace          = true
+nsh-core.workspace          = true
+serde.workspace             = true
+serde_json.workspace        = true
+tokio.workspace             = true
 
 [features]
 test-support = []

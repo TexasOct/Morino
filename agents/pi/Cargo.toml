@@ -8,18 +8,18 @@ default      = []
 test-support = []
 
 [dependencies]
-anyhow.workspace                  = true
-base64.workspace                  = true
-getrandom.workspace               = true
-libc.workspace                    = true
-nix.workspace                     = true
+anyhow.workspace                = true
+base64.workspace                = true
+getrandom.workspace             = true
+libc.workspace                  = true
 morino-agent-protocol.workspace = true
 morino-domain.workspace         = true
 morino-logging.workspace        = true
 morino-paths.workspace          = true
-serde.workspace                   = true
-serde_json                        = { workspace = true, features = ["raw_value"] }
-tokio.workspace                   = true
+nix.workspace                   = true
+serde.workspace                 = true
+serde_json                      = { workspace = true, features = ["raw_value"] }
+tokio.workspace                 = true
 
 [dev-dependencies]
 tempfile.workspace = true

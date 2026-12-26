@@ -18,9 +18,9 @@ morino-pi                       = { workspace = true, optional = true }
 morino-store.workspace          = true
 morino-sync.workspace           = true
 morino-telemetry.workspace      = true
-serde_json.workspace              = true
+serde_json.workspace            = true
 
 [dev-dependencies]
 anyhow.workspace   = true
-morino-pi        = { workspace = true, features = ["test-support"] }
+morino-pi          = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

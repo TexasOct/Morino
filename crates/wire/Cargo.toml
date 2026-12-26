@@ -6,5 +6,5 @@ version.workspace = true
 [dependencies]
 morino-api.workspace    = true
 morino-domain.workspace = true
-serde.workspace           = true
-serde_json.workspace      = true
+serde.workspace         = true
+serde_json.workspace    = true

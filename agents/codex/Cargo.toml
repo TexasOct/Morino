@@ -4,18 +4,18 @@ name              = "morino-codex"
 version.workspace = true
 
 [dependencies]
-libc.workspace                    = true
-nix.workspace                     = true
+libc.workspace                  = true
 morino-agent-protocol.workspace = true
 morino-domain.workspace         = true
 morino-logging.workspace        = true
 morino-sync.workspace           = true
-serde_json.workspace              = true
-sha2.workspace                    = true
-tokio.workspace                   = true
+nix.workspace                   = true
+serde_json.workspace            = true
+sha2.workspace                  = true
+tokio.workspace                 = true
 
 [dev-dependencies]
 morino-api.workspace   = true
 morino-host.workspace  = true
 morino-store.workspace = true
-tempfile.workspace       = true
+tempfile.workspace     = true

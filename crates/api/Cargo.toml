@@ -4,8 +4,8 @@ name              = "morino-api"
 version.workspace = true
 
 [dependencies]
-base64.workspace          = true
-getrandom.workspace       = true
+base64.workspace        = true
+getrandom.workspace     = true
 morino-domain.workspace = true
 morino-sync.workspace   = true
-serde.workspace           = true
+serde.workspace         = true

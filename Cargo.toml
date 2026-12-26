@@ -1,14 +1,7 @@
 [workspace]
 default-members = ["apps/morino-client", "apps/morino-daemon", "apps/morino-supervisor"]
-members = [
-    "apps/*",
-    "crates/*",
-    "plugins/**/Cargo.toml",
-    "ui/*",
-    "agents/*",
-    "tests",
-]
-resolver = "3"
+members         = ["apps/*", "crates/*", "plugins/**/Cargo.toml", "ui/*", "agents/*", "tests"]
+resolver        = "3"
 
 [workspace.package]
 edition = "2024"
@@ -27,7 +20,7 @@ morino-sync         = { path = "crates/sync" }
 morino-test-support = { path = "crates/test-support" }
 morino-transport    = { path = "crates/transport" }
 morino-wire         = { path = "crates/wire" }
-process-supervisor    = { path = "crates/process-supervisor" }
+process-supervisor  = { path = "crates/process-supervisor" }
 
 # Daemon crates
 morino-agents          = { path = "crates/agents" }

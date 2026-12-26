@@ -76,7 +76,7 @@ path    = "cases/window_reentry.rs"
 morino-client = { path = "../apps/morino-client", features = ["service-tests"] }
 
 [dev-dependencies]
-libc.workspace                  = true
+libc.workspace                = true
 morino-api.workspace          = true
 morino-bootstrap.workspace    = true
 morino-domain.workspace       = true
@@ -94,9 +94,9 @@ morino-ui-settings.workspace  = true
 morino-ui-terminal            = { workspace = true, features = ["test-support"] }
 morino-ui-workspace.workspace = true
 morino-wire.workspace         = true
-serde_json.workspace            = true
-tempfile.workspace              = true
-tokio.workspace                 = true
+serde_json.workspace          = true
+tempfile.workspace            = true
+tokio.workspace               = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 alacritty_terminal.workspace = true

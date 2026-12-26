@@ -4,10 +4,10 @@ name              = "morino-transport"
 version.workspace = true
 
 [dependencies]
-libc.workspace              = true
-nix.workspace               = true
+libc.workspace            = true
 morino-protocol.workspace = true
-rcgen.workspace             = true
-rustls.workspace            = true
-tokio                       = { workspace = true, features = ["io-util"] }
-tokio-rustls.workspace      = true
+nix.workspace             = true
+rcgen.workspace           = true
+rustls.workspace          = true
+tokio                     = { workspace = true, features = ["io-util"] }
+tokio-rustls.workspace    = true

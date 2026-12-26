@@ -5,5 +5,5 @@ name              = "morino-bootstrap"
 version.workspace = true
 
 [dependencies]
-libc.workspace           = true
+libc.workspace         = true
 morino-paths.workspace = true

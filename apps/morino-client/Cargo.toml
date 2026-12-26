@@ -185,8 +185,8 @@ required-features = ["gpui-probes"]
 
 [dev-dependencies]
 morino-store             = { workspace = true, features = ["test-support"] }
-morino-ui-sessions       = { workspace = true, features = ["test-support"] }
 morino-ui-files          = { workspace = true, features = ["test-support"] }
 morino-ui-git            = { workspace = true, features = ["test-support"] }
+morino-ui-sessions       = { workspace = true, features = ["test-support"] }
 morino-ui-terminal       = { workspace = true, features = ["test-support"] }
 morino-ui-text.workspace = true

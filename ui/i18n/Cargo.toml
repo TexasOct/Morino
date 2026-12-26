@@ -4,11 +4,11 @@ name              = "morino-i18n"
 version.workspace = true
 
 [dependencies]
-fluent-bundle.workspace    = true
-jiff.workspace             = true
+fluent-bundle.workspace  = true
+jiff.workspace           = true
 morino-domain.workspace  = true
 morino-logging.workspace = true
-unic-langid.workspace      = true
+unic-langid.workspace    = true
 
 [dev-dependencies]
 fluent-syntax.workspace = true

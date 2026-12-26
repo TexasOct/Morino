@@ -10,5 +10,5 @@ morino-logging.workspace = true
 
 [dev-dependencies]
 morino-agent-protocol.workspace = true
-serde_json.workspace              = true
-tempfile.workspace                = true
+serde_json.workspace            = true
+tempfile.workspace              = true

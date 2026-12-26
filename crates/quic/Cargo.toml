@@ -7,9 +7,9 @@ version.workspace = true
 [dependencies]
 morino-protocol.workspace  = true
 morino-transport.workspace = true
-quinn.workspace              = true
-rcgen.workspace              = true
-rustls.workspace             = true
-sha2.workspace               = true
-tokio.workspace              = true
-x509-parser.workspace        = true
+quinn.workspace            = true
+rcgen.workspace            = true
+rustls.workspace           = true
+sha2.workspace             = true
+tokio.workspace            = true
+x509-parser.workspace      = true

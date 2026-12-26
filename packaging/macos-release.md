@@ -1,6 +1,6 @@
 # Formal macOS release handoff
 
-Internal and formal macOS packaging builds AppKit via `nsh package` (`--client-host appkit` only). On native macOS arm64, `python3 packaging/distribute.py --formal-release` requires all of:
+Internal and formal macOS packaging builds the macOS desktop bundle via `nsh package`. On native macOS arm64, `python3 packaging/distribute.py --formal-release` requires all of:
 
 - `MORINO_SIGN_IDENTITY`: exact available `Developer ID Application: Publisher (TEAMID)` name.
 - `MORINO_EXPECTED_TEAM_ID`: explicitly confirmed nonempty 10-character Apple Team ID.

@@ -191,14 +191,19 @@ class NightlyPredecessorTests(unittest.TestCase):
         notary_assets = [{"name": name} for name in sorted(nightly.FORMAL_NOTARY_EVIDENCE)]
         for assets in (
             [{"name": "Morino-0.1.0-nightly.202612161306+5da457395e46-macos-arm64-appkit-self-signed.dmg"}, *notary_assets],
+            [{"name": "Octarium-0.1.0-nightly.202612161306+5da457395e46-macos-arm64-appkit-self-signed.dmg"}, *notary_assets],
             [{"name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-self-signed.dmg"}, *notary_assets],
             [{"name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-unsigned.dmg"}, *notary_assets],
+            [{"name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-self-signed.dmg"}, *notary_assets],
+            [{"name": "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-unsigned.dmg"}, *notary_assets],
             [{"name": "Morino-0.1.0-nightly.202612180828-macos-arm64-appkit.dmg"}],
+            [{"name": "Morino-0.1.0-nightly.202612180828-macos-arm64.dmg"}],
         ):
             release = {"tag_name": tag, "draft": False, "assets": assets}
             with patch.object(nightly, "api", return_value=release):
                 self.assertTrue(nightly.is_internal_build(manifest), assets[0]["name"])
         for name in (
+            "Morino-0.1.0-nightly.202612180828-macos-arm64.dmg",
             "Morino-0.1.0-nightly.202612180828-macos-arm64-appkit.dmg",
             "Morino-0.1.0-nightly.202612180828+361241c0667f-macos-arm64-appkit-signed.dmg",
         ):
@@ -323,6 +328,46 @@ class NightlyPredecessorTests(unittest.TestCase):
             predecessor.assert_not_called()
             printer.assert_not_called()
 
+    def test_build_without_predecessor_omits_client_host(self):
+        with patch.dict(os.environ, {"MORINO_OTA_PREDECESSOR": ""}), \
+                patch.object(nightly.subprocess, "run") as run:
+            nightly.build()
+        command = run.call_args.args[0]
+        self.assertEqual(command[1:], ["packaging/distribute.py", "--formal-release"])
+        self.assertNotIn("--client-host", command)
+
+    def test_build_accepts_legacy_appkit_and_framework_free_predecessor_dmgs(self):
+        tag = "nightly-202612180911-4fd6cf8ef368"
+        manifest = {
+            "id": "app.morino.client",
+            "platforms": {"macos-aarch64": {
+                "url": f"https://github.com/{nightly.REPO}/releases/download/{tag}/Morino.tar.gz"
+            }},
+        }
+        for dmg_name in (
+            "Morino-0.1.0-nightly.202612180911-macos-arm64-appkit.dmg",
+            "Morino-0.1.0-nightly.202612180911-macos-arm64.dmg",
+        ):
+            with self.subTest(dmg_name=dmg_name):
+                release = {"tag_name": tag, "assets": [{"name": dmg_name}]}
+                env = {
+                    "MORINO_OTA_PREDECESSOR": tag,
+                    "MORINO_BUNDLE_ID": "app.morino.client",
+                }
+                with patch.dict(os.environ, env), \
+                        patch.object(nightly, "predecessor", return_value=manifest), \
+                        patch.object(nightly, "api", return_value=release), \
+                        patch.object(nightly, "download", return_value=Path(dmg_name)), \
+                        patch.object(nightly, "run") as run_cmd, \
+                        patch.object(nightly.subprocess, "run") as sub_run:
+                    nightly.build()
+                command = sub_run.call_args.args[0]
+                self.assertEqual(command[1:3], ["packaging/distribute.py", "--formal-release"])
+                self.assertNotIn("--client-host", command)
+                self.assertEqual(command[3], "--client-only-from")
+                self.assertEqual(command[4].name, "Morino.app")
+                self.assertEqual(run_cmd.call_args_list[-1].args[:2], ("hdiutil", "detach"))
+
 
 class InstallerReleaseTests(unittest.TestCase):
     def test_collect_attaches_and_hashes_daemon_installer(self):
@@ -339,7 +384,7 @@ class InstallerReleaseTests(unittest.TestCase):
 
         mac = root / "release-candidate"
         mac.mkdir()
-        dmg = mac / f"Morino-{version}-macos-arm64-appkit.dmg"
+        dmg = mac / f"Morino-{version}-macos-arm64.dmg"
         dmg.write_bytes(b"dmg fixture")
         tar = mac / f"Morino-{version}-macos-aarch64.tar.gz"
         tar.write_bytes(b"tar fixture")
@@ -348,7 +393,6 @@ class InstallerReleaseTests(unittest.TestCase):
             "source_commit": commit,
             "source_dirty": False,
             "target": "darwin-arm64",
-            "client_host": "appkit",
             "mode": None,
             "nightly_identity": identity,
             "self_signed_fingerprint": fingerprint,
@@ -395,7 +439,7 @@ class InstallerReleaseTests(unittest.TestCase):
                 output, version, identity, commit
             )
 
-        self.assertEqual(selected_dmg, output / f"Morino-{identity}-macos-arm64-appkit.dmg")
+        self.assertEqual(selected_dmg, output / f"Morino-{identity}-macos-arm64.dmg")
         self.assertEqual(
             [p.name for p in archives],
             [f"Morino-{identity}-macos-aarch64.tar.gz", f"Morino-{identity}-linux-x86_64.tar.gz"],

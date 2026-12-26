@@ -61,13 +61,12 @@ def collect(output, version, identity, commit):
     mac_provenance = json.loads((mac / "build-provenance.json").read_text())
     manual = os.environ.get("RELEASE_MANUAL_NIGHTLY") == "true"
     if manual:
-        image = f"Morino-{version}-macos-arm64-appkit.dmg"
+        image = f"Morino-{version}-macos-arm64.dmg"
         tar_name = f"Morino-{version}-macos-aarch64.tar.gz"
         require(
             mac_provenance["source_commit"] == commit
             and not mac_provenance["source_dirty"]
             and mac_provenance["target"] == "darwin-arm64"
-            and mac_provenance["client_host"] == "appkit"
             and mac_provenance.get("mode") is None
             and mac_provenance.get("nightly_identity") == identity
             and mac_provenance.get("self_signed_fingerprint")
@@ -357,7 +356,7 @@ def publish():
         flags = ["--prerelease"] if nightly else []
         notes = f"Morino {channel} for macOS and Linux. Source: `{commit}`."
         if manual:
-            notes += "\n\nThe macOS AppKit DMG uses the TexasOct self-signed certificate and requires manual installation."
+            notes += "\n\nThe macOS DMG uses the TexasOct self-signed certificate and requires manual installation."
         else:
             notes += "\n\nFor a first macOS installation, download the DMG. The in-app updater uses the signed `.tar.gz` archive."
         notes_file = root / "release-notes.md"

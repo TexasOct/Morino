@@ -489,10 +489,10 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertIn("nightly", updater_cfg["channels"])
 
             dmg = next(stage.glob("*.dmg"))
-            self.assertEqual(dmg.name, f"Morino-{distribute.VERSION}-macos-arm64-appkit.dmg")
-            self.assertEqual(
-                distribute.json.loads((stage / "build-provenance.json").read_text())["client_host"],
-                "appkit",
+            self.assertEqual(dmg.name, f"Morino-{distribute.VERSION}-macos-arm64.dmg")
+            self.assertNotIn(
+                "client_host",
+                distribute.json.loads((stage / "build-provenance.json").read_text()),
             )
             self.assertEqual(dmg.read_bytes(), b"final stapled image")
             archive = stage / f"Morino-{distribute.VERSION}-macos-aarch64.tar.gz"
@@ -733,27 +733,28 @@ class FormalReleaseTests(unittest.TestCase):
             patch.object(distribute, "run", return_value=artifacts),
             self.assertRaisesRegex(RuntimeError, "morino-supervisor"),
         ):
-            distribute.build_binaries("appkit")
+            distribute.build_binaries()
 
     def test_darwin_build_requests_service_binaries_only(self):
         with (
             patch.object(distribute.platform, "system", return_value="Darwin"),
             patch.object(distribute, "run", side_effect=self.fake_tools([])) as run,
         ):
-            result = distribute.build_binaries("appkit")
+            result = distribute.build_binaries()
             self.assertEqual(len(result), 2)
         command = run.call_args.args
         self.assertIn("morino-daemon", command)
         self.assertIn("morino-supervisor", command)
         self.assertNotIn("morino-client", command)
-        self.assertIn("morino-client/appkit", command)
+        self.assertNotIn("--no-default-features", command)
+        self.assertNotIn("--features", command)
 
     def test_client_only_build_skips_cargo_build_on_darwin(self):
         with (
             patch.object(distribute.platform, "system", return_value="Darwin"),
             patch.object(distribute, "run") as run,
         ):
-            result = distribute.build_binaries("appkit", client_only=True)
+            result = distribute.build_binaries(client_only=True)
             self.assertEqual(result, ())
         run.assert_not_called()
 

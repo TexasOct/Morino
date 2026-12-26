@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -128,7 +129,7 @@ class ReleaseGates(unittest.TestCase):
         self.addCleanup(os.chdir, previous)
         path = Path("release-candidate")
         path.mkdir()
-        dmg = "Morino-0.1.0-macos-arm64-appkit.dmg"
+        dmg = "Morino-0.1.0-macos-arm64.dmg"
         (path / dmg).write_bytes(b"fixture")
         digest = hashlib.sha256(b"fixture").hexdigest()
         archive = "Morino-0.1.0-macos-aarch64.tar.gz"
@@ -139,7 +140,6 @@ class ReleaseGates(unittest.TestCase):
             "source_dirty": False,
             "target": "darwin-arm64",
             "mode": "formal-release",
-            "client_host": "appkit",
             "artifacts": {dmg: digest, archive: tar_digest},
             "team_id": "TEAM",
             "bundle_id": "example.app",
@@ -156,15 +156,18 @@ class ReleaseGates(unittest.TestCase):
         ):
             ci.candidate()
             self.assertTrue(Path("release-notes.md").exists())
-            # A candidate whose provenance names no packaged host cannot decide
-            # which artifact the release publishes.
             restated = path / "build-provenance.json"
             restated.write_text(
-                json.dumps({k: v for k, v in provenance.items() if k != "client_host"})
+                json.dumps({k: v for k, v in provenance.items() if k != "target"})
             )
             with self.assertRaises(RuntimeError):
                 ci.candidate()
             restated.write_text(json.dumps(provenance))
+            legacy_dmg = path / "Morino-0.1.0-macos-arm64-appkit.dmg"
+            (path / dmg).rename(legacy_dmg)
+            with self.assertRaises(FileNotFoundError):
+                ci.candidate()
+            legacy_dmg.rename(path / dmg)
             (path / "notary-submit.json").write_text('{"status":"Invalid","id":"id"}')
             with self.assertRaises(RuntimeError):
                 ci.candidate()
@@ -172,6 +175,28 @@ class ReleaseGates(unittest.TestCase):
             (path / archive).write_bytes(b"corrupt")
             with self.assertRaises(RuntimeError):
                 ci.candidate()
+
+    def test_workflows_have_no_duplicate_secret_keys_or_redundant_fallbacks(self):
+        workflows = Path(__file__).parent
+        app_release = (workflows / "app-release.yml").read_text(encoding="utf-8")
+        in_secrets = False
+        secret_keys = []
+        for line in app_release.splitlines():
+            if line == "    secrets:":
+                in_secrets = True
+                continue
+            if in_secrets:
+                if line and not line.startswith("      "):
+                    break
+                match = re.match(r"^      ([A-Z0-9_]+):$", line)
+                if match:
+                    secret_keys.append(match.group(1))
+        self.assertTrue(secret_keys)
+        self.assertEqual(len(secret_keys), len(set(secret_keys)), secret_keys)
+        for workflow in sorted(workflows.glob("*.yml")):
+            text = workflow.read_text(encoding="utf-8")
+            redundant = re.findall(r"(secrets\.[A-Z0-9_]+)\s*\|\|\s*\1\b", text)
+            self.assertEqual(redundant, [], f"{workflow.name}: {redundant}")
 
 
 if __name__ == "__main__":

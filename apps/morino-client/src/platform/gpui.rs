@@ -37,6 +37,7 @@ pub(crate) fn bootstrap_tsx_host() -> bool {
             if startup::test_mode() {
                 return Ok(());
             }
+            startup::ensure_current_layout().map_err(|_| ())?;
             let input = startup::prepare_tsx_launch();
             let session =
                 startup::prepare_session(Host::Gpui, input.profile, input.mode).map_err(|_| ())?;

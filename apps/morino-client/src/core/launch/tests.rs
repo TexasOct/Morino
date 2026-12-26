@@ -253,3 +253,33 @@ fn argument_validation_precedes_profile_and_native_startup() {
         );
     }
 }
+
+#[test]
+fn tsx_bootstrap_adopts_current_layout_before_launch_and_session() {
+    for (name, source) in [
+        ("appkit.rs", include_str!("../../platform/appkit.rs")),
+        ("gpui.rs", include_str!("../../platform/gpui.rs")),
+    ] {
+        let bootstrap = source
+            .split("pub(crate) fn bootstrap_tsx_host(")
+            .nth(1)
+            .unwrap_or_else(|| panic!("{name} exposes TSX bootstrap"));
+        let ensure = bootstrap
+            .find("startup::ensure_current_layout()")
+            .unwrap_or_else(|| panic!("{name}: TSX bootstrap must adopt current layout"));
+        let launch = bootstrap
+            .find("startup::prepare_tsx_launch()")
+            .unwrap_or_else(|| panic!("{name}: TSX bootstrap resolves launch profile"));
+        let session = bootstrap
+            .find("startup::prepare_session(")
+            .unwrap_or_else(|| panic!("{name}: TSX bootstrap prepares session"));
+        assert!(
+            ensure < launch,
+            "{name}: ensure_current_layout must run before prepare_tsx_launch"
+        );
+        assert!(
+            ensure < session,
+            "{name}: ensure_current_layout must run before prepare_session"
+        );
+    }
+}

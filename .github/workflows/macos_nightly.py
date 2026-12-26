@@ -150,7 +150,7 @@ def is_internal_release(tag):
     names = {asset["name"] for asset in release["assets"]}
     legacy_internal = any(
         re.fullmatch(
-            r"(?:Morino|Morino)-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg",
+            r"(?:Morino|Octarium)-[A-Za-z0-9.+-]+-macos-arm64(?:-appkit)?-(unsigned|self-signed)\.dmg",
             name,
         )
         is not None
@@ -189,8 +189,6 @@ def build():
         sys.executable,
         "packaging/distribute.py",
         "--formal-release",
-        "--client-host",
-        "appkit",
     ]
     tag = os.environ["MORINO_OTA_PREDECESSOR"]
     if not tag:
@@ -209,11 +207,11 @@ def build():
             a
             for a in release["assets"]
             if re.fullmatch(
-                r"Morino-[A-Za-z0-9.+-]+-macos-arm64-appkit(?:-signed)?\.dmg",
+                r"Morino-[A-Za-z0-9.+-]+-macos-arm64(?:-appkit)?(?:-signed)?\.dmg",
                 a["name"],
             )
         ]
-        require(len(dmg_assets) == 1, "The predecessor must include a formal AppKit DMG")
+        require(len(dmg_assets) == 1, "The predecessor must include a formal macOS DMG")
         image = download(tag, dmg_assets[0]["name"], root)
         mount = root / "mounted"
         mount.mkdir()

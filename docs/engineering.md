@@ -156,16 +156,12 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
 独立 daemon 使用单独的 [CI 打包与部署流程](../packaging/daemon/README.md)，不依赖桌面工件。
 
 ```sh
-python3 packaging/distribute.py                                  # 内部 macOS arm64 .app / .dmg（AppKit 宿主）
-python3 packaging/distribute.py --client-host gpui \
-    --output-dir target/distribution/morino-gpui              # 同一打包流程的 GPUI 宿主
+python3 packaging/distribute.py                                  # 内部 macOS arm64 .app / .dmg / OTA .tar.gz
 ```
 
 - 只在原生 macOS arm64 目标上构建；历史 Linux 打包流程不构成当前支持声明。
-- AppKit 与 GPUI 的打包依赖图各自只包含所选的 NSH 后端。两种宿主仍复用 Composer 和终端的原生 AppKit 控件，并通过 `morino-plugin-sdk` 的通用 `NativeViewRegistrar` 接通插件自带的跨平台原生视图（如浏览器 `WKWebView`）。GPUI 原生测试使用上面的显式 feature，AppKit 的导航探针随默认测试运行。
-- macOS 产物从当前工作区一起构建 `morino`、`morino-daemon`、`morino-supervisor`，不再打包 Chromium/CEF framework 或 helper 子进程。打包在签名前校验 `.app` 只包含 `Contents/MacOS` 下的三个可执行文件；不接受其他原生库、framework 或移动端安装包，并在 `Contents/Info.plist` 中配置 `NSAppTransportSecurity.NSAllowsLocalNetworking = true` 以支持本地开发服务器。重复构建可用 `--output-dir target/distribution/<新目录>`。
-- macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、关闭客户端或取消；隐藏保留 Dock 图标，关闭客户端转入只有菜单栏的驻留态。两者都不停止 daemon，退出 Morino 才停止 supervisor 与其 worker。从菜单栏或 Dock 恢复同一窗口。默认打包 AppKit 宿主，`--client-host gpui` 用同一条流水线打包 GPUI 宿主，产物文件名带宿主名，两个包是同一 bundle id 的两个宿主，同时安装会互相替换。
-- 菜单栏与关窗选择由 app 侧实现，GPUI 上游只提供通用接缝，补丁里不承载 Morino 代码。
+- macOS 打包通过 `nsh package --target macos` 构建桌面 `.app`，不再在打包参数、产物文件名或 provenance 中写入渲染框架名；输出为 `Morino-<version>-macos-arm64.dmg` 与 `Morino-<version>-macos-aarch64.tar.gz`。
+- macOS 产物同时从当前工作区构建 `morino-daemon`、`morino-supervisor`，与客户端一起装入 `Contents/MacOS`（不再打包 Chromium/CEF framework 或 helper 子进程）；浏览器通过 `morino-plugin-sdk` 的通用 `NativeViewRegistrar` 使用宿主系统原生 `WKWebView`。打包在签名前校验 `.app` 只包含 `Contents/MacOS` 下的三个可执行文件，不接受其他原生库、framework 或移动端安装包，并在 `Contents/Info.plist` 中配置 `NSAppTransportSecurity.NSAllowsLocalNetworking = true` 以支持本地开发服务器。重复构建可用 `--output-dir target/distribution/<新目录>`。
 - 包内三个二进制按「运行中可执行文件的同目录」解析（`<bundle>/Contents/MacOS`），不受环境变量或任何持久化路径影响；部署目录只写运行时状态。
 - 启动环境每次重新发现：`PATH` 取环境值 ⊕ 安装目录推导 ⊕ 登录 shell 的 `PATH`，所以 Finder 启动也能找到用户自备的 Node 与 Pi。
 - 用户自备兼容的 Node、Pi agent（> 1.2.0）与插件。

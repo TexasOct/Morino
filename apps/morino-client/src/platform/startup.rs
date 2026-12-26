@@ -75,6 +75,16 @@ pub(crate) fn prepare_cli() -> Result<LaunchInput, ExitCode> {
     Ok(LaunchInput { profile, mode })
 }
 
+/// Adopts the current per-user layout before opening any client store or
+/// profile registration. Mirrors `main.rs` for the TSX NSH runner entry.
+pub(crate) fn ensure_current_layout() -> Result<(), ExitCode> {
+    if let Err(error) = morino_bootstrap::layout::ensure_current_layout() {
+        eprintln!("morino layout upgrade failed: {error}");
+        return Err(ExitCode::FAILURE);
+    }
+    Ok(())
+}
+
 /// Resolves launch profile/mode for the TSX entry, honoring `--socket` and
 /// `--daemon` overrides while tolerating NSH runner flags.
 pub(crate) fn prepare_tsx_launch() -> LaunchInput {

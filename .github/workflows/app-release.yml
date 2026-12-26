@@ -30,20 +30,6 @@ on:
         required: false
       MORINO_SELF_SIGNED_PASSWORD:
         required: false
-      MORINO_CERTIFICATE_P12_BASE64:
-        required: false
-      MORINO_CERTIFICATE_PASSWORD:
-        required: false
-      MORINO_NOTARY_KEY_P8_BASE64:
-        required: false
-      MORINO_NOTARY_KEY_ID:
-        required: false
-      MORINO_NOTARY_ISSUER_ID:
-        required: false
-      MORINO_SELF_SIGNED_P12_BASE64:
-        required: false
-      MORINO_SELF_SIGNED_PASSWORD:
-        required: false
 
 permissions:
   contents: read
@@ -58,7 +44,10 @@ jobs:
           ref: ${{ inputs.commit }}
           persist-credentials: false
       - name: Release regression tests
-        run: python3 -B -m unittest discover -s .github/workflows -p 'test_macos_*.py' -v
+        run: |
+          python3 -B -m unittest discover -s .github/workflows -p 'test_macos_*.py' -v
+          python3 scripts/sync_tsx_aliases.py --check
+          python3 scripts/sync_client_plugins.py --check
       - name: Linux build and packaging dependencies
         run: |
           sudo apt-get update
@@ -162,16 +151,18 @@ jobs:
         run: |
           python3 -B -m unittest discover -s .github/workflows -p 'test_macos_*.py' -v
           python3 -m unittest discover -s packaging -p 'test_*.py' -v
+          python3 scripts/sync_tsx_aliases.py --check
+          python3 scripts/sync_client_plugins.py --check
           node --test agents/pi/tests/node/*.test.mjs
           cargo test -p morino-pi --all-targets --locked -- --test-threads=1
       - name: Provision isolated signing and notarization credentials
         if: inputs.manual_nightly != 'true'
         env:
-          MORINO_CERTIFICATE_P12_BASE64: ${{ secrets.MORINO_CERTIFICATE_P12_BASE64 || secrets.MORINO_CERTIFICATE_P12_BASE64 }}
-          MORINO_CERTIFICATE_PASSWORD: ${{ secrets.MORINO_CERTIFICATE_PASSWORD || secrets.MORINO_CERTIFICATE_PASSWORD }}
-          MORINO_NOTARY_KEY_P8_BASE64: ${{ secrets.MORINO_NOTARY_KEY_P8_BASE64 || secrets.MORINO_NOTARY_KEY_P8_BASE64 }}
-          MORINO_NOTARY_KEY_ID: ${{ secrets.MORINO_NOTARY_KEY_ID || secrets.MORINO_NOTARY_KEY_ID }}
-          MORINO_NOTARY_ISSUER_ID: ${{ secrets.MORINO_NOTARY_ISSUER_ID || secrets.MORINO_NOTARY_ISSUER_ID }}
+          MORINO_CERTIFICATE_P12_BASE64: ${{ secrets.MORINO_CERTIFICATE_P12_BASE64 }}
+          MORINO_CERTIFICATE_PASSWORD: ${{ secrets.MORINO_CERTIFICATE_PASSWORD }}
+          MORINO_NOTARY_KEY_P8_BASE64: ${{ secrets.MORINO_NOTARY_KEY_P8_BASE64 }}
+          MORINO_NOTARY_KEY_ID: ${{ secrets.MORINO_NOTARY_KEY_ID }}
+          MORINO_NOTARY_ISSUER_ID: ${{ secrets.MORINO_NOTARY_ISSUER_ID }}
         run: python3 .github/workflows/macos_release.py credentials
       - name: Formal signed and notarized DMG (no fallback)
         if: inputs.manual_nightly != 'true'
@@ -190,8 +181,8 @@ jobs:
         if: inputs.manual_nightly == 'true'
         env:
           MORINO_SELF_SIGNED_FINGERPRINT: ${{ vars.MORINO_SELF_SIGNED_FINGERPRINT }}
-          MORINO_SELF_SIGNED_P12_BASE64: ${{ secrets.MORINO_SELF_SIGNED_P12_BASE64 || secrets.MORINO_SELF_SIGNED_P12_BASE64 }}
-          MORINO_SELF_SIGNED_PASSWORD: ${{ secrets.MORINO_SELF_SIGNED_PASSWORD || secrets.MORINO_SELF_SIGNED_PASSWORD }}
+          MORINO_SELF_SIGNED_P12_BASE64: ${{ secrets.MORINO_SELF_SIGNED_P12_BASE64 }}
+          MORINO_SELF_SIGNED_PASSWORD: ${{ secrets.MORINO_SELF_SIGNED_PASSWORD }}
         run: python3 .github/workflows/macos_release.py self-signed-credentials
       - name: Package self-signed Nightly
         if: inputs.manual_nightly == 'true'

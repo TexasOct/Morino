@@ -31,8 +31,6 @@ GITHUB_REPO = "TexasOct/Morino"
 NIGHTLY_MANIFEST_URL = (
     f"https://github.com/{GITHUB_REPO}/releases/download/nightly/latest.json"
 )
-CLIENT_HOSTS = ("appkit",)
-DEFAULT_CLIENT_HOST = "appkit"
 DEFAULT_BUNDLE_ID = "app.morino.client"
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
     "version"
@@ -339,10 +337,8 @@ def configure_macos_plist(app):
         plistlib.dump(info, stream)
 
 
-def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
+def macos(stage, daemon, supervisor, release=None, *,
           client_only_from=None, identity=None):
-    if host not in CLIENT_HOSTS:
-        raise RuntimeError(f"Unsupported macOS packaging client host: {host}")
     retained = None
     if client_only_from is not None:
         if not release or client_only_from.name != "Morino.app":
@@ -499,7 +495,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     image.mkdir()
     run("ditto", app, image / app.name)
     (image / "Applications").symlink_to("/Applications")
-    dmg = stage / f"Morino-{VERSION}-macos-arm64-{host}.dmg"
+    dmg = stage / f"Morino-{VERSION}-macos-arm64.dmg"
     create_dmg(image, dmg)
     profile = os.environ.get("MORINO_NOTARY_PROFILE")
     if fingerprint:
@@ -696,10 +692,8 @@ def verify_layout(root):
     print(f"Morino-only layout passed: {root}", flush=True)
 
 
-def build_binaries(host=DEFAULT_CLIENT_HOST, *, client_only=False):
+def build_binaries(*, client_only=False):
     """Build Cargo executables not produced by `nsh package` (or Linux client + companions)."""
-    if host not in CLIENT_HOSTS:
-        raise RuntimeError(f"Unsupported packaging client host: {host}")
     env = os.environ.copy()
     is_darwin = platform.system() == "Darwin"
     if is_darwin:
@@ -707,7 +701,7 @@ def build_binaries(host=DEFAULT_CLIENT_HOST, *, client_only=False):
             return ()
         packages = ["morino-daemon", "morino-supervisor"]
         names = list(SERVICE_BINARIES)
-        extra_flags = ["--no-default-features", "--features", f"morino-client/{host}"]
+        extra_flags = []
     else:
         packages = ["morino-client", "morino-daemon", "morino-supervisor"]
         names = ["morino", "morino-daemon", "morino-supervisor"]
@@ -763,11 +757,6 @@ def main():
         help="Internal build output parent (a fresh platform subdirectory is required)",
     )
     parser.add_argument(
-        "--client-host",
-        choices=CLIENT_HOSTS,
-        help=f"macOS NSH client host to package (default: {DEFAULT_CLIENT_HOST})",
-    )
-    parser.add_argument(
         "--formal-release",
         action="store_true",
         help="Require macOS Developer ID, expected publisher and notarization",
@@ -783,8 +772,6 @@ def main():
         args.verify or args.output_dir or platform.system() != "Darwin" or platform.machine() != "arm64"
     ):
         parser.error("--formal-release requires a native macOS arm64 build")
-    if args.client_host and platform.system() != "Darwin":
-        parser.error("--client-host picks a macOS NSH host")
     release = release_config() if args.formal_release else None
     if args.verify:
         verify_layout(args.verify)
@@ -792,14 +779,13 @@ def main():
     native = {("Darwin", "arm64"): "darwin-arm64", ("Linux", "x86_64"): "linux-x64"}[
         (platform.system(), platform.machine())
     ]
-    host = args.client_host or DEFAULT_CLIENT_HOST
     stage = Path(args.output_dir or OUT) / native
     if stage.exists():
         parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
-    package(args, release, native, host, stage)
+    package(args, release, native, stage)
 
 
-def package(args, release, native, host, stage):
+def package(args, release, native, stage):
     commit = run("git", "rev-parse", "HEAD", cwd=ROOT)
     identity = nightly_identity(commit, requested=args.nightly)
     if identity:
@@ -807,7 +793,6 @@ def package(args, release, native, host, stage):
     stage.mkdir(parents=True, exist_ok=False)
     if native == "darwin-arm64":
         built = build_binaries(
-            host,
             client_only=bool(args.client_only_from),
         )
         if args.client_only_from:
@@ -815,14 +800,13 @@ def package(args, release, native, host, stage):
         else:
             daemon, supervisor = built
     else:
-        binary, daemon, supervisor = build_binaries(host)
+        binary, daemon, supervisor = build_binaries()
 
     provenance = {
         "source_commit": commit,
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
         "rust": run("rustc", "--version"),
         "target": native,
-        "client_host": host if native == "darwin-arm64" else "appkit",
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
         "payload": "Morino client, daemon and local supervisor only; user-managed Node/Pi/plugins",
     }
@@ -841,7 +825,6 @@ def package(args, release, native, host, stage):
             daemon,
             supervisor,
             release,
-            host,
             client_only_from=args.client_only_from,
             identity=identity,
         )

@@ -13,10 +13,6 @@ import sys
 import tomllib
 from pathlib import Path
 
-# The macOS NSH client hosts `packaging/distribute.py` can package. A formal
-# candidate names the one it was built with in its own artifact name.
-CLIENT_HOSTS = ("appkit",)
-
 
 def run(*args):
     if args[0] == "git" and os.environ.get("GH_TOKEN"):
@@ -259,13 +255,8 @@ def cleanup():
 def candidate():
     path = Path("release-candidate")
     provenance = json.loads((path / "build-provenance.json").read_text())
-    # The artifact carries the NSH client host it was packaged with; read it from
-    # the candidate's own provenance so the gate checks the name it was built for.
-    host = provenance.get("client_host")
-    if host not in CLIENT_HOSTS:
-        raise RuntimeError("Formal candidate names no packaged NSH client host")
     version = required("RELEASE_VERSION")
-    dmg = f"Morino-{version}-macos-arm64-{host}.dmg"
+    dmg = f"Morino-{version}-macos-arm64.dmg"
     digest = hashlib.sha256((path / dmg).read_bytes()).hexdigest()
     archive = f"Morino-{version}-macos-aarch64.tar.gz"
     tar_digest = hashlib.sha256((path / archive).read_bytes()).hexdigest()

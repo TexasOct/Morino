@@ -223,6 +223,7 @@ function RootWindow() {
   bindPreferencesState();
   bindLocaleState();
   const height = () => titlebarHeight();
+  const systemWindowControls = platform.os === "macos";
   return (
     <Window
       id="main"
@@ -237,7 +238,10 @@ function RootWindow() {
       titleBar={{
         style: "hidden",
         height: height(),
-        controlsOffset: { x: 9, y: windowControlInset(height()) },
+        controls: systemWindowControls ? "system" : "app",
+        controlsOffset: systemWindowControls
+          ? { x: 9, y: windowControlInset(height()) }
+          : undefined,
       }}
       transparent={materialActive()}
       backdrop={materialActive() && materialHost() === "gpui" ? "window" : "none"}

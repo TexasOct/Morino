@@ -1,5 +1,11 @@
 import { open, test } from "nsh/test";
+import { LAYOUT } from "@morino/kit";
 import { trayMenuItems } from "@/host/desktop";
+import {
+  computeTitlebarLeftClearance,
+  MACOS_TRAFFIC_LIGHTS_FALLBACK_WIDTH,
+  usesCustomWindowControls,
+} from "@/host/window";
 import { hostProfile, quantizeWindowGeometry, t } from "@/state";
 import { MorinoHost } from "morino-client/native";
 
@@ -228,4 +234,119 @@ test("host profile exposes geometry quantum", () => {
   } else {
     check(quantizeWindowGeometry(1180.4) === 1180.4, "exact host must not snap geometry");
   }
+});
+
+test("titlebar clearance and custom window control gating match platform rules", () => {
+  check(
+    computeTitlebarLeftClearance("macos", "normal", 78) === 78,
+    "macOS windowed uses reported titleBar left area",
+  );
+  check(
+    computeTitlebarLeftClearance("macos", "normal", 0) === MACOS_TRAFFIC_LIGHTS_FALLBACK_WIDTH,
+    "macOS windowed falls back to traffic lights width before report",
+  );
+  check(
+    computeTitlebarLeftClearance("macos", "fullScreen", 0) === LAYOUT.canvasInset,
+    "macOS fullscreen collapses clearance when traffic lights are hidden",
+  );
+  check(
+    computeTitlebarLeftClearance("macos", "fullScreen", 78) === 78,
+    "macOS fullscreen restores clearance when traffic lights reveal on hover",
+  );
+  for (const os of ["windows", "linux"]) {
+    for (const mode of ["normal", "maximized", "fullScreen"] as const) {
+      check(
+        computeTitlebarLeftClearance(os, mode, 0) === LAYOUT.canvasInset,
+        `${os} ${mode} uses canvas inset`,
+      );
+    }
+  }
+  check(usesCustomWindowControls("windows"), "windows uses custom controls");
+  check(usesCustomWindowControls("linux"), "linux uses custom controls");
+  check(!usesCustomWindowControls("macos"), "macos keeps system traffic lights");
+  check(!usesCustomWindowControls("ios"), "ios has no window controls");
+  check(!usesCustomWindowControls("android"), "android has no window controls");
+  check(!usesCustomWindowControls("web"), "web has no window controls");
+});
+
+test("macOS fullscreen collapses left titlebar clearance and exit restores it", async () => {
+  const app = await open("./fixtures/TitlebarFullscreenHarness.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "macos",
+  });
+  await app.waitFor("id:titlebar-brand-logo");
+  check(app.count("id:window-controls") === 0, "macOS must not render custom window controls");
+  const normalX = app.layout("id:titlebar-brand-logo")!.x;
+  check(normalX >= MACOS_TRAFFIC_LIGHTS_FALLBACK_WIDTH, `expected normal clearance >= 76, got ${normalX}`);
+
+  await app.press("id:enter-fullscreen");
+  await app.waitUntil(() => app.window("main").state()?.mode === "fullScreen", { timeout: 3000 });
+  await app.waitUntil(() => app.layout("id:titlebar-brand-logo")!.x <= 12, { timeout: 3000 });
+
+  await app.press("id:exit-fullscreen");
+  await app.waitUntil(() => app.window("main").state()?.mode === "normal", { timeout: 3000 });
+  await app.waitUntil(
+    () => app.layout("id:titlebar-brand-logo")!.x >= MACOS_TRAFFIC_LIGHTS_FALLBACK_WIDTH,
+    { timeout: 3000 },
+  );
+});
+
+for (const os of ["windows", "linux"] as const) {
+  test(`${os} renders custom window controls and handles maximize, minimize, close and compact width`, async () => {
+    const app = await open("../../App.tsx", {
+      width: 1180,
+      height: 780,
+      platform: os,
+    });
+    await app.waitFor("id:session-mounts-1");
+    await app.waitFor("id:window-control-minimize");
+    await app.waitFor("id:window-control-maximize");
+    await app.waitFor("id:window-control-close");
+    check(
+      app.layout("id:titlebar-brand-logo")!.x <= 12,
+      `${os} titlebar logo should not reserve macOS traffic-light space`,
+    );
+
+    await app.press("id:window-control-maximize");
+    await app.waitUntil(() => app.window("main").state()?.mode === "maximized", { timeout: 3000 });
+    check(
+      app.accessibility("id:window-control-maximize")?.label === t("window-control-restore"),
+      `${os} maximize label should switch to restore`,
+    );
+
+    await app.press("id:window-control-maximize");
+    await app.waitUntil(() => app.window("main").state()?.mode === "normal", { timeout: 3000 });
+    check(
+      app.accessibility("id:window-control-maximize")?.label === t("window-control-maximize"),
+      `${os} restore label should switch back to maximize`,
+    );
+
+    await app.press("id:window-control-close");
+    await app.waitFor("id:close-choice-dialog");
+    await app.press("id:close-choice-cancel");
+    await app.waitFor("id:close-choice-dialog", { state: "gone" });
+
+    await app.setViewport(480, 780);
+    await app.waitFor("id:shell-titlebar-mobile");
+    check(app.count("id:window-control-minimize") === 1, `${os} keeps minimize in compact width`);
+    check(app.count("id:window-control-maximize") === 1, `${os} keeps maximize in compact width`);
+    check(app.count("id:window-control-close") === 1, `${os} keeps close in compact width`);
+
+    await app.press("id:window-control-minimize");
+    await app.waitUntil(() => app.window("main").state()?.minimized === true, { timeout: 3000 });
+  });
+}
+
+test("windows custom maximize control restores from fullscreen", async () => {
+  const app = await open("./fixtures/TitlebarFullscreenHarness.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "windows",
+  });
+  await app.waitFor("id:window-control-maximize");
+  await app.press("id:enter-fullscreen");
+  await app.waitUntil(() => app.window("main").state()?.mode === "fullScreen", { timeout: 3000 });
+  await app.press("id:window-control-maximize");
+  await app.waitUntil(() => app.window("main").state()?.mode === "normal", { timeout: 3000 });
 });

@@ -5,12 +5,13 @@ import {
   glassShadow,
   Icon,
   LAYOUT,
+  MOTION,
   MOTION_CLASS,
   StatusDot,
   type IconName,
   type StatusTone,
 } from "@morino/kit";
-import { computed, platform, Scroll, Text, token, View } from "nsh";
+import { computed, effect, platform, reduceMotion, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar as titleBarArea } from "nsh/desktop";
 import { getAddMenuEntries, getPanelSpec } from "@/plugins/registry";
@@ -40,9 +41,20 @@ import {
   uiTypeStyle,
   workspace,
 } from "@/state";
-import { titlebarHeight } from "@/host/window";
+import {
+  computeTitlebarLeftClearance,
+  getWindowMode,
+  isWindowForeground,
+  isWindowMaximizedOrFullscreen,
+  minimizeMainWindow,
+  requestCloseMainWindow,
+  titlebarHeight,
+  toggleMaximizeMainWindow,
+  usesCustomWindowControls,
+} from "@/host/window";
 import { hostDotClass, hostDotToken, hostMenuPhaseLabelKey, selectedHostPhase } from "@/hosts/model";
 import { workspaceHostLabel } from "@/shell/sidebar/model";
+import { sidebarTooltip } from "@/shell/sidebar/SidebarControls";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
 
 function phaseTone(phase: string): StatusTone {
@@ -276,11 +288,24 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
   const hasWorkspace = () => workspace().selectedWorkspaceKey !== null || getOpenPanels().length > 0;
 
   const addMenuItems = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
+  let rowRef: ViewRef | null = null;
+  let prevClearance: number | null = null;
+  effect(() => {
+    const next = props.leftClearance();
+    if (prevClearance !== null && prevClearance !== next && !reduceMotion()) {
+      rowRef?.animateLayout({ type: "easeOut", duration: MOTION.fastMs });
+    }
+    prevClearance = next;
+  });
 
   return (
     <View
+      ref={(node) => { rowRef = node; }}
       class="flex-1 flex-row items-center min-w-0"
-      style={{ paddingLeft: props.leftClearance(), paddingRight: LAYOUT.canvasInset }}
+      style={{
+        paddingLeft: props.leftClearance(),
+        paddingRight: usesCustomWindowControls() ? 8 : LAYOUT.canvasInset,
+      }}
     >
       <View
         class="flex-row items-center gap-2 pr-2 flex-none"
@@ -443,7 +468,10 @@ function MobileTitlebar() {
   };
   const isSettings = () => page() === "settings";
   return (
-    <View testID="shell-titlebar-mobile" class="flex-1 flex-row items-center gap-2 px-3 min-w-0">
+    <View
+      testID="shell-titlebar-mobile"
+      class={`flex-1 flex-row items-center gap-2 min-w-0 ${usesCustomWindowControls() ? "pl-3 pr-1" : "px-3"}`}
+    >
       <BaseButton
         testID="mobile-workspace-trigger"
         accessibilityLabel={t("navigator-current-workspace-sessions")}
@@ -480,12 +508,89 @@ function MobileTitlebar() {
   );
 }
 
+type WindowControlId = "minimize" | "maximize" | "close";
+
+function WindowControls() {
+  const hovered = signal<WindowControlId | null>(null);
+  const isWindows = platform.os === "windows";
+  const maximized = () => isWindowMaximizedOrFullscreen();
+  const foreground = () => isWindowForeground();
+  const iconTint = (id: WindowControlId) => {
+    if (id === "close" && hovered() === "close") return token("destructive-foreground");
+    return token(hovered() === id || foreground() ? "foreground" : "muted-foreground");
+  };
+  const iconSize = isWindows ? 14 : 13;
+  const standardButtonClass = isWindows
+    ? "w-[46px] h-full items-center justify-center rounded-none hover:bg-glass-fill-hover active:bg-foreground/15 transition-colors duration-[130ms] ease-out motion-reduce:transition-none"
+    : `w-[28px] h-[28px] items-center justify-center rounded-full bg-glass-fill hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`;
+  const closeButtonClass = isWindows
+    ? "w-[46px] h-full items-center justify-center rounded-none hover:bg-destructive active:bg-destructive/90 transition-colors duration-[130ms] ease-out motion-reduce:transition-none"
+    : `w-[28px] h-[28px] items-center justify-center rounded-full bg-glass-fill hover:bg-destructive active:bg-destructive/90 ${MOTION_CLASS.iconButton}`;
+
+  return (
+    <View
+      testID="window-controls"
+      desktop={{ windowDrag: false }}
+      class={isWindows
+        ? "flex-row items-center flex-none h-full"
+        : "flex-row items-center gap-1.5 flex-none h-full"}
+      style={isWindows ? undefined : { paddingRight: LAYOUT.canvasInset }}
+    >
+      <View class="w-px h-4 bg-border/60 flex-none mr-1" />
+      <BaseButton
+        testID="window-control-minimize"
+        desktop={{ windowDrag: false }}
+        accessibilityLabel={t("window-control-minimize")}
+        tooltip={sidebarTooltip(() => t("window-control-minimize"))}
+        onPress={() => minimizeMainWindow()}
+        onMouseEnter={() => hovered.set("minimize")}
+        onMouseLeave={() => { if (hovered() === "minimize") hovered.set(null); }}
+        class={standardButtonClass}
+      >
+        <Icon name="window-minimize" size={iconSize} tintColor={iconTint("minimize")} />
+      </BaseButton>
+      <BaseButton
+        testID="window-control-maximize"
+        desktop={{ windowDrag: false }}
+        accessibilityLabel={t(maximized() ? "window-control-restore" : "window-control-maximize")}
+        tooltip={sidebarTooltip(() => t(maximized() ? "window-control-restore" : "window-control-maximize"))}
+        onPress={() => toggleMaximizeMainWindow()}
+        onMouseEnter={() => hovered.set("maximize")}
+        onMouseLeave={() => { if (hovered() === "maximize") hovered.set(null); }}
+        class={standardButtonClass}
+      >
+        <Icon
+          name={maximized() ? "window-restore" : "window-maximize"}
+          size={iconSize}
+          tintColor={iconTint("maximize")}
+        />
+      </BaseButton>
+      <BaseButton
+        testID="window-control-close"
+        desktop={{ windowDrag: false }}
+        accessibilityLabel={t("window-control-close")}
+        tooltip={sidebarTooltip(() => t("window-control-close"))}
+        onPress={() => requestCloseMainWindow()}
+        onMouseEnter={() => hovered.set("close")}
+        onMouseLeave={() => { if (hovered() === "close") hovered.set(null); }}
+        class={closeButtonClass}
+      >
+        <Icon name="window-close" size={iconSize} tintColor={iconTint("close")} />
+      </BaseButton>
+    </View>
+  );
+}
+
 /** Plugin-agnostic Dia titlebar with desktop and mobile-compact rows. */
 export function Titlebar() {
   const leftClearance = () => {
     const area = titleBarArea();
-    if (area && area.left > 0) return area.left;
-    return platform.os === "macos" ? 76 : 10;
+    return computeTitlebarLeftClearance(
+      platform.os,
+      getWindowMode(),
+      area?.left ?? 0,
+      LAYOUT.canvasInset,
+    );
   };
   const leftZoneMinWidth = () => {
     if (!isSidebarDocked()) return 0;
@@ -504,6 +609,9 @@ export function Titlebar() {
         else={<DesktopTitlebar leftClearance={leftClearance} leftZoneMinWidth={leftZoneMinWidth} />}
       >
         <MobileTitlebar />
+      </If>
+      <If when={usesCustomWindowControls()}>
+        <WindowControls />
       </If>
     </View>
   );

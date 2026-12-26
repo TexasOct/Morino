@@ -411,6 +411,18 @@ pub enum IconName {
     /// User / author icon.
     #[prop(rename = "user")]
     User,
+    /// Window close control icon.
+    #[prop(rename = "window-close")]
+    WindowClose,
+    /// Window maximize control icon.
+    #[prop(rename = "window-maximize")]
+    WindowMaximize,
+    /// Window minimize control icon.
+    #[prop(rename = "window-minimize")]
+    WindowMinimize,
+    /// Window restore control icon.
+    #[prop(rename = "window-restore")]
+    WindowRestore,
     /// Wrap text icon.
     #[prop(rename = "wrap-text")]
     WrapText,
@@ -1244,6 +1256,10 @@ impl KitIcons {
             IconName::Tag,
             IconName::Unfold,
             IconName::User,
+            IconName::WindowClose,
+            IconName::WindowMaximize,
+            IconName::WindowMinimize,
+            IconName::WindowRestore,
             IconName::WrapText,
         ]
     }

@@ -1,10 +1,27 @@
-import { signal, windowSize } from "nsh";
+import { platform, signal, windowSize } from "nsh";
 import { defineFrontendSlice } from "@/state/registry";
 import { type Backdrop, type WindowRef } from "nsh/desktop";
 import { LAYOUT } from "@morino/kit";
 import { MorinoHost } from "morino-client/native";
 
 export type ClientWindowMode = "normal" | "maximized" | "fullScreen";
+
+export const MACOS_TRAFFIC_LIGHTS_FALLBACK_WIDTH = 76;
+
+export function usesCustomWindowControls(os: string = platform.os): boolean {
+  return os === "windows" || os === "linux";
+}
+
+export function computeTitlebarLeftClearance(
+  os: string,
+  mode: ClientWindowMode,
+  areaLeft: number,
+  canvasInset = LAYOUT.canvasInset,
+): number {
+  if (areaLeft > 0) return areaLeft;
+  if (os === "macos" && mode !== "fullScreen") return MACOS_TRAFFIC_LIGHTS_FALLBACK_WIDTH;
+  return canvasInset;
+}
 
 const windowVisible = signal(true);
 const windowFocused = signal(true);
@@ -24,10 +41,29 @@ let mainWindow: WindowRef | null = null;
 export const isWindowOpen = () => windowVisible();
 export const isWindowForeground = () => windowFocused();
 export const getWindowMode = () => windowMode();
+export const isWindowMaximizedOrFullscreen = () => {
+  const mode = windowMode();
+  return mode === "maximized" || mode === "fullScreen";
+};
 export const isKeyboardVisible = () => keyboardVisible();
 export const isCloseChoiceOpen = () => closeChoiceOpen();
 export const openCloseChoice = () => closeChoiceOpen.set(true);
 export const closeCloseChoice = () => closeChoiceOpen.set(false);
+export function minimizeMainWindow() {
+  mainWindow?.minimize();
+}
+export function setMainWindowMode(mode: ClientWindowMode) {
+  mainWindow?.setMode(mode);
+}
+export function toggleMaximizeMainWindow() {
+  const current = mainWindow?.state()?.mode ?? windowMode();
+  mainWindow?.setMode(
+    current === "maximized" || current === "fullScreen" ? "normal" : "maximized",
+  );
+}
+export function requestCloseMainWindow() {
+  openCloseChoice();
+}
 export const hideWindow = () => {
   closeCloseChoice();
   markWindowHidden();
@@ -75,7 +111,11 @@ let desiredBackdrop: Backdrop = "none";
 
 export function bindMainWindow(node: WindowRef | null) {
   mainWindow = node;
-  if (node) applyWindowMaterial(desiredTransparent, desiredBackdrop);
+  if (node) {
+    applyWindowMaterial(desiredTransparent, desiredBackdrop);
+    const state = node.state();
+    if (state?.mode) setWindowMode(state.mode);
+  }
 }
 
 /** Applies real native window transparency/backdrop attributes after material policy changes. */

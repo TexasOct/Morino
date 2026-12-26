@@ -1,5 +1,6 @@
 //! Self-hostable Morino WAN relay running on Cloudflare Workers + Durable Objects
-//! with WebSocket Hibernation and SQLite-backed replay/revocation tracking.
+//! with WebSocket Hibernation, pre-warmed standby pooling, P2P ICE signaling,
+//! and SQLite-backed replay/revocation tracking.
 //!
 //! Security model:
 //! - Layer 1 (`MorinoRelayV1`): edge HMAC verification against `RELAY_SECRET`
@@ -12,11 +13,16 @@
 mod auth;
 mod protocol;
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use auth::{RelayClaims, RelayRole, verify_authorization};
 use protocol::{
-    ClientStreamSignal, ControlFromHost, ControlToHost, MAX_PAIRING_STREAMS, PING_TEXT, PONG_TEXT,
+    ClientP2pSignal, ClientStreamSignal, ControlFromHost, ControlToHost, DEFAULT_STANDBY_POOL,
+    DEFAULT_WORKER_STUN_ADDR, HostStandbySignal, MAX_P2P_SIGNAL_SESSIONS, MAX_PAIRING_STREAMS,
+    MAX_STANDBY_POOL, P2pCandidatePayload, P2pOfferPayload, PING_TEXT, PONG_TEXT, RelayServerMode,
     StreamPurpose,
 };
 use serde::{Deserialize, Serialize};
@@ -34,11 +40,16 @@ const HEADER_VERIFIED_NONCE: &str = "x-morino-verified-nonce";
 const HEADER_VERIFIED_EXP: &str = "x-morino-verified-exp";
 
 const TAG_HOST_CTRL: &str = "host-ctrl";
+const TAG_HOST_STANDBY: &str = "host-standby";
 const TAG_HOST_DATA: &str = "host-data";
 const TAG_CLIENT: &str = "client";
 const TAG_PAIRING: &str = "pairing";
+const TAG_P2P_SIGNAL: &str = "p2p-signal";
 
 const NONCE_CLEANUP_INTERVAL_SECS: u64 = 5 * 60;
+const MAX_P2P_SIGNAL_BYTES: usize = 64 * 1024;
+
+static STREAM_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct SocketAttachment {
@@ -61,6 +72,9 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .get_async("/v1/host/control", |req, ctx| async move {
             route_verified(req, &ctx.env, &[RelayRole::Host], None).await
         })
+        .get_async("/v1/host/standby", |req, ctx| async move {
+            route_verified(req, &ctx.env, &[RelayRole::Host], None).await
+        })
         .get_async("/v1/host/stream/:stream_id", |req, ctx| async move {
             let stream_id = match ctx.param("stream_id") {
                 Some(id) if !id.is_empty() => id.to_owned(),
@@ -70,6 +84,9 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         })
         .get_async("/v1/connect", |req, ctx| async move {
             route_verified(req, &ctx.env, &[RelayRole::Client, RelayRole::Pair], None).await
+        })
+        .get_async("/v1/p2p/signal", |req, ctx| async move {
+            route_verified(req, &ctx.env, &[RelayRole::Client], None).await
         })
         .run(req, env)
         .await
@@ -97,10 +114,10 @@ async fn route_verified(
         Ok(c) => c,
         Err(msg) => return Response::error(msg, 401),
     };
-    if let Some(expected) = expected_stream_id {
-        if claims.stream_id.as_deref() != Some(expected) {
-            return Response::error("stream_id mismatch", 401);
-        }
+    if let Some(expected) = expected_stream_id
+        && claims.stream_id.as_deref() != Some(expected)
+    {
+        return Response::error("stream_id mismatch", 401);
     }
 
     let do_req = build_forwarded_request(&req, &claims, expected_stream_id)?;
@@ -148,7 +165,6 @@ fn build_forwarded_request(
     if let Some(stream_id) = stream_id_override.or(claims.stream_id.as_deref()) {
         headers.set(HEADER_VERIFIED_STREAM, stream_id)?;
     }
-
     let mut init = worker::RequestInit::new();
     init.with_method(req.method()).with_headers(headers);
     Request::new_with_init(&req.url()?.to_string(), &init)
@@ -157,11 +173,46 @@ fn build_forwarded_request(
 #[durable_object]
 pub struct RelayRoom {
     state: State,
-    #[allow(dead_code)]
     env: Env,
 }
 
 impl RelayRoom {
+    fn worker_config(&self) -> (RelayServerMode, u8, Option<String>) {
+        let mode = self
+            .env
+            .var("RELAY_MODE")
+            .ok()
+            .map(|val| RelayServerMode::parse_env(&val.to_string()))
+            .unwrap_or(RelayServerMode::Auto);
+        let standby_target = if mode.allows_relay() {
+            self.env
+                .var("STANDBY_POOL")
+                .ok()
+                .and_then(|val| val.to_string().trim().parse::<u8>().ok())
+                .unwrap_or(DEFAULT_STANDBY_POOL)
+                .min(MAX_STANDBY_POOL)
+        } else {
+            0
+        };
+        let stun_addr = if mode.allows_p2p() {
+            match self.env.var("STUN_PUBLIC_ADDR") {
+                Ok(val) => {
+                    let text = val.to_string();
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+                        None
+                    } else {
+                        Some(trimmed.to_owned())
+                    }
+                }
+                Err(_) => Some(DEFAULT_WORKER_STUN_ADDR.to_owned()),
+            }
+        } else {
+            None
+        };
+        (mode, standby_target, stun_addr)
+    }
+
     fn init_schema(&self) -> Result<()> {
         let sql = self.state.storage().sql();
         sql.exec(
@@ -228,6 +279,7 @@ impl RelayRoom {
         )?;
         let tag = format!("device:{device_id}");
         for ws in self.state.get_websockets_with_tag(&tag) {
+            self.close_peer(&ws, 4003, "device revoked");
             let _ = ws.close(Some(4003), Some("device revoked"));
         }
         Ok(())
@@ -244,36 +296,66 @@ impl RelayRoom {
         Ok(())
     }
 
+    fn find_stream_peer(&self, stream_id: &str, peer_role: &str) -> Option<WebSocket> {
+        let stream_tag = format!("stream:{stream_id}");
+        for candidate in self.state.get_websockets_with_tag(&stream_tag) {
+            if let Ok(Some(other)) = candidate.deserialize_attachment::<SocketAttachment>()
+                && other.role == peer_role
+                && other.stream_id.as_deref() == Some(stream_id)
+            {
+                return Some(candidate);
+            }
+        }
+        if peer_role == TAG_HOST_DATA {
+            for candidate in self.state.get_websockets_with_tag(TAG_HOST_STANDBY) {
+                if let Ok(Some(other)) = candidate.deserialize_attachment::<SocketAttachment>()
+                    && other.role == TAG_HOST_DATA
+                    && other.stream_id.as_deref() == Some(stream_id)
+                {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+
     fn close_peer(&self, ws: &WebSocket, code: u16, reason: &str) {
         let Ok(Some(att)) = ws.deserialize_attachment::<SocketAttachment>() else {
+            return;
+        };
+        let peer_role = if att.role == TAG_CLIENT {
+            TAG_HOST_DATA
+        } else if att.role == TAG_HOST_DATA {
+            TAG_CLIENT
+        } else {
             return;
         };
         let Some(stream_id) = att.stream_id else {
             return;
         };
-        let peer_tag = if att.role == TAG_CLIENT {
-            TAG_HOST_DATA
-        } else {
-            TAG_CLIENT
-        };
-        let stream_tag = format!("stream:{stream_id}");
-        for candidate in self.state.get_websockets_with_tag(&stream_tag) {
-            if let Ok(Some(other)) = candidate.deserialize_attachment::<SocketAttachment>() {
-                if other.role == peer_tag {
-                    let _ = candidate.close(Some(code), Some(reason));
-                }
-            }
+        if let Some(peer) = self.find_stream_peer(&stream_id, peer_role) {
+            let _ = peer.close(Some(code), Some(reason));
         }
+    }
+
+    fn idle_standby_sockets(&self) -> Vec<WebSocket> {
+        self.state
+            .get_websockets_with_tag(TAG_HOST_STANDBY)
+            .into_iter()
+            .filter(|ws| {
+                ws.deserialize_attachment::<SocketAttachment>()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|att| att.role == TAG_HOST_STANDBY && att.stream_id.is_none())
+            })
+            .collect()
     }
 
     fn random_stream_id(&self) -> String {
         let now = Date::now().as_millis();
-        let rand = (js_sys_random_u64()).to_be_bytes();
-        let mut out = format!("s{now:x}");
-        for b in rand {
-            out.push_str(&format!("{b:02x}"));
-        }
-        out
+        let seq = STREAM_SEQ.fetch_add(1, Ordering::Relaxed);
+        let rand = (worker::js_sys::Math::random() * (u32::MAX as f64)) as u64;
+        format!("s{now:x}{seq:x}{rand:08x}")
     }
 
     async fn schedule_nonce_cleanup(&self) {
@@ -285,11 +367,6 @@ impl RelayRoom {
                 .await;
         }
     }
-}
-
-fn js_sys_random_u64() -> u64 {
-    let ms = Date::now().as_millis() as u64;
-    ms ^ (ms.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
 impl DurableObject for RelayRoom {
@@ -322,10 +399,15 @@ impl DurableObject for RelayRoom {
         }
         self.schedule_nonce_cleanup().await;
 
+        let (mode, standby_target, stun_addr) = self.worker_config();
         let path = req.path();
+
         if path == "/v1/host/control" && role == "host" {
             for old in self.state.get_websockets_with_tag(TAG_HOST_CTRL) {
                 let _ = old.close(Some(4000), Some("replaced by newer host control"));
+            }
+            for idle in self.idle_standby_sockets() {
+                let _ = idle.close(Some(4000), Some("replaced by newer host control"));
             }
             let pair = WebSocketPair::new()?;
             self.state
@@ -336,25 +418,45 @@ impl DurableObject for RelayRoom {
                 device_id: None,
                 purpose: None,
             })?;
-            if let Ok(ready) = serde_json::to_string(&ControlToHost::Ready { host_id }) {
+            if let Ok(ready) = serde_json::to_string(&ControlToHost::Ready {
+                host_id,
+                standby_target,
+                p2p_supported: mode.allows_p2p(),
+                stun_addr,
+            }) {
                 let _ = pair.server.send_with_str(ready);
             }
             return Response::from_websocket(pair.client);
         }
 
+        if path == "/v1/host/standby" && role == "host" {
+            if !mode.allows_relay() {
+                return Response::error("relay mode disabled", 503);
+            }
+            if self.idle_standby_sockets().len() >= MAX_STANDBY_POOL as usize {
+                return Response::error("standby pool full", 429);
+            }
+            let pair = WebSocketPair::new()?;
+            self.state
+                .accept_websocket_with_tags(&pair.server, &[TAG_HOST_STANDBY]);
+            pair.server.serialize_attachment(SocketAttachment {
+                role: TAG_HOST_STANDBY.into(),
+                stream_id: None,
+                device_id: None,
+                purpose: None,
+            })?;
+            return Response::from_websocket(pair.client);
+        }
+
         if path.starts_with("/v1/host/stream/") && role == "host" {
+            if !mode.allows_relay() {
+                return Response::error("relay mode disabled", 503);
+            }
             let Some(stream_id) = req.headers().get(HEADER_VERIFIED_STREAM)? else {
                 return Response::error("missing stream_id", 400);
             };
             let stream_tag = format!("stream:{stream_id}");
-            let clients = self.state.get_websockets_with_tag(&stream_tag);
-            let waiting_client = clients.into_iter().find(|ws| {
-                ws.deserialize_attachment::<SocketAttachment>()
-                    .ok()
-                    .flatten()
-                    .is_some_and(|a| a.role == TAG_CLIENT)
-            });
-            let Some(client_ws) = waiting_client else {
+            let Some(client_ws) = self.find_stream_peer(&stream_id, TAG_CLIENT) else {
                 return Response::error("stream not found or client closed", 404);
             };
             let pair = WebSocketPair::new()?;
@@ -373,6 +475,9 @@ impl DurableObject for RelayRoom {
         }
 
         if path == "/v1/connect" && (role == "client" || role == "pair") {
+            if !mode.allows_relay() {
+                return Response::error("relay mode disabled", 503);
+            }
             let host_ctrls = self.state.get_websockets_with_tag(TAG_HOST_CTRL);
             let Some(host_ctrl) = host_ctrls.into_iter().next() else {
                 return Response::error("host offline", 503);
@@ -385,17 +490,17 @@ impl DurableObject for RelayRoom {
                 }
                 StreamPurpose::Pairing
             } else {
-                if let Some(id) = device_id.as_deref() {
-                    if self.is_device_revoked(id)? {
-                        return Response::error("device revoked", 403);
-                    }
+                if let Some(id) = device_id.as_deref()
+                    && self.is_device_revoked(id)?
+                {
+                    return Response::error("device revoked", 403);
                 }
                 StreamPurpose::Business
             };
 
             let stream_id = self.random_stream_id();
             let stream_tag = format!("stream:{stream_id}");
-            let mut tags = vec![TAG_CLIENT.to_owned(), stream_tag.clone()];
+            let mut tags = vec![TAG_CLIENT.to_owned(), stream_tag];
             if let Some(id) = &device_id {
                 tags.push(format!("device:{id}"));
             }
@@ -403,6 +508,36 @@ impl DurableObject for RelayRoom {
                 tags.push(TAG_PAIRING.to_owned());
             }
             let tag_refs: Vec<&str> = tags.iter().map(String::as_str).collect();
+
+            if let Some(standby_ws) = self.idle_standby_sockets().into_iter().next() {
+                standby_ws.serialize_attachment(SocketAttachment {
+                    role: TAG_HOST_DATA.into(),
+                    stream_id: Some(stream_id.clone()),
+                    device_id: device_id.clone(),
+                    purpose: Some(purpose),
+                })?;
+                let pair = WebSocketPair::new()?;
+                self.state
+                    .accept_websocket_with_tags(&pair.server, &tag_refs);
+                pair.server.serialize_attachment(SocketAttachment {
+                    role: TAG_CLIENT.into(),
+                    stream_id: Some(stream_id.clone()),
+                    device_id: device_id.clone(),
+                    purpose: Some(purpose),
+                })?;
+                if let Ok(assigned) = serde_json::to_string(&HostStandbySignal::Assigned {
+                    stream_id,
+                    purpose,
+                    device_id,
+                }) {
+                    let _ = standby_ws.send_with_str(assigned);
+                }
+                if let Ok(ready) = serde_json::to_string(&ClientStreamSignal::Ready) {
+                    let _ = pair.server.send_with_str(ready);
+                }
+                return Response::from_websocket(pair.client);
+            }
+
             let pair = WebSocketPair::new()?;
             self.state
                 .accept_websocket_with_tags(&pair.server, &tag_refs);
@@ -419,6 +554,45 @@ impl DurableObject for RelayRoom {
             };
             if let Ok(json) = serde_json::to_string(&open_msg) {
                 let _ = host_ctrl.send_with_str(json);
+            }
+            return Response::from_websocket(pair.client);
+        }
+
+        if path == "/v1/p2p/signal" && role == "client" {
+            if !mode.allows_p2p() {
+                return Response::error("p2p signaling disabled", 503);
+            }
+            if self.state.get_websockets_with_tag(TAG_HOST_CTRL).is_empty() {
+                return Response::error("host offline", 503);
+            }
+            let Some(device_id) = req.headers().get(HEADER_VERIFIED_DEVICE)? else {
+                return Response::error("missing device_id", 401);
+            };
+            if self.is_device_revoked(&device_id)? {
+                return Response::error("device revoked", 403);
+            }
+            if self.state.get_websockets_with_tag(TAG_P2P_SIGNAL).len() >= MAX_P2P_SIGNAL_SESSIONS {
+                return Response::error("too many concurrent p2p signaling sessions", 429);
+            }
+            let session_id = format!("p2p-{}", self.random_stream_id());
+            let session_tag = format!("p2p:{session_id}");
+            let device_tag = format!("device:{device_id}");
+            let pair = WebSocketPair::new()?;
+            self.state.accept_websocket_with_tags(
+                &pair.server,
+                &[TAG_P2P_SIGNAL, &session_tag, &device_tag],
+            );
+            pair.server.serialize_attachment(SocketAttachment {
+                role: TAG_P2P_SIGNAL.into(),
+                stream_id: Some(session_id),
+                device_id: Some(device_id),
+                purpose: None,
+            })?;
+            if let Ok(info) = serde_json::to_string(&ClientP2pSignal::ServerInfo {
+                p2p_supported: true,
+                stun_addr,
+            }) {
+                let _ = pair.server.send_with_str(info);
             }
             return Response::from_websocket(pair.client);
         }
@@ -445,28 +619,123 @@ impl DurableObject for RelayRoom {
                         ControlFromHost::SyncRevocations { device_ids } => {
                             let _ = self.sync_revocations(&device_ids, now_unix);
                         }
+                        ControlFromHost::P2pAnswer(answer) => {
+                            let tag = format!("p2p:{}", answer.session_id);
+                            if let Ok(json) = serde_json::to_string(&ClientP2pSignal::Answer {
+                                ufrag: answer.ufrag,
+                                pwd: answer.pwd,
+                                candidates: answer.candidates,
+                            }) {
+                                for peer in self.state.get_websockets_with_tag(&tag) {
+                                    let _ = peer.send_with_str(&json);
+                                }
+                            }
+                        }
+                        ControlFromHost::P2pCandidate(cand) => {
+                            let tag = format!("p2p:{}", cand.session_id);
+                            if let Ok(json) = serde_json::to_string(&ClientP2pSignal::Candidate {
+                                candidate: cand.candidate,
+                            }) {
+                                for peer in self.state.get_websockets_with_tag(&tag) {
+                                    let _ = peer.send_with_str(&json);
+                                }
+                            }
+                        }
+                        ControlFromHost::P2pReject { session_id, reason } => {
+                            let tag = format!("p2p:{session_id}");
+                            let json = serde_json::to_string(&ClientP2pSignal::Error {
+                                code: "rejected".into(),
+                                message: reason,
+                            })
+                            .ok();
+                            for peer in self.state.get_websockets_with_tag(&tag) {
+                                if let Some(json) = &json {
+                                    let _ = peer.send_with_str(json);
+                                }
+                                let _ = peer.close(Some(4004), Some("p2p rejected"));
+                            }
+                        }
                     }
                 }
             }
             return Ok(());
         }
 
-        if let WebSocketIncomingMessage::Binary(bytes) = message {
-            if let Some(stream_id) = att.stream_id {
-                let peer_role = if att.role == TAG_CLIENT {
-                    TAG_HOST_DATA
-                } else {
-                    TAG_CLIENT
-                };
-                let stream_tag = format!("stream:{stream_id}");
-                for peer in self.state.get_websockets_with_tag(&stream_tag) {
-                    if let Ok(Some(other)) = peer.deserialize_attachment::<SocketAttachment>() {
-                        if other.role == peer_role {
-                            let _ = peer.send_with_bytes(&bytes);
-                            break;
+        if att.role == TAG_P2P_SIGNAL {
+            if let WebSocketIncomingMessage::String(text) = message
+                && text.len() <= MAX_P2P_SIGNAL_BYTES
+                && let Some(session_id) = att.stream_id
+                && let Ok(signal) = serde_json::from_str::<ClientP2pSignal>(&text)
+            {
+                let host_ctrl = self
+                    .state
+                    .get_websockets_with_tag(TAG_HOST_CTRL)
+                    .into_iter()
+                    .next();
+                match signal {
+                    ClientP2pSignal::Offer {
+                        ufrag,
+                        pwd,
+                        candidates,
+                    } => {
+                        if let Some(ctrl) = host_ctrl {
+                            if let Ok(json) =
+                                serde_json::to_string(&ControlToHost::P2pOffer(P2pOfferPayload {
+                                    session_id,
+                                    device_id: att.device_id.unwrap_or_default(),
+                                    ufrag,
+                                    pwd,
+                                    candidates,
+                                }))
+                            {
+                                let _ = ctrl.send_with_str(json);
+                            }
+                        } else {
+                            if let Ok(err) = serde_json::to_string(&ClientP2pSignal::Error {
+                                code: "host_offline".into(),
+                                message: "host offline".into(),
+                            }) {
+                                let _ = ws.send_with_str(err);
+                            }
+                            let _ = ws.close(Some(4005), Some("host offline"));
                         }
                     }
+                    ClientP2pSignal::Candidate { candidate } => {
+                        if let Some(ctrl) = host_ctrl
+                            && let Ok(json) = serde_json::to_string(&ControlToHost::P2pCandidate(
+                                P2pCandidatePayload {
+                                    session_id,
+                                    candidate,
+                                },
+                            ))
+                        {
+                            let _ = ctrl.send_with_str(json);
+                        }
+                    }
+                    ClientP2pSignal::ServerInfo { .. }
+                    | ClientP2pSignal::Answer { .. }
+                    | ClientP2pSignal::Error { .. } => {}
                 }
+            }
+            return Ok(());
+        }
+
+        if att.role == TAG_HOST_STANDBY {
+            return Ok(());
+        }
+
+        if let WebSocketIncomingMessage::Binary(bytes) = message
+            && let Some(stream_id) = att.stream_id
+        {
+            let peer_role = if att.role == TAG_CLIENT {
+                TAG_HOST_DATA
+            } else if att.role == TAG_HOST_DATA {
+                TAG_CLIENT
+            } else {
+                return Ok(());
+            };
+            if let Some(peer) = self.find_stream_peer(&stream_id, peer_role) {
+                let _ = peer.send_with_bytes(&bytes);
             }
         }
         Ok(())

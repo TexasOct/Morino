@@ -3,7 +3,7 @@
 Unified L5 server crate providing both the **native Rust binary** (`morino-relay-server`) and the **Cloudflare Worker** (`wasm32` `cdylib`, Durable Objects + WebSocket Hibernation) from a single crate at `apps/morino-relay`.
 
 - **Native binary** (`cfg(not(target_arch = "wasm32"))`): integrates a `MorinoRelayV1` WebSocket relay (with pre-warmed standby stream pool), P2P ICE signaling (`/v1/p2p/signal`), and an RFC 5389 UDP STUN reflector. Switch roles with `--mode auto|relay-only|p2p-only` (default: `auto`). Depends only on `morino-relay` (zero browser/UI/backend crates).
-- **Cloudflare Worker** (`cfg(target_arch = "wasm32")`): self-hostable `relay-only` edge deployment built with `workers-rs`, SQLite-backed Durable Objects for replay/revocation tracking, and WebSocket Hibernation auto-response (`"ping"` → `"pong"`).
+- **Cloudflare Worker** (`cfg(target_arch = "wasm32")`): self-hostable edge deployment built with `workers-rs`, SQLite-backed Durable Objects for replay/revocation tracking, pre-warmed standby stream pooling (`/v1/host/standby`), P2P ICE signaling (`/v1/p2p/signal` with `STUN_PUBLIC_ADDR`, defaulting to `stun.cloudflare.com:3478`), `RELAY_MODE` (`auto` \| `relay-only` \| `p2p-only`), and WebSocket Hibernation auto-response (`"ping"` → `"pong"`).
 
 ## Security model
 
@@ -110,6 +110,7 @@ WantedBy=multi-user.target
    npm run secret
    npm run deploy
    ```
+   Optional Worker vars (`wrangler.jsonc` `vars` or dashboard): `RELAY_MODE` (`auto` default \| `relay-only` \| `p2p-only`), `STANDBY_POOL` (`2`, `0..=4`), and `STUN_PUBLIC_ADDR` (`stun.cloudflare.com:3478` default, or `none`).
 5. Configure your Morino daemon via environment variables:
    ```sh
    export MORINO_RELAY_URL="https://morino-relay.<your-subdomain>.workers.dev"

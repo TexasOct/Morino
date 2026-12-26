@@ -332,8 +332,8 @@ fn actual_external_copy_rejects_stale_source_and_nonuser_actions_stay_inside() {
             );
             if expected == "assistant source" {
                 assert!(
-                    mount.texts.contains_key("Copy"),
-                    "reply copy has a visible label"
+                    !mount.texts.contains_key("Copy"),
+                    "reply copy is icon-only without a visible text label"
                 );
             }
             let (copy_x, copy_y) = mount.origin(copy);

@@ -144,6 +144,11 @@ fn live_work_clock_advances_in_whole_seconds_without_recreating_its_spinner() {
         Some(initial + std::time::Duration::from_millis(100))
     );
     assert_eq!(mounted.spinners.len(), 3);
+    let working_label = I18n::new(Default::default()).tr(MessageId::SessionWorking, &[]);
+    assert!(
+        !mounted.texts.values().any(|text| text == &working_label),
+        "working pill shows dots and elapsed time without text label"
+    );
     let mut spinners = mounted.spinners.iter().copied().collect::<Vec<_>>();
     spinners.sort();
     let elapsed_node = *mounted

@@ -537,12 +537,6 @@ pub(super) fn render_copy(
                     false
                 }
             })
-            .child(
-                text(move || {
-                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionCopyShort, &[]))
-                })
-                .accessibility_elements_hidden(true),
-            )
             .accessibility_label(move || {
                 Some(
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionCopyReply, &[]))

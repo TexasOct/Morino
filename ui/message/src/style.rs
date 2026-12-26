@@ -6,10 +6,8 @@
 
 use morino_ui_kit::style::{
     self, ColorRole, ModernStyled,
-    dimension::{BORDER, COMPACT_ICON, MOBILE_ICON_SM},
+    dimension::{BORDER, COMPACT_CONTROL_HEIGHT, ICON, MOBILE_ICON_MD},
     shape::{CODE, MOBILE_CARD},
-    space,
-    typography::MOBILE_META,
 };
 use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
@@ -107,10 +105,10 @@ pub fn style_code_box(
 pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> ButtonElement {
     style::copy_feedback_button(
         style::quiet_button()
-            .justify_start()
-            .h(px(typography::REPLY_ACTION.line_height))
-            .gap(px(space::XS))
-            .modern_type(typography::REPLY_ACTION)
+            .justify_center()
+            .items_center()
+            .w(px(COMPACT_CONTROL_HEIGHT))
+            .h(px(COMPACT_CONTROL_HEIGHT))
             .text_color(style::color(ColorRole::ReplyAction))
             .hover(|s| {
                 s.bg(AdaptiveColor::TRANSPARENT)
@@ -123,11 +121,9 @@ pub fn reply_copy_button(on_copy: impl Fn() -> bool + 'static) -> ButtonElement 
             .style_when(style::is_touch_layout, |s| {
                 s.min_w(|| px(style::mobile_touch_target()))
                     .min_h(|| px(style::mobile_touch_target()))
-                    .modern_type(MOBILE_META)
-                    .gap(px(space::XS + 2.0))
             }),
-        COMPACT_ICON,
-        MOBILE_ICON_SM,
+        ICON,
+        MOBILE_ICON_MD,
         None,
         on_copy,
     )

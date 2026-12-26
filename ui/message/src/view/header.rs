@@ -393,7 +393,7 @@ pub(super) fn header(
                         // an identity: keep this run's owner until Some becomes None
                         // (or the containing source row retires).
                         |_| (),
-                        move |started, _| working(started.get_untracked(), copy),
+                        move |started, _| working(started.get_untracked()),
                     ))
                     .child(when(
                         move || row.with(|row| !row.status.is_empty()),
@@ -415,7 +415,7 @@ pub(super) fn header(
         .into_element()
 }
 
-fn working(started: Instant, copy: ViewCopy) -> impl IntoElement {
+fn working(started: Instant) -> impl IntoElement {
     let whole_seconds = move || {
         nsh_core::time::now()
             .saturating_duration_since(started)
@@ -445,8 +445,5 @@ fn working(started: Instant, copy: ViewCopy) -> impl IntoElement {
         .modern_type(TOOL_META)
         .text_color(style::color(ColorRole::Accent))
         .child(style::wave_dots(4.0, 14.0, || true).accessibility_elements_hidden(true))
-        .child(text(move || {
-            copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionWorking, &[]))
-        }))
         .child(text(move || crate::work_time::whole_duration_text(elapsed.get())).tabular_nums())
 }

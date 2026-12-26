@@ -1,6 +1,6 @@
 import { open, test } from "nsh/test";
 import { LAYOUT } from "@morino/kit";
-import { trayMenuItems } from "@/host/desktop";
+import { bootstrapFailureTrayMenuItems, trayMenuItems } from "@/host/desktop";
 import {
   computeTitlebarLeftClearance,
   MACOS_TRAFFIC_LIGHTS_FALLBACK_WIDTH,
@@ -349,4 +349,31 @@ test("windows custom maximize control restores from fullscreen", async () => {
   await app.waitUntil(() => app.window("main").state()?.mode === "fullScreen", { timeout: 3000 });
   await app.press("id:window-control-maximize");
   await app.waitUntil(() => app.window("main").state()?.mode === "normal", { timeout: 3000 });
+});
+
+test("bootstrap failure tray menu shows status and quit action", () => {
+  const items = bootstrapFailureTrayMenuItems();
+  check(items.length === 3, "bootstrap failure tray has three rows");
+  check((items[0] as TestMenuItem).label === t("window-tray-startup-failed"), "startup status first");
+  check((items[0] as TestMenuItem).disabled === true, "startup status is disabled");
+  check((items[1] as TestMenuItem).type === "separator", "separator after status");
+  check((items[2] as TestMenuItem).label === t("window-quit-service"), "quit row last");
+  check((items[2] as TestMenuItem).onSelect !== undefined, "quit row is actionable");
+});
+
+test("bootstrap failure mounts fallback error window and quit action", async () => {
+  const app = await open("../../App.tsx", {
+    width: 520,
+    height: 280,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoHost.bootstrap": () => false,
+      },
+    },
+  });
+  await app.waitFor("id:bootstrap-failure-window");
+  await app.waitFor("id:bootstrap-failure-quit");
+  await app.press("id:bootstrap-failure-quit");
+  check(app.quit(), "bootstrap failure quit action exits the app");
 });

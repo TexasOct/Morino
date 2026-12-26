@@ -10,7 +10,7 @@ import {
   skyOpacity,
 } from "@morino/kit";
 import { colorScheme, ErrorBoundary, effect, mount, platform, Text, token, View } from "nsh";
-import { Window } from "nsh/desktop";
+import { Application, Window } from "nsh/desktop";
 import { dispatch } from "@/host/actions";
 import {
   applyWindowMaterial,
@@ -60,7 +60,7 @@ import {
 import { bindPanelLifecycle } from "@/surface/lifecycle";
 import { bindWorkspaceLayout } from "@/surface/layoutPersistence";
 import { bindCommands, runCommand } from "@/host/commands";
-import { bindDesktop } from "@/host/desktop";
+import { bindBootstrapFailureDesktop, bindDesktop } from "@/host/desktop";
 import { getHostContext } from "@/host/context";
 import { FrameworkFeedback } from "@/surface/close/feedback";
 import { SurfaceCanvas } from "@/surface/views/SurfaceCanvas";
@@ -214,10 +214,48 @@ function ShellRoot() {
   );
 }
 
-if (!MorinoHost.bootstrap()) {
-  throw new Error("Morino host bootstrap failed");
+const bootstrapOk = MorinoHost.bootstrap();
+if (bootstrapOk) {
+  initAppStore(true);
+} else {
+  console.error("Morino host bootstrap failed");
 }
-initAppStore(true);
+
+function BootstrapFailureWindow() {
+  bindBootstrapFailureDesktop();
+  const quit = () => {
+    try { Application.quit(); } catch { /* isolated previews */ }
+  };
+  return (
+    <Window
+      id="main"
+      title="Morino"
+      open
+      closeOnPress
+      onOpenChange={(event) => { if (!event.open) quit(); }}
+      defaultSize={{ width: 520, height: 280 }}
+    >
+      <View
+        testID="bootstrap-failure-window"
+        class="flex-1 items-center justify-center gap-3 bg-shell p-8"
+      >
+        <Text class={`${TYPE.heading} font-semibold text-destructive`}>
+          {t("navigator-status-error")}
+        </Text>
+        <Text class={`${TYPE.small} text-muted-foreground`}>
+          {t("window-tray-startup-failed")}
+        </Text>
+        <Button
+          testID="bootstrap-failure-quit"
+          variant="primary"
+          label={t("window-quit-service")}
+          onPress={quit}
+        />
+      </View>
+    </Window>
+  );
+}
+
 function RootWindow() {
   bindDesktop();
   bindPreferencesState();
@@ -255,4 +293,4 @@ function RootWindow() {
   );
 }
 
-mount(() => <RootWindow />);
+mount(() => (bootstrapOk ? <RootWindow /> : <BootstrapFailureWindow />));

@@ -54,6 +54,49 @@ export function trayMenuItems(open: boolean, connected: boolean): MenuItem[] {
   return items;
 }
 
+/** Minimal tray menu shown when native host bootstrap fails before mount. */
+export function bootstrapFailureTrayMenuItems(): MenuItem[] {
+  return [
+    {
+      label: t("window-tray-startup-failed"),
+      disabled: true,
+    },
+    { type: "separator" },
+    {
+      label: t("window-quit-service"),
+      onSelect: () => {
+        try { Application.quit(); } catch { /* isolated previews */ }
+      },
+    },
+  ];
+}
+
+/**
+ * Keeps the tray visible and lets closing the error window exit cleanly when
+ * `MorinoHost.bootstrap()` fails.
+ */
+export function bindBootstrapFailureDesktop() {
+  try {
+    Application.setQuitMode("lastWindowClosed");
+  } catch {
+    /* isolated previews without a desktop runtime */
+  }
+  effect(() => {
+    try {
+      Tray.set({
+        icon: trayIcon,
+        tooltip: TRAY_TOOLTIP,
+        menu: bootstrapFailureTrayMenuItems(),
+      });
+    } catch {
+      /* isolated previews without a desktop runtime */
+    }
+  });
+  cleanup(() => {
+    try { Tray.set(null); } catch { /* isolated previews */ }
+  });
+}
+
 let bound = false;
 
 /**

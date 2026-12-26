@@ -26,6 +26,7 @@ use morino_paths::{
 
 const LAYOUT_MARKER: &str = "layout.json";
 const LAYOUT_VERSION: u32 = 1;
+const LAYOUT_MARKER_MAX_BYTES: u64 = 1024;
 const MIGRATION_WAIT: Duration = Duration::from_secs(5);
 
 /// Adopt the current layout for the current user, if a legacy default layout
@@ -41,7 +42,13 @@ pub fn ensure_current_layout_for(paths: &UserPaths) -> io::Result<bool> {
         return Ok(false);
     }
     let root = paths.root();
+    if has_current_layout_marker(root) {
+        return Ok(false);
+    }
     if !has_legacy_sources(root) {
+        if exists(root) && (exists(paths.data()) || exists(paths.client())) {
+            let _ = write_marker(root);
+        }
         return Ok(false);
     }
     ensure_private_directory(root)?;
@@ -49,7 +56,7 @@ pub fn ensure_current_layout_for(paths: &UserPaths) -> io::Result<bool> {
     ensure_private_directory(&runtime_parent)?;
     let lock = acquire_migration_lock(&runtime_parent.join("layout.lock"))?;
     // Another process may have completed the migration while we waited.
-    if !has_legacy_sources(root) {
+    if has_current_layout_marker(root) || !has_legacy_sources(root) {
         drop(lock);
         return Ok(false);
     }
@@ -156,6 +163,18 @@ fn reject_conflicts(paths: &UserPaths) -> io::Result<()> {
                 ),
             ));
         }
+    }
+    let legacy_creds = paths.root().join("client/paired-credentials");
+    let target_creds = paths.paired_credentials();
+    if exists(&legacy_creds) && exists(&target_creds) {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "both legacy {} and current {} exist; refusing to merge layout state automatically",
+                legacy_creds.display(),
+                target_creds.display()
+            ),
+        ));
     }
     Ok(())
 }
@@ -281,6 +300,11 @@ fn migrate_client(paths: &UserPaths) -> io::Result<()> {
         }
     }
 
+    move_path(
+        &client.join("paired-credentials"),
+        &paths.paired_credentials(),
+    )?;
+
     for legacy_dir in [
         "client-presentation",
         "surface-frame",
@@ -373,6 +397,163 @@ fn cleanup_legacy_locks(root: &Path) {
     }
 }
 
+fn has_current_layout_marker(root: &Path) -> bool {
+    let path = root.join(LAYOUT_MARKER);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(_) => return false,
+    };
+    if !metadata.file_type().is_file() || metadata.len() > LAYOUT_MARKER_MAX_BYTES {
+        return false;
+    }
+    let Ok(body) = fs::read_to_string(&path) else {
+        return false;
+    };
+    let compact: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
+    compact == format!("{{\"version\":{LAYOUT_VERSION}}}")
+}
+
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        env, fs,
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    use morino_paths::UserPaths;
+
+    use super::{LAYOUT_MARKER, LAYOUT_VERSION, ensure_current_layout_for};
+
+    struct TempRoot(PathBuf);
+
+    impl TempRoot {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = env::temp_dir().join(format!(
+                "morino-layout-test-{}-{}-{label}",
+                std::process::id(),
+                id
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create temp layout root");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+                    .expect("tighten temp layout root");
+            }
+            Self(path)
+        }
+
+        fn paths(&self) -> UserPaths {
+            let root = self.0.clone();
+            UserPaths::from_environment(move |name| match name {
+                "MORINO_HOME" => Some(root.clone().into_os_string()),
+                _ => None,
+            })
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_file(path: &Path, body: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent");
+        }
+        fs::write(path, body).expect("write fixture file");
+    }
+
+    #[test]
+    fn adopted_layout_marker_ignores_subsequent_legacy_artifacts() {
+        let temp = TempRoot::new("adopted");
+        let paths = temp.paths();
+        write_file(
+            &paths.root().join(LAYOUT_MARKER),
+            &format!("{{\"version\":{LAYOUT_VERSION}}}\n"),
+        );
+        let current_activation = paths.data().join("activation-v1.json");
+        write_file(&current_activation, "current");
+        write_file(&paths.root().join("activation-v1.json"), "legacy");
+        write_file(&paths.root().join("client/client-state-v4.json"), "legacy");
+        write_file(&paths.root().join("run/daemon.token"), "legacy");
+
+        let moved = ensure_current_layout_for(&paths).expect("marker bypasses legacy conflict");
+        assert!(!moved);
+        assert_eq!(
+            fs::read_to_string(&current_activation).expect("read current activation"),
+            "current"
+        );
+    }
+
+    #[test]
+    fn first_time_migration_moves_legacy_state_and_paired_credentials_and_writes_marker() {
+        let temp = TempRoot::new("migrate");
+        let paths = temp.paths();
+        write_file(&paths.root().join("activation-v1.json"), "{\"v\":1}");
+        write_file(
+            &paths.root().join("generations/g1/registry/registry.json"),
+            "{}",
+        );
+        write_file(&paths.root().join("client/client-state-v4.json"), "{}");
+        write_file(
+            &paths.root().join("client/paired-credentials/dev-1.json"),
+            "{\"deviceId\":\"dev-1\"}",
+        );
+        write_file(&paths.root().join("run/daemon.token"), "abcdef");
+
+        let moved = ensure_current_layout_for(&paths).expect("migrate legacy layout");
+        assert!(moved);
+        assert!(paths.root().join(LAYOUT_MARKER).is_file());
+        assert!(paths.data().join("activation-v1.json").is_file());
+        assert!(
+            paths
+                .data()
+                .join("generations/g1/registry/registry.json")
+                .is_file()
+        );
+        assert!(paths.client().join("preferences.json").is_file());
+        assert_eq!(
+            fs::read_to_string(paths.paired_credentials().join("dev-1.json"))
+                .expect("read migrated credential"),
+            "{\"deviceId\":\"dev-1\"}"
+        );
+        assert!(paths.runtime().join("daemon.token").is_file());
+
+        // A later legacy build recreating root files must not break startup.
+        write_file(&paths.root().join("activation-v1.json"), "stale");
+        let second = ensure_current_layout_for(&paths).expect("second call ignores legacy");
+        assert!(!second);
+    }
+
+    #[test]
+    fn unadopted_conflict_without_marker_still_refuses_to_overwrite() {
+        let temp = TempRoot::new("conflict");
+        let paths = temp.paths();
+        write_file(&paths.root().join("activation-v1.json"), "legacy");
+        write_file(&paths.data().join("activation-v1.json"), "current");
+
+        let err = ensure_current_layout_for(&paths).expect_err("must reject conflict");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn existing_clean_layout_without_legacy_sources_stamps_marker() {
+        let temp = TempRoot::new("clean");
+        let paths = temp.paths();
+        fs::create_dir_all(paths.data()).expect("create data/daemon");
+
+        let moved = ensure_current_layout_for(&paths).expect("clean layout succeeds");
+        assert!(!moved);
+        assert!(paths.root().join(LAYOUT_MARKER).is_file());
+    }
 }

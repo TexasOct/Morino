@@ -23,15 +23,15 @@ authenticated lane and the acquired workspace grant.
 | `runtime/` | terminal runtime types and the absent runtime used in tests |
 | `pty.rs` | PTY session handle and byte cursor bookkeeping |
 | `controller/` | terminal lifecycle and intents |
-| `frame/` | rendered frame and damage tracking |
-| `memory/` | scrollback memory and limits |
+| `frame.rs` | rendered frame and damage tracking |
+| `memory.rs` | scrollback memory and limits |
 | `capture.rs` | capture and replay of terminal output |
 | `image_paste.rs` | bounded clipboard-image temp file side channel shared by both grids |
-| `input_protocol/` | keys, paste and mouse encoding |
+| `input/` | keys, paste and mouse encoding |
 | `settlement.rs` | resize/settlement ordering |
 | `palette.rs` | 256-color palette values |
 | `perf.rs` | latency and throughput probes |
-| `view/` | the NSH terminal surface, paint/copy protocol and component registration; owns the `morino/terminal-grid` native component contract (`tsx/native.ts`) |
+| `view/` | the NSH terminal surface, paint/copy protocol and component registration |
 
 ## Boundaries
 
@@ -63,8 +63,7 @@ family and size (8–32 pt, default 13 pt). The client-local
 with the client closed, then reopen the client. It defaults to `1.20`; set it to
 `1.30` to try more vertical room for text. The value is
 clamped to `1.0–1.5` in `0.05` steps. Each font's ascent plus descent, not
-a fixed multiple of its point size, defines its `1.0` height. The optional
-Termini bridge accepts the size but uses Ghostty's own cell height.
+a fixed multiple of its point size, defines its `1.0` height.
 
 OSC 52 clipboard writes are applied; OSC 9,
 OSC 777 and slow finished commands (OSC 133 `D`, ≥10s, terminal unfocused) show
@@ -85,8 +84,7 @@ grid. Bare Ctrl+V is left to the foreground program, so agent CLIs that read the
 system clipboard themselves keep their own paste handling. Cmd+K clears the
 primary screen and its scrollback locally in either grid. It does not write to
 the PTY or reset its modes, and leaves a foreground application's alternate
-screen intact. The opt-in Termini
-bridge falls back to the native grid for that replay epoch after a clear.
+screen intact.
 
 ### P0 backlog (needs an NSH capability check first)
 
@@ -111,27 +109,6 @@ These iTerm2-parity items are blocked by the current `nsh-base Terminal` /
 - **Select all / copy the selection (Cmd+A, Cmd+C)** — `TerminalApi` only returns
   the whole buffer (`text()`); the selection lives inside the component. Check for
   a selection accessor or select-all action before adding app bindings.
-
-## Try the Termini renderer (macOS 14+)
-
-From the repository root:
-
-```sh
-bash ui/terminal/termini/build.sh
-MORINO_TERMINI_BRIDGE="$PWD/target/termini/libMorinoTermini.dylib" \
-  cargo run --locked --bin morino
-```
-
-Open a terminal panel. This switches the live renderer to Termini while the
-existing AppKit grid retains keyboard, IME, selection, scrollback and clipboard
-custody. The PTY remains daemon-owned. Launch without `MORINO_TERMINI_BRIDGE`
-to use the existing renderer. The experiment does not change shipped builds.
-The replay journal is capped at 4 MiB per terminal; if it overflows, the panel
-falls back to the existing renderer rather than replaying incomplete VT data.
-
-Adjust the Swift surface in `termini/MorinoBridge.swift` (rerun `build.sh` after
-changes), or its AppKit mounting in
-`apps/morino-client/src/platform/native/terminal/termini.rs`.
 
 ## Verify
 

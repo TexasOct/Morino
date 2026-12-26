@@ -10,17 +10,6 @@ use objc2_foundation::{NSNotFound, NSPoint, NSRange, NSSize, NSString};
 
 use crate::terminal_fixture::TerminalFixture;
 
-fn termini_has_output(grid: &NSView) -> bool {
-    let views = grid.subviews();
-    if views.is_empty() {
-        return false;
-    }
-    let view = views.objectAtIndex(0);
-    // SAFETY: the opt-in bridge creates this child with this ObjC selector.
-    let text: Option<Retained<NSString>> = unsafe { msg_send![&*view, morinoVisibleText] };
-    text.is_some_and(|text| text.to_string().contains("NativeView terminal probe"))
-}
-
 struct Pane {
     native: gpui::NativeView,
     popup: bool,
@@ -139,22 +128,15 @@ pub(super) fn run() {
             .expect("single-pane GPUI window");
         let any: gpui::AnyWindowHandle = handle.into();
         cx.spawn(async move |cx| {
-            let expect_termini = std::env::var_os("MORINO_TEST_EXPECT_TERMINI").is_some();
             for _ in 0..400 {
                 terminal.pump();
-                if grid.frame().size == NSSize::new(280., 160.)
-                    && terminal.ready()
-                    && (!expect_termini || termini_has_output(&grid))
-                {
+                if grid.frame().size == NSSize::new(280., 160.) && terminal.ready() {
                     break;
                 }
                 cx.background_executor().timer(Duration::from_millis(25)).await;
             }
             assert_eq!(grid.frame().size, NSSize::new(280., 160.));
             assert!(terminal.ready(), "terminal frame and geometry must be live");
-            if expect_termini {
-                assert!(termini_has_output(&grid), "Termini must render output from the PTY fixture");
-            }
             let win = grid.window().expect("grid attached to GPUI window");
             assert!(hits_grid(&win, &grid, 50., 100.), "uncovered grid");
             assert!(!hits_grid(&win, &grid, 25., 25.), "rounded corner");

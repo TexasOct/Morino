@@ -241,12 +241,13 @@ fn osc_7501_app_takes_priority_for_icon_while_osc_0_2_owns_title() {
     assert_eq!(shell_after_exit.agent, None);
 
     // Exited tab drops the icon even if a live 7501 report remained.
-    let exited = label_with_program(
+    let exited = label_with_program_and_title(
         &mut copy,
         TerminalTabState::Exited,
         None,
         None,
         Some(&program),
+        "",
     );
     assert_eq!(exited.agent, None);
 }

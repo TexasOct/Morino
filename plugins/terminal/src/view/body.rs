@@ -43,8 +43,6 @@ pub(super) struct Observation {
     worker: Option<Rc<observation::Worker>>,
     status: Signal<Option<observation::Status>>,
     frame: Signal<Option<Notice>>,
-    #[cfg(target_os = "macos")]
-    termini_tick: Signal<u64>,
     geometry: Signal<Option<Geometry>>,
     stroke: Signal<Option<StrokeReset>>,
     /// Latest OSC 52 write, applied once per serial on the native side.
@@ -177,12 +175,6 @@ fn initialize(
                     return;
                 }
             }
-            #[cfg(target_os = "macos")]
-            if crate::view::termini_enabled() && active.get() {
-                observed
-                    .termini_tick
-                    .update(|tick| *tick = tick.wrapping_add(1));
-            }
             if let Some(update) = polling.poll() {
                 crate::perf::count(Counter::PollApplied);
                 observed.update(update);
@@ -254,9 +246,6 @@ impl Observation {
             worker,
             status,
             frame: signal(None),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            #[cfg(target_os = "macos")]
-            termini_tick: signal(0),
             geometry: signal(None),
             stroke: signal(None),
             clipboard: signal(None),

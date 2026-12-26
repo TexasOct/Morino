@@ -294,13 +294,6 @@ pub fn terminal_body(
                         failure.set(Some(error));
                     }
                 });
-            #[cfg(target_os = "macos")]
-            let grid = if crate::view::termini_enabled() {
-                let tick = observed.termini_tick;
-                grid.prop("terminiTick", move || Value::from(tick.get()))
-            } else {
-                grid
-            };
             let grid = match leaf.font.clone() {
                 Some(font) => grid.prop("font", move || {
                     let font = font();

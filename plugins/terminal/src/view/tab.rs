@@ -364,16 +364,6 @@ pub fn terminal_tab_label(
     label_with_program_and_title(copy, state, intent, observed, None, "")
 }
 
-fn label_with_program(
-    copy: &mut I18n,
-    state: TerminalTabState,
-    intent: Option<TerminalAgentKind>,
-    observed: Option<&TerminalAgentSnapshot>,
-    program: Option<&ProgramStatus>,
-) -> TerminalTabLabel {
-    label_with_program_and_title(copy, state, intent, observed, program, "")
-}
-
 fn label_with_program_and_title(
     copy: &mut I18n,
     state: TerminalTabState,

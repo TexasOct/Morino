@@ -2,22 +2,17 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Duration,
 };
 
 use morino_i18n::I18n;
-use morino_ui_surface::frame::RetainedContent;
 use nsh_core::prelude::*;
 
 use super::{
-    Kind, TabProjection, TerminalDock, TerminalInputRecovery, TerminalLeaf,
-    body::terminal_tab_metadata, localize_terminal_page_text, terminal_actions, terminal_body,
-    terminal_clean_exit, terminal_input_recovery, terminal_tab_state,
+    Kind, TabProjection, TerminalInputRecovery, TerminalLeaf, body::terminal_tab_metadata,
+    localize_terminal_page_text, terminal_actions, terminal_body, terminal_clean_exit,
+    terminal_input_recovery, terminal_tab_state,
 };
-use crate::{
-    binding::BindingView,
-    perf::{self, Counter, count},
-};
+use crate::binding::BindingView;
 
 mod recovery;
 
@@ -30,36 +25,6 @@ pub struct RetainedTerminalHost<P> {
 }
 
 impl Kind {
-    pub fn retained_bindings(
-        &self,
-        composing: Memo<bool>,
-        read: impl Fn() -> Option<Vec<BindingView>> + 'static,
-    ) -> Signal<Vec<BindingView>> {
-        if perf::enabled() || crate::memory::enabled() {
-            // One reporter per window keeps process-wide counters from multiplying.
-            set_interval(Duration::from_secs(5), || {
-                if perf::enabled() {
-                    perf::report();
-                }
-                if let Some(stats) = crate::memory::snapshot() {
-                    eprintln!("terminal-memory {stats:?}");
-                }
-            });
-        }
-        count(Counter::SceneRender);
-        let bindings = signal_with(Vec::new(), SignalEquals::Never);
-        set_interval(Duration::from_millis(16), move || {
-            count(Counter::BindingsTick);
-            if <TerminalDock as RetainedContent>::can_reclaim(composing.get_untracked())
-                && let Some(next) = read()
-                && bindings.with_untracked(|old| old != &next)
-            {
-                bindings.set(next);
-            }
-        });
-        bindings
-    }
-
     /// One leaf, one retained observation, and one set of host effects for the binding.
     pub fn retained_body<P: Clone + 'static>(
         &self,

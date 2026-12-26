@@ -1,4 +1,4 @@
-//! Bounded, non-authoritative VT replay for the opt-in Termini surface.
+//! Bounded, non-authoritative VT byte replay journal for the in-tree terminal grid.
 use std::{collections::VecDeque, sync::Mutex};
 
 use morino_sync::PoisonExt;

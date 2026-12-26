@@ -7,7 +7,7 @@
 //! [`controller`] is the worker-owned custody for one terminal observation:
 //! the parser, every blocking PTY call, launch/attach/close receipts fenced by
 //! generation, pointer custody and applied-input completions. [`pty`] is the one
-//! PTY I/O seam implemented over a captured daemon lane by [`daemon`]. [`input_protocol`]
+//! PTY I/O seam implemented over a captured daemon lane by [`daemon`]. [`input`]
 //! encodes keys and mouse reports, [`frame`] captures bounded grid snapshots,
 //! [`palette`] holds emulator colors, [`settlement`] owns original launch
 //! results and [`runtime`] the shared size/start-error values and the runtime
@@ -57,7 +57,3 @@ pub mod test_support;
 pub mod view;
 
 pub use hybrid::rust_plugin;
-
-// Legacy GPUI brand chrome, lifecycle view, panel (grid/input/mouse/paint)
-// and panel registration reference sources have been removed;
-// Git history retains them.

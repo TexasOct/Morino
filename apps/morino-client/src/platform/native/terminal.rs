@@ -45,7 +45,6 @@ use super::NativeView;
 
 mod draw;
 mod input;
-pub(super) mod termini;
 mod text;
 
 #[cfg(test)]
@@ -126,7 +125,6 @@ struct State {
     selected: Cell<NSRange>,
     /// Last emitted/confirmed geometry; pending identity blocks dedup changes until ACK.
     emitted_size: Cell<Option<(u16, u16, u16, u16)>>,
-    termini_size: Cell<Option<(u16, u16, u16, u16)>>,
     geometry_pending: Cell<Option<(u64, u64, u64)>>,
     geometry_revision: Cell<u64>,
     stroke_revision: Cell<u64>,
@@ -759,12 +757,12 @@ impl Grid {
         }
         let (_, width, height) = self.metrics();
         let (rows, columns) = self.content().size(width, height);
-        let size = self.ivars().termini_size.get().unwrap_or((
+        let size = (
             rows,
             columns,
             width.ceil() as u16,
             height.ceil() as u16,
-        ));
+        );
         if protocol::valid_size(size.0, size.1, size.2, size.3)
             && self.ivars().emitted_size.get() != Some(size)
         {
@@ -840,7 +838,6 @@ impl Grid {
 }
 
 pub struct Terminal {
-    projection: termini::Projection,
     grid: Retained<Grid>,
 }
 
@@ -860,7 +857,6 @@ impl Terminal {
             marked: RefCell::new(String::new()),
             selected: Cell::new(NSRange::new(0, 0)),
             emitted_size: Cell::new(None),
-            termini_size: Cell::new(None),
             geometry_pending: Cell::new(None),
             geometry_revision: Cell::new(0),
             stroke_revision: Cell::new(0),
@@ -885,10 +881,7 @@ impl Terminal {
             // Copy-clear only the grid's own backing, never the workspace.
             grid.setWantsLayer(true);
         }
-        Self {
-            grid,
-            projection: termini::Projection::default(),
-        }
+        Self { grid }
     }
 }
 
@@ -922,24 +915,6 @@ impl NativeView for Terminal {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
-        if name == "terminiTick" {
-            let state = self.grid.ivars();
-            let mount = state.facts.borrow().as_ref().map(|frame| frame.mount);
-            if state.display_active.get()
-                && let Some(mount) = mount
-            {
-                self.projection
-                    .tick(&self.grid, mount, state.font.borrow().as_ref());
-                let size = self
-                    .projection
-                    .size()
-                    .filter(|&(r, c, w, h)| protocol::valid_size(r, c, w, h));
-                if state.termini_size.replace(size) != size {
-                    self.grid.resize_grid();
-                }
-            }
-            return;
-        }
         if name == CLIPBOARD_PROP {
             let Some(write) = value
                 .and_then(|value| serde_json::from_value::<ClipboardWrite>(value.clone()).ok())
@@ -979,7 +954,6 @@ impl NativeView for Terminal {
             let active = value.and_then(serde_json::Value::as_bool).unwrap_or(true);
             self.grid.ivars().display_active.set(active);
             self.grid.setHidden(!active);
-            self.projection.visible(active);
             if let Some(memory) = &self.grid.ivars().memory {
                 let mut stats = PoisonExt::lock_or_recover(&**memory);
                 stats.active = active;
@@ -1072,7 +1046,6 @@ impl NativeView for Terminal {
             let font = value
                 .and_then(|value| serde_json::from_value::<Font>(value.clone()).ok())
                 .unwrap_or_default();
-            self.projection.font(Some(&font));
             *self.grid.ivars().font.borrow_mut() = Some(font);
             self.grid.resize_grid();
             self.grid.setNeedsDisplay(true);
@@ -1196,8 +1169,6 @@ fn retained(
     emit: impl Fn(&str, serde_json::Value) + 'static,
     over_workspace: bool,
 ) -> Box<dyn NativeView> {
-    // The feature crate drives its Termini prop only once this bridge resolves.
-    morino_ui_terminal::view::publish_termini(termini::enabled());
     Box::new(Terminal::new(
         Events(Box::new(emit)),
         MainThreadMarker::new().expect("native component on the main thread"),

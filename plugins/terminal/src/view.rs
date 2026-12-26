@@ -8,7 +8,6 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::OnceLock,
 };
 
 use morino_domain::settings::fonts::TerminalLineHeight;
@@ -17,7 +16,6 @@ use morino_ui_kit::{
     file_links::FileOpenSink,
 };
 mod body;
-mod dock;
 mod emulator;
 pub mod links;
 pub mod mailbox;
@@ -38,7 +36,6 @@ pub use body::{
     TerminalInputRecovery, TerminalTabState, terminal_actions, terminal_agent, terminal_body,
     terminal_clean_exit, terminal_input_recovery, terminal_tab_state,
 };
-pub use dock::{Observation, TerminalDock, TerminalDockActions};
 pub use mounts::WindowMounts;
 pub(crate) use nsh::estimate_terminal_size;
 use nsh_core::prelude::*;
@@ -79,22 +76,6 @@ pub const EVENT: &str = "terminal";
 /// for comparison, and the native probes use it directly.
 pub(crate) fn in_tree_grid() -> bool {
     std::env::var_os("MORINO_TERMINAL_GRID").is_none_or(|value| value != "native")
-}
-
-/// Whether the local opt-in Termini bridge is active.
-///
-/// The native grid publishes the answer once its bridge resolves, so the in-tree
-/// grid never claims a scrollback surface it cannot drive.
-static TERMINI: OnceLock<bool> = OnceLock::new();
-
-#[cfg(target_os = "macos")]
-pub(crate) fn termini_enabled() -> bool {
-    TERMINI.get().copied().unwrap_or(false)
-}
-
-/// Reports whether the native grid's Termini bridge loaded. First answer wins.
-pub fn publish_termini(enabled: bool) {
-    let _ = TERMINI.set(enabled);
 }
 
 /// The already resolved font; this leaf never edits preferences.

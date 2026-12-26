@@ -12,10 +12,7 @@ use morino_ui_kit::{
     style::{self, ColorRole, ModernStyled, StatusLight, shape, space, typography},
 };
 use morino_ui_surface::{
-    frame::{
-        RetainedContent,
-        close::{CloseJob, CloseKind, ClosePromptItem},
-    },
+    frame::close::{CloseJob, CloseKind, ClosePromptItem},
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, FailureDisposition,
         GuardKind, GuardLease, HostBridge, HostCommand, MorinoPlugin, MountMode, PaneHeaderDivider,
@@ -40,7 +37,7 @@ use worker::{SharedState, TerminalBinding, shared_state};
 use crate::{
     binding::SavedTerminal,
     view::{
-        KIND, PanelFocus, RetainedTerminalHost, TerminalDock, TerminalFont, TerminalLeaf,
+        KIND, PanelFocus, RetainedTerminalHost, TerminalFont, TerminalLeaf,
         TerminalTab, agent_product_name, close_kind, close_summary_for_count,
     },
 };
@@ -629,9 +626,7 @@ impl PanelInstance for TerminalInstance {
                 };
                 if let Some(next) = backend.binding(request) {
                     if current_incarnation != Some(next.incarnation) {
-                        if !TerminalDock::can_reclaim(
-                            watch_state.mounts.composing().get_untracked(),
-                        ) {
+                        if watch_state.mounts.composing().get_untracked() {
                             return;
                         }
                         untracked(|| binding_signal.set(Some(next)));
@@ -641,7 +636,7 @@ impl PanelInstance for TerminalInstance {
                 if current_incarnation.is_some() {
                     return;
                 }
-                if !TerminalDock::can_reclaim(watch_state.mounts.composing().get_untracked()) {
+                if watch_state.mounts.composing().get_untracked() {
                     return;
                 }
                 let scope = watch_state.scope.get();

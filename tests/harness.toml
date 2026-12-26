@@ -1954,7 +1954,6 @@ globs = [
     "plugins/terminal/Cargo.toml",
     "plugins/terminal/tests/**",
     "plugins/terminal/examples/**",
-    "plugins/terminal/termini/**",
 ]
 name = "plugin-terminal-rust"
 surfaces = ["ui-rust"]

@@ -123,7 +123,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
     <View
       ref={order.target}
       testID={`sidebar-project-${project().id}`}
-      class={props.first?.() === false ? "flex-col gap-0.5 pt-[10px]" : "flex-col gap-0.5"}
+      class={props.first?.() === false ? "flex-col gap-0.5 pt-2.5" : "flex-col gap-0.5"}
       style={sidebarOrderTransformStyle(orderMeta())}
     >
       <View
@@ -140,11 +140,11 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                 accessibilityLabel={project().title}
                 accessibilityState={{ expanded: !isProjectCollapsed(project().id) }}
                 onPress={() => void dispatch({ type: "ToggleProject", projectId: project().id })}
-                class={`w-full min-h-[35px] flex-row items-center gap-[7px] rounded-[9px] pl-[8.25px] py-[6.75px] ${MOTION_CLASS.row} ${
+                class={`w-full ${compact() ? "min-h-[36px]" : "min-h-[26px]"} flex-row items-center gap-[6px] rounded-[9px] pl-[8px] py-0 ${MOTION_CLASS.row} ${
                   dragging() ? "bg-secondary shadow-md" : hovered() ? "bg-foreground/5" : ""
                 }`}
                 style={{
-                  paddingRight: showActions() ? (compact() ? 104.25 : 66.25) : 8.25,
+                  paddingRight: showActions() ? (compact() ? 98 : 58) : 8,
                 }}
               >
                 <View
@@ -182,7 +182,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
           </ContextMenu>
         </View>
         <View
-          class={`absolute right-[8.25px] top-0 bottom-0 flex-row items-center gap-0.5 ${MOTION_CLASS.hoverActions} ${
+          class={`absolute right-[4px] top-0 bottom-0 flex-row items-center gap-0.5 ${MOTION_CLASS.hoverActions} ${
             showActions() ? "opacity-100" : "opacity-0 focus-within:opacity-100"
           }`}
           style={{ pointerEvents: showActions() ? "auto" : "none" }}
@@ -194,7 +194,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             disabled={isSurfaceBlocked() || !hostOnline() || creating()}
             disabledStyle={{ opacity: hostOnline() ? 1 : 0.45 }}
             onPress={createDefaultWorkspace}
-            class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+            class={`h-[24px] w-[24px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
           >
             <Icon name="plus" size={12} tintColor={token("muted-foreground")} />
           </BaseButton>
@@ -209,7 +209,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                 testID={`sidebar-project-options-${project().id}`}
                 accessibilityLabel={t("navigator-project-options")}
                 tooltip={sidebarTooltip(() => t("navigator-project-options"))}
-                class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+                class={`h-[24px] w-[24px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
                 style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
               >
                 <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
@@ -234,7 +234,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
         </View>
       </View>
       <If when={!isProjectCollapsed(project().id)}>
-        <View class="flex-col gap-0.5">
+        <View class="flex-col gap-1">
           <Each
             of={modelWorkspacesForProject(
               workspace(),

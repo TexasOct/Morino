@@ -1,5 +1,5 @@
-import { glassLiftedShadow, Icon, MOTION_CLASS, StatusDot, TYPE, type IconName } from "@morino/kit";
-import { signal, Text, token, View } from "nsh";
+import { glassLiftedShadow, Icon, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
+import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type WorkspaceSummary } from "morino-client/native";
 import { dispatch } from "@/host/actions";
@@ -26,6 +26,58 @@ function statusLabelKey(activity: ReturnType<typeof rollupWorkspaceStatus>["acti
     case "done": return "navigator-status-done";
     default: return "navigator-status-normal";
   }
+}
+
+function AnimatedWorkspaceStatusSlot(props: {
+  activity: () => ReturnType<typeof rollupWorkspaceStatus>["activity"];
+  tone: () => StatusTone;
+}) {
+  let slotRef: ViewRef | null = null;
+  let prevVisible: boolean | null = null;
+  let lastTone: StatusTone = "running";
+  const visible = computed(() => props.activity() !== "normal");
+  const tone = computed<StatusTone>(() => {
+    const nextTone = props.tone();
+    if (visible()) lastTone = nextTone;
+    return lastTone;
+  });
+  effect(() => {
+    const next = visible();
+    if (prevVisible !== null && prevVisible !== next && !reduceMotion()) {
+      slotRef?.animateLayout(
+        next
+          ? { type: "bezier", bezier: [0.22, 1, 0.36, 1], duration: MOTION.fastMs }
+          : { type: "easeOut", duration: MOTION.feedbackMs },
+      );
+    }
+    prevVisible = next;
+  });
+  return (
+    <View
+      ref={(node) => { slotRef = node; }}
+      testID="sidebar-workspace-status-slot"
+      class="flex-none items-center justify-center overflow-hidden"
+      accessible={visible()}
+      accessibilityLabel={visible() ? t(statusLabelKey(props.activity())) : undefined}
+      style={{
+        width: visible() ? 10 : 0,
+        height: 10,
+        marginRight: visible() ? 6 : 0,
+        opacity: visible() ? 1 : 0,
+        transform: reduceMotion()
+          ? undefined
+          : [
+              { translateX: visible() ? 0 : -3 },
+              { scale: visible() ? 1 : 0.45 },
+            ],
+        transitionProperty: reduceMotion() ? "none" : "opacity, transform",
+        transitionDuration: `${visible() ? MOTION.fastMs : MOTION.feedbackMs}ms`,
+        transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+      }}
+    >
+      <StatusDot tone={tone()} size={6} pulse={visible() && props.activity() === "running"} />
+    </View>
+  );
 }
 
 function WorkspaceContextMetaRow(props: { icon: IconName; label: string; value: string }) {
@@ -204,7 +256,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                   if (isSurfaceBlocked() || !hostOnline()) return;
                   void dispatch({ type: "SwitchWorkspace", workspaceKey: ws().key });
                 }}
-                class={`w-full flex-col items-stretch gap-[3px] min-h-[39px] rounded-[10px] border-[0.5px] pl-[12px] py-[6.75px] ${MOTION_CLASS.row} ${
+                class={`w-full flex-col items-stretch gap-[4px] min-h-[38px] rounded-[10px] border-[0.5px] pl-[11.5px] py-[8px] ${MOTION_CLASS.row} ${
                   dragging()
                     ? "border-glass-edge bg-secondary shadow-md"
                     : selected()
@@ -212,20 +264,15 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                       : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"
                 }`}
                 style={{
-                  paddingRight: showActions() ? (compact() ? 86 : 32) : 8.25,
+                  paddingRight: showActions() ? (compact() ? 86 : 34) : 11.5,
                   boxShadow: selected() && !dragging() ? glassLiftedShadow() : undefined,
                 }}
               >
-                <View class="flex-row items-center gap-[7px] min-w-0">
-                  <View
-                    class="w-[10px] h-[10px] items-center justify-center flex-none"
-                    accessible={status().activity !== "normal"}
-                    accessibilityLabel={status().activity !== "normal" ? t(statusLabelKey(status().activity)) : undefined}
-                  >
-                    <If when={status().activity !== "normal"}>
-                      <StatusDot tone={status().tone} size={6} />
-                    </If>
-                  </View>
+                <View class="flex-row items-center min-w-0">
+                  <AnimatedWorkspaceStatusSlot
+                    activity={() => status().activity}
+                    tone={() => status().tone}
+                  />
                   <View
                     class="flex-1 min-w-0 overflow-hidden"
                     tooltip={sidebarTooltip(() => ws().title)}
@@ -243,7 +290,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                 </View>
                 <If when={metadataParts().length > 0}>
                   <View
-                    class="flex-row items-center gap-2 pl-[17px] min-w-0 overflow-hidden"
+                    class="flex-row items-center gap-2.5 min-w-0 overflow-hidden"
                     tooltip={sidebarTooltip(() => metadataParts().map((fact) => fact.text).join(" · "))}
                   >
                     <Each of={metadataParts()} key={(fact) => `${fact.icon}:${fact.text}`}>
@@ -271,7 +318,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
           </ContextMenu>
         </View>
         <View
-          class={`absolute right-[2px] top-0 bottom-0 flex-row items-center justify-center gap-0.5 ${MOTION_CLASS.hoverActions} ${
+          class={`absolute right-[4px] top-0 bottom-0 flex-row items-center justify-center gap-0.5 ${MOTION_CLASS.hoverActions} ${
             showActions() ? "opacity-100" : "opacity-0 focus-within:opacity-100"
           }`}
           style={{ pointerEvents: showActions() ? "auto" : "none" }}

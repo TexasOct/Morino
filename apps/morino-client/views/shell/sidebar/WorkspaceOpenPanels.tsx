@@ -1,4 +1,4 @@
-import { asIconName, Icon, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { asIconName, glassLiftedShadow, glassShadow, Icon, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelSidebarLeading, CorePanelSidebarStatus } from "morino-client/native";
@@ -108,14 +108,19 @@ function WorkspacePanelRow(props: {
         testID={`sidebar-panel-${panel().id}`}
         selected={selected()}
         onPress={() => void dispatch({ type: "FocusPanel", resource: panel().id })}
-        class={`w-full flex-row items-center min-h-[39px] rounded-[9px] px-[8.25px] py-1 ${MOTION_CLASS.row} ${
+        class={`w-full flex-row items-center min-h-[34px] border-[0.5px] py-1 ${
+          props.grouped() ? "rounded-[9px] px-[8px]" : "rounded-[10px] px-[11.5px]"
+        } ${MOTION_CLASS.row} ${
           highlighted()
-            ? "bg-primary/10"
+            ? "border-transparent bg-primary/10"
             : selected()
-              ? "bg-selected-row shadow-sm"
-              : hovered() ? "bg-foreground/5" : ""
+              ? "border-glass-edge bg-selected-row"
+              : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"
         }`}
-        style={{ opacity: dragging() ? 0.45 : 1 }}
+        style={{
+          opacity: dragging() ? 0.45 : 1,
+          boxShadow: selected() && !highlighted() ? glassLiftedShadow() : undefined,
+        }}
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
       >
@@ -268,10 +273,11 @@ export function WorkspaceOpenPanels() {
             }}
             testID={group().split ? "sidebar-split-group" : undefined}
             class={group().split
-              ? `flex-col gap-0.5 rounded-[11px] border border-border/40 p-[2.5px] ${
-                  highlighted() ? "bg-primary/10" : "bg-foreground/6"
+              ? `flex-col gap-[2px] rounded-[12px] border-[0.5px] border-glass-edge p-[3px] ${
+                  highlighted() ? "bg-primary/10" : "bg-glass-fill"
                 }`
-              : `flex-col gap-0.5 ${highlighted() ? "rounded-[9px] bg-primary/10" : ""}`}
+              : `flex-col gap-1 ${highlighted() ? "rounded-[10px] bg-primary/10" : ""}`}
+            style={group().split ? { boxShadow: glassShadow() } : undefined}
           >
             <Each of={group().items} key={(item) => item.panel.id}>
               {(item) => (

@@ -18,8 +18,8 @@ use morino_ui_kit::{
     menu::{fit_menu_body, fit_menu_popup_style, tooltip},
     occlusion::Popup,
     style::{
-        self, ColorRole, ModernStyled, StatusLight, dimension, motion, shape, space, typography,
-        weight,
+        self, ColorRole, ModernStyled, StatusLight, dimension, motion, shape, space, surface,
+        typography, weight,
     },
 };
 use morino_ui_surface::{
@@ -298,6 +298,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         let opening = signal(0_u64);
         let height = signal(None::<f32>);
         let trigger = toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
+            .rounded_full()
             .test_id("sidebar-create-session")
             .disabled_style(move |s| {
                 s.opacity(move || style::availability_opacity(!has_entries.get(), 1.0))
@@ -352,6 +353,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
             }))
             .child(
                 toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
+                    .rounded_full()
                     .test_id("sidebar-create-session")
                     .disabled_style(move |s| {
                         s.opacity(move || {
@@ -428,9 +430,10 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         .items_center()
         .justify_between()
         .gap(px(space::XS))
-        .pt(px(space::SM))
-        .pb(px(space::XXS))
-        .px(px(dimension::SIDEBAR_ROW_INSET_X))
+        .pt(px(10.0))
+        .pb(px(space::XS))
+        .pl(px(space::MD))
+        .pr(px(space::XS))
         .child(
             text(move || {
                 copy.with(|i| {
@@ -455,7 +458,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         .flex_col()
         .w_full()
         .min_w(px(0.0))
-        .gap(px(space::XXS))
+        .gap(px(space::XS))
         .style_when(move || open_entries.get().is_empty(), |s| s.hidden())
         .child(each(
             move || open_entries.get(),
@@ -483,6 +486,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                             visible_resources,
                             active_resource,
                             drag_spec,
+                            grouped,
                         )
                         .into_element(),
                         OpenSidebarItem::ExternalPanel { resource, .. } => external_panel_row(
@@ -495,6 +499,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                             visible_resources,
                             active_resource,
                             drag_spec,
+                            grouped,
                         )
                         .into_element(),
                     }
@@ -524,9 +529,13 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                             .w_full()
                             .min_w(px(0.0))
                             .gap(px(2.0))
-                            .p(px(2.0))
-                            .rounded(px(shape::WORKSPACE_ROW + 2.0))
-                            .bg(style::tile_surface())
+                            .p(px(3.0))
+                            .rounded(px(shape::CARD))
+                            .border(px(0.5))
+                            .border_color(style::neutral(surface::GLASS_EDGE))
+                            .bg(style::neutral(surface::GLASS_FILL))
+                            .shadow(style::glass_pill_shadows())
+                            .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
                             .style_when(
                                 move || group_drag.is_group_target(stage_id),
                                 |s| s.bg(style::tint(ColorRole::Accent, 0.08)),
@@ -546,7 +555,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
         .flex_col()
         .w_full()
         .min_w(px(0.0))
-        .gap(px(2.0))
+        .gap(px(space::XS))
         .style_when(move || history_keys.get().is_empty(), |s| s.hidden())
         .child(each(
             move || history_keys.get(),
@@ -563,6 +572,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                     visible_resources,
                     active_resource,
                     None,
+                    false,
                 )
             },
         ));
@@ -586,7 +596,7 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                 text(move || {
                     copy.with(|i| i.borrow_mut().tr(MessageId::ShellNoSessionsDetail, &[]))
                 })
-                .px(px(dimension::SIDEBAR_ROW_INSET_X))
+                .px(px(space::MD))
                 .py(px(space::XS))
                 .modern_type(typography::SECONDARY)
                 .text_color(style::color(ColorRole::Quiet))
@@ -652,6 +662,7 @@ fn session_row(
     visible_resources: Memo<Vec<ResourceKey>>,
     active_resource: Memo<Option<ResourceKey>>,
     drag: Option<(SidebarDrag, RowPlacement)>,
+    grouped: bool,
 ) -> impl IntoElement {
     let store = state.window.store;
     let copy = host.snapshot.locale;
@@ -809,6 +820,7 @@ fn session_row(
         true,
         leading_icon.into_element(),
         drag_spec,
+        grouped,
     )
 }
 
@@ -823,6 +835,7 @@ fn external_panel_row(
     visible_resources: Memo<Vec<ResourceKey>>,
     active_resource: Memo<Option<ResourceKey>>,
     drag: Option<(SidebarDrag, RowPlacement)>,
+    grouped: bool,
 ) -> impl IntoElement {
     let copy = host.snapshot.locale;
     let summary = host.open_panel_summary(&resource);
@@ -909,6 +922,7 @@ fn external_panel_row(
         !has_sidebar_status,
         leading_icon.into_element(),
         drag_spec,
+        grouped,
     )
 }
 
@@ -926,6 +940,7 @@ fn sidebar_open_row_button(
     fixed_icon_slot: bool,
     leading_icon: AnyElement,
     drag_spec: Option<RowDragSpec>,
+    grouped: bool,
 ) -> impl IntoElement {
     let row_ref = element_ref();
     if let Some(spec) = &drag_spec {
@@ -972,22 +987,25 @@ fn sidebar_open_row_button(
         .test_id(test_id)
         .w_full()
         .min_w(px(0.0))
-        .min_h(px(dimension::WORKSPACE_ROW_MIN))
+        .min_h(px(34.0))
         .style_when(move || compact.get(), |s| s.min_h(px(MOBILE_SESSION_ROW)))
         .flex_row()
         .items_center()
         .justify_between()
         .gap(px(space::XS))
-        .px(px(dimension::SIDEBAR_ROW_INSET_X))
+        .px(px(if grouped { 8.0 } else { 11.5 }))
         .py(px(space::XS))
-        .rounded(px(shape::WORKSPACE_ROW))
+        .rounded(px(if grouped { 9.0 } else { 10.0 }))
+        .border(px(0.5))
+        .border_color(AdaptiveColor::TRANSPARENT)
         .modern_type(typography::WORKSPACE)
         .text_color(style::color(ColorRole::Body))
         .hover(|s| {
-            s.bg(style::wash_surface())
+            s.bg(style::neutral(surface::GLASS_FILL))
                 .text_color(style::color(ColorRole::Text))
                 .selected(|s| {
                     s.bg(style::color(ColorRole::SelectedRow))
+                        .border_color(style::neutral(surface::GLASS_EDGE))
                         .text_color(style::color(ColorRole::Text))
                 })
         })
@@ -1001,16 +1019,17 @@ fn sidebar_open_row_button(
         .selected(move || placement.get() == SessionPlacement::Active)
         .selected_style(|s| {
             s.bg(style::color(ColorRole::SelectedRow))
+                .border_color(style::neutral(surface::GLASS_EDGE))
                 .text_color(style::color(ColorRole::Text))
                 .font_weight(weight::SELECTED_ROW)
         })
         .style_when(
             move || placement.get() == SessionPlacement::Active,
-            |s| s.shadow(style::selected_row_shadows()),
+            |s| s.shadow(style::glass_lifted_shadows()),
         )
         .style_when(
             move || placement.get() == SessionPlacement::Active && dark(),
-            |s| s.shadow(style::selected_row_shadows_for(true)),
+            |s| s.shadow(style::glass_lifted_shadows_for(true)),
         )
         .style_when(
             || !reduce_motion(),

@@ -182,7 +182,7 @@ export function Sidebar() {
     >
       {/* Row 1: Full-width search bar */}
       <If when={!isSettingsOpen()}>
-      <View class="pl-[10px] pr-[8px] pt-1 pb-1.5">
+      <View class="px-[10px] pt-0 pb-2.5">
         <View
           testID="sidebar-search-bar"
           class={`w-full h-8 flex-row items-center gap-2 ${GLASS_CLASS.track} px-3 transition-colors duration-[130ms] ease-out focus-within:border-glass-edge focus-within:bg-glass-fill-hover`}
@@ -225,7 +225,7 @@ export function Sidebar() {
 
       {/* Row 2: View switcher + Add Project button (hidden while searching) */}
       <If when={!queryActive()}>
-      <View class="flex-row items-center justify-between gap-1.5 pl-[10px] pr-[8px] pb-1.5">
+      <View class="flex-row items-center justify-between gap-1.5 px-[10px] pb-1.5">
         <ViewSwitcher />
         <BaseButton
           testID="sidebar-add-project"
@@ -242,7 +242,7 @@ export function Sidebar() {
       </View>
       </If>
 
-      <Scroll class="flex-1 min-w-0 min-h-0" contentClass="pl-[10px] pr-[8px] pb-2" scrollbar={false}>
+      <Scroll class="flex-1 min-w-0 min-h-0" contentClass="px-[10px] pb-2.5" scrollbar={false}>
         <If
           when={queryActive()}
           else={
@@ -273,7 +273,7 @@ export function Sidebar() {
               <View testID="sidebar-activity-list" class="gap-2">
                 <Each of={activityGroupsModel()} key={(group) => group.activity}>
                   {(group) => (
-                    <View class="flex-col gap-0.5">
+                    <View class="flex-col gap-1">
                       <View class="flex-row items-center gap-1 px-2 pt-2 pb-1">
                         <Icon
                           name={
@@ -441,8 +441,8 @@ export function Sidebar() {
             style={{ position: "absolute", left: 0, right: 0, top: -5, height: 10 }}
           />
         </If>
-        <View class="h-px bg-border/60" />
-        <Scroll class="flex-1 min-w-0 min-h-0" contentClass="gap-0.5 pl-[10px] pr-[8px] pb-2" scrollbar={false}>
+        <View class="h-px bg-border/45" />
+        <Scroll class="flex-1 min-w-0 min-h-0" contentClass="gap-1 px-[10px] pb-2.5" scrollbar={false}>
           <If when={workspace().selectedWorkspaceKey !== null || MorinoCore.hasWorkspace()} else={<WorkspaceOpenPanels />}>
             <CoreSidebarSections />
           </If>
@@ -455,8 +455,8 @@ export function Sidebar() {
 
       {/* Row 5: Footer with left icon controls and right HostPill */}
       <View class="flex-col flex-none">
-        <View class="h-px bg-border/60" />
-        <View class="flex-col gap-[7.5px] pl-[10px] pr-[8px] pt-[8px] pb-[10px]">
+        <View class="h-px bg-border/45" />
+        <View class="flex-col gap-2 px-[10px] py-[9px]">
           <If when={!workspace().connected && workspace().linkPhase !== "connecting" && workspace().linkPhase !== "syncing"}>
             <BaseButton
               testID="sidebar-reconnect"
@@ -470,7 +470,7 @@ export function Sidebar() {
               </Text>
             </BaseButton>
           </If>
-          <View class="flex-row items-center justify-start gap-1">
+          <View class="flex-row items-center justify-start gap-1.5">
             <BaseButton
               testID="open-settings"
               selected={isSettingsOpen()}

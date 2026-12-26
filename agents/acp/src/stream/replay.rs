@@ -198,6 +198,7 @@ impl StreamProjection {
                         };
                         self.turn = Some(Turn {
                             receipt: 0,
+                            in_flight: Vec::new(),
                             id,
                             messages: BTreeMap::new(),
                             approx_bytes: BTreeMap::new(),
@@ -248,6 +249,7 @@ impl StreamProjection {
                         let id = self.key(&["history", "detached"]);
                         self.turn = Some(Turn {
                             receipt: 0,
+                            in_flight: Vec::new(),
                             id,
                             messages: BTreeMap::new(),
                             approx_bytes: BTreeMap::new(),

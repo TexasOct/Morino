@@ -119,6 +119,12 @@ fn antigravity_exposes_host_enforced_turbo_auto_approve_mode() {
             .capabilities()
             .supports(Capability::AutoApproveMode)
     );
+    assert!(
+        registration
+            .profile
+            .capabilities()
+            .supports(Capability::QueueSteering)
+    );
     let auto = registration
         .profile
         .auto_approve_mode()

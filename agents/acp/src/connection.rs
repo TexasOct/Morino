@@ -39,6 +39,7 @@ pub(crate) const EVENT_CAPACITY: usize = 128;
 pub(crate) const EVENT_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_UPDATE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_PROMPT_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_IN_FLIGHT_PROMPTS: usize = 8;
 
 #[derive(Clone)]
 #[non_exhaustive]
@@ -180,7 +181,7 @@ pub type EventWake = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) struct Terminal {
     pub result: Result<(), String>,
-    pub pending: u64,
+    pub pending: Vec<u64>,
     pub configuration: u64,
 }
 
@@ -206,10 +207,11 @@ pub struct AcpConnection {
     closed: Arc<Mutex<Option<Terminal>>>,
     bytes: Arc<AtomicUsize>,
     pending: Arc<AtomicU64>,
+    in_flight_prompts: Arc<Mutex<Vec<u64>>>,
     configuration: Arc<AtomicU64>,
     auto_approve: Arc<AtomicBool>,
     space_notify: Arc<Notify>,
-    prompt_custody: AtomicBool,
+    prompt_custody: AtomicUsize,
     configuration_custody: AtomicBool,
     wake: Arc<Mutex<Option<EventWake>>>,
     sequence: AtomicU64,
@@ -288,6 +290,7 @@ impl AcpConnection {
         let closed = Arc::new(Mutex::new(None));
         let bytes = Arc::new(AtomicUsize::new(0));
         let pending = Arc::new(AtomicU64::new(0));
+        let in_flight_prompts = Arc::new(Mutex::new(Vec::new()));
         let configuration = Arc::new(AtomicU64::new(0));
         let wake = Arc::new(Mutex::new(None));
         let physical_exit = Arc::new(Mutex::new(None));
@@ -302,6 +305,7 @@ impl AcpConnection {
             events: events_tx,
             bytes: bytes.clone(),
             pending: pending.clone(),
+            in_flight_prompts: in_flight_prompts.clone(),
             configuration: configuration.clone(),
             wake: wake.clone(),
             fatal: fatal_tx,
@@ -406,10 +410,11 @@ impl AcpConnection {
                 closed,
                 bytes,
                 pending,
+                in_flight_prompts,
                 configuration,
                 auto_approve,
                 space_notify,
-                prompt_custody: AtomicBool::new(false),
+                prompt_custody: AtomicUsize::new(0),
                 configuration_custody: AtomicBool::new(false),
                 wake,
                 sequence: AtomicU64::new(1),
@@ -437,9 +442,7 @@ impl AcpConnection {
         }
     }
 
-    /// Accept one prompt. The returned id correlates its eventual PromptFinished.
-    /// ACP permits one active prompt per session; overlapping calls are refused.
-    pub fn prompt(&self, content: Vec<ContentBlock>) -> Result<u64, ConnectionError> {
+    fn validate_prompt(&self, content: &[ContentBlock]) -> Result<(), ConnectionError> {
         if self.commands.is_closed() {
             return Err(ConnectionError::Closed);
         }
@@ -450,27 +453,37 @@ impl AcpConnection {
         {
             return Err(ConnectionError::ImagesUnsupported);
         }
-        let bytes = serde_json::to_vec(&content)
+        let bytes = serde_json::to_vec(content)
             .map_err(|error| ConnectionError::Transport(error.to_string()))?
             .len();
         if bytes > MAX_PROMPT_BYTES {
             return Err(ConnectionError::PromptTooLarge);
         }
-        if self.prompt_custody.swap(true, Ordering::AcqRel) {
-            return Err(ConnectionError::Busy);
-        }
-        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
-        if self
-            .pending
-            .compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            self.prompt_custody.store(false, Ordering::Release);
-            return Err(ConnectionError::Busy);
-        }
+        Ok(())
+    }
+
+    fn push_prompt(&self, content: Vec<ContentBlock>) -> Result<u64, ConnectionError> {
+        let id = {
+            let mut in_flight = self
+                .in_flight_prompts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+            in_flight.push(id);
+            self.pending.store(id, Ordering::Release);
+            id
+        };
         if let Err(error) = self.commands.try_send(Command::Prompt { id, content }) {
-            self.pending.store(0, Ordering::Release);
-            self.prompt_custody.store(false, Ordering::Release);
+            {
+                let mut in_flight = self
+                    .in_flight_prompts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                in_flight.retain(|&current| current != id);
+                self.pending
+                    .store(in_flight.last().copied().unwrap_or(0), Ordering::Release);
+            }
+            self.prompt_custody.fetch_sub(1, Ordering::AcqRel);
             return Err(if error.is_closed() {
                 ConnectionError::Closed
             } else {
@@ -478,6 +491,35 @@ impl AcpConnection {
             });
         }
         Ok(id)
+    }
+
+    /// Accept one prompt. The returned id correlates its eventual PromptFinished.
+    /// Standard ACP permits one active prompt per session; overlapping calls are refused.
+    pub fn prompt(&self, content: Vec<ContentBlock>) -> Result<u64, ConnectionError> {
+        self.validate_prompt(&content)?;
+        if self
+            .prompt_custody
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(ConnectionError::Busy);
+        }
+        self.push_prompt(content)
+    }
+
+    /// Accept an overlapping steering prompt while a turn is already active.
+    /// Caller must ensure the underlying ACP product supports concurrent steering.
+    pub fn steer_prompt(&self, content: Vec<ContentBlock>) -> Result<u64, ConnectionError> {
+        self.validate_prompt(&content)?;
+        match self
+            .prompt_custody
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count >= 1 && count < MAX_IN_FLIGHT_PROMPTS).then_some(count + 1)
+            }) {
+            Ok(_) => self.push_prompt(content),
+            Err(0) => Err(ConnectionError::Busy),
+            Err(_) => Err(ConnectionError::Backpressure),
+        }
     }
 
     pub(crate) fn take_startup_history(&self) -> ReplayCapture {
@@ -717,7 +759,9 @@ impl AcpConnection {
         let mut result = Vec::with_capacity(queued.len() + 3);
         for queued in queued {
             match &queued.event {
-                Event::PromptFinished { .. } => self.prompt_custody.store(false, Ordering::Release),
+                Event::PromptFinished { .. } => {
+                    self.prompt_custody.fetch_sub(1, Ordering::AcqRel);
+                }
                 Event::ConfigurationFinished { .. } | Event::ModeFinished { .. } => {
                     self.configuration_custody.store(false, Ordering::Release)
                 }
@@ -751,11 +795,11 @@ impl AcpConnection {
         if let Some(terminal) = terminal {
             // Taking the terminal barrier before both queues guarantees all
             // accepted evidence is included and ordered before Closed.
-            if terminal.pending != 0 {
-                self.prompt_custody.store(false, Ordering::Release);
+            for id in terminal.pending {
+                self.prompt_custody.fetch_sub(1, Ordering::AcqRel);
                 result.push((
                     Event::PromptFinished {
-                        id: terminal.pending,
+                        id,
                         result: Err(terminal.result.as_ref().err().cloned().unwrap_or_else(|| {
                             "ACP connection closed before prompt finished".into()
                         })),
@@ -827,7 +871,14 @@ impl Drop for DriverCleanup {
             .result
             .take()
             .unwrap_or_else(|| Err("ACP connection worker panicked".into()));
-        let pending = self.exiting.pending.swap(0, Ordering::AcqRel);
+        let pending = std::mem::take(
+            &mut *self
+                .exiting
+                .in_flight_prompts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        self.exiting.pending.store(0, Ordering::Release);
         let configuration = self.exiting.configuration.swap(0, Ordering::AcqRel);
         *self.terminal.lock().unwrap_or_else(|e| e.into_inner()) = Some(Terminal {
             result,
@@ -1097,6 +1148,7 @@ mod tests {
             events: events_tx,
             bytes: Arc::new(AtomicUsize::new(0)),
             pending: Arc::new(AtomicU64::new(3)),
+            in_flight_prompts: Arc::new(Mutex::new(vec![3])),
             configuration: Arc::new(AtomicU64::new(5)),
             wake: Arc::new(Mutex::new(Some(Arc::new(move || {
                 wake_counter.fetch_add(1, Ordering::AcqRel);
@@ -1130,7 +1182,7 @@ mod tests {
         assert_eq!(*physical_exit.lock().unwrap(), Some(None));
         let recorded = terminal.lock().unwrap().take().expect("terminal recorded");
         assert!(recorded.result.unwrap_err().contains("panicked"));
-        assert_eq!(recorded.pending, 3);
+        assert_eq!(recorded.pending, vec![3]);
         assert_eq!(recorded.configuration, 5);
         assert!(finished_rx.try_recv().is_ok());
         assert!(wake_count.load(Ordering::Acquire) >= 1);

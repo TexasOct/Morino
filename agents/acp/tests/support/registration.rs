@@ -15,7 +15,7 @@ pub const PRODUCT: Product = Product::new(
     Some("CODEX_HOME"),
     &["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"],
 );
-struct Profile(SettingsDiscovery);
+struct Profile(SettingsDiscovery, bool);
 impl AgentProfile for Profile {
     fn identity(&self) -> AgentIdentity {
         AgentIdentity {
@@ -25,7 +25,7 @@ impl AgentProfile for Profile {
         }
     }
     fn capabilities(&self) -> AgentCapabilities {
-        [
+        let base = [
             Capability::SavedHistory,
             Capability::StreamingDeltas,
             Capability::ToolEvents,
@@ -41,7 +41,12 @@ impl AgentProfile for Profile {
         .into_iter()
         .fold(AgentCapabilities::none(), |set, capability| {
             set.with(capability)
-        })
+        });
+        if self.1 {
+            base.with(Capability::QueueSteering)
+        } else {
+            base
+        }
     }
     fn settings_discovery(&self) -> SettingsDiscovery {
         self.0
@@ -81,9 +86,10 @@ fn registration_with_product_and_discovery(
     product: Product,
     discovery: SettingsDiscovery,
 ) -> AgentRegistration {
+    let steering = product.prompt_steering();
     let catalog = Catalog::new(product, config.clone());
     AgentRegistration::new(
-        Arc::new(Profile(discovery)),
+        Arc::new(Profile(discovery, steering)),
         Arc::new(Factory(config, catalog.clone())),
     )
     .with_catalog(Arc::new(catalog))

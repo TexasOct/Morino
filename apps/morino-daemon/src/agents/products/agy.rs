@@ -28,7 +28,8 @@ const AUTO_APPROVE: AutoApproveSpec = AutoApproveSpec::new("turbo", "Turbo")
 /// `agy` documents no variable that relocates its store, so `HOME` alone is the
 /// captured authority.
 const PRODUCT: Product = Product::new(KEY, ".gemini/antigravity-cli", None, &["PATH", "HOME"])
-    .with_auto_approve(AUTO_APPROVE);
+    .with_auto_approve(AUTO_APPROVE)
+    .with_prompt_steering();
 
 struct Profile;
 impl AgentProfile for Profile {
@@ -53,6 +54,7 @@ impl AgentProfile for Profile {
             .with(Capability::Approvals)
             .with(Capability::AutoApproveMode)
             .with(Capability::CommandTargets)
+            .with(Capability::QueueSteering)
             .with(Capability::QueueFollowUp)
             .with(Capability::QueueControl)
             .with(Capability::QueueResume)

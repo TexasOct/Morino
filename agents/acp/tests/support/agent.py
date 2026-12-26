@@ -381,8 +381,24 @@ for line in sys.stdin:
             assert frame["params"]["prompt"][0]["text"] == "/new\t  中文\nargument", "only the explicit leading target is translated"
             assert len(frame["params"]["prompt"]) == 2, "image survives target translation"
             update({"sessionUpdate": "available_commands_update", "availableCommands": []})
+        if mode == "steer" and pending is not None:
+            # Mirror real agy acp: superseded prompt immediately replies end_turn
+            # with no usage, in-progress step-1 continues streaming, then the
+            # steered step replies and finishes with end_turn.
+            result(pending, {"stopReason": "end_turn"})
+            update({"sessionUpdate": "agent_message_chunk", "messageId": "step-1",
+                    "content": {"type": "text", "text": " continued"}})
+            update({"sessionUpdate": "agent_message_chunk", "messageId": "step-3",
+                    "content": {"type": "text", "text": "steered reply"}})
+            result(request_id, {"stopReason": "end_turn"})
+            pending = None
+            continue
         pending = request_id
         prompt_count += 1
+        if mode == "steer" and prompt_count == 1:
+            update({"sessionUpdate": "agent_message_chunk", "messageId": "step-1",
+                    "content": {"type": "text", "text": "starting"}})
+            continue
         if mode in ("fifo-same-settings", "fifo-changed-settings") and prompt_count == 1:
             # The setter is an explicit fixture barrier, not a sleep: its
             # notification and this turn's completion share one inbound batch.

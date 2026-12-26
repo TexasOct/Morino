@@ -50,6 +50,7 @@ pub(crate) struct Shared {
     pub events: async_channel::Sender<Queued>,
     pub bytes: Arc<AtomicUsize>,
     pub pending: Arc<AtomicU64>,
+    pub in_flight_prompts: Arc<Mutex<Vec<u64>>>,
     pub cancel_requested: Arc<AtomicU64>,
     pub configuration: Arc<AtomicU64>,
     pub wake: Arc<Mutex<Option<EventWake>>>,
@@ -81,6 +82,14 @@ impl Shared {
         self.space_notify.notify_waiters();
         agent_client_protocol::Error::internal_error().data(message.to_owned())
     }
+    pub(crate) fn is_last_in_flight_prompt(&self, id: u64) -> bool {
+        let in_flight = self
+            .in_flight_prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        in_flight.is_empty() || in_flight.as_slice() == [id]
+    }
+
     pub(crate) fn signal(&self) {
         let wake = self.wake.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(wake) = wake {
@@ -154,23 +163,25 @@ impl Shared {
         if bytes > MAX_UPDATE_BYTES {
             return Err(self.fail("ACP update exceeds capacity"));
         }
-        let finished = match &event {
-            Event::PromptFinished { id, .. } => Some((&self.pending, *id)),
-            Event::ConfigurationFinished { id, .. } | Event::ModeFinished { id, .. } => {
-                Some((&self.configuration, *id))
-            }
+        let finished_prompt = match &event {
+            Event::PromptFinished { id, .. } => Some(*id),
             _ => None,
         };
-        if permission_terminal || finished.is_some() {
+        let finished_config = match &event {
+            Event::ConfigurationFinished { id, .. } | Event::ModeFinished { id, .. } => Some(*id),
+            _ => None,
+        };
+        if permission_terminal || finished_prompt.is_some() || finished_config.is_some() {
             // Admission reserves sixteen permission settlements and decisions,
-            // plus one prompt and one settings completion. Those credits are
-            // released only by poll, so fast producers cannot grow this ledger.
-            // Each prompt/settings result has its own MAX_UPDATE_BYTES budget.
+            // plus bounded in-flight prompt completions and one settings completion.
+            // Those credits are released only by poll, so fast producers cannot
+            // grow this ledger. Each prompt/settings result has its own
+            // MAX_UPDATE_BYTES budget.
             let mut terminal = self
                 .permission_terminal
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if terminal.len() >= 2 * CAPACITY + 2 {
+            if terminal.len() >= 2 * CAPACITY + crate::connection::MAX_IN_FLIGHT_PROMPTS + 1 {
                 return Err(self.fail("ACP terminal capacity exceeded"));
             }
             terminal.push(Queued {
@@ -178,8 +189,19 @@ impl Shared {
                 bytes: 0,
                 order,
             });
-            if let Some((pending, id)) = finished {
-                let _ = pending.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+            if let Some(id) = finished_prompt {
+                let mut in_flight = self
+                    .in_flight_prompts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                in_flight.retain(|&current| current != id);
+                self.pending
+                    .store(in_flight.last().copied().unwrap_or(0), Ordering::Release);
+            }
+            if let Some(id) = finished_config {
+                let _ = self
+                    .configuration
+                    .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
             }
             drop(terminal);
             drop(lock);
@@ -1054,7 +1076,11 @@ pub(crate) async fn run(
                         let turn_permissions = permissions.clone();
                         cx.prepare_request(PromptRequest::new(session_id.clone(), content))
                             .on_receiving_result(move |result| async move {
-                                turn_permissions.cancel_all(&completed);
+                                // Only the final in-flight prompt settles turn permissions.
+                                // A superseded prompt replies immediately when steered.
+                                if completed.is_last_in_flight_prompt(id) {
+                                    turn_permissions.cancel_all(&completed);
+                                }
                                 completed.emit(
                                     Event::PromptFinished {
                                         id,

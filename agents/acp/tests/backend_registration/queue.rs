@@ -339,3 +339,66 @@ fn registered_stop_clears_original_queue_before_abort_and_does_not_admit_queued_
         assert_eq!(users(&done), ["active"]);
     });
 }
+
+#[test]
+fn registered_steering_send_now_steers_active_turn_and_keeps_follow_up_queued() {
+    let config = AcpAgentConfig::new("python3").args([
+        format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
+        "steer".into(),
+    ]);
+    let product = agent::PRODUCT.with_prompt_steering();
+    with_session_registration(agent::registration_with_product(config, product), |handle, session| {
+        let request = retry(|| {
+            handle.command(Command::EnsureSessionRuntime {
+                session: session.clone(),
+            })
+        });
+        let result = request.wait_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(
+            result,
+            RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { .. }))
+        ));
+        let settings = await_settings(handle, session, |s| {
+            s.confirmed_lease.is_some() && s.operation.is_none() && s.failure.is_none()
+        });
+        let lease: RuntimeLease = settings.confirmed_lease.unwrap();
+        let initial = snapshot(handle, session);
+        assert!(initial.input_capabilities.unwrap().queue_steering);
+
+        send(handle, session, "active", PromptMode::Prompt);
+        until(handle, session, |s| {
+            s.conversation.phase == ConversationPhase::Streaming
+                && users(s) == ["active"]
+        });
+        send(handle, session, "later", PromptMode::FollowUp);
+        send(handle, session, "urgent", PromptMode::FollowUp);
+        let queued = until(handle, session, |s| {
+            s.queue.len() == 2 && s.queue.iter().all(|item| item.mutable)
+        });
+        let urgent_id = queued.queue[1].item.clone();
+        let send_now = retry(|| {
+            handle.command(Command::ChangeQueueItem {
+                lease: lease.clone(),
+                item: urgent_id.clone(),
+                action: QueueItemAction::SendNow,
+            })
+        });
+        let result = send_now.wait_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            matches!(
+                result,
+                RequestPoll::Ready(Ok(CommandResult::QueueItemChanged(ref receipt)))
+                    if receipt.action == QueueItemAction::SendNow
+                        && receipt.disposition == QueueItemDisposition::Applied
+                        && receipt.error.is_none()
+            ),
+            "send_now: {result:?}"
+        );
+        let done = until(handle, session, |s| {
+            s.queue.is_empty()
+                && s.conversation.phase == ConversationPhase::Settled
+                && users(s).len() == 3
+        });
+        assert_eq!(users(&done), ["active", "urgent", "later"]);
+    });
+}

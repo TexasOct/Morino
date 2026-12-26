@@ -102,6 +102,7 @@ struct PromptCompletion {
 
 struct Turn {
     receipt: u64,
+    in_flight: Vec<u64>,
     id: String,
     messages: BTreeMap<String, NormalizedMessage>,
     approx_bytes: BTreeMap<String, usize>,
@@ -263,13 +264,10 @@ impl StreamProjection {
         Ok(self.commit_prompt(receipt, prepared))
     }
 
-    fn prepare_prompt(
+    fn prepare_content(
         &self,
         prompt: &[schema::ContentBlock],
     ) -> Result<PreparedPrompt, StreamError> {
-        if self.turn.is_some() {
-            return Err(StreamError::Busy);
-        }
         let raw = serde_json::to_value(prompt).map_err(|_| StreamError::InvalidContent)?;
         let bytes = raw.to_string().len();
         if bytes > MAX_PROMPT_BYTES {
@@ -280,6 +278,26 @@ impl StreamProjection {
             .map(content::block)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(PreparedPrompt { raw, blocks })
+    }
+
+    fn prepare_prompt(
+        &self,
+        prompt: &[schema::ContentBlock],
+    ) -> Result<PreparedPrompt, StreamError> {
+        if self.turn.is_some() {
+            return Err(StreamError::Busy);
+        }
+        self.prepare_content(prompt)
+    }
+
+    fn prepare_steer(
+        &self,
+        prompt: &[schema::ContentBlock],
+    ) -> Result<PreparedPrompt, StreamError> {
+        if self.turn.is_none() {
+            return Err(StreamError::NoActivePrompt);
+        }
+        self.prepare_content(prompt)
     }
 
     /// All fallible source conversion and capacity checks precede wire admission.
@@ -294,6 +312,7 @@ impl StreamProjection {
         let user = self.entry(user_id, message);
         self.turn = Some(Turn {
             receipt,
+            in_flight: vec![receipt],
             id,
             messages: BTreeMap::new(),
             approx_bytes: BTreeMap::new(),
@@ -304,6 +323,42 @@ impl StreamProjection {
         });
         self.last_receipt = receipt;
         vec![user, SessionEvent::AgentStart, SessionEvent::TurnStart]
+    }
+
+    /// Record a steering prompt injected into the active turn. Keeps `turn.id`,
+    /// `turn.segment`, and `turn.focus` intact so continuing chunks on the
+    /// in-progress assistant message stay attached while new steps start cleanly.
+    fn commit_steer(&mut self, receipt: u64, prepared: PreparedPrompt) -> Vec<SessionEvent> {
+        debug_assert!(receipt > self.last_receipt && self.turn.is_some());
+        let PreparedPrompt { raw, blocks } = prepared;
+        let id = self.key(&["prompt", &receipt.to_string()]);
+        let user_id = self.key(&[&id, "user"]);
+        let mut message = NormalizedMessage::new(MessageRole::User, blocks, raw);
+        message.producer_message_id = Some(user_id.clone());
+        message.state = Some(ActivityState::Succeeded);
+        let user = self.entry(user_id, message);
+        if let Some(turn) = self.turn.as_mut() {
+            turn.receipt = receipt;
+            turn.in_flight.push(receipt);
+        }
+        self.last_receipt = receipt;
+        vec![user]
+    }
+
+    /// Remove a finished prompt receipt from the active turn. Returns `Ok(false)`
+    /// when another steered prompt is still in flight (so the turn must not settle),
+    /// or `Ok(true)` when this is the final prompt of the turn.
+    fn retire_in_flight(&mut self, receipt: u64) -> Result<bool, StreamError> {
+        let turn = self.turn.as_mut().ok_or(StreamError::NoActivePrompt)?;
+        let Some(pos) = turn.in_flight.iter().position(|&id| id == receipt) else {
+            return Err(StreamError::ReceiptMismatch);
+        };
+        if turn.in_flight.len() > 1 {
+            turn.in_flight.remove(pos);
+            turn.receipt = *turn.in_flight.last().expect("remaining in-flight prompt");
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     pub fn notification(
@@ -581,6 +636,9 @@ impl StreamProjection {
         receipt: u64,
         result: &Result<PromptResponse, String>,
     ) -> Result<Vec<SessionEvent>, StreamError> {
+        if !self.retire_in_flight(receipt)? {
+            return Ok(Vec::new());
+        }
         let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
         if turn.receipt != receipt {
             return Err(StreamError::ReceiptMismatch);
@@ -1030,6 +1088,37 @@ impl AcpStream {
         Ok(id)
     }
 
+    pub(crate) fn steer_prompt_with_original(
+        &mut self,
+        wire: Vec<schema::ContentBlock>,
+        original: Vec<schema::ContentBlock>,
+    ) -> Result<u64, StreamError> {
+        let id = self.steer_prompt_without_wake(wire, original)?;
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn steer_prompt_without_wake(
+        &mut self,
+        wire: Vec<schema::ContentBlock>,
+        original: Vec<schema::ContentBlock>,
+    ) -> Result<u64, StreamError> {
+        if self.poisoned {
+            return Err(StreamError::Connection(ConnectionError::Closed));
+        }
+        let prepared = self.projection.prepare_steer(&original)?;
+        let id = self.connection.steer_prompt(wire)?;
+        self.pending.extend(
+            self.projection
+                .commit_steer(id, prepared)
+                .into_iter()
+                .map(StreamEvent::Session),
+        );
+        Ok(id)
+    }
+
     pub(crate) fn producers_joined(&self) -> bool {
         self.connection.producers_joined()
     }
@@ -1139,13 +1228,27 @@ impl AcpStream {
             if self.poisoned {
                 return Some(StreamEvent::Source(event));
             }
-            if matches!(&event, Event::PromptFinished { .. }) && self.projection.turn.is_some() {
-                match self.projection.start_completion(&event, None) {
-                    Ok(mut completion) => {
-                        completion.source = Some(event);
-                        self.completion = Some(completion);
-                        continue;
+            if let Event::PromptFinished { id, .. } = &event
+                && self.projection.turn.is_some()
+            {
+                match self.projection.retire_in_flight(*id) {
+                    Ok(false) => {
+                        return Some(StreamEvent::Source(event));
                     }
+                    Ok(true) => match self.projection.start_completion(&event, None) {
+                        Ok(mut completion) => {
+                            completion.source = Some(event);
+                            self.completion = Some(completion);
+                            continue;
+                        }
+                        Err(error) => {
+                            self.pending.push_back(StreamEvent::Refused(error));
+                            self.poisoned = true;
+                            let _ = self.connection.shutdown(Duration::ZERO);
+                            self.pending.push_back(StreamEvent::Source(event));
+                            return self.pending.pop_front();
+                        }
+                    },
                     Err(error) => {
                         self.pending.push_back(StreamEvent::Refused(error));
                         self.poisoned = true;

@@ -75,6 +75,9 @@ pub struct Product {
     /// Optional host-enforced unrestricted approval choice appended to the
     /// session's normal mode selector.
     auto_approve: Option<AutoApproveSpec>,
+    /// True when the agent natively accepts another `session/prompt` while a
+    /// turn is already running to steer that turn.
+    prompt_steering: bool,
 }
 
 impl Product {
@@ -90,11 +93,17 @@ impl Product {
             home_variable,
             authority_environment,
             auto_approve: None,
+            prompt_steering: false,
         }
     }
 
     pub const fn with_auto_approve(mut self, spec: AutoApproveSpec) -> Self {
         self.auto_approve = Some(spec);
+        self
+    }
+
+    pub const fn with_prompt_steering(mut self) -> Self {
+        self.prompt_steering = true;
         self
     }
 
@@ -110,6 +119,10 @@ impl Product {
 
     pub fn auto_approve_mode(&self) -> Option<AutoApproveMode> {
         self.auto_approve.map(AutoApproveSpec::into_mode)
+    }
+
+    pub const fn prompt_steering(&self) -> bool {
+        self.prompt_steering
     }
 
     pub(super) const fn home(&self) -> &'static str {

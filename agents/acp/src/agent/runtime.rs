@@ -103,8 +103,10 @@ struct Run {
     permissions: Vec<PermissionRequest>,
     decisions: HashMap<u64, Receipt>,
     abort_response: Option<(usize, AgentEnvelope)>,
-    inputs: Inputs,
-    active: Option<u64>,
+    supports_steering: bool,
+    // `.0` is the confirmed settings revision; `.1` marks a Steer-lane item.
+    inputs: Inputs<(u64, bool)>,
+    active: Vec<u64>,
     cancel_state: Option<TurnCancelState>,
     custody: usize,
     drained_after_join: bool,
@@ -707,7 +709,18 @@ impl Run {
                     }
                 }
                 StreamEvent::Source(Event::PromptFinished { id, result }) => {
-                    if self.active == Some(id) {
+                    if let Some(pos) = self.active.iter().position(|&current| current == id) {
+                        self.active.remove(pos);
+                        if !self.active.is_empty() {
+                            // Another steered prompt is still running in this turn.
+                            if let Err(detail) = result {
+                                self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                                    code: "acp_steer_failed".into(),
+                                    detail,
+                                }));
+                            }
+                            continue;
+                        }
                         let was_cancelling = matches!(
                             self.cancel_state,
                             Some(
@@ -715,7 +728,6 @@ impl Run {
                                     | TurnCancelState::CancelDispatched { receipt }
                             ) if receipt == id
                         );
-                        self.active = None;
                         match result {
                             Ok(response) if response.stop_reason == StopReason::EndTurn => {
                                 if was_cancelling {
@@ -819,7 +831,7 @@ impl Run {
                         );
                     }
                     self.stopping = true;
-                    if let Some(active_id) = self.active.take()
+                    if let Some(active_id) = self.active.last().copied()
                         && matches!(
                             self.cancel_state,
                             Some(
@@ -835,6 +847,7 @@ impl Run {
                             detail: "ACP connection closed before turn cancellation settled".into(),
                         }));
                     }
+                    self.active.clear();
                     if self.stream.backpressure_exceeded() {
                         self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
                             code: "acp_backpressure_exceeded".into(),
@@ -920,7 +933,7 @@ impl Run {
         &mut self,
         text: String,
         images: Vec<PromptImage>,
-        revision: u64,
+        revision: (u64, bool),
         original: Option<&Receipt>,
     ) -> Result<Receipt, AgentCommandError> {
         if self.queue.len() + 2 > CAPACITY {
@@ -965,16 +978,24 @@ impl Run {
     }
 
     fn queue_update(&mut self) {
+        let mut steering = Vec::new();
+        let mut follow_up = Vec::new();
+        for entry in self.inputs.entries() {
+            if entry.revision.1 {
+                steering.push(entry.text.clone());
+            } else {
+                follow_up.push(entry.text.clone());
+            }
+        }
         self.emit(AgentEvent::Session(SessionEvent::QueueUpdate {
-            steering: vec![],
-            follow_up: self.inputs.captions(),
+            steering,
+            follow_up,
         }));
     }
 
     fn dispatch_next(&mut self) -> bool {
         if self.stopping
             || self.exited
-            || self.active.is_some()
             || self.configuration.is_some()
             || self.inputs.pause.is_some()
             || self.inputs.held()
@@ -985,8 +1006,13 @@ impl Run {
         let Some(head) = self.inputs.head() else {
             return false;
         };
+        let (head_revision, is_steer) = head.revision;
+        let is_active = !self.active.is_empty();
+        if is_active && (!is_steer || !self.supports_steering) {
+            return false;
+        }
         let revision = self.controls.facts().revision;
-        if head.revision != revision {
+        if head_revision != revision {
             self.pause_inputs(QueuePauseReason::SettingsChanged);
             return false;
         }
@@ -1003,15 +1029,19 @@ impl Run {
             }
         };
         let gate = self.inputs.gate.clone();
-        let Some(result) =
-            gate.with_ready(revision, || self.stream.prompt_without_wake(wire, original))
-        else {
+        let Some(result) = gate.with_ready(revision, || {
+            if is_steer && is_active {
+                self.stream.steer_prompt_without_wake(wire, original)
+            } else {
+                self.stream.prompt_without_wake(wire, original)
+            }
+        }) else {
             return false;
         };
         match result {
             Ok(id) => {
                 let pending = self.inputs.dispatched();
-                self.active = Some(id);
+                self.active.push(id);
                 self.cancel_state = None;
                 self.streaming = true;
                 self.emit(AgentEvent::PromptDispatched {
@@ -1020,6 +1050,7 @@ impl Run {
                 self.queue_update();
                 true
             }
+            Err(StreamError::Connection(ConnectionError::Backpressure)) => false,
             Err(error) => {
                 self.pause_inputs(QueuePauseReason::InputRefused);
                 self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
@@ -1328,12 +1359,13 @@ impl SessionHost {
             permissions: Vec::new(),
             decisions: HashMap::new(),
             abort_response: None,
+            supports_steering: self.catalog.prompt_steering(),
             inputs: {
                 let mut inputs = Inputs::default();
                 inputs.set_wake(self.wake.clone());
                 inputs
             },
-            active: None,
+            active: Vec::new(),
             cancel_state: None,
             custody: 0,
             drained_after_join: false,
@@ -1504,7 +1536,7 @@ impl AgentRuntimeHost for SessionHost {
             // Cancel acceptance acknowledges transport dispatch without closing
             // the live turn or cancelling future turns.
             run.inputs.pause = Some(QueuePauseReason::Cancelled);
-            let already_cancelling = run.active.is_some_and(|active_id| {
+            let already_cancelling = run.active.last().copied().is_some_and(|active_id| {
                 matches!(
                     run.cancel_state,
                     Some(
@@ -1514,14 +1546,14 @@ impl AgentRuntimeHost for SessionHost {
                 )
             });
             if !already_cancelling {
-                if let Some(active_id) = run.active {
+                if let Some(active_id) = run.active.last().copied() {
                     run.cancel_state =
                         Some(TurnCancelState::CancelRequested { receipt: active_id });
                 }
                 run.stream
                     .cancel()
                     .map_err(|error| command_error(error, session))?;
-                if let Some(active_id) = run.active {
+                if let Some(active_id) = run.active.last().copied() {
                     run.cancel_state =
                         Some(TurnCancelState::CancelDispatched { receipt: active_id });
                 }
@@ -1565,7 +1597,7 @@ impl AgentRuntimeHost for SessionHost {
                 images,
                 delivery: PromptDelivery::Now,
             } => {
-                if !run.inputs.is_empty() || run.active.is_some() || run.inputs.held() {
+                if !run.inputs.is_empty() || !run.active.is_empty() || run.inputs.held() {
                     return Err(AgentCommandError::Rejected {
                         code: Some("queue_owned".into()),
                         message: "Pending input must be resolved before an immediate prompt".into(),
@@ -1577,7 +1609,7 @@ impl AgentRuntimeHost for SessionHost {
                     .prompt_with_original(wire, content)
                     .map_err(|error| stream_prompt_error(error, session))?;
                 run.bootstrap_history = None;
-                run.active = Some(id);
+                run.active.push(id);
                 run.cancel_state = None;
                 run.streaming = true;
                 ResponsePayload::Prompt { queued: false }
@@ -1585,10 +1617,50 @@ impl AgentRuntimeHost for SessionHost {
             SessionIntent::Prompt {
                 text,
                 images,
+                delivery: PromptDelivery::Steer,
+            } => {
+                if !run.supports_steering {
+                    return Err(AgentCommandError::Unsupported {
+                        capability: Capability::QueueSteering,
+                    });
+                }
+                if !run.active.is_empty()
+                    && !run.inputs.held()
+                    && run.inputs.pause.is_none()
+                    && run.inputs.is_empty()
+                    && run.configuration.is_none()
+                {
+                    let (wire, content) = run.prompt_content(&text, &images)?;
+                    match run.stream.steer_prompt_with_original(wire, content) {
+                        Ok(id) => {
+                            run.bootstrap_history = None;
+                            run.active.push(id);
+                            run.cancel_state = None;
+                            run.streaming = true;
+                            ResponsePayload::Prompt { queued: false }
+                        }
+                        Err(StreamError::Connection(ConnectionError::Backpressure)) => {
+                            let revision = run.controls.facts().revision;
+                            let receipt = run.enqueue(text, images, (revision, true), None)?;
+                            self.announce();
+                            return Ok(receipt);
+                        }
+                        Err(error) => return Err(stream_prompt_error(error, session)),
+                    }
+                } else {
+                    let revision = run.controls.facts().revision;
+                    let receipt = run.enqueue(text, images, (revision, true), None)?;
+                    self.announce();
+                    return Ok(receipt);
+                }
+            }
+            SessionIntent::Prompt {
+                text,
+                images,
                 delivery: PromptDelivery::FollowUp,
             } => {
                 let revision = run.controls.facts().revision;
-                let receipt = run.enqueue(text, images, revision, None)?;
+                let receipt = run.enqueue(text, images, (revision, false), None)?;
                 self.announce();
                 return Ok(receipt);
             }
@@ -1596,10 +1668,19 @@ impl AgentRuntimeHost for SessionHost {
                 if !run.inputs.held() || run.custody == 0 {
                     return Err(AgentCommandError::InvalidCommand);
                 }
-                let follow_up = run.inputs.clear();
+                let mut steering = Vec::new();
+                let mut follow_up = Vec::new();
+                for entry in run.inputs.entries() {
+                    if entry.revision.1 {
+                        steering.push(entry.text.clone());
+                    } else {
+                        follow_up.push(entry.text.clone());
+                    }
+                }
+                let _ = run.inputs.clear();
                 run.queue_update();
                 ResponsePayload::ClearedQueue(ClearedQueue {
-                    steering: vec![],
+                    steering,
                     follow_up,
                 })
             }
@@ -1619,7 +1700,10 @@ impl AgentRuntimeHost for SessionHost {
                 let gate = run.inputs.gate.clone();
                 if invalid
                     || gate
-                        .with_ready(revision, || run.inputs.resume(revision))
+                        .with_ready(revision, || {
+                            run.inputs
+                                .resume_with(|(_, is_steer)| (revision, is_steer))
+                        })
                         .is_none()
                 {
                     return Err(AgentCommandError::Rejected {
@@ -1987,16 +2071,21 @@ impl QueueCustody for SessionHost {
         let SessionIntent::Prompt {
             text,
             images,
-            delivery: PromptDelivery::FollowUp,
+            delivery: delivery @ (PromptDelivery::FollowUp | PromptDelivery::Steer),
         } = intent
         else {
             return Err(AgentCommandError::InvalidCommand);
         };
+        let is_steer = delivery == PromptDelivery::Steer;
+        if is_steer && !run.supports_steering {
+            return Err(AgentCommandError::InvalidCommand);
+        }
         let revision = run
             .inputs
             .replay_revision(original, &text, &images)
-            .ok_or(AgentCommandError::InvalidCommand)?;
-        let receipt = run.enqueue(text, images, revision, Some(original))?;
+            .ok_or(AgentCommandError::InvalidCommand)?
+            .0;
+        let receipt = run.enqueue(text, images, (revision, is_steer), Some(original))?;
         self.announce();
         Ok(receipt)
     }
@@ -2538,7 +2627,7 @@ mod tests {
                     if queued {
                         assert!(!run.inputs.is_empty());
                         assert!(
-                            run.active.is_none(),
+                            run.active.is_empty(),
                             "queue acceptance closes authority before dispatch"
                         );
                     }
@@ -2691,7 +2780,10 @@ mod tests {
                 }
                 assert!(
                     Instant::now() < deadline,
-                    "queue fixture did not reach expected state"
+                    "queue fixture did not reach expected state: active={:?} inputs={} pause={:?}",
+                    host.run.as_ref().map(|r| &r.active),
+                    host.run.as_ref().map_or(0, |r| r.inputs.captions().len()),
+                    host.run.as_ref().and_then(|r| r.inputs.pause),
                 );
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -2765,7 +2857,7 @@ mod tests {
             assert_eq!(users(&host), 0, "Drop must not dispatch inline");
             let events = until(&mut host, |host, _| {
                 host.run.as_ref().unwrap().inputs.is_empty()
-                    && host.run.as_ref().unwrap().active.is_none()
+                    && host.run.as_ref().unwrap().active.is_empty()
             });
             let receipts: Vec<_> = events
                 .iter()
@@ -2798,7 +2890,7 @@ mod tests {
             );
             host.send(&session, SessionIntent::Abort).unwrap();
             let events = until(&mut host, |host, _| {
-                host.run.as_ref().unwrap().active.is_none()
+                host.run.as_ref().unwrap().active.is_empty()
             });
             assert_eq!(
                 host.run.as_ref().unwrap().inputs.pause,
@@ -2878,7 +2970,7 @@ mod tests {
                 .unwrap();
             assert_ne!(replay, original);
             assert_eq!(
-                host.run.as_ref().unwrap().inputs.head().unwrap().revision,
+                host.run.as_ref().unwrap().inputs.head().unwrap().revision.0,
                 old
             );
             let new = host.run.as_ref().unwrap().controls.facts().revision;
@@ -2986,7 +3078,7 @@ mod tests {
                 let events = until(&mut host, |host, events| {
                     let run = host.run.as_ref().unwrap();
                     events.iter().any(|event| matches!(&event.kind, AgentEvent::Response(reply) if reply.id.as_deref() == Some(&setter.0)))
-                        && run.active.is_none() && (changes || run.inputs.is_empty())
+                        && run.active.is_empty() && (changes || run.inputs.is_empty())
                 });
                 assert_eq!(
                     host.run.as_ref().unwrap().controls.facts().revision != revision,
@@ -3002,7 +3094,7 @@ mod tests {
                         Some(QueuePauseReason::SettingsChanged)
                     );
                     assert_eq!(
-                        host.run.as_ref().unwrap().inputs.head().unwrap().revision,
+                        host.run.as_ref().unwrap().inputs.head().unwrap().revision.0,
                         revision
                     );
                 }
@@ -3040,6 +3132,201 @@ mod tests {
             assert!(!host.drained(&session, 2));
             host.release(&session, 1);
             assert!(!host.drained(&session, 1));
+        }
+
+        fn steering_host(mode: &str) -> (SessionHost, SessionId, tempfile::TempDir) {
+            let directory = tempfile::tempdir().unwrap();
+            let config = AcpAgentConfig::new("python3").args([
+                format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
+                mode.into(),
+            ]);
+            let product = crate::agent::Product::new(
+                KEY,
+                ".codex",
+                Some("CODEX_HOME"),
+                &["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"],
+            )
+            .with_prompt_steering();
+            let mut host = SessionHost::new(product, config);
+            let session = SessionId::new("queue-steer");
+            host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
+                .unwrap();
+            host.run.as_mut().unwrap().drain();
+            (host, session, directory)
+        }
+
+        fn assistant_texts(events: &[AgentEnvelope]) -> Vec<String> {
+            events
+                .iter()
+                .filter_map(|event| match &event.kind {
+                    AgentEvent::Session(SessionEvent::MessageEnd { message })
+                        if message.role == morino_domain::session::message::MessageRole::Assistant =>
+                    {
+                        Some(
+                            message
+                                .blocks
+                                .iter()
+                                .filter_map(|b| match b {
+                                    morino_domain::session::message::ContentBlock::Text(t) => {
+                                        Some(t.as_str())
+                                    }
+                                    _ => None,
+                                })
+                                .collect::<Vec<_>>()
+                                .join(""),
+                        )
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        #[test]
+        fn non_steering_product_rejects_steer_delivery() {
+            let (mut host, session, _directory) = host("complete");
+            assert!(matches!(
+                host.send(&session, prompt("try steer", PromptDelivery::Steer)),
+                Err(AgentCommandError::Unsupported {
+                    capability: Capability::QueueSteering
+                })
+            ));
+            host.stop(&session, Duration::from_secs(3));
+        }
+
+        #[test]
+        fn steering_product_steers_active_turn_without_premature_settle_and_keeps_follow_up() {
+            let (mut host, session, _directory) = steering_host("steer");
+            let revision = host.run.as_ref().unwrap().controls.facts().revision;
+            host.dispatch_gate(&session, 1)
+                .unwrap()
+                .set_authority(Some(revision), true);
+            host.send(&session, prompt("first", PromptDelivery::Now))
+                .unwrap();
+            let started = until(&mut host, |_, events| {
+                events.iter().any(|event| {
+                    matches!(
+                        &event.kind,
+                        AgentEvent::Session(SessionEvent::MessageUpdate {
+                            delta: morino_domain::session::message::MessageDelta::Text { delta, .. }
+                        }) if delta == "starting"
+                    )
+                })
+            });
+            assert!(
+                !started
+                    .iter()
+                    .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+            );
+            let steer_receipt = host
+                .send(&session, prompt("redirect", PromptDelivery::Steer))
+                .unwrap();
+            let follow = host
+                .send(&session, prompt("after", PromptDelivery::FollowUp))
+                .unwrap();
+            let events = until(&mut host, |host, events| {
+                host.run.as_ref().unwrap().active.is_empty()
+                    && host.run.as_ref().unwrap().inputs.is_empty()
+                    && events
+                        .iter()
+                        .any(|e| matches!(&e.kind, AgentEvent::PromptDispatched { receipt } if receipt == &follow))
+                    && events
+                        .iter()
+                        .filter(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+                        .count()
+                        >= 2
+            });
+            let settled_count = events
+                .iter()
+                .filter(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+                .count();
+            assert_eq!(settled_count, 2, "turn 1 (steered) and turn 2 (follow-up)");
+            assert!(
+                events.iter().any(|e| matches!(&e.kind, AgentEvent::PromptDispatched { receipt } if receipt == &steer_receipt))
+                    || response(&events, &steer_receipt).success
+            );
+            assert_eq!(users(&host), 3);
+            let texts = assistant_texts(&events);
+            assert!(
+                texts.iter().any(|t| t == "starting continued"),
+                "step-1 chunks must remain contiguous across steer: {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t == "steered reply"),
+                "steered step-3 reply must be emitted: {texts:?}"
+            );
+            host.stop(&session, Duration::from_secs(3));
+        }
+
+        #[test]
+        fn steering_product_custody_send_now_upgrades_item_to_steer_and_holds_follow_up() {
+            let (mut host, session, _directory) = steering_host("steer");
+            let revision = host.run.as_ref().unwrap().controls.facts().revision;
+            host.dispatch_gate(&session, 1)
+                .unwrap()
+                .set_authority(Some(revision), true);
+            host.send(&session, prompt("active", PromptDelivery::Now))
+                .unwrap();
+            until(&mut host, |_, events| {
+                events.iter().any(|event| {
+                    matches!(
+                        &event.kind,
+                        AgentEvent::Session(SessionEvent::MessageUpdate {
+                            delta: morino_domain::session::message::MessageDelta::Text { delta, .. }
+                        }) if delta == "starting"
+                    )
+                })
+            });
+            let first = host
+                .send(&session, prompt("later", PromptDelivery::FollowUp))
+                .unwrap();
+            let second = host
+                .send(&session, prompt("urgent", PromptDelivery::FollowUp))
+                .unwrap();
+            host.poll();
+            let hold = host.hold_dispatch(&session, 1).unwrap();
+            assert!(host.reserve(&session, 1));
+            let clear = host.send(&session, SessionIntent::ClearQueue).unwrap();
+            let cleared = host.poll();
+            assert_eq!(response(&cleared, &clear).cleared().follow_up, ["later", "urgent"]);
+            let steer_replay = host
+                .replay(
+                    &session,
+                    1,
+                    &second,
+                    prompt("urgent", PromptDelivery::Steer),
+                )
+                .unwrap();
+            let follow_replay = host
+                .replay(
+                    &session,
+                    1,
+                    &first,
+                    prompt("later", PromptDelivery::FollowUp),
+                )
+                .unwrap();
+            drop(hold);
+            host.release(&session, 1);
+            let events = until(&mut host, |host, events| {
+                host.run.as_ref().unwrap().active.is_empty()
+                    && host.run.as_ref().unwrap().inputs.is_empty()
+                    && events
+                        .iter()
+                        .filter(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+                        .count()
+                        >= 2
+            });
+            let dispatched: Vec<_> = events
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    AgentEvent::PromptDispatched { receipt } => Some(receipt.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(dispatched, vec![steer_replay, follow_replay]);
+            let texts = assistant_texts(&events);
+            assert!(texts.iter().any(|t| t == "starting continued"), "{texts:?}");
+            assert!(texts.iter().any(|t| t == "steered reply"), "{texts:?}");
+            host.stop(&session, Duration::from_secs(3));
         }
     }
 

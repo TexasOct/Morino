@@ -10,7 +10,8 @@ PTY over the protocol.
 
 | Path | Owns |
 | --- | --- |
-| `main.rs` | argument parsing, logging, store lock, host startup, accept loop, signals |
+| `main.rs` | logging, store lock, host startup, accept loop, signals |
+| `cli.rs` | CLI argument parsing (`--listen`, `--listen-remote`, `--unix-only`, `health`) |
 | `ipc/` | admission policy and token auth, dispatch, control, streams, PTY lane, Unix half |
 | `ipc/outcome.rs` | request outcome retention |
 | `backend/host/` | `Host`, `StoreLock`, lifecycle |

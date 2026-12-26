@@ -1,7 +1,9 @@
 //! Shared AppKit/GPUI command flow. No native setup or daemon startup is needed
 //! for registration. `check` opens and releases a real attach-only connection;
 //! it does not leave a pretend background connection after this process exits.
-use std::{ffi::OsString, process::ExitCode};
+use std::{path::PathBuf, process::ExitCode};
+
+use clap::{Args, Subcommand};
 
 use crate::daemon::{
     ProfileConnections, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore,
@@ -16,73 +18,137 @@ pub(crate) enum Command {
     Check(ProfileId),
 }
 
-pub(crate) fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Command, String> {
-    let mut values = arguments.collect::<Vec<_>>().into_iter();
-    let verb = values.next().ok_or(
-        "daemons requires list, add-local, add-remote, add-url, edit-local, edit-remote, edit-url, remove or check",
-    )?;
-    let command = if verb == "list" {
-        Command::List
-    } else {
-        let id = ProfileId::parse(text(values.next(), "profile ID")?).map_err(|e| e.to_string())?;
-        if verb == "remove" {
-            Command::Remove(id)
-        } else if verb == "check" {
-            Command::Check(id)
-        } else {
-            let label = text(values.next(), "label")?;
-            let configuration = if verb == "add-url" || verb == "edit-url" {
-                let url = text(values.next(), "url")?;
-                ProfileDraft::from_url(label, &url).map_err(|e| e.to_string())?
-            } else {
-                let endpoint = if verb == "add-local" || verb == "edit-local" {
-                    ProfileEndpoint::Unix {
-                        socket: values
-                            .next()
-                            .ok_or("local registration requires an absolute socket path")?
-                            .into(),
-                    }
-                } else if verb == "add-remote" || verb == "edit-remote" {
-                    let host = text(values.next(), "host")?;
-                    let port = text(values.next(), "port")?
-                        .parse()
-                        .map_err(|_| "remote port must be an integer in 1..65535")?;
-                    let server_pin = values
-                        .next()
-                        .map(|value| {
-                            value
-                                .into_string()
-                                .map_err(|_| "server pin must be UTF-8".to_string())
-                        })
-                        .transpose()?;
-                    ProfileEndpoint::Remote {
-                        host,
-                        port,
-                        server_pin,
-                    }
-                } else {
-                    return Err("unknown daemons command; use --help".into());
-                };
-                ProfileDraft { label, endpoint }
-            };
-            if verb == "add-local" || verb == "add-remote" || verb == "add-url" {
-                Command::Add(id, configuration)
-            } else {
-                Command::Edit(id, configuration)
-            }
-        }
-    };
-    if values.next().is_some() {
-        return Err("unexpected extra argument to daemons command".into());
-    }
-    Ok(command)
+#[derive(Debug, Args)]
+#[command(
+    about = "Manage daemon registrations (offline; no remote daemon required)",
+    after_long_help = "URL profiles (tcp:// or morino://) connect over TCP without auth for now; pinned QUIC profiles remain unavailable until QUIC pairing lands. Local registrations are attach-only. Removal never stops a daemon or deletes its data.",
+    disable_help_subcommand = true
+)]
+pub(crate) struct DaemonsArgs {
+    #[command(subcommand)]
+    command: DaemonsSubcommand,
 }
 
-fn text(value: Option<OsString>, name: &str) -> Result<String, String> {
-    value
-        .ok_or_else(|| format!("missing {name}"))?
-        .into_string()
-        .map_err(|_| format!("{name} must be UTF-8"))
+#[derive(Debug, Subcommand)]
+enum DaemonsSubcommand {
+    /// List registered daemons and their current status.
+    List,
+    /// Register a local Unix-socket daemon.
+    AddLocal(LocalProfileArgs),
+    /// Update a registered local Unix-socket daemon.
+    EditLocal(LocalProfileArgs),
+    /// Register a daemon by URL (`tcp://HOST:PORT` or `morino://HOST:PORT`).
+    AddUrl(UrlProfileArgs),
+    /// Update a registered URL daemon.
+    EditUrl(UrlProfileArgs),
+    /// Register a remote daemon by host, port, and optional SPKI pin.
+    AddRemote(RemoteProfileArgs),
+    /// Update a registered remote daemon.
+    EditRemote(RemoteProfileArgs),
+    /// Remove a daemon registration without stopping the daemon or deleting data.
+    Remove {
+        /// Registration profile ID.
+        #[arg(value_name = "ID", value_parser = super::parse_profile_id)]
+        id: ProfileId,
+    },
+    /// Verify daemon identity over an attach-only connection, then disconnect.
+    Check {
+        /// Registration profile ID.
+        #[arg(value_name = "ID", value_parser = super::parse_profile_id)]
+        id: ProfileId,
+    },
+}
+
+#[derive(Debug, Args)]
+struct LocalProfileArgs {
+    #[arg(value_name = "ID", value_parser = super::parse_profile_id)]
+    id: ProfileId,
+    #[arg(value_name = "LABEL")]
+    label: String,
+    #[arg(value_name = "SOCKET")]
+    socket: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct UrlProfileArgs {
+    #[arg(value_name = "ID", value_parser = super::parse_profile_id)]
+    id: ProfileId,
+    #[arg(value_name = "LABEL")]
+    label: String,
+    #[arg(value_name = "URL")]
+    url: String,
+}
+
+#[derive(Debug, Args)]
+struct RemoteProfileArgs {
+    #[arg(value_name = "ID", value_parser = super::parse_profile_id)]
+    id: ProfileId,
+    #[arg(value_name = "LABEL")]
+    label: String,
+    #[arg(value_name = "HOST")]
+    host: String,
+    #[arg(value_name = "PORT", value_parser = clap::value_parser!(u16).range(1..))]
+    port: u16,
+    #[arg(value_name = "SPKI_SHA256")]
+    server_pin: Option<String>,
+}
+
+impl DaemonsArgs {
+    pub(crate) fn into_command(self) -> Result<Command, String> {
+        match self.command {
+            DaemonsSubcommand::List => Ok(Command::List),
+            DaemonsSubcommand::AddLocal(args) => Ok(Command::Add(
+                args.id,
+                ProfileDraft {
+                    label: args.label,
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: args.socket,
+                    },
+                },
+            )),
+            DaemonsSubcommand::EditLocal(args) => Ok(Command::Edit(
+                args.id,
+                ProfileDraft {
+                    label: args.label,
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: args.socket,
+                    },
+                },
+            )),
+            DaemonsSubcommand::AddUrl(args) => Ok(Command::Add(
+                args.id,
+                ProfileDraft::from_url(args.label, &args.url).map_err(|e| e.to_string())?,
+            )),
+            DaemonsSubcommand::EditUrl(args) => Ok(Command::Edit(
+                args.id,
+                ProfileDraft::from_url(args.label, &args.url).map_err(|e| e.to_string())?,
+            )),
+            DaemonsSubcommand::AddRemote(args) => Ok(Command::Add(
+                args.id,
+                ProfileDraft {
+                    label: args.label,
+                    endpoint: ProfileEndpoint::Remote {
+                        host: args.host,
+                        port: args.port,
+                        server_pin: args.server_pin,
+                    },
+                },
+            )),
+            DaemonsSubcommand::EditRemote(args) => Ok(Command::Edit(
+                args.id,
+                ProfileDraft {
+                    label: args.label,
+                    endpoint: ProfileEndpoint::Remote {
+                        host: args.host,
+                        port: args.port,
+                        server_pin: args.server_pin,
+                    },
+                },
+            )),
+            DaemonsSubcommand::Remove { id } => Ok(Command::Remove(id)),
+            DaemonsSubcommand::Check { id } => Ok(Command::Check(id)),
+        }
+    }
 }
 
 pub(crate) fn run(command: Command) -> ExitCode {
@@ -148,10 +214,26 @@ fn execute(store: ProfileStore, command: Command) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+
+    use clap::Parser;
+
     use super::*;
-    fn command(values: &[&str]) -> Result<Command, String> {
-        parse(values.iter().map(OsString::from))
+
+    #[derive(Debug, Parser)]
+    #[command(no_binary_name = true)]
+    struct DaemonsCli {
+        #[command(flatten)]
+        args: DaemonsArgs,
     }
+
+    fn command(values: &[&str]) -> Result<Command, String> {
+        DaemonsCli::try_parse_from(values.iter().map(OsString::from))
+            .map_err(|e| e.to_string())?
+            .args
+            .into_command()
+    }
+
     #[test]
     fn offline_command_flow_and_remote_unavailable_are_honest() {
         let root = tempfile::tempdir().unwrap();
@@ -213,6 +295,7 @@ mod tests {
         execute(store.clone(), command(&["remove", "url-host"]).unwrap()).unwrap();
         assert!(store.load().unwrap().profiles.is_empty());
     }
+
     #[test]
     fn malformed_commands_do_not_fall_through_to_native_startup() {
         for values in [
@@ -221,9 +304,40 @@ mod tests {
             vec!["add-local", "a"],
             vec!["remove", "../bad"],
             vec!["add-remote", "a", "A", "host", "bad"],
+            vec!["add-remote", "a", "A", "host", "0"],
             vec!["check", "a", "extra"],
+            vec!["help"],
         ] {
             assert!(command(&values).is_err(), "{values:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_local_preserves_non_utf8_socket_path() {
+        use std::os::unix::ffi::OsStringExt;
+        let raw_socket = OsString::from_vec(b"/tmp/local-\xff.sock".to_vec());
+        let parsed = DaemonsCli::try_parse_from([
+            OsString::from("add-local"),
+            OsString::from("local"),
+            OsString::from("Local"),
+            raw_socket.clone(),
+        ])
+        .unwrap()
+        .args
+        .into_command()
+        .unwrap();
+        assert_eq!(
+            parsed,
+            Command::Add(
+                ProfileId::parse("local").unwrap(),
+                ProfileDraft {
+                    label: "Local".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: PathBuf::from(raw_socket),
+                    },
+                },
+            )
+        );
     }
 }

@@ -23,6 +23,7 @@ path = "src/main.rs"
 [dependencies]
 base64.workspace     = true
 chrono               = { version = "0.4", default-features = false, features = ["std"] }
+clap.workspace       = true
 getrandom.workspace  = true
 libc.workspace       = true
 nsh-base.workspace   = true

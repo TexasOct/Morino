@@ -1,25 +1,14 @@
 //! Readiness for standalone deployments: authenticate without opening a business lane.
-use std::{
-    ffi::{OsStr, OsString},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use morino_protocol::{ClientIdentity, Hello, Limits, PROTOCOL_VERSION};
 use morino_transport::{connect_unix, connect_with_reply_timeout};
 use morino_wire::{MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION};
 
-pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
-    if args.next().as_deref() != Some(OsStr::new("--socket")) {
-        bail!("usage: morino-daemon health --socket <absolute path>");
-    }
-    let socket = args
-        .next()
-        .map(PathBuf::from)
-        .context("missing socket path")?;
-    if !socket.is_absolute() || args.next().is_some() {
-        bail!("usage: morino-daemon health --socket <absolute path>");
+pub(crate) fn run(socket: PathBuf) -> Result<()> {
+    if !socket.is_absolute() {
+        bail!("--socket must be an absolute path: {}", socket.display());
     }
     let credential = morino_bootstrap::read_token(&socket).context("reading daemon token")?;
     let transport = connect_unix(&socket).context("connecting to daemon")?;

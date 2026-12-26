@@ -8,4 +8,5 @@ name = "morino-supervisor"
 path = "src/main.rs"
 
 [dependencies]
+clap.workspace = true
 process-supervisor = { workspace = true, features = ["host"] }

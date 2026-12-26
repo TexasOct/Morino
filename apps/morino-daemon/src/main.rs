@@ -6,11 +6,10 @@
 //! keep the lane with `Ping`/`Pong`, and send business operations whose payload
 //! schema travels with each request.
 use std::{
-    ffi::OsStr,
     fs,
     os::unix::fs::PermissionsExt,
     panic::AssertUnwindSafe,
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -40,6 +39,7 @@ use tokio::{
 
 mod agents;
 mod backend;
+mod cli;
 mod health;
 mod ipc;
 mod local_tls;
@@ -47,12 +47,12 @@ mod logging;
 mod metadata;
 mod remote_tls;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use backend::{
     host::{Host, lock::StoreLock},
     state::DaemonState,
 };
-use morino_bootstrap::LocalPaths;
+use cli::ListenConfig;
 use morino_logging::LoggingGuard;
 use morino_transport::{
     DuplexTransport, FrameLane, HandshakeError, TcpAcceptor, Transport, TransportError,
@@ -64,11 +64,10 @@ fn main() -> Result<()> {
     if morino_terminal_agents::run_hook_helper() || morino_terminal_agents::run_shell_helper() {
         return Ok(());
     }
-    let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(OsStr::new("health")) {
-        return health::run(args);
-    }
-    let listen = listen_config()?;
+    let listen = match cli::parse()? {
+        cli::Action::Health { socket } => return health::run(socket),
+        cli::Action::Serve(listen) => listen,
+    };
     if let Err(error) = morino_bootstrap::layout::ensure_current_layout() {
         eprintln!("morino-daemon layout upgrade failed: {error}");
         return Err(anyhow!("layout upgrade failed: {error}"));
@@ -619,96 +618,4 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
         .with_context(|| format!("securing {}", path.display()))?;
     Ok(())
-}
-
-struct ListenConfig {
-    unix: Option<PathBuf>,
-    remote: Option<String>,
-    unix_only: bool,
-}
-
-fn parse_remote_listen_target(raw: &str) -> Result<String> {
-    let trimmed = raw.trim();
-    let addr = if let Some((scheme, rest)) = trimmed.split_once("://") {
-        if !matches!(scheme, "tcp" | "morino") {
-            bail!(
-                "unsupported remote listen scheme `{scheme}`; expected tcp://host:port or morino://host:port"
-            );
-        }
-        rest.trim_end_matches('/')
-    } else {
-        trimmed
-    };
-    if addr.is_empty() || !addr.contains(':') {
-        bail!("remote listen address must be host:port or scheme://host:port");
-    }
-    Ok(addr.to_owned())
-}
-
-fn listen_config() -> Result<ListenConfig> {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let default_unix = || LocalPaths::discover().socket().to_path_buf();
-    let mut unix = None;
-    let mut remote = None;
-    let mut explicit_listen = false;
-    let mut unix_only = false;
-    let mut index = 0;
-    while index < arguments.len() {
-        match arguments[index].as_str() {
-            "--help" | "-h" => {
-                println!(
-                    "usage: morino-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <tcp://host:port | host:port>] [--unix-only]\n\
-                     \x20      morino-daemon health --socket <absolute path>\n\
-                     \n\
-                     --unix-only ignores MORINO_LISTEN_REMOTE and disables all TCP listeners.\n\
-                     The default socket lives in the private per-user runtime directory."
-                );
-                std::process::exit(0);
-            }
-            "--listen" => {
-                let value = arguments
-                    .get(index + 1)
-                    .ok_or_else(|| anyhow!("--listen needs a socket path or URL"))?;
-                explicit_listen = true;
-                if value.starts_with("tcp://") || value.starts_with("morino://") {
-                    remote = Some(parse_remote_listen_target(value)?);
-                } else if let Some(path) = value.strip_prefix("unix://") {
-                    unix = Some(PathBuf::from(path));
-                } else {
-                    unix = Some(PathBuf::from(value));
-                }
-                index += 2;
-            }
-            "--unix-only" => {
-                unix_only = true;
-                index += 1;
-            }
-            "--listen-remote" => {
-                let value = arguments.get(index + 1).ok_or_else(|| {
-                    anyhow!("--listen-remote needs host:port or scheme://host:port")
-                })?;
-                remote = Some(parse_remote_listen_target(value)?);
-                index += 2;
-            }
-            other => bail!("unknown argument {other:?}; try --help"),
-        }
-    }
-    if !explicit_listen {
-        unix = Some(default_unix());
-    }
-    if unix_only && remote.is_some() {
-        bail!("--unix-only cannot be used with a TCP listener");
-    }
-    if !unix_only
-        && remote.is_none()
-        && let Ok(env_remote) = std::env::var("MORINO_LISTEN_REMOTE")
-        && !env_remote.trim().is_empty()
-    {
-        remote = Some(parse_remote_listen_target(&env_remote)?);
-    }
-    Ok(ListenConfig {
-        unix,
-        remote,
-        unix_only,
-    })
 }

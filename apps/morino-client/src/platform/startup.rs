@@ -38,12 +38,8 @@ static ACTIVE_SESSION: Mutex<Option<Session>> = Mutex::new(None);
 /// help, a daemon command, invalid arguments, or an unreadable registration.
 pub(crate) fn prepare_cli() -> Result<LaunchInput, ExitCode> {
     let (profile, mode) = match crate::core::launch::parse(std::env::args_os().skip(1)) {
-        Ok(Launch::Help) => {
-            println!(
-                "{}\n{}",
-                crate::core::launch::help(),
-                crate::core::launch::DAEMON_HELP
-            );
+        Ok(Launch::Help(text)) => {
+            print!("{text}");
             return Err(ExitCode::SUCCESS);
         }
         Ok(Launch::Daemons(command)) => {

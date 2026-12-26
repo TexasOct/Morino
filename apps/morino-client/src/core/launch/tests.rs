@@ -1,9 +1,16 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use super::{Launch, help, parse};
+use clap::CommandFactory;
+
+use super::{Cli, Launch, help, parse, parse_tsx_profile};
 
 fn plan(arguments: &[&str]) -> Result<Launch, String> {
     parse(arguments.iter().map(OsString::from))
+}
+
+#[test]
+fn cli_definition_is_valid() {
+    Cli::command().debug_assert();
 }
 
 #[test]
@@ -22,7 +29,14 @@ fn normal_startup_and_attach_only_socket_plans() {
             socket: Some(PathBuf::from("--help")),
         })
     );
-    assert_eq!(plan(&["--socket"]).unwrap_err(), "--socket requires a path");
+    assert_eq!(
+        plan(&["--socket", "--fps"]),
+        Ok(Launch::Normal {
+            socket: Some(PathBuf::from("--fps")),
+        })
+    );
+    let missing = plan(&["--socket"]).unwrap_err();
+    assert!(missing.contains("--socket"), "{missing}");
 }
 
 #[cfg(unix)]
@@ -47,27 +61,32 @@ fn daemon_registration_plans_never_fall_back_to_managed_startup() {
             crate::daemon::ProfileId::parse("local").unwrap()
         ))
     );
+    assert_eq!(
+        plan(&["--daemon", "--help"]),
+        Ok(Launch::Registered(
+            crate::daemon::ProfileId::parse("--help").unwrap()
+        ))
+    );
     for arguments in [
         vec!["--daemon"],
         vec!["--daemon", "../bad"],
         vec!["--daemon", "a", "--socket", "/tmp/a.sock"],
         vec!["--daemon", "a", "--daemon", "b"],
+        vec!["--socket", "/tmp/a.sock", "daemons", "list"],
         vec!["daemons", "check"],
+        vec!["daemons", "help"],
+        vec!["help"],
     ] {
-        assert!(plan(&arguments).is_err());
+        assert!(plan(&arguments).is_err(), "{arguments:?}");
     }
 }
 
 #[test]
 fn duplicates_unknown_flags_and_positional_arguments_are_rejected() {
-    assert_eq!(
-        plan(&["--socket", "a", "--socket", "b"]).unwrap_err(),
-        "Duplicate argument: --socket"
-    );
-    assert_eq!(
-        plan(&["--daemon", "a", "--daemon", "b"]).unwrap_err(),
-        "Duplicate argument: --daemon"
-    );
+    let dup_socket = plan(&["--socket", "a", "--socket", "b"]).unwrap_err();
+    assert!(dup_socket.contains("--socket"), "{dup_socket}");
+    let dup_daemon = plan(&["--daemon", "a", "--daemon", "b"]).unwrap_err();
+    assert!(dup_daemon.contains("--daemon"), "{dup_daemon}");
     for argument in [
         "--unknown",
         "--messages=1",
@@ -75,22 +94,28 @@ fn duplicates_unknown_flags_and_positional_arguments_are_rejected() {
         "--scroll-memory",
         "1",
     ] {
-        assert!(
-            plan(&[argument])
-                .unwrap_err()
-                .starts_with("Unknown argument:"),
-            "{argument}"
-        );
+        assert!(plan(&[argument]).is_err(), "{argument}");
     }
 }
 
 #[test]
 fn help_is_safe_for_both_flag_spellings() {
-    for arguments in [vec!["--help"], vec!["-h"], vec!["--help", "--socket"]] {
-        assert_eq!(plan(&arguments), Ok(Launch::Help));
+    for arguments in [
+        vec!["--help"],
+        vec!["-h"],
+        vec!["--help", "--socket"],
+        vec!["--socket", "/tmp/a.sock", "--help"],
+        vec!["daemons", "--help"],
+    ] {
+        match plan(&arguments) {
+            Ok(Launch::Help(text)) => assert!(!text.is_empty(), "{arguments:?}"),
+            other => panic!("expected Help for {arguments:?}, got {other:?}"),
+        }
     }
-    assert!(help().contains("--socket PATH"));
-    assert!(!help().contains("--scroll-memory"));
+    let rendered = help();
+    assert!(rendered.contains("--socket <PATH>"), "{rendered}");
+    assert!(rendered.contains("daemons"), "{rendered}");
+    assert!(!rendered.contains("--scroll-memory"), "{rendered}");
 }
 
 #[test]
@@ -125,6 +150,53 @@ fn macos_and_nsh_runner_flags_are_ignored() {
             "manual",
         ]),
         Ok(Launch::Normal { socket: None })
+    );
+}
+
+#[test]
+fn parse_tsx_profile_matches_original_edge_cases() {
+    let tsx = |args: &[&str]| parse_tsx_profile(args.iter().map(OsString::from));
+
+    assert_eq!(
+        tsx(&["--port", "3000", "--socket", "/tmp/a.sock"]),
+        Some(Launch::Normal {
+            socket: Some(PathBuf::from("/tmp/a.sock")),
+        })
+    );
+    assert_eq!(
+        tsx(&["--dev", "--socket", "/tmp/a.sock"]),
+        Some(Launch::Normal {
+            socket: Some(PathBuf::from("/tmp/a.sock")),
+        })
+    );
+    assert_eq!(
+        tsx(&["--daemon", "../bad", "--socket", "/tmp/a.sock"]),
+        Some(Launch::Normal {
+            socket: Some(PathBuf::from("/tmp/a.sock")),
+        })
+    );
+    assert_eq!(
+        tsx(&["--daemon", "../bad", "--daemon", "valid-id"]),
+        Some(Launch::Registered(
+            crate::daemon::ProfileId::parse("valid-id").unwrap()
+        ))
+    );
+    assert_eq!(
+        tsx(&[
+            "--socket",
+            "/tmp/first.sock",
+            "--socket",
+            "/tmp/second.sock"
+        ]),
+        Some(Launch::Normal {
+            socket: Some(PathBuf::from("/tmp/first.sock")),
+        })
+    );
+    assert_eq!(
+        tsx(&["--socket", "/tmp/a.sock", "--daemon", "preferred"]),
+        Some(Launch::Registered(
+            crate::daemon::ProfileId::parse("preferred").unwrap()
+        ))
     );
 }
 

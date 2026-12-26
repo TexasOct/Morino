@@ -3,8 +3,8 @@
 Thin generic process supervisor executable (`morino-supervisor`), independent of
 business wire, domain, session, and UI lifetimes.
 
-**Layer**: L5 entry. Depends only on the L0 `process-supervisor` infra crate
-(zero `morino-*` dependencies).
+**Layer**: L5 entry. Depends only on the L0 `process-supervisor` infra crate and
+`clap` (zero `morino-*` dependencies).
 
 ```sh
 morino-supervisor --state-dir <private-directory> [--endpoint <path>] [--worker <path>] [--autostart] [--container-env <NAME>] [-- <worker-args...>]

@@ -6,10 +6,11 @@ import test from 'node:test';
 
 const crate = fileURLToPath(new URL('../..', import.meta.url));
 const repository = fileURLToPath(new URL('../../../..', import.meta.url));
+const jsExtensions = new Set(['.js', '.jsx', '.cjs', '.mjs']);
 const scriptExtensions = new Set(['.js', '.jsx', '.ts', '.tsx', '.mts', '.cts', '.cjs', '.mjs']);
 function files(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    if (['node_modules', 'target', '.git', 'vendor', 'third-party'].includes(entry.name)) return [];
+    if (['node_modules', 'target', '.git', '.nsh', 'build', '.wrangler', 'vendor', 'third-party'].includes(entry.name)) return [];
     const path = join(directory, entry.name);
     return entry.isDirectory() ? files(path) : entry.isFile() ? [path] : [];
   });
@@ -18,9 +19,9 @@ function files(directory) {
 test('owned JavaScript uses mjs, while Pi Rust source and data fixtures contain no scripts', () => {
   // Archives, frozen evidence and external packages are deliberately outside
   // these live code roots. Do not rewrite third-party protocol filenames.
-  const scripts = ['crates', 'apps', 'scripts', 'docs/previews', 'packaging', '.github']
+  const scripts = ['crates', 'apps', 'scripts', 'docs', 'packaging', '.github']
     .flatMap(root => files(join(repository, root)))
-    .filter(path => scriptExtensions.has(extname(path)));
+    .filter(path => jsExtensions.has(extname(path)));
   assert.deepEqual(scripts.filter(path => extname(path) !== '.mjs').map(path => relative(repository, path)), []);
   for (const root of ['src', 'tests/fixtures']) {
     assert.deepEqual(files(join(crate, root)).filter(path => scriptExtensions.has(extname(path))), [], root);

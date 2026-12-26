@@ -198,3 +198,134 @@ fn bridge_sync_methods_work_outside_reactive_runtime() {
         clear_runtime();
     }
 }
+
+#[test]
+fn bridge_decodes_camelcase_worktree_diff_and_init_actions() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+
+    let ws = WorkspaceKey {
+        backend: BackendId::parse("local").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let ws_json = serde_json::to_string(&ws).unwrap();
+    let repo = GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git".into(),
+        worktree_root: "/repo".into(),
+        workspace_root: "/repo".into(),
+    };
+    let env = morino_ui_core::runtime::worker::RuntimeEnv {
+        request: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        worker_notify: Arc::new(tokio::sync::Notify::new()),
+        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        client_directory: std::env::temp_dir(),
+    };
+    let (handle, mut rx) = crate::plugin::GitHandle::for_test_with_rx(env);
+    let binding = crate::surface::worker::GitBinding::new(Some(handle), &Owner::current());
+    binding.state.apply_snapshot(GitPublication {
+        view: GitView {
+            scope: Some(GitScope {
+                workspace: ws.clone(),
+                request: 1,
+                incarnation: 1,
+            }),
+            presence: GitPresence::Repository,
+            overview: Some(Arc::new(GitOverview::Repository {
+                repository: repo,
+                status: GitStatus {
+                    head: GitHead {
+                        branch: Some("main".into()),
+                        oid: Some("0".repeat(40)),
+                        upstream: None,
+                        ahead: None,
+                        behind: None,
+                    },
+                    paths: vec![],
+                },
+            })),
+            ..Default::default()
+        },
+        summaries: Default::default(),
+    });
+
+    // Full 64-bit FNV-1a hash exceeding JS Number.MAX_SAFE_INTEGER (2^53 - 1).
+    let expected_version: u64 = 0xcbf2_9ce4_8422_2325;
+    let wt_res = commands::submit_action(
+        &binding,
+        Some(&ws_json),
+        r#"{"type":"worktreeDiff","pathBytes":[97,46,114,115],"side":"staged","statusVersion":"14695981039346656037","ignoreWhitespace":true}"#,
+    );
+    assert!(wt_res.ok, "worktreeDiff failed: {:?}", wt_res.error);
+    let intent = rx.try_recv().expect("worktreeDiff intent");
+    match intent.action {
+        crate::reader::GitAction::WorktreeDiff(req) => {
+            assert_eq!(req.path.as_bytes(), b"a.rs");
+            assert_eq!(req.side, morino_api::git::GitDiffSide::Staged);
+            assert_eq!(req.status_version, expected_version);
+            assert!(req.ignore_whitespace);
+        }
+        _ => panic!("expected WorktreeDiff"),
+    }
+
+    let wt_patch = serde_json::json!({
+        "worktreeFile": {
+            "workspaceKey": ws_json,
+            "repository": {
+                "commonDirectory": "/repo/.git",
+                "gitDirectory": "/repo/.git",
+                "worktreeRoot": "/repo",
+                "workspaceRoot": "/repo"
+            },
+            "path": "a.rs",
+            "pathBytes": [97, 46, 114, 115],
+            "side": "staged",
+            "statusVersion": expected_version.to_string(),
+            "change": null,
+            "lines": null
+        }
+    })
+    .to_string();
+    assert!(commands::update_pane(&binding.state, Some(&ws_json), &wt_patch));
+    assert_eq!(
+        binding
+            .state
+            .panes
+            .state(&ws)
+            .files
+            .worktree
+            .expect("worktreeFile")
+            .status_version,
+        expected_version
+    );
+
+    let init_res = commands::submit_action(
+        &binding,
+        Some(&ws_json),
+        r#"{"type":"init","initialBranch":"trunk","identity":null}"#,
+    );
+    assert!(init_res.ok, "init failed: {:?}", init_res.error);
+    let intent = rx.try_recv().expect("init intent");
+    match intent.action {
+        crate::reader::GitAction::Init(req) => {
+            assert_eq!(req.initial_branch, "trunk");
+        }
+        _ => panic!("expected Init"),
+    }
+
+    assert!(commands::update_pane(
+        &binding.state,
+        Some(&ws_json),
+        r#"{"setFoldedPaths":["src","ui"]}"#,
+    ));
+    let pane = binding.state.panes.state(&ws);
+    assert!(pane.folded_paths.contains("src"));
+    assert!(pane.folded_paths.contains("ui"));
+    assert!(commands::update_pane(
+        &binding.state,
+        Some(&ws_json),
+        r#"{"setFoldedPaths":[]}"#,
+    ));
+    assert!(binding.state.panes.state(&ws).folded_paths.is_empty());
+}

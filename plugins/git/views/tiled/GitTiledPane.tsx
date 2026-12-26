@@ -15,7 +15,7 @@ import {
   type GitPaneView,
   type GraphFilterDto,
 } from "../state/types";
-import { GitIconButton } from "../shared/GitPills";
+import { GitIconButton, LineStats } from "../shared/GitPills";
 import { ResizeDivider } from "../shared/ResizeDivider";
 import { GIT_BREAKPOINTS, GIT_DIM } from "../shared/tokens";
 import { BranchRail } from "./BranchRail";
@@ -53,6 +53,7 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
   const measuredH = signal(0);
   const dragBranchRailW = signal<number | null>(null);
   const dragInspectorW = signal<number | null>(null);
+  const dragWorktreeRailW = signal<number | null>(null);
   const dragDiffH = signal<number | null>(null);
 
   const snapshot = useGitSnapshot(wsKey, () => ({
@@ -211,7 +212,7 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
         const wtKey = `${scopeId}:${wf.path}:${wf.side}:${wf.statusVersion}:${snap.pane.ignoreWhitespace}:${r}`;
         if (wtKey !== lastWorktreeKey && !snap.worktreeDiff.matchesSelection && !snap.loading) {
           lastWorktreeKey = wtKey;
-          submitGitAction(
+          const res = submitGitAction(
             wsKey(),
             {
               type: "worktreeDiff",
@@ -222,6 +223,9 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
             },
             props.ctx.host,
           );
+          if (!res.ok) {
+            lastWorktreeKey = "";
+          }
         }
       }
     } else if (currentView === "topology") {
@@ -316,8 +320,16 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
     return Math.max(GIT_DIM.diffPreviewMin, Math.min(Math.max(GIT_DIM.diffPreviewMin, total - 144), pref ?? def));
   };
 
+  const worktreeRailWidth = () => {
+    const total = measuredW() || 1100;
+    const pref = dragWorktreeRailW() ?? pane().inspectorWidth;
+    const def = Math.max(268, Math.min(340, total * 0.26));
+    const max = Math.min(440, Math.max(236, total * 0.42));
+    return Math.max(236, Math.min(max, pref ?? def));
+  };
   const showBranchRail = () => !pane().branchRailCollapsed && view() === "graph";
-  const showInspector = () => !narrow() && !pane().inspectorCollapsed && view() !== "topology";
+  const showWorktreeRail = () => !narrow() && !pane().inspectorCollapsed && view() === "worktree";
+  const showInspector = () => !narrow() && !pane().inspectorCollapsed && view() === "graph";
   const footerCountLabel = () =>
     view() === "worktree"
       ? trCount(props.ctx.host, "git-local-count", snapshot().statusCounts.total)
@@ -342,6 +354,47 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
     >
       {/* Main body */}
       <View class="relative flex-1 flex-row min-w-0 min-h-0 overflow-hidden">
+        {/* Left changed-files rail (worktree view) */}
+        <If when={showWorktreeRail()}>
+          <View class="h-full flex-none" style={{ width: worktreeRailWidth() }}>
+            <WorktreeFilesRail
+              host={props.ctx.host}
+              workspaceKey={wsKey}
+              snapshot={snapshot}
+              narrow={narrow}
+              worktreeFlat={worktreeFlat}
+              expanded={expandWorktreePatch}
+              onSetFlat={(f) => worktreeFlat.set(f)}
+              onExpandPatch={() => expandWorktreePatch.set(true)}
+              onReload={() => {
+                submitGitAction(wsKey(), { type: "observe" }, props.ctx.host);
+                triggerReload();
+              }}
+            />
+          </View>
+          <ResizeDivider
+            axis="x"
+            invert={false}
+            label={tr(props.ctx.host, "workspace-resize-pane")}
+            value={worktreeRailWidth}
+            min={() => 236}
+            max={() => Math.min(440, Math.max(236, (measuredW() || 1100) * 0.42))}
+            onChange={(next) => dragWorktreeRailW.set(next)}
+            onCommit={(next) =>
+              batch(() => {
+                updateGitPane(wsKey(), { inspectorWidth: next });
+                dragWorktreeRailW.set(null);
+              })
+            }
+            onReset={() =>
+              batch(() => {
+                dragWorktreeRailW.set(null);
+                updateGitPane(wsKey(), { inspectorWidth: null });
+              })
+            }
+          />
+        </If>
+
         {/* Docked branch rail (wide) */}
         <If when={showBranchRail() && wide()}>
           <View class="h-full flex-none" style={{ width: branchRailWidth() }}>
@@ -553,7 +606,7 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
           </If>
         </View>
 
-        {/* Right column: Inspector (Graph) or Changed Files (Worktree) */}
+        {/* Right column: Inspector (Graph) */}
         <If when={showInspector()}>
           <ResizeDivider
             axis="x"
@@ -577,37 +630,17 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
             }
           />
           <View class="h-full flex-none" style={{ width: inspectorWidth() }}>
-            <If
-              when={view() === "worktree"}
-              else={
-                <CommitInspector
-                  host={props.ctx.host}
-                  workspaceKey={wsKey}
-                  snapshot={snapshot}
-                  narrow={narrow}
-                  inspectorFlat={inspectorFlat}
-                  inspectorQuery={inspectorQuery}
-                  onSetFlat={(f) => inspectorFlat.set(f)}
-                  onSetQuery={(q) => inspectorQuery.set(q)}
-                  onReload={triggerReload}
-                />
-              }
-            >
-              <WorktreeFilesRail
-                host={props.ctx.host}
-                workspaceKey={wsKey}
-                snapshot={snapshot}
-                narrow={narrow}
-                worktreeFlat={worktreeFlat}
-                expanded={expandWorktreePatch}
-                onSetFlat={(f) => worktreeFlat.set(f)}
-                onExpandPatch={() => expandWorktreePatch.set(true)}
-                onReload={() => {
-                  submitGitAction(wsKey(), { type: "observe" }, props.ctx.host);
-                  triggerReload();
-                }}
-              />
-            </If>
+            <CommitInspector
+              host={props.ctx.host}
+              workspaceKey={wsKey}
+              snapshot={snapshot}
+              narrow={narrow}
+              inspectorFlat={inspectorFlat}
+              inspectorQuery={inspectorQuery}
+              onSetFlat={(f) => inspectorFlat.set(f)}
+              onSetQuery={(q) => inspectorQuery.set(q)}
+              onReload={triggerReload}
+            />
           </View>
         </If>
       </View>
@@ -617,33 +650,65 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
         class="flex-none flex-row items-center justify-between gap-2 px-3 border-t border-border/45 bg-inset/40"
         style={{ height: GIT_DIM.footerHeight }}
       >
-        <View class="flex-row items-center gap-2 min-w-0">
-          <Icon name="git-branch" size={12} tintColor={token("muted-foreground")} />
-          <Text class={`${TYPE.caption} text-muted-foreground truncate`} style={{ numberOfLines: 1 }}>
-            {headTitle(props.ctx.host, snapshot().head) || "Git"}
-          </Text>
-          <Text class={`${TYPE.caption} text-muted-foreground`}>
-            {footerCountLabel()}
-          </Text>
-        </View>
+        <If
+          when={view() === "worktree"}
+          else={
+            <View class="flex-row items-center gap-2 min-w-0">
+              <Icon name="git-branch" size={12} tintColor={token("muted-foreground")} />
+              <Text class={`${TYPE.caption} text-muted-foreground truncate`} style={{ numberOfLines: 1 }}>
+                {headTitle(props.ctx.host, snapshot().head) || "Git"}
+              </Text>
+              <Text class={`${TYPE.caption} text-muted-foreground`}>
+                {footerCountLabel()}
+              </Text>
+            </View>
+          }
+        >
+          <View class="flex-row items-center gap-2 min-w-0">
+            <Text class={`${TYPE.caption} text-muted-foreground`}>
+              {footerCountLabel()}
+            </Text>
+            <LineStats lines={snapshot().statusCounts.totalLines} compact={true} />
+          </View>
+        </If>
         <View class="flex-row items-center gap-2">
-          <If when={!narrow()}>
+          <If when={!narrow() && view() === "graph"}>
             <Text class={`${TYPE.caption} text-muted-foreground`}>
               {tr(props.ctx.host, "git-history-keys")}
             </Text>
           </If>
-          <GitIconButton
-            icon="panel-left"
-            size={12}
-            label={tr(props.ctx.host, "git-branches")}
-            selected={!pane().branchRailCollapsed}
-            onPress={() =>
-              updateGitPane(wsKey(), {
-                branchRailCollapsed: !pane().branchRailCollapsed,
-              })
-            }
-          />
-          <If when={!narrow() && view() !== "topology"}>
+          <If when={!narrow() && view() === "worktree"}>
+            <Text class={`${TYPE.caption} text-muted-foreground`}>
+              {tr(props.ctx.host, "git-worktree-keys")}
+            </Text>
+          </If>
+          <If when={view() === "graph"}>
+            <GitIconButton
+              icon="panel-left"
+              size={12}
+              label={tr(props.ctx.host, "git-branches")}
+              selected={!pane().branchRailCollapsed}
+              onPress={() =>
+                updateGitPane(wsKey(), {
+                  branchRailCollapsed: !pane().branchRailCollapsed,
+                })
+              }
+            />
+          </If>
+          <If when={!narrow() && view() === "worktree"}>
+            <GitIconButton
+              icon="panel-left"
+              size={12}
+              label={tr(props.ctx.host, "git-files")}
+              selected={!pane().inspectorCollapsed}
+              onPress={() =>
+                updateGitPane(wsKey(), {
+                  inspectorCollapsed: !pane().inspectorCollapsed,
+                })
+              }
+            />
+          </If>
+          <If when={!narrow() && view() === "graph"}>
             <GitIconButton
               icon="panel-right"
               size={12}

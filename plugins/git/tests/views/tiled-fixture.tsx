@@ -144,7 +144,7 @@ const controller = createMockGit({
     path: "README.md",
     pathBytes: Array.from("README.md").map((c) => c.charCodeAt(0)),
     side: "unstaged",
-    statusVersion: 1,
+    statusVersion: "1",
     ignoreWhitespace: false,
     content: { kind: "binary", beforeBytes: 120, afterBytes: 240 },
     orderedFiles: [
@@ -154,7 +154,7 @@ const controller = createMockGit({
         path: "README.md",
         pathBytes: Array.from("README.md").map((c) => c.charCodeAt(0)),
         side: "unstaged",
-        statusVersion: 1,
+        statusVersion: "1",
         change: "modified",
         lines: { added: 2, removed: 1 },
       },

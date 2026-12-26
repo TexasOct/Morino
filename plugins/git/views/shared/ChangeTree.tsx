@@ -13,6 +13,7 @@ export interface ChangeTreeProps {
   selectedKey?: () => string | null;
   interactive?: boolean;
   showStatusCode?: boolean;
+  flat?: boolean;
   mobile?: boolean;
   testIDPrefix?: string;
   onToggleFolder: (key: string) => void;
@@ -60,6 +61,50 @@ export function ChangeTree(props: ChangeTreeProps) {
                 props.selectedKey() === row().key,
             );
           const colorTok = () => changeToken(row().change);
+          const dirPrefix = () => {
+            if (!props.flat) return "";
+            const key = row().key;
+            const slash = key.lastIndexOf("/");
+            return slash > 0 ? key.slice(0, slash) : "";
+          };
+          const statusBadge = () => (
+            <If when={Boolean(props.showStatusCode)}>
+              <View class="ml-1 w-[16px] h-[16px] rounded-[4px] bg-inset items-center justify-center flex-none">
+                <Text
+                  class={`${TYPE.caption} font-semibold`}
+                  style={{
+                    color: colorToken(colorTok()),
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {row().statusCode ?? changeCode(row().change)}
+                </Text>
+              </View>
+            </If>
+          );
+          const fileNameLabel = () => (
+            <View class="flex-1 flex-row items-center gap-1.5 min-w-0">
+              <Text
+                class={`truncate ${props.mobile ? TYPE.mobileUi : TYPE.secondary} ${
+                  isSelected() ? "font-medium" : ""
+                } ${dirPrefix() ? "flex-none max-w-[65%]" : "flex-1 min-w-0"}`}
+                style={{
+                  color: colorToken(colorTok()),
+                  numberOfLines: 1,
+                }}
+              >
+                {row().name}
+              </Text>
+              <If when={Boolean(dirPrefix())}>
+                <Text
+                  class={`flex-1 min-w-0 truncate ${TYPE.caption} text-muted-foreground`}
+                  style={{ numberOfLines: 1 }}
+                >
+                  {dirPrefix()}
+                </Text>
+              </If>
+            </View>
+          );
           const content = (
             <View
               class="flex-row items-center min-w-0 w-full"
@@ -79,27 +124,9 @@ export function ChangeTree(props: ChangeTreeProps) {
                       >
                         <View class="w-[14px] flex-none" />
                         <FileIcon name={row().name} size={iconSize()} />
-                        <Text
-                          class={`flex-1 min-w-0 truncate ${props.mobile ? TYPE.mobileUi : TYPE.secondary}`}
-                          style={{
-                            color: colorToken(colorTok()),
-                            numberOfLines: 1,
-                          }}
-                        >
-                          {row().name}
-                        </Text>
+                        {fileNameLabel()}
                         <LineStats lines={row().lines} compact={props.mobile} />
-                        <If when={Boolean(props.showStatusCode)}>
-                          <Text
-                            class={`${TYPE.caption} font-semibold flex-none w-[14px] text-right`}
-                            style={{
-                              color: colorToken(colorTok()),
-                              fontVariant: ["tabular-nums"],
-                            }}
-                          >
-                            {row().statusCode ?? changeCode(row().change)}
-                          </Text>
-                        </If>
+                        {statusBadge()}
                       </View>
                     }
                   >
@@ -116,29 +143,9 @@ export function ChangeTree(props: ChangeTreeProps) {
                     >
                       <View class="w-[14px] flex-none" />
                       <FileIcon name={row().name} size={iconSize()} />
-                      <Text
-                        class={`flex-1 min-w-0 truncate ${props.mobile ? TYPE.mobileUi : TYPE.secondary} ${
-                          isSelected() ? "font-medium" : ""
-                        }`}
-                        style={{
-                          color: colorToken(colorTok()),
-                          numberOfLines: 1,
-                        }}
-                      >
-                        {row().name}
-                      </Text>
+                      {fileNameLabel()}
                       <LineStats lines={row().lines} compact={props.mobile} />
-                      <If when={Boolean(props.showStatusCode)}>
-                        <Text
-                          class={`${TYPE.caption} font-semibold flex-none w-[14px] text-right`}
-                          style={{
-                            color: colorToken(colorTok()),
-                            fontVariant: ["tabular-nums"],
-                          }}
-                        >
-                          {row().statusCode ?? changeCode(row().change)}
-                        </Text>
-                      </If>
+                      {statusBadge()}
                     </BaseButton>
                   </If>
                 }

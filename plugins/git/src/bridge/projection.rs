@@ -487,7 +487,7 @@ fn project_pane_state(pane: &GitPaneState) -> PaneStateDto {
             path: String::from_utf8_lossy(w.path.as_bytes()).into_owned(),
             path_bytes: w.path.as_bytes().to_vec(),
             side: side_name(w.side).to_owned(),
-            status_version: w.status_version,
+            status_version: w.status_version.to_string(),
             change: None,
             lines: None,
         }),
@@ -576,7 +576,7 @@ pub(crate) fn project_snapshot(
         });
 
     let repo = view.observed_repository();
-    let status_version = displayed_status.map_or(0, GitStatus::version);
+    let status_version = displayed_status.map_or(0, GitStatus::version).to_string();
     let (status_counts, status_groups, ordered_files) =
         project_status_groups(displayed_status, repo, view.scope.as_ref().map(|s| &s.workspace), &pane.folded_paths, options.worktree_flat);
 
@@ -721,7 +721,7 @@ fn project_status_groups(
                     path: String::from_utf8_lossy(row.path.as_bytes()).into_owned(),
                     path_bytes: row.path.as_bytes().to_vec(),
                     side: side_name(side_for_group(group, row.change)).to_owned(),
-                    status_version,
+                    status_version: status_version.to_string(),
                     change: Some(status::change_key(row.change).to_owned()),
                     lines: project_lines(row.lines),
                 });
@@ -1028,7 +1028,7 @@ fn project_worktree_diff(
             path: None,
             path_bytes: Vec::new(),
             side: None,
-            status_version: 0,
+            status_version: "0".to_owned(),
             ignore_whitespace: pane.ignore_whitespace,
             content: None,
             ordered_files,
@@ -1059,7 +1059,7 @@ fn project_worktree_diff(
         path: Some(String::from_utf8_lossy(selected.path.as_bytes()).into_owned()),
         path_bytes: selected.path.as_bytes().to_vec(),
         side: Some(diff_side_name(side).to_owned()),
-        status_version: selected.status_version,
+        status_version: selected.status_version.to_string(),
         ignore_whitespace: pane.ignore_whitespace,
         content,
         ordered_files,

@@ -313,7 +313,7 @@ export interface WorktreeFileDto {
   path: string;
   pathBytes: number[];
   side: GitChangeSide;
-  statusVersion: number;
+  statusVersion: string;
   change: string | null;
   lines: LineStatsDto | null;
 }
@@ -323,7 +323,7 @@ export interface WorktreeDiffDto {
   path: string | null;
   pathBytes: number[];
   side: GitChangeSide | null;
-  statusVersion: number;
+  statusVersion: string;
   ignoreWhitespace: boolean;
   content: DiffContentDto | null;
   orderedFiles: WorktreeFileDto[];
@@ -427,7 +427,7 @@ export interface GitSnapshotDto {
   setup: SetupDto;
   head: HeadDto | null;
   summary: SummaryDto | null;
-  statusVersion: number;
+  statusVersion: string;
   statusCounts: StatusCountsDto;
   statusGroups: StatusGroupDto[];
   log: LogDto;
@@ -469,7 +469,7 @@ export type GitActionPayload =
       type: "worktreeDiff";
       pathBytes: number[];
       side: GitChangeSide;
-      statusVersion: number;
+      statusVersion: string;
       ignoreWhitespace?: boolean;
     }
   | {
@@ -501,6 +501,7 @@ export interface GitPanePatch {
   diffHeight?: number | null;
   toggleFoldPath?: string;
   clearFoldedPaths?: boolean;
+  setFoldedPaths?: string[];
   branchRailCollapsed?: boolean;
   inspectorOpen?: boolean;
   inspectorCollapsed?: boolean;
@@ -569,7 +570,7 @@ export function emptyGitSnapshot(): GitSnapshotDto {
     },
     head: null,
     summary: null,
-    statusVersion: 0,
+    statusVersion: "0",
     statusCounts: {
       total: 0,
       staged: 0,
@@ -610,7 +611,7 @@ export function emptyGitSnapshot(): GitSnapshotDto {
       path: null,
       pathBytes: [],
       side: null,
-      statusVersion: 0,
+      statusVersion: "0",
       ignoreWhitespace: false,
       content: null,
       orderedFiles: [],

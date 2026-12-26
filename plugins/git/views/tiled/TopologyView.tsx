@@ -293,7 +293,7 @@ export function TopologyView(props: TopologyViewProps) {
                           filterLogByBranch(selectedNode()!.branch.reference)
                         }
                       >
-                        <Text class={TYPE.caption}>
+                        <Text class={`${TYPE.caption} text-foreground`}>
                           {tr(props.host, "git-topology-filter")}
                         </Text>
                       </Button>
@@ -351,7 +351,7 @@ export function TopologyView(props: TopologyViewProps) {
                               size="sm"
                               onPress={() => void props.host.workspace.select(wt().path)}
                             >
-                              <Text class={TYPE.caption}>
+                              <Text class={`${TYPE.caption} text-foreground`}>
                                 {tr(props.host, "git-setup-open")}
                               </Text>
                             </Button>

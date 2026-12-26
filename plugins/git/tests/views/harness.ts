@@ -71,6 +71,12 @@ export function createMockGit(initial?: Partial<GitSnapshotDto>): MockGitControl
       if (idx >= 0) p.foldedPaths.splice(idx, 1);
       else p.foldedPaths.push(patch.toggleFoldPath);
     }
+    if (patch.clearFoldedPaths) {
+      p.foldedPaths = [];
+    }
+    if (patch.setFoldedPaths) {
+      p.foldedPaths = [...patch.setFoldedPaths];
+    }
     if (patch.clearStaleHistoryForSelected && p.selected && p.historyFile) {
       if (p.historyFile.target.commit.oid !== p.selected.commit.oid) {
         p.historyFile = null;

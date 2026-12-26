@@ -28,7 +28,7 @@ use crate::{
 };
 
 #[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum ActionDto {
     Observe,
     Probe,
@@ -67,7 +67,7 @@ enum ActionDto {
     WorktreeDiff {
         path_bytes: Vec<u8>,
         side: String,
-        status_version: u64,
+        status_version: String,
         #[serde(default)]
         ignore_whitespace: bool,
     },
@@ -345,6 +345,9 @@ pub(crate) fn submit_action(
                 return Err("Git repository unavailable".to_owned());
             };
             let path = GitPath::new(path_bytes).map_err(str::to_owned)?;
+            let status_version = status_version
+                .parse::<u64>()
+                .map_err(|_| "Invalid status version".to_owned())?;
             Ok(GitAction::WorktreeDiff(GitWorktreeDiffRequest {
                 workspace: scope.workspace.clone(),
                 repository,
@@ -475,6 +478,7 @@ struct PanePatchDto {
     diff_height: Option<Option<f32>>,
     toggle_fold_path: Option<String>,
     clear_folded_paths: Option<bool>,
+    set_folded_paths: Option<Vec<String>>,
     branch_rail_collapsed: Option<bool>,
     inspector_open: Option<bool>,
     inspector_collapsed: Option<bool>,
@@ -542,16 +546,17 @@ pub(crate) fn update_pane(
         if let Some(worktree) = patch.worktree_file {
             match worktree {
                 Some(dto) => {
-                    if let (Some(workspace), Ok(path)) = (
+                    if let (Some(workspace), Ok(path), Ok(status_version)) = (
                         parse_workspace_key(Some(&dto.workspace_key)),
                         GitPath::new(dto.path_bytes),
+                        dto.status_version.parse::<u64>(),
                     ) {
                         pane.files.worktree = Some(GitWorktreeFile {
                             workspace,
                             repository: to_repo(&dto.repository),
                             path,
                             side: parse_side(&dto.side),
-                            status_version: dto.status_version,
+                            status_version,
                         });
                     }
                 }
@@ -586,6 +591,9 @@ pub(crate) fn update_pane(
         }
         if patch.clear_folded_paths == Some(true) {
             pane.folded_paths.clear();
+        }
+        if let Some(paths) = patch.set_folded_paths {
+            pane.folded_paths = paths.into_iter().collect();
         }
         if let Some(v) = patch.branch_rail_collapsed {
             pane.branch_rail_collapsed = v;

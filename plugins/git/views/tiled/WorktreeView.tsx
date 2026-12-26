@@ -1,14 +1,25 @@
-import { FileIcon, Icon, TYPE } from "@morino/kit";
+import {
+  FileIcon,
+  GLASS_CLASS,
+  glassShadow,
+  Icon,
+  MOTION_CLASS,
+  TYPE,
+} from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { batch, Scroll, signal, Text, token, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Scroll, signal, Text, token, View } from "nsh";
+import { Button as BaseButton, Input } from "nsh/base";
 import { diffSideLabelKey, tr, trCount } from "../state/i18n";
 import { updateGitPane } from "../state/store";
-import type { ChangeRowDto, GitSnapshotDto, WorktreeFileDto } from "../state/types";
+import type {
+  ChangeRowDto,
+  GitSnapshotDto,
+  StatusGroupDto,
+  WorktreeFileDto,
+} from "../state/types";
 import { ChangeTree } from "../shared/ChangeTree";
-import { BranchChip, GitIconButton, LineStats } from "../shared/GitPills";
+import { GitIconButton, LineStats } from "../shared/GitPills";
 import { PatchView } from "../shared/PatchView";
-import { ResizeDivider } from "../shared/ResizeDivider";
 import { GIT_DIM } from "../shared/tokens";
 
 export interface WorktreeViewProps {
@@ -23,6 +34,8 @@ export interface WorktreeViewProps {
   onReload: () => void;
 }
 
+type ScopeFilter = "all" | "staged" | "unstaged" | "conflicts";
+
 function sameWorktreeFile(
   a: WorktreeFileDto | null | undefined,
   b: WorktreeFileDto | null | undefined,
@@ -31,7 +44,45 @@ function sameWorktreeFile(
   return a.path === b.path && a.side === b.side;
 }
 
-/** Center read-only worktree diff panel. */
+function sidePillClass(side: string): string {
+  switch (side) {
+    case "staged":
+      return "bg-git-added/14 text-git-added";
+    case "unstaged":
+      return "bg-git-modified/14 text-git-modified";
+    default:
+      return "bg-inset text-muted-foreground";
+  }
+}
+
+function filterGroupRows(
+  group: StatusGroupDto,
+  query: string,
+  flat: boolean,
+): ChangeRowDto[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return group.rows;
+  const matchingFileKeys: string[] = [];
+  for (const row of group.rows) {
+    if (!row.directory) {
+      if (row.key.toLowerCase().includes(q) || row.name.toLowerCase().includes(q)) {
+        matchingFileKeys.push(row.key);
+      }
+    }
+  }
+  if (flat) {
+    return group.rows.filter(
+      (row) => !row.directory && matchingFileKeys.includes(row.key),
+    );
+  }
+  return group.rows.filter((row) => {
+    if (!row.directory) return matchingFileKeys.includes(row.key);
+    const prefix = `${row.key}/`;
+    return matchingFileKeys.some((key) => key.startsWith(prefix));
+  });
+}
+
+/** Right-side (center flex-1) read-only worktree diff panel. */
 export function WorktreeContent(props: WorktreeViewProps) {
   const pane = () => props.snapshot().pane;
   const wtDiff = () => props.snapshot().worktreeDiff;
@@ -39,6 +90,10 @@ export function WorktreeContent(props: WorktreeViewProps) {
   const selected = () => pane().worktreeFile;
   const currentIdx = () =>
     ordered().findIndex((f) => sameWorktreeFile(f, selected()));
+  const liveSelected = () => {
+    const idx = currentIdx();
+    return idx >= 0 ? ordered()[idx]! : selected();
+  };
   const step = (delta: number) => {
     const next = ordered()[currentIdx() + delta];
     if (next) {
@@ -48,9 +103,19 @@ export function WorktreeContent(props: WorktreeViewProps) {
       });
     }
   };
+  const handleKeyDown = (e: { key: string }) => {
+    if (ordered().length === 0) return;
+    if (e.key === "ArrowDown") step(1);
+    else if (e.key === "ArrowUp") step(-1);
+  };
 
   return (
-    <View testID="git-worktree-view" class="flex-1 flex-col min-w-0 min-h-0 bg-pane">
+    <View
+      testID="git-worktree-view"
+      focusable={true}
+      onKeyDown={handleKeyDown}
+      class="flex-1 flex-col min-w-0 min-h-0 bg-pane"
+    >
       <If
         when={props.snapshot().displayedRepository}
         else={
@@ -84,7 +149,7 @@ export function WorktreeContent(props: WorktreeViewProps) {
               </View>
             }
           >
-            {/* Toolbar */}
+            {/* Grouped Dia-style Diff toolbar */}
             <View
               testID="git-worktree-patch-toolbar"
               class="h-[44px] flex-none flex-row items-center justify-between gap-2 px-3 border-b border-border/45"
@@ -110,24 +175,48 @@ export function WorktreeContent(props: WorktreeViewProps) {
                   >
                     {selected()!.path}
                   </Text>
-                  <Text class={`${TYPE.caption} text-muted-foreground flex-none`}>
-                    {tr(props.host, diffSideLabelKey(selected()!.side))}
-                  </Text>
+                  <View
+                    class={`h-[18px] px-1.5 rounded-full items-center justify-center flex-none ${sidePillClass(
+                      selected()!.side,
+                    )}`}
+                  >
+                    <Text
+                      class={`${TYPE.caption} font-medium`}
+                      style={{ numberOfLines: 1 }}
+                    >
+                      {tr(props.host, diffSideLabelKey(selected()!.side))}
+                    </Text>
+                  </View>
+                  <LineStats lines={liveSelected()?.lines} compact={true} />
+                  <If when={currentIdx() >= 0 && ordered().length > 0}>
+                    <Text
+                      class={`${TYPE.caption} text-muted-foreground flex-none`}
+                      style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                    >
+                      {`${currentIdx() + 1} / ${ordered().length}`}
+                    </Text>
+                  </If>
                 </If>
               </View>
-              <View class="flex-row items-center gap-0.5 flex-none">
-                <GitIconButton
-                  icon="arrow-up"
-                  label={tr(props.host, "git-prev-file")}
-                  disabled={currentIdx() <= 0}
-                  onPress={() => step(-1)}
-                />
-                <GitIconButton
-                  icon="arrow-down"
-                  label={tr(props.host, "git-next-file")}
-                  disabled={currentIdx() < 0 || currentIdx() + 1 >= ordered().length}
-                  onPress={() => step(1)}
-                />
+
+              <View class="flex-row items-center flex-none">
+                <View class="flex-row items-center gap-0.5">
+                  <GitIconButton
+                    icon="arrow-up"
+                    label={tr(props.host, "git-prev-file")}
+                    disabled={currentIdx() <= 0}
+                    onPress={() => step(-1)}
+                  />
+                  <GitIconButton
+                    icon="arrow-down"
+                    label={tr(props.host, "git-next-file")}
+                    disabled={currentIdx() < 0 || currentIdx() + 1 >= ordered().length}
+                    onPress={() => step(1)}
+                  />
+                </View>
+
+                <View class="w-px h-3.5 bg-border/60 mx-1 flex-none" />
+
                 <GitIconButton
                   icon="copy"
                   label={tr(props.host, "git-copy-path")}
@@ -137,36 +226,50 @@ export function WorktreeContent(props: WorktreeViewProps) {
                     if (p) props.host.daemon.copyText(p);
                   }}
                 />
-                <GitIconButton
-                  icon="space"
-                  label={tr(props.host, "git-ignore-whitespace")}
-                  selected={pane().ignoreWhitespace}
-                  onPress={() =>
-                    updateGitPane(props.workspaceKey(), {
-                      ignoreWhitespace: !pane().ignoreWhitespace,
-                    })
-                  }
-                />
-                <GitIconButton
-                  icon="wrap-text"
-                  label={tr(props.host, "git-wrap-lines")}
-                  selected={pane().diffWrap}
-                  onPress={() =>
-                    updateGitPane(props.workspaceKey(), {
-                      diffWrap: !pane().diffWrap,
-                    })
-                  }
-                />
-                <GitIconButton
-                  icon="columns-2"
-                  label={tr(props.host, "git-split-diff")}
-                  selected={pane().diffSplit}
-                  onPress={() =>
-                    updateGitPane(props.workspaceKey(), {
-                      diffSplit: !pane().diffSplit,
-                    })
-                  }
-                />
+
+                <View class="w-px h-3.5 bg-border/60 mx-1 flex-none" />
+
+                <View
+                  class={`flex-row items-center gap-0.5 p-0.5 ${GLASS_CLASS.track}`}
+                  style={{ boxShadow: glassShadow() }}
+                >
+                  <GitIconButton
+                    icon="space"
+                    size={13}
+                    label={tr(props.host, "git-ignore-whitespace")}
+                    selected={pane().ignoreWhitespace}
+                    onPress={() =>
+                      updateGitPane(props.workspaceKey(), {
+                        ignoreWhitespace: !pane().ignoreWhitespace,
+                      })
+                    }
+                  />
+                  <GitIconButton
+                    icon="wrap-text"
+                    size={13}
+                    label={tr(props.host, "git-wrap-lines")}
+                    selected={pane().diffWrap}
+                    onPress={() =>
+                      updateGitPane(props.workspaceKey(), {
+                        diffWrap: !pane().diffWrap,
+                      })
+                    }
+                  />
+                  <GitIconButton
+                    icon="columns-2"
+                    size={13}
+                    label={tr(props.host, "git-split-diff")}
+                    selected={pane().diffSplit}
+                    onPress={() =>
+                      updateGitPane(props.workspaceKey(), {
+                        diffSplit: !pane().diffSplit,
+                      })
+                    }
+                  />
+                </View>
+
+                <View class="w-px h-3.5 bg-border/60 mx-1 flex-none" />
+
                 <GitIconButton
                   icon="close"
                   label={tr(props.host, "workspace-close-tab")}
@@ -185,8 +288,11 @@ export function WorktreeContent(props: WorktreeViewProps) {
               wrap={() => pane().diffWrap}
               ignoreWhitespace={() => pane().ignoreWhitespace}
               expanded={props.expanded}
+              loading={() => props.snapshot().loading}
+              error={() => props.snapshot().error}
               nativeTestID="git-worktree-diff-native"
               onExpandPatch={props.onExpandPatch}
+              onRetry={props.onReload}
             />
           </If>
         </If>
@@ -195,22 +301,52 @@ export function WorktreeContent(props: WorktreeViewProps) {
   );
 }
 
-/** Right-column read-only changed files tree and bottom status summary. */
+/** Left-column read-only changed files tree with search, scope pills, and compact bottom status strip. */
 export function WorktreeFilesRail(props: WorktreeViewProps) {
   const collapsedGroups = signal<Record<string, boolean>>({});
-  const measuredHeight = signal(500);
-  const dragDetailsH = signal<number | null>(null);
+  const scopeFilter = signal<ScopeFilter>("all");
+  const fileQuery = signal("");
+
   const pane = () => props.snapshot().pane;
   const counts = () => props.snapshot().statusCounts;
-  const groups = () =>
+  const allGroups = () =>
     props.snapshot().statusGroups.filter((g) => g.count > 0);
-  const selectedKey = () => pane().worktreeFile?.path ?? null;
+  const visibleGroups = () => {
+    const scope = scopeFilter();
+    const q = fileQuery();
+    return allGroups()
+      .filter((g) => scope === "all" || g.id === scope)
+      .map((g) => ({
+        group: g,
+        rows: filterGroupRows(g, q, props.worktreeFlat()),
+      }))
+      .filter((item) => !q.trim() || item.rows.length > 0);
+  };
 
-  const detailsHeight = () => {
-    const total = measuredHeight();
-    const pref = dragDetailsH() ?? pane().detailsHeight;
-    const def = Math.min(220, total * 0.34);
-    return Math.max(150, Math.min(total - 140, pref ?? def));
+  const allDirKeys = () => {
+    const keys: string[] = [];
+    for (const g of allGroups()) {
+      for (const row of g.rows) {
+        if (row.directory) keys.push(row.key);
+      }
+    }
+    return keys;
+  };
+  const anyFolded = () => pane().foldedPaths.length > 0;
+  const toggleExpandAll = () => {
+    if (anyFolded()) {
+      updateGitPane(props.workspaceKey(), { setFoldedPaths: [] });
+    } else {
+      updateGitPane(props.workspaceKey(), { setFoldedPaths: allDirKeys() });
+    }
+  };
+
+  const selectedKeyForGroup = (groupId: string) => () => {
+    const wf = pane().worktreeFile;
+    if (!wf) return null;
+    const matchesSide =
+      groupId === "staged" ? wf.side === "staged" : wf.side !== "staged";
+    return matchesSide ? wf.path : null;
   };
 
   const selectRow = (groupId: string, row: ChangeRowDto) => {
@@ -230,37 +366,83 @@ export function WorktreeFilesRail(props: WorktreeViewProps) {
     });
   };
 
+  const barTotal = () =>
+    Math.max(1, counts().staged + counts().unstaged + counts().conflicts);
+  const stagedPct = () => `${(counts().staged / barTotal()) * 100}%`;
+  const unstagedPct = () => `${(counts().unstaged / barTotal()) * 100}%`;
+  const conflictPct = () => `${(counts().conflicts / barTotal()) * 100}%`;
+
+  const scopePill = (id: ScopeFilter, label: string, count: number) => {
+    const active = () => scopeFilter() === id;
+    return (
+      <BaseButton
+        testID={`git-wt-scope-${id}`}
+        selected={active()}
+        onPress={() => scopeFilter.set(id)}
+        class={`h-[22px] px-2 rounded-full flex-row items-center gap-1 flex-none transition-colors duration-100 ease-out ${MOTION_CLASS.button} ${
+          active()
+            ? "bg-selected-row shadow-sm"
+            : "hover:bg-foreground/6"
+        }`}
+      >
+        <Text
+          class={`${TYPE.caption} ${
+            active() ? "font-semibold text-foreground" : "text-muted-foreground"
+          }`}
+          style={{ numberOfLines: 1 }}
+        >
+          {label}
+        </Text>
+        <Text
+          class={`${TYPE.caption} ${
+            active() ? "text-foreground/75" : "text-muted-foreground/75"
+          }`}
+          style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+        >
+          {String(count)}
+        </Text>
+      </BaseButton>
+    );
+  };
+
   return (
     <View
       testID="git-worktree-files"
-      onLayout={(e) => {
-        if (e.bounds.size.height > 0 && Math.abs(e.bounds.size.height - measuredHeight()) > 1) {
-          measuredHeight.set(e.bounds.size.height);
-        }
-      }}
-      class="flex-1 flex-col min-w-0 min-h-0 bg-pane"
+      class="flex-1 flex-col min-w-0 min-h-0 bg-pane border-r border-border/45"
     >
+      {/* Header */}
       <View class="h-[44px] flex-none flex-row items-center justify-between gap-2 px-3 border-b border-border/45">
         <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
           <Text class={`${TYPE.secondary} font-semibold text-foreground truncate`}>
             {tr(props.host, "git-files")}
           </Text>
-          <Text
-            class={`${TYPE.caption} text-muted-foreground flex-none`}
-            style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {String(counts().total)}
-          </Text>
+          <View class="h-[18px] px-1.5 rounded-full bg-inset items-center justify-center flex-none">
+            <Text
+              class={`${TYPE.caption} text-muted-foreground`}
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {String(counts().total)}
+            </Text>
+          </View>
           <LineStats lines={counts().totalLines} compact={true} />
         </View>
         <View class="flex-row items-center gap-0.5 flex-none">
           <GitIconButton
+            testID="git-wt-toggle-fold-all"
+            icon={anyFolded() ? "unfold" : "fold"}
+            label={tr(props.host, anyFolded() ? "git-expand-all" : "git-collapse-all")}
+            disabled={props.worktreeFlat() || allDirKeys().length === 0}
+            onPress={toggleExpandAll}
+          />
+          <GitIconButton
+            testID="git-wt-toggle-flat"
             icon="list"
             label={tr(props.host, "git-flat-list")}
             selected={props.worktreeFlat()}
             onPress={() => props.onSetFlat(!props.worktreeFlat())}
           />
           <GitIconButton
+            testID="git-wt-refresh"
             icon="refresh-cw"
             label={tr(props.host, "git-refresh")}
             spinning={props.snapshot().loading}
@@ -269,6 +451,53 @@ export function WorktreeFilesRail(props: WorktreeViewProps) {
         </View>
       </View>
 
+      {/* Compact search + scope filter pills */}
+      <If when={counts().total > 0}>
+        <View class="flex-col gap-1.5 px-2 py-2 border-b border-border/40">
+          <View class="relative w-full">
+            <Input
+              testID="git-wt-search"
+              value={fileQuery()}
+              placeholder={tr(props.host, "git-filter-files")}
+              onChange={({ value }) => fileQuery.set(value)}
+              class="h-[26px] w-full rounded-[7px] bg-inset pl-6 pr-6 text-[11.5px] text-foreground border border-border/45"
+            />
+            <View
+              class="absolute left-2 top-0 bottom-0 justify-center"
+              style={{ pointerEvents: "none" }}
+            >
+              <Icon name="search" size={11} tintColor={token("muted-foreground")} />
+            </View>
+            <If when={Boolean(fileQuery())}>
+              <View class="absolute right-0.5 top-0 bottom-0 justify-center">
+                <GitIconButton
+                  icon="close"
+                  size={10}
+                  label={tr(props.host, "git-clear-filters")}
+                  onPress={() => fileQuery.set("")}
+                />
+              </View>
+            </If>
+          </View>
+          <View
+            class={`flex-row flex-wrap items-center gap-0.5 p-0.5 ${GLASS_CLASS.track}`}
+            style={{ boxShadow: glassShadow() }}
+          >
+            {scopePill("all", tr(props.host, "git-all-files"), counts().total)}
+            {scopePill("staged", tr(props.host, "git-staged-label"), counts().staged)}
+            {scopePill("unstaged", tr(props.host, "git-unstaged-label"), counts().unstaged)}
+            <If when={counts().conflicts > 0}>
+              {scopePill(
+                "conflicts",
+                tr(props.host, "git-conflicts-label"),
+                counts().conflicts,
+              )}
+            </If>
+          </View>
+        </View>
+      </If>
+
+      {/* File tree */}
       <Scroll class="flex-1 min-w-0 min-h-0" scrollbar={false} contentClass="p-1.5 gap-1">
         <If
           when={counts().total > 0}
@@ -280,114 +509,131 @@ export function WorktreeFilesRail(props: WorktreeViewProps) {
             </View>
           }
         >
-          <Each of={groups()} key={(g) => g.id}>
-            {(group) => {
-              const showHeader = () => counts().hasDualSide || groups().length > 1;
-              const expanded = () => !collapsedGroups()[group().id];
-              return (
-                <View class="flex-col min-w-0">
-                  <If when={showHeader()}>
-                    <BaseButton
-                      accessibilityState={{ expanded: expanded() }}
-                      onPress={() =>
-                        collapsedGroups.update((prev) => ({
-                          ...prev,
-                          [group().id]: !prev[group().id],
-                        }))
-                      }
-                      class="h-[24px] flex-row items-center gap-1 px-1.5 rounded-[5px] hover:bg-foreground/5"
-                    >
-                      <Icon
-                        name={expanded() ? "chevron-down" : "chevron-right"}
-                        size={11}
-                        tintColor={token("muted-foreground")}
+          <If
+            when={visibleGroups().length > 0}
+            else={
+              <View class="items-center py-8">
+                <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                  {tr(props.host, "git-no-matching-commits")}
+                </Text>
+              </View>
+            }
+          >
+            <Each of={visibleGroups()} key={(item) => item.group.id}>
+              {(item) => {
+                const group = () => item().group;
+                const rows = () => item().rows;
+                const showHeader = () =>
+                  scopeFilter() === "all" &&
+                  (counts().hasDualSide || allGroups().length > 1);
+                const expanded = () => !collapsedGroups()[group().id];
+                return (
+                  <View class="flex-col min-w-0">
+                    <If when={showHeader()}>
+                      <BaseButton
+                        accessibilityState={{ expanded: expanded() }}
+                        onPress={() =>
+                          collapsedGroups.update((prev) => ({
+                            ...prev,
+                            [group().id]: !prev[group().id],
+                          }))
+                        }
+                        class="h-[24px] flex-row items-center gap-1 px-1.5 rounded-[5px] hover:bg-foreground/5"
+                      >
+                        <Icon
+                          name={expanded() ? "chevron-down" : "chevron-right"}
+                          size={11}
+                          tintColor={token("muted-foreground")}
+                        />
+                        <Text class={`${TYPE.caption} font-semibold text-muted-foreground`}>
+                          {trCount(props.host, group().titleKey, group().count)}
+                        </Text>
+                      </BaseButton>
+                    </If>
+                    <If when={expanded()}>
+                      <ChangeTree
+                        host={props.host}
+                        rows={rows}
+                        selectedKey={selectedKeyForGroup(group().id)}
+                        interactive={true}
+                        showStatusCode={true}
+                        flat={props.worktreeFlat()}
+                        testIDPrefix={`git-wt-${group().id}`}
+                        onToggleFolder={(key) =>
+                          updateGitPane(props.workspaceKey(), { toggleFoldPath: key })
+                        }
+                        onSelectFile={(row) => selectRow(group().id, row)}
                       />
-                      <Text class={`${TYPE.caption} font-semibold text-muted-foreground`}>
-                        {trCount(props.host, group().titleKey, group().count)}
-                      </Text>
-                    </BaseButton>
-                  </If>
-                  <If when={expanded()}>
-                    <ChangeTree
-                      host={props.host}
-                      rows={() => group().rows}
-                      selectedKey={selectedKey}
-                      interactive={true}
-                      showStatusCode={true}
-                      testIDPrefix={`git-wt-${group().id}`}
-                      onToggleFolder={(key) =>
-                        updateGitPane(props.workspaceKey(), { toggleFoldPath: key })
-                      }
-                      onSelectFile={(row) => selectRow(group().id, row)}
-                    />
-                  </If>
-                </View>
-              );
-            }}
-          </Each>
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </If>
         </If>
       </Scroll>
 
-      {/* Bottom worktree status card */}
+      {/* Compact fixed bottom status summary strip (~52px) */}
       <If when={!props.narrow() && props.snapshot().displayedRepository}>
-        <ResizeDivider
-          axis="y"
-          invert={true}
-          label={tr(props.host, "workspace-resize-pane")}
-          value={detailsHeight}
-          min={() => 150}
-          max={() => Math.max(150, measuredHeight() - 140)}
-          onChange={(next) => dragDetailsH.set(next)}
-          onCommit={(next) =>
-            batch(() => {
-              updateGitPane(props.workspaceKey(), { detailsHeight: next });
-              dragDetailsH.set(null);
-            })
-          }
-          onReset={() =>
-            batch(() => {
-              dragDetailsH.set(null);
-              updateGitPane(props.workspaceKey(), { detailsHeight: null });
-            })
-          }
-        />
         <View
           testID="git-worktree-status"
-          class="flex-col min-w-0 flex-none p-3 gap-2 bg-pane"
-          style={{ height: detailsHeight() }}
+          class="flex-none flex-col gap-1.5 px-3 py-2 border-t border-border/45 bg-inset/35"
         >
-          <Text class={`${TYPE.secondary} font-semibold text-foreground`}>
-            {tr(props.host, "git-worktree-status")}
-          </Text>
-          <Text class={`${TYPE.caption} text-muted-foreground`}>
-            {trCount(props.host, "git-worktree-summary", counts().total)}
-          </Text>
-          <View class="flex-row items-center flex-wrap gap-1.5">
-            <If when={Boolean(props.snapshot().head?.branch)}>
-              <BranchChip
-                label={props.snapshot().head!.branch!}
-                fullRef={`refs/heads/${props.snapshot().head!.branch!}`}
+          <View class="h-[3px] flex-row rounded-full overflow-hidden bg-inset w-full">
+            <If when={counts().staged > 0}>
+              <View
+                class="h-full bg-git-added"
+                style={{ width: stagedPct() as `${number}%` }}
               />
             </If>
-            <If when={Boolean(props.snapshot().head?.shortOid)}>
-              <Text
-                class={`${TYPE.caption} text-muted-foreground px-2 py-0.5 rounded-full bg-inset`}
-                style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
-              >
-                {props.snapshot().head!.shortOid}
-              </Text>
+            <If when={counts().unstaged > 0}>
+              <View
+                class="h-full bg-git-modified"
+                style={{ width: unstagedPct() as `${number}%` }}
+              />
+            </If>
+            <If when={counts().conflicts > 0}>
+              <View
+                class="h-full bg-git-conflict"
+                style={{ width: conflictPct() as `${number}%` }}
+              />
             </If>
           </View>
-          <View class="flex-row items-center justify-between pt-1">
-            <Text class={`${TYPE.caption} text-muted-foreground`}>
-              {trCount(props.host, "git-staged", counts().staged)}
-            </Text>
-            <Text class={`${TYPE.caption} text-muted-foreground`}>
-              {trCount(props.host, "git-unstaged", counts().unstaged)}
-            </Text>
+          <View class="flex-row items-center justify-between gap-2 min-w-0">
+            <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
+              <Text
+                class={`${TYPE.caption} text-muted-foreground truncate`}
+                style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+              >
+                {counts().conflicts > 0
+                  ? `${tr(props.host, "git-staged-label")} ${counts().staged} · ${tr(props.host, "git-unstaged-label")} ${counts().unstaged} · ${tr(props.host, "git-conflicts-label")} ${counts().conflicts}`
+                  : `${tr(props.host, "git-staged-label")} ${counts().staged} · ${tr(props.host, "git-unstaged-label")} ${counts().unstaged}`}
+              </Text>
+            </View>
+            <If when={Boolean(props.snapshot().head?.shortOid)}>
+              <BaseButton
+                testID="git-wt-copy-head"
+                accessibilityLabel={tr(props.host, "git-copy-hash")}
+                onPress={() => {
+                  const oid = props.snapshot().head?.oid ?? props.snapshot().head?.shortOid;
+                  if (oid) props.host.daemon.copyText(oid);
+                }}
+                class="h-[18px] px-1.5 rounded-[4px] bg-inset hover:bg-foreground/10 items-center justify-center flex-none"
+              >
+                <Text
+                  class={`${TYPE.caption} text-muted-foreground`}
+                  style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
+                >
+                  {`HEAD ${props.snapshot().head!.shortOid}`}
+                </Text>
+              </BaseButton>
+            </If>
           </View>
         </View>
       </If>
     </View>
   );
 }
+
+/** Keeps unused GIT_DIM cleanly imported for future density tweaks if needed. */
+export const _WORKTREE_ROW_HEIGHT = GIT_DIM.treeRowHeight;

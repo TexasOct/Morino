@@ -1,4 +1,4 @@
-import { Button, Icon, TYPE } from "@morino/kit";
+import { Button, Icon, Spinner, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { List, Text, token, View } from "nsh";
 import { DiffView } from "nsh/base";
@@ -14,8 +14,11 @@ export interface PatchViewProps {
   wrap: () => boolean;
   ignoreWhitespace: () => boolean;
   expanded: () => boolean;
+  loading?: () => boolean;
+  error?: () => string | null;
   nativeTestID?: string;
   onExpandPatch: () => void;
+  onRetry?: () => void;
 }
 
 function formatCodeText(text: string): string {
@@ -167,11 +170,31 @@ export function PatchView(props: PatchViewProps) {
       <If
         when={Boolean(props.content())}
         else={
-          <View class="flex-1 items-center justify-center p-6">
-            <Text class={`${TYPE.secondary} text-muted-foreground`}>
-              {tr(props.host, "git-loading")}
-            </Text>
-          </View>
+          <If
+            when={Boolean(props.error?.()) && !props.loading?.()}
+            else={
+              <View class="flex-1 flex-row items-center justify-center gap-2 p-6">
+                <Spinner size={15} />
+                <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                  {tr(props.host, "git-diff-loading")}
+                </Text>
+              </View>
+            }
+          >
+            <View class="flex-1 flex-col items-center justify-center gap-3 p-6">
+              <Icon name="alert-circle" size={20} tintColor={token("destructive")} />
+              <Text class={`${TYPE.secondary} text-muted-foreground text-center`}>
+                {props.error?.()}
+              </Text>
+              <If when={Boolean(props.onRetry)}>
+                <Button variant="secondary" size="sm" onPress={() => props.onRetry?.()}>
+                  <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                    {tr(props.host, "git-diff-retry")}
+                  </Text>
+                </Button>
+              </If>
+            </View>
+          </If>
         }
       >
         <If
@@ -254,7 +277,7 @@ export function PatchView(props: PatchViewProps) {
                 size="sm"
                 onPress={props.onExpandPatch}
               >
-                <Text class={`${TYPE.secondary} font-medium`}>
+                <Text class={`${TYPE.secondary} font-medium text-foreground`}>
                   {tr(props.host, "git-tile-patch-reveal")}
                 </Text>
               </Button>

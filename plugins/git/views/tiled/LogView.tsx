@@ -1,4 +1,4 @@
-import { Button, Icon, MOTION_CLASS, Select, Spinner, TYPE } from "@morino/kit";
+import { Button, GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, Select, Spinner, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { computed, List, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Popover } from "nsh/base";
@@ -54,6 +54,7 @@ function hasClearableFilter(f: GraphFilterDto): boolean {
 export function LogView(props: LogViewProps) {
   const fromDraft = signal("");
   const toDraft = signal("");
+  const activeDatePreset = signal<number | null>(null);
   const pathDraft = signal(props.snapshot().pane.graphFilter.path ?? "");
   let pathTimer: ReturnType<typeof setTimeout> | null = null;
   let dateTimer: ReturnType<typeof setTimeout> | null = null;
@@ -89,6 +90,7 @@ export function LogView(props: LogViewProps) {
   const applyDatePreset = (days: number | null) => {
     fromDraft.set("");
     toDraft.set("");
+    activeDatePreset.set(days);
     if (days === null) {
       patchFilter({ since: null, until: null });
       return;
@@ -99,6 +101,7 @@ export function LogView(props: LogViewProps) {
   };
 
   const scheduleDateFilter = () => {
+    activeDatePreset.set(null);
     if (dateTimer) clearTimeout(dateTimer);
     dateTimer = setTimeout(() => {
       patchFilter({
@@ -201,9 +204,9 @@ export function LogView(props: LogViewProps) {
             onChange={({ value }) =>
               patchFilter({ search: value.slice(0, 256) || null })
             }
-            class="h-[28px] w-full rounded-[8px] bg-inset pl-7 pr-6 text-[12px] text-foreground border border-border/45"
+            class="h-[28px] w-full rounded-full bg-inset pl-7 pr-6 text-[12px] text-foreground border border-border/55"
           />
-          <View class="absolute left-2 top-0 bottom-0 justify-center" style={{ pointerEvents: "none" }}>
+          <View class="absolute left-2.5 top-0 bottom-0 justify-center" style={{ pointerEvents: "none" }}>
             <Icon name="search" size={12} tintColor={token("muted-foreground")} />
           </View>
           <If when={Boolean(filter().search)}>
@@ -222,6 +225,8 @@ export function LogView(props: LogViewProps) {
         <If when={!props.narrow() && props.snapshot().graph.authors.length > 0}>
           <Select
             testID="git-filter-author"
+            variant="pill"
+            size="sm"
             value={selectedAuthorValue()}
             items={authorItems()}
             accessibilityLabel={tr(props.host, "git-filter-author")}
@@ -242,53 +247,158 @@ export function LogView(props: LogViewProps) {
             trigger={
               <View
                 testID="git-filter-date-trigger"
-                class={`h-[26px] px-2 flex-row items-center gap-1 rounded-full ${MOTION_CLASS.button} ${
+                class={`h-[28px] px-2.5 flex-row items-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${
                   filter().since !== null || filter().until !== null
-                    ? "bg-selected-row shadow-sm"
-                    : "hover:bg-foreground/6"
+                    ? GLASS_CLASS.liftedPill
+                    : GLASS_CLASS.pill
                 }`}
+                style={{ boxShadow: glassShadow() }}
               >
-                <Icon name="calendar" size={13} tintColor={token("muted-foreground")} />
-                <Text class={`${TYPE.caption} text-muted-foreground`}>
+                <Icon
+                  name="calendar"
+                  size={12}
+                  tintColor={token(
+                    filter().since !== null || filter().until !== null
+                      ? "foreground"
+                      : "muted-foreground",
+                  )}
+                />
+                <Text
+                  class={`${TYPE.secondary} ${
+                    filter().since !== null || filter().until !== null
+                      ? "text-foreground font-medium"
+                      : "text-muted-foreground"
+                  }`}
+                >
                   {tr(props.host, "git-filter-date")}
                 </Text>
+                <If when={filter().since !== null || filter().until !== null}>
+                  <View class="w-[5px] h-[5px] rounded-full bg-primary flex-none" />
+                </If>
               </View>
             }
-            popupClass={`w-[228px] rounded-[12px] border border-border/70 bg-popover p-3 gap-2 shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupClass={`w-[264px] rounded-[14px] border border-glass-edge bg-popover p-3.5 gap-3 shadow-lg ${MOTION_CLASS.menuPopup}`}
           >
-            <View class="flex-row flex-wrap gap-1">
-              <Button variant="ghost" size="sm" onPress={() => applyDatePreset(null)}>
-                <Text class={TYPE.caption}>{tr(props.host, "git-filter-date-all")}</Text>
-              </Button>
-              <Button variant="ghost" size="sm" onPress={() => applyDatePreset(0)}>
-                <Text class={TYPE.caption}>{tr(props.host, "git-filter-date-today")}</Text>
-              </Button>
-              <Button variant="ghost" size="sm" onPress={() => applyDatePreset(7)}>
-                <Text class={TYPE.caption}>{tr(props.host, "git-filter-date7d")}</Text>
-              </Button>
-              <Button variant="ghost" size="sm" onPress={() => applyDatePreset(30)}>
-                <Text class={TYPE.caption}>{tr(props.host, "git-filter-date30d")}</Text>
-              </Button>
+            <View class="flex-row items-center justify-between">
+              <Text class={`${TYPE.secondary} font-semibold text-foreground`}>
+                {tr(props.host, "git-filter-date")}
+              </Text>
+              <If when={filter().since !== null || filter().until !== null}>
+                <BaseButton
+                  onPress={() => applyDatePreset(null)}
+                  class="px-1.5 py-0.5 rounded-full hover:bg-foreground/6"
+                >
+                  <Text class={`${TYPE.caption} text-primary font-medium`}>
+                    {tr(props.host, "git-clear-filters")}
+                  </Text>
+                </BaseButton>
+              </If>
             </View>
+
             <View class="flex-col gap-1.5">
-              <Input
-                value={fromDraft()}
-                placeholder="YYYY-MM-DD (from)"
-                onChange={({ value }) => {
-                  fromDraft.set(value);
-                  scheduleDateFilter();
-                }}
-                class="h-[26px] rounded-[7px] bg-inset px-2 text-[12px] text-foreground border border-border/45"
-              />
-              <Input
-                value={toDraft()}
-                placeholder="YYYY-MM-DD (to)"
-                onChange={({ value }) => {
-                  toDraft.set(value);
-                  scheduleDateFilter();
-                }}
-                class="h-[26px] rounded-[7px] bg-inset px-2 text-[12px] text-foreground border border-border/45"
-              />
+              <View class="flex-row gap-1.5">
+                <BaseButton
+                  onPress={() => applyDatePreset(null)}
+                  class={`h-[28px] flex-1 rounded-full items-center justify-center px-2 ${MOTION_CLASS.button} ${
+                    activeDatePreset() === null && filter().since === null && filter().until === null
+                      ? "bg-primary"
+                      : GLASS_CLASS.pill
+                  }`}
+                >
+                  <Text
+                    class={`${TYPE.caption} ${
+                      activeDatePreset() === null && filter().since === null && filter().until === null
+                        ? "text-primary-foreground font-medium"
+                        : "text-popover-foreground"
+                    }`}
+                  >
+                    {tr(props.host, "git-filter-date-all")}
+                  </Text>
+                </BaseButton>
+                <BaseButton
+                  onPress={() => applyDatePreset(0)}
+                  class={`h-[28px] flex-1 rounded-full items-center justify-center px-2 ${MOTION_CLASS.button} ${
+                    activeDatePreset() === 0 ? "bg-primary" : GLASS_CLASS.pill
+                  }`}
+                >
+                  <Text
+                    class={`${TYPE.caption} ${
+                      activeDatePreset() === 0
+                        ? "text-primary-foreground font-medium"
+                        : "text-popover-foreground"
+                    }`}
+                  >
+                    {tr(props.host, "git-filter-date-today")}
+                  </Text>
+                </BaseButton>
+              </View>
+              <View class="flex-row gap-1.5">
+                <BaseButton
+                  onPress={() => applyDatePreset(7)}
+                  class={`h-[28px] flex-1 rounded-full items-center justify-center px-2 ${MOTION_CLASS.button} ${
+                    activeDatePreset() === 7 ? "bg-primary" : GLASS_CLASS.pill
+                  }`}
+                >
+                  <Text
+                    class={`${TYPE.caption} ${
+                      activeDatePreset() === 7
+                        ? "text-primary-foreground font-medium"
+                        : "text-popover-foreground"
+                    }`}
+                  >
+                    {tr(props.host, "git-filter-date7d")}
+                  </Text>
+                </BaseButton>
+                <BaseButton
+                  onPress={() => applyDatePreset(30)}
+                  class={`h-[28px] flex-1 rounded-full items-center justify-center px-2 ${MOTION_CLASS.button} ${
+                    activeDatePreset() === 30 ? "bg-primary" : GLASS_CLASS.pill
+                  }`}
+                >
+                  <Text
+                    class={`${TYPE.caption} ${
+                      activeDatePreset() === 30
+                        ? "text-primary-foreground font-medium"
+                        : "text-popover-foreground"
+                    }`}
+                  >
+                    {tr(props.host, "git-filter-date30d")}
+                  </Text>
+                </BaseButton>
+              </View>
+            </View>
+
+            <View class="h-px bg-border/45 w-full" />
+
+            <View class="flex-col gap-2">
+              <View class="flex-col gap-1">
+                <Text class={`${TYPE.caption} text-muted-foreground`}>
+                  {tr(props.host, "git-filter-date-from")}
+                </Text>
+                <Input
+                  value={fromDraft()}
+                  placeholder="YYYY-MM-DD"
+                  onChange={({ value }) => {
+                    fromDraft.set(value);
+                    scheduleDateFilter();
+                  }}
+                  class="h-[30px] w-full rounded-[8px] bg-inset px-2.5 text-[12px] text-foreground border border-border/55"
+                />
+              </View>
+              <View class="flex-col gap-1">
+                <Text class={`${TYPE.caption} text-muted-foreground`}>
+                  {tr(props.host, "git-filter-date-to")}
+                </Text>
+                <Input
+                  value={toDraft()}
+                  placeholder="YYYY-MM-DD"
+                  onChange={({ value }) => {
+                    toDraft.set(value);
+                    scheduleDateFilter();
+                  }}
+                  class="h-[30px] w-full rounded-[8px] bg-inset px-2.5 text-[12px] text-foreground border border-border/55"
+                />
+              </View>
             </View>
           </Popover>
         </If>
@@ -299,36 +409,60 @@ export function LogView(props: LogViewProps) {
             trigger={
               <View
                 testID="git-filter-path-trigger"
-                class={`h-[26px] px-2 flex-row items-center gap-1 rounded-full ${MOTION_CLASS.button} ${
-                  filter().path ? "bg-selected-row shadow-sm" : "hover:bg-foreground/6"
+                class={`h-[28px] px-2.5 flex-row items-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${
+                  filter().path ? GLASS_CLASS.liftedPill : GLASS_CLASS.pill
                 }`}
+                style={{ boxShadow: glassShadow() }}
               >
-                <Icon name="file" size={13} tintColor={token("muted-foreground")} />
-                <Text class={`${TYPE.caption} text-muted-foreground`}>
-                  {tr(props.host, "git-filter-path")}
+                <Icon
+                  name="file"
+                  size={12}
+                  tintColor={token(filter().path ? "foreground" : "muted-foreground")}
+                />
+                <Text
+                  class={`${TYPE.secondary} truncate ${
+                    filter().path ? "text-foreground font-medium" : "text-muted-foreground"
+                  }`}
+                  style={{ maxWidth: 120, numberOfLines: 1 }}
+                >
+                  {filter().path ?? tr(props.host, "git-filter-path")}
                 </Text>
               </View>
             }
-            popupClass={`w-[228px] rounded-[12px] border border-border/70 bg-popover p-3 gap-2 shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupClass={`w-[264px] rounded-[14px] border border-glass-edge bg-popover p-3.5 gap-2.5 shadow-lg ${MOTION_CLASS.menuPopup}`}
           >
-            <Input
-              value={pathDraft()}
-              placeholder="src/ or README.md"
-              onChange={({ value }) => schedulePathFilter(value)}
-              class="h-[26px] rounded-[7px] bg-inset px-2 text-[12px] text-foreground border border-border/45"
-            />
-            <If when={Boolean(filter().path)}>
-              <Button
-                variant="ghost"
-                size="sm"
-                onPress={() => {
-                  pathDraft.set("");
-                  patchFilter({ path: null, pathBytes: null, pathDirectory: false });
-                }}
+            <View class="flex-row items-center justify-between">
+              <Text class={`${TYPE.secondary} font-semibold text-foreground`}>
+                {tr(props.host, "git-filter-path")}
+              </Text>
+              <If when={Boolean(pathDraft() || filter().path)}>
+                <BaseButton
+                  onPress={() => {
+                    pathDraft.set("");
+                    patchFilter({ path: null, pathBytes: null, pathDirectory: false });
+                  }}
+                  class="px-1.5 py-0.5 rounded-full hover:bg-foreground/6"
+                >
+                  <Text class={`${TYPE.caption} text-primary font-medium`}>
+                    {tr(props.host, "git-clear-filters")}
+                  </Text>
+                </BaseButton>
+              </If>
+            </View>
+            <View class="relative w-full">
+              <Input
+                value={pathDraft()}
+                placeholder="src/ or README.md"
+                onChange={({ value }) => schedulePathFilter(value)}
+                class="h-[30px] w-full rounded-[8px] bg-inset pl-7 pr-2.5 text-[12px] text-foreground border border-border/55"
+              />
+              <View
+                class="absolute left-2.5 top-0 bottom-0 justify-center"
+                style={{ pointerEvents: "none" }}
               >
-                <Text class={TYPE.caption}>{tr(props.host, "git-clear-filters")}</Text>
-              </Button>
-            </If>
+                <Icon name="file" size={12} tintColor={token("muted-foreground")} />
+              </View>
+            </View>
           </Popover>
         </If>
 
@@ -340,14 +474,16 @@ export function LogView(props: LogViewProps) {
               pathDraft.set("");
               fromDraft.set("");
               toDraft.set("");
+              activeDatePreset.set(null);
               updateGitPane(props.workspaceKey(), {
                 graphFilter: { ...EMPTY_GRAPH_FILTER },
               });
             }}
-            class={`h-[26px] px-2 rounded-full bg-inset hover:bg-foreground/8 flex-row items-center gap-1 ${MOTION_CLASS.button}`}
+            class={`h-[28px] px-2.5 rounded-full flex-row items-center gap-1 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+            style={{ boxShadow: glassShadow() }}
           >
-            <Icon name="close" size={11} tintColor={token("muted-foreground")} />
-            <Text class={`${TYPE.caption} text-muted-foreground`}>
+            <Icon name="close" size={11} tintColor={token("foreground")} />
+            <Text class={`${TYPE.caption} text-foreground font-medium`}>
               {tr(props.host, "git-clear-filters")}
             </Text>
           </BaseButton>
@@ -456,7 +592,7 @@ export function LogView(props: LogViewProps) {
                     }
                   }}
                 >
-                  <Text class={TYPE.caption}>{tr(props.host, "git-retry-page")}</Text>
+                  <Text class={`${TYPE.caption} text-foreground`}>{tr(props.host, "git-retry-page")}</Text>
                 </Button>
               </View>
             </If>

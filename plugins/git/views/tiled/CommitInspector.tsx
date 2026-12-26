@@ -189,7 +189,7 @@ export function CommitInspector(props: CommitInspectorProps) {
                       {sel().error}
                     </Text>
                     <Button variant="secondary" size="sm" onPress={props.onReload}>
-                      <Text class={`${TYPE.caption}`}>{tr(props.host, "git-diff-retry")}</Text>
+                      <Text class={`${TYPE.caption} text-foreground`}>{tr(props.host, "git-diff-retry")}</Text>
                     </Button>
                   </If>
                 </View>

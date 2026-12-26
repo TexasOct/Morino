@@ -12,6 +12,7 @@
 
 use std::{
     ffi::{c_char, c_int, c_void},
+    ops::Deref,
     sync::OnceLock,
 };
 
@@ -21,9 +22,11 @@ use morino_plugin_sdk::{
     native::{NativeEventSink, NativeViewHandle, NativeViewRegistrar, PluginNativeView},
 };
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class,
+    encode::{Encoding, RefEncode},
+    msg_send,
     rc::{Allocated, Retained},
-    runtime::{AnyClass, AnyObject, Bool},
+    runtime::{AnyClass, AnyObject, Bool, Sel},
     sel,
 };
 use objc2_app_kit::{
@@ -151,13 +154,17 @@ define_class!(
         fn did_receive_auth_challenge(
             &self,
             _web: &AnyObject,
-            challenge: &AnyObject,
+            challenge: Option<&AnyObject>,
             completion: &Block<dyn Fn(isize, *mut AnyObject)>,
         ) {
             if self.ivars().allow_loopback_tls
+                && let Some(challenge) = challenge
                 && let Some(credential) = loopback_server_trust_credential(challenge)
             {
-                completion.call((NS_URL_AUTH_USE_CREDENTIAL, Retained::as_ptr(&credential).cast_mut()));
+                completion.call((
+                    NS_URL_AUTH_USE_CREDENTIAL,
+                    Retained::as_ptr(&credential).cast_mut(),
+                ));
                 return;
             }
             completion.call((NS_URL_AUTH_PERFORM_DEFAULT, std::ptr::null_mut()));
@@ -432,20 +439,87 @@ fn emit_navigation_state(web: &AnyObject, emit: &NativeEventSink) {
     );
 }
 
+#[repr(C)]
+struct SecTrustOpaque {
+    _priv: [u8; 0],
+}
+
+// SAFETY: `SecTrustRef` is an opaque CoreFoundation pointer encoded in
+// Objective-C method signatures as `^{__SecTrust=}`.
+unsafe impl RefEncode for SecTrustOpaque {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__SecTrust", &[]));
+}
+
+enum ResolvedTarget<'a> {
+    Borrowed(&'a AnyObject),
+    Retained(Retained<AnyObject>),
+}
+
+impl Deref for ResolvedTarget<'_> {
+    type Target = AnyObject;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(obj) => obj,
+            Self::Retained(obj) => obj,
+        }
+    }
+}
+
+/// Resolve Objective-C message forwarding targets (such as WebKit's
+/// `WKNSURLAuthenticationChallenge : WKObject : NSProxy`) before invoking
+/// `msg_send!`, which asserts `class_getInstanceMethod` in debug builds.
+unsafe fn resolve_message_target(obj: &AnyObject, sel: Sel) -> Option<ResolvedTarget<'_>> {
+    let mut owned: Option<Retained<AnyObject>> = None;
+    let fwd_sel = sel!(forwardingTargetForSelector:);
+    for _ in 0..4 {
+        let candidate: &AnyObject = owned.as_deref().unwrap_or(obj);
+        if candidate.class().instance_method(sel).is_some() {
+            return Some(match owned {
+                Some(retained) => ResolvedTarget::Retained(retained),
+                None => ResolvedTarget::Borrowed(obj),
+            });
+        }
+        if candidate.class().instance_method(fwd_sel).is_none() {
+            return None;
+        }
+        // SAFETY: checked above that `candidate` directly implements
+        // `forwardingTargetForSelector:` with standard ObjC return semantics.
+        let next: Option<Retained<AnyObject>> =
+            unsafe { msg_send![candidate, forwardingTargetForSelector: sel] };
+        let next = next?;
+        if std::ptr::eq(Retained::as_ptr(&next), std::ptr::from_ref(candidate)) {
+            return None;
+        }
+        owned = Some(next);
+    }
+    None
+}
+
 fn loopback_server_trust_credential(challenge: &AnyObject) -> Option<Retained<AnyObject>> {
     // SAFETY: Foundation NSURLAuthenticationChallenge / NSURLProtectionSpace /
-    // NSURLCredential documented APIs.
+    // NSURLCredential documented APIs, unwrapping WebKit NSProxy forwarding
+    // targets before sending messages.
     unsafe {
-        let space: Retained<AnyObject> = msg_send![challenge, protectionSpace];
-        let method: Retained<NSString> = msg_send![&space, authenticationMethod];
-        if method.to_string() != "NSURLAuthenticationMethodServerTrust" {
+        let challenge_target = resolve_message_target(challenge, sel!(protectionSpace))?;
+        let space: Option<Retained<AnyObject>> = msg_send![&*challenge_target, protectionSpace];
+        let space = space?;
+
+        let method_target = resolve_message_target(&space, sel!(authenticationMethod))?;
+        let method: Option<Retained<NSString>> =
+            msg_send![&*method_target, authenticationMethod];
+        if method?.to_string() != "NSURLAuthenticationMethodServerTrust" {
             return None;
         }
-        let host: Retained<NSString> = msg_send![&space, host];
-        if !policy::is_loopback_dev_host(&host.to_string()) {
+
+        let host_target = resolve_message_target(&space, sel!(host))?;
+        let host: Option<Retained<NSString>> = msg_send![&*host_target, host];
+        if !policy::is_loopback_dev_host(&host?.to_string()) {
             return None;
         }
-        let trust: *mut c_void = msg_send![&space, serverTrust];
+
+        let trust_target = resolve_message_target(&space, sel!(serverTrust))?;
+        let trust: *mut SecTrustOpaque = msg_send![&*trust_target, serverTrust];
         if trust.is_null() {
             return None;
         }
@@ -722,5 +796,109 @@ impl Drop for WebViewComponent {
             }
         }
         self.delegate = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use objc2::AnyThread;
+
+    use super::*;
+
+    struct ProxyIvars {
+        target: Option<Retained<AnyObject>>,
+        loop_self: bool,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[ivars = ProxyIvars]
+        struct ForwardingChallengeProxy;
+
+        unsafe impl NSObjectProtocol for ForwardingChallengeProxy {}
+
+        impl ForwardingChallengeProxy {
+            #[unsafe(method(forwardingTargetForSelector:))]
+            fn forwarding_target_for_selector(&self, _sel: Sel) -> *mut AnyObject {
+                if self.ivars().loop_self {
+                    return std::ptr::from_ref(self).cast::<AnyObject>().cast_mut();
+                }
+                self.ivars()
+                    .target
+                    .as_ref()
+                    .map_or(std::ptr::null_mut(), |target| {
+                        Retained::as_ptr(target).cast_mut()
+                    })
+            }
+        }
+    );
+
+    impl ForwardingChallengeProxy {
+        fn new(target: Option<Retained<AnyObject>>, loop_self: bool) -> Retained<Self> {
+            let this = Self::alloc().set_ivars(ProxyIvars { target, loop_self });
+            // SAFETY: NSObject designated initializer.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    #[test]
+    fn webkit_auth_challenge_proxy_and_sec_trust_encodings_verify() {
+        assert!(load_webkit(), "WebKit framework should load on macOS");
+        let wk_challenge = AnyClass::get(c"WKNSURLAuthenticationChallenge")
+            .expect("WKNSURLAuthenticationChallenge class");
+        wk_challenge
+            .verify_sel::<(Sel,), *mut AnyObject>(sel!(forwardingTargetForSelector:))
+            .expect("WKNSURLAuthenticationChallenge forwardingTargetForSelector:");
+
+        let ns_challenge =
+            AnyClass::get(c"NSURLAuthenticationChallenge").expect("NSURLAuthenticationChallenge");
+        ns_challenge
+            .verify_sel::<(), *mut AnyObject>(sel!(protectionSpace))
+            .expect("NSURLAuthenticationChallenge protectionSpace");
+
+        let space = AnyClass::get(c"NSURLProtectionSpace").expect("NSURLProtectionSpace");
+        space
+            .verify_sel::<(), *mut AnyObject>(sel!(authenticationMethod))
+            .expect("NSURLProtectionSpace authenticationMethod");
+        space
+            .verify_sel::<(), *mut AnyObject>(sel!(host))
+            .expect("NSURLProtectionSpace host");
+        space
+            .verify_sel::<(), *mut SecTrustOpaque>(sel!(serverTrust))
+            .expect("NSURLProtectionSpace serverTrust");
+
+        let credential_meta = AnyClass::get(c"NSURLCredential")
+            .expect("NSURLCredential")
+            .metaclass();
+        credential_meta
+            .verify_sel::<(*mut SecTrustOpaque,), *mut AnyObject>(sel!(credentialForTrust:))
+            .expect("NSURLCredential credentialForTrust:");
+    }
+
+    #[test]
+    fn resolve_message_target_unwraps_forwarding_proxy_and_guards_loops() {
+        let inner = NSString::from_str("localhost");
+        let inner_obj = Retained::into_super(Retained::into_super(inner));
+        let proxy = ForwardingChallengeProxy::new(Some(inner_obj), false);
+        let proxy_obj: &AnyObject = &proxy;
+
+        // SAFETY: `NSString` directly implements `length` returning `NSUInteger`.
+        unsafe {
+            let target = resolve_message_target(proxy_obj, sel!(length))
+                .expect("forwarding proxy should resolve NSString target");
+            let len: usize = msg_send![&*target, length];
+            assert_eq!(len, "localhost".len());
+
+            assert!(
+                resolve_message_target(proxy_obj, sel!(nonExistentBrowserTestSelector:)).is_none(),
+                "unknown selector must return None"
+            );
+
+            let looping = ForwardingChallengeProxy::new(None, true);
+            assert!(
+                resolve_message_target(&looping, sel!(length)).is_none(),
+                "self-forwarding proxy must not recurse infinitely"
+            );
+        }
     }
 }

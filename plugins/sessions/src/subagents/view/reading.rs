@@ -38,7 +38,20 @@ pub(super) fn child_conversation(
     effect(move || {
         let mut keys = HashSet::new();
         rows.with(|rows| collect_keys(rows, &mut keys));
-        untracked(|| disclosures.update(|states| states.retain(|key, _| keys.contains(key))));
+        let needed =
+            disclosures.with_untracked(|states| states.keys().any(|key| !keys.contains(key)));
+        if needed {
+            spawn(async move {
+                let next: HashMap<_, _> = disclosures.with_untracked(|states| {
+                    states
+                        .iter()
+                        .filter(|(key, _)| keys.contains(*key))
+                        .map(|(key, open)| (*key, *open))
+                        .collect()
+                });
+                let _ = disclosures.try_set(next);
+            });
+        }
     });
     view()
         .flex_col()

@@ -20,7 +20,7 @@ use morino_ui_kit::{
 use morino_ui_surface::frame::PanelFocus;
 use morino_ui_syntax::service::SyntaxService;
 use nsh_base::{ButtonElement, editor::EditorApi};
-use nsh_core::prelude::*;
+use nsh_core::{element::linked_signal, prelude::*};
 
 use crate::{
     browser::FilesScope,
@@ -175,38 +175,33 @@ impl FileHeaderState {
                             let style_check = save_state.clone();
                             let effect_state = save_state.clone();
                             let press = save_press.clone();
-                            let saved_flash = signal(false);
-                            let last_saved = Cell::new(save_state.save_completions.get_untracked());
-                            let reset_task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
-                                Rc::new(RefCell::new(None));
-                            let cleanup_task = Rc::clone(&reset_task);
-                            cleanup(move || {
-                                if let Some(handle) = cleanup_task.borrow_mut().take() {
-                                    handle.cancel();
-                                }
+                            let source_last =
+                                Cell::new(save_state.save_completions.get_untracked());
+                            let saved_flash = linked_signal(move || {
+                                let completions = save_state.save_completions.get();
+                                let previous = source_last.replace(completions);
+                                completions > previous && completions > 0 && !save_state.dirty.get()
                             });
-                            let effect_task = Rc::clone(&reset_task);
+                            let last_saved = Cell::new(save_state.save_completions.get_untracked());
+                            let flash_serial = Rc::new(Cell::new(0_u64));
+                            let effect_serial = Rc::clone(&flash_serial);
                             effect(move || {
                                 let completions = effect_state.save_completions.get();
-                                let dirty = effect_state.dirty.get();
+                                let _ = effect_state.dirty.get();
                                 if completions != last_saved.get() {
                                     last_saved.set(completions);
+                                    let serial = effect_serial.get().wrapping_add(1);
+                                    effect_serial.set(serial);
                                     if completions > 0 {
-                                        untracked(|| saved_flash.set(true));
-                                        if let Some(handle) = effect_task.borrow_mut().take() {
-                                            handle.cancel();
-                                        }
-                                        *effect_task.borrow_mut() = Some(spawn(async move {
+                                        let flash_serial = Rc::clone(&flash_serial);
+                                        spawn(async move {
                                             nsh_core::element::timer(Duration::from_millis(1400))
                                                 .await;
-                                            let _ = saved_flash.try_set(false);
-                                        }));
+                                            if flash_serial.get() == serial {
+                                                saved_flash.set(false);
+                                            }
+                                        });
                                     }
-                                } else if dirty && saved_flash.get_untracked() {
-                                    if let Some(handle) = effect_task.borrow_mut().take() {
-                                        handle.cancel();
-                                    }
-                                    untracked(|| saved_flash.set(false));
                                 }
                             });
                             let icon_size = dimension::COMPACT_ICON;

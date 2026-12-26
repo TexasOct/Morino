@@ -496,14 +496,14 @@ pub fn mount_document_image(
             return;
         };
         decoding_started.set(true);
-        match result {
-            Err(error) => {
-                untracked(|| raster_state.try_set(Some(Err(error))));
-            }
-            Ok(request) => {
-                let cache_host = cache_host.clone();
-                let cache_src = cache_src.clone();
-                spawn(async move {
+        let cache_host = cache_host.clone();
+        let cache_src = cache_src.clone();
+        spawn(async move {
+            match result {
+                Err(error) => {
+                    raster_state.try_set(Some(Err(error)));
+                }
+                Ok(request) => {
                     let result = decode_raster(request, Resolution::Thumbnail).await;
                     if let Ok(raster) = &result
                         && let Some(host) = &cache_host
@@ -511,9 +511,9 @@ pub fn mount_document_image(
                         host.cache_raster(&cache_src, raster.clone());
                     }
                     raster_state.try_set(Some(result));
-                });
+                }
             }
-        }
+        });
     });
 
     let alt_for_view = alt.clone();

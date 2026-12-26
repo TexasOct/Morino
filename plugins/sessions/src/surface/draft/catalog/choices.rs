@@ -12,7 +12,7 @@ use morino_api::{
 };
 use morino_domain::workspace::ProjectId;
 use morino_i18n::message::MessageId;
-use nsh_core::prelude::Signal;
+use nsh_core::prelude::Memo;
 
 use super::{Controls, Discovery, Locale, tr};
 use crate::{
@@ -24,7 +24,7 @@ pub(super) type SettingsRequest = (u64, ServiceId, ProjectId, Option<String>);
 
 fn apply(
     state: &Controls,
-    discovery: Signal<Discovery>,
+    discovery: Memo<Discovery>,
     observed: Rc<ProjectAgentSettings>,
     edit: impl Fn(&mut WorkspaceDraftTarget) + 'static,
 ) -> Rc<dyn Fn()> {
@@ -34,8 +34,9 @@ fn apply(
         let Some(mut next) = target.get_untracked() else {
             return;
         };
+        let current = discovery.get_untracked();
         if original.as_ref() != Some(&next)
-            || !discovery.with_untracked(|state| matches!(state, Discovery::Ready(current) if Rc::ptr_eq(current, &observed)))
+            || !matches!(current, Discovery::Ready(current) if Rc::ptr_eq(&current, &observed))
         {
             return;
         }
@@ -49,7 +50,7 @@ fn apply(
 }
 
 pub(super) fn agent_choices(
-    discovery: Signal<Discovery>,
+    discovery: Memo<Discovery>,
     state: &Controls,
     copy: Locale,
 ) -> Vec<ComposerPickerOption> {
@@ -106,7 +107,7 @@ pub(super) fn model_value(
 }
 
 pub(super) fn model_choices(
-    discovery: Signal<Discovery>,
+    discovery: Memo<Discovery>,
     state: &Controls,
 ) -> Vec<ComposerPickerOption> {
     let Discovery::Ready(settings) = discovery.get() else {
@@ -190,7 +191,7 @@ pub(super) fn options_value(
 }
 
 pub(super) fn options_choices(
-    discovery: Signal<Discovery>,
+    discovery: Memo<Discovery>,
     state: &Controls,
 ) -> Vec<ComposerPickerOption> {
     let Discovery::Ready(settings) = discovery.get() else {
@@ -234,7 +235,7 @@ pub(super) fn options_choices(
 }
 
 pub(super) fn thinking_choices(
-    discovery: Signal<Discovery>,
+    discovery: Memo<Discovery>,
     state: &Controls,
 ) -> Vec<ComposerPickerOption> {
     let Discovery::Ready(settings) = discovery.get() else {

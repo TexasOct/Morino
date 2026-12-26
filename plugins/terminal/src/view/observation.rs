@@ -85,7 +85,7 @@ pub(super) struct Status {
 }
 
 impl Status {
-    fn of(view: &TerminalView) -> Self {
+    pub(super) fn of(view: &TerminalView) -> Self {
         Self {
             state: view.state,
             title: view.title.clone(),
@@ -97,6 +97,33 @@ impl Status {
             exit: view.exit,
             generation: view.generation,
             can_start: view.can_start,
+        }
+    }
+
+    pub(super) fn initial_for(controller: &TerminalController) -> Option<Self> {
+        let admitted = controller.entry_admitted();
+        match controller.latest() {
+            Some(view) => {
+                let mut status = Self::of(&view);
+                if status.state == TerminalState::Idle && admitted {
+                    status.state = TerminalState::Launching;
+                    status.can_start = false;
+                }
+                Some(status)
+            }
+            None if admitted => Some(Self {
+                state: TerminalState::Launching,
+                title: String::new(),
+                agent: None,
+                program_status: None,
+                detail: None,
+                no_process: false,
+                input_wait: None,
+                exit: None,
+                generation: controller.generation(),
+                can_start: false,
+            }),
+            None => None,
         }
     }
 }
@@ -499,6 +526,78 @@ impl Worker {
         meta.next_epoch = next;
         self.sequence.set(sequence);
         Ok(())
+    }
+
+    /// Submit a resize event, returning `true` only when it was actually
+    /// enqueued for the worker. Callers must retry when this returns `false`
+    /// (for example while pointer custody is still settling or the queue is full).
+    pub(super) fn submit_resize(&self, event: Event) -> bool {
+        if !matches!(event.command, Command::Resize { .. }) {
+            return false;
+        }
+        if self.stopped.load(Ordering::Acquire) || event.mount != self.mount {
+            return false;
+        }
+        if event.generation == 0 || event.generation != self.generation.get() {
+            return false;
+        }
+        if event.sequence <= self.sequence.get() || !event.validate() {
+            return false;
+        }
+        // Keep output -> metadata lock ordering, including failure publication.
+        let mode = self.output.lock_or_recover().mode;
+        let mut meta = self.meta.lock_or_recover();
+        if event.stroke_revision != meta.stroke_revision()
+            || !meta.custody_ready
+            || meta.paused.is_some()
+            || meta.queued >= COMMAND_QUEUE - 1
+        {
+            meta.geometry_set(&event, GeometryState::NotAdmitted);
+            return false;
+        }
+        let Some(next) = meta.next_epoch.checked_add(1) else {
+            return false;
+        };
+        let bytes = payload_bytes(&event.command);
+        if bytes > QUEUED_INPUT_BYTES - meta.queued_bytes {
+            meta.geometry_set(&event, GeometryState::NotAdmitted);
+            return false;
+        }
+        let sequence = event.sequence;
+        let geometry = event.clone();
+        let event = Arc::new(Mutex::new(event));
+        match self.sender.try_send(Admitted {
+            epoch: next,
+            event: event.clone(),
+        }) {
+            Ok(()) => {
+                meta.queued += 1;
+                meta.queued_bytes += bytes;
+                meta.input_tail = None;
+                meta.geometry_set(&geometry, GeometryState::InFlight);
+                drop(event);
+                meta.next_epoch = next;
+                self.sequence.set(sequence);
+                let _ = mode;
+                true
+            }
+            Err(_) => {
+                meta.geometry_set(&geometry, GeometryState::NotAdmitted);
+                false
+            }
+        }
+    }
+
+    pub(super) fn is_terminal_settled(&self) -> bool {
+        self.controller.latest().is_some_and(|view| {
+            matches!(
+                view.state,
+                TerminalState::Exited
+                    | TerminalState::Closed
+                    | TerminalState::CloseFailed
+                    | TerminalState::Failed
+            )
+        })
     }
 
     /// The terminal size the controller last observed from its PTY. A fresh

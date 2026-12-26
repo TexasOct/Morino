@@ -1099,7 +1099,11 @@ fn transcript_inner<Feedback: IntoElement>(
             || status.as_ref().map(|status| status.reader_revision) != page.fence.reader_revision
         {
             page_controller.borrow_mut().clear_pending_page();
-            untracked(|| page_watch_signal.update(|value| *value = value.wrapping_add(1)));
+            reading_owner.run(|| {
+                spawn(async move {
+                    page_watch_signal.update(|value| *value = value.wrapping_add(1));
+                });
+            });
             return;
         }
         if status.is_some_and(|status| status.load.is_loading()) {
@@ -1118,7 +1122,11 @@ fn transcript_inner<Feedback: IntoElement>(
                     && !page.retrying_failure)
             {
                 page_controller.borrow_mut().clear_pending_page();
-                untracked(|| page_watch_signal.update(|value| *value = value.wrapping_add(1)));
+                reading_owner.run(|| {
+                    spawn(async move {
+                        page_watch_signal.update(|value| *value = value.wrapping_add(1));
+                    });
+                });
             }
             return;
         }

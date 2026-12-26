@@ -1,17 +1,12 @@
 //! Reading-local disclosure retirement and follow intents. Neither owns source
 //! data, native composer custody or scroll geometry restoration.
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use morino_ui_message::{
     rows::{RowId, TranscriptRow, find_row},
     view::Disclosures,
 };
-use nsh_core::prelude::*;
+use nsh_core::{element::linked_signal, prelude::*};
 
 use super::ReadingSource;
 
@@ -49,9 +44,11 @@ pub fn admitted_source_with_dormancy(
     grace: Duration,
 ) -> Memo<Option<ReadingSource>> {
     let admitted: Rc<RefCell<Option<ReadingSource>>> = Rc::new(RefCell::new(None));
-    let last_source: Rc<RefCell<Option<ReadingSource>>> = Rc::new(RefCell::new(None));
-    let dormant = signal(false);
-    let ever_admitted = Rc::new(Cell::new(false));
+    let dormant = linked_signal(move || {
+        let _ = source.get();
+        let _ = visible.get();
+        false
+    });
     let timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::new(RefCell::new(None));
 
     let cleanup_timer = timer.clone();
@@ -61,46 +58,23 @@ pub fn admitted_source_with_dormancy(
         }
     });
 
-    let effect_ever = ever_admitted;
-    let effect_timer = timer;
-    let effect_last = last_source;
     effect(move || {
         let current = source.get();
         let is_visible = visible.get();
-
-        if let Some(handle) = effect_timer.borrow_mut().take() {
+        if let Some(handle) = timer.borrow_mut().take() {
             handle.cancel();
         }
-        {
-            let mut prev_src = effect_last.borrow_mut();
-            if *prev_src != current {
-                *prev_src = current.clone();
-                effect_ever.set(false);
-            }
+        if current.is_none() || is_visible || grace.is_zero() {
+            return;
         }
-
-        if current.is_none() || is_visible {
-            if is_visible && current.is_some() {
-                effect_ever.set(true);
-            } else if current.is_none() {
-                effect_ever.set(false);
+        let timer_slot = timer.clone();
+        let handle = set_timeout(grace, move || {
+            *timer_slot.borrow_mut() = None;
+            if !visible.get_untracked() {
+                dormant.set(true);
             }
-            untracked(|| dormant.set(false));
-        } else if effect_ever.get() {
-            if grace.is_zero() {
-                untracked(|| dormant.set(true));
-            } else {
-                untracked(|| dormant.set(false));
-                let timer_slot = effect_timer.clone();
-                let handle = set_timeout(grace, move || {
-                    *timer_slot.borrow_mut() = None;
-                    if !visible.get_untracked() {
-                        untracked(|| dormant.set(true));
-                    }
-                });
-                *effect_timer.borrow_mut() = Some(handle);
-            }
-        }
+        });
+        *timer.borrow_mut() = Some(handle);
     });
 
     computed(move || {

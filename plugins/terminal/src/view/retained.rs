@@ -1,5 +1,9 @@
 //! Terminal projections and lifecycle effects for a retained native mount.
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use morino_i18n::I18n;
 use morino_ui_surface::frame::RetainedContent;
@@ -93,7 +97,7 @@ impl Kind {
             program_status: Some(program_status),
         });
         let clean_exit = terminal_clean_exit(leaf.clone(), None);
-        let retired = signal(false);
+        let retired = Cell::new(false);
         effect(move || {
             if retired.get() || !clean_exit.get() {
                 return;
@@ -101,7 +105,7 @@ impl Kind {
             let Some(placement) = host.placement.get_untracked() else {
                 return;
             };
-            untracked(|| retired.set(true));
+            retired.set(true);
             (host.close_settled)(placement);
         });
         move || terminal_body(leaf.clone(), None, translations.clone()).into_element()

@@ -289,14 +289,13 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
             (check_entries)()
         });
         let popup = Popup::new();
-        let open = signal(false);
+        let open = nsh_core::element::linked_signal(move || {
+            let _ = blocked.get();
+            let _ = has_entries.get();
+            false
+        });
         let opening = signal(0_u64);
         let height = signal(None::<f32>);
-        effect(move || {
-            if (blocked.get() || !has_entries.get()) && open.get() {
-                untracked(|| open.set(false));
-            }
-        });
         let trigger = toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
             .test_id("sidebar-create-session")
             .disabled_style(move |s| {

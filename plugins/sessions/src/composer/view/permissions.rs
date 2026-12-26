@@ -202,7 +202,18 @@ pub(super) fn permissions(state: Composer, copy: Translations) -> impl IntoEleme
                 })
         });
         if model.permission_submission() >= pending.submission && authoritative {
-            untracked(|| custody.update(|custody| custody.pending = None));
+            let submission = pending.submission;
+            spawn(async move {
+                custody.update(|custody| {
+                    if custody
+                        .pending
+                        .as_ref()
+                        .is_some_and(|admission| admission.submission == submission)
+                    {
+                        custody.pending = None;
+                    }
+                });
+            });
         }
     });
     let captures = computed(move || {

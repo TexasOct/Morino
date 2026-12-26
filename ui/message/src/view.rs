@@ -84,13 +84,13 @@ pub const RISE_FROM_COMPOSER: f32 = 96.0;
 
 /// Host-owned composer-to-bubble flight coordination.
 ///
-/// This signal lives on the window state, not in the rendering pass: NSH does
-/// not rebuild it between commits, so a retained row reads the same signal the
-/// send effect writes.
-#[derive(Clone, Copy)]
+/// This flag lives on the window state, not in the rendering pass: NSH does
+/// not rebuild it between commits, so a retained row reads the same flag the
+/// send observer updates.
+#[derive(Clone)]
 pub struct SendFlightHost {
     /// True from a prompt send until its user row has risen into place.
-    pub expecting_fresh_user: Signal<bool>,
+    pub expecting_fresh_user: Rc<Cell<bool>>,
 }
 
 /// A group whose header starts past this fraction of the viewport reveals from
@@ -140,8 +140,8 @@ impl Reading {
     }
 
     pub fn from_arc(current: Memo<Arc<Vec<TranscriptRow>>>) -> Self {
-        let flight = use_context::<SendFlightHost>();
-        let expecting_fresh = flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
+        let flight = use_context::<SendFlightHost>().map(|host| host.expecting_fresh_user);
+        let expecting_fresh = flight.as_ref().is_some_and(|flag| flag.get());
         let initial_rows = current.with_untracked(|rows| {
             let last = rows.last();
             let first_fresh_user = expecting_fresh
@@ -172,8 +172,7 @@ impl Reading {
             current,
             turn_breaks: computed(move || current.with(|rows| turn_breaks(rows))),
             replies: computed(move || {
-                let expecting =
-                    flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
+                let expecting = flight.as_ref().is_some_and(|flag| flag.get());
                 current.with(|rows| {
                     tail.with_untracked(|tracker| sync_tail(rows, tracker, expecting));
                     reply::project(rows)
@@ -290,9 +289,9 @@ fn standard_message(
 ) -> AnyElement {
     let id = row.get_untracked().id;
     let scroll_anchor = use_context::<TranscriptScrollAnchor>();
-    let flight = use_context::<SendFlightHost>();
+    let flight = use_context::<SendFlightHost>().map(|host| host.expecting_fresh_user);
     let allow_initial_fade = tail.with_untracked(|tracker| {
-        let expecting = flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
+        let expecting = flight.as_ref().is_some_and(|flag| flag.get());
         current.with_untracked(|rows| sync_tail(rows, tracker, expecting));
         let mut state = tracker.borrow_mut();
         if state.fresh_assistant == Some(id) {
@@ -1030,9 +1029,9 @@ fn user_message(
     copy: ViewCopy,
 ) -> AnyElement {
     let row_id = row.get_untracked().id;
-    let flight = use_context::<SendFlightHost>();
+    let flight = use_context::<SendFlightHost>().map(|host| host.expecting_fresh_user);
     tail.with_untracked(|tracker| {
-        let expecting = flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
+        let expecting = flight.as_ref().is_some_and(|flag| flag.get());
         current.with_untracked(|rows| sync_tail(rows, tracker, expecting));
     });
     let fresh = tail.with_untracked(|tracker| {
@@ -1045,17 +1044,16 @@ fn user_message(
         }
     });
     let settled = signal(!fresh);
-    let flying = fresh
-        && !reduce_motion()
-        && flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
-    if flying && let Some(host) = flight {
+    let flying = fresh && !reduce_motion() && flight.as_ref().is_some_and(|flag| flag.get());
+    if flying && let Some(flag) = flight.as_ref() {
         // The row is laid out where it belongs on its first commit, so the
         // transcript never waits on the animation. It starts one composer-
         // height lower and settles into place on the next display frame.
+        let flag = flag.clone();
         spawn(async move {
             nsh_core::element::next_frame().await;
             settled.set(true);
-            host.expecting_fresh_user.set(false);
+            flag.set(false);
         });
     }
     let animate = fresh && !flying && flight.is_none() && !reduce_motion();

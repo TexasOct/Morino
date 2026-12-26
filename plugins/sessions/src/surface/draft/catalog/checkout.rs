@@ -1,10 +1,13 @@
 //! Draft checkout choices are pinned to commits, even when a branch moves.
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use morino_i18n::message::MessageId;
 use morino_ui_kit::style;
 use morino_ui_surface::plugin::HostBridge;
-use nsh_core::prelude::*;
+use nsh_core::{element::linked_signal, prelude::*};
 
 use super::{Controls, DraftCatalog, tr};
 use crate::composer::view::{
@@ -47,83 +50,109 @@ impl Controls {
         } = self;
         let provider = host.service::<DraftCatalog>();
         let already_isolated = computed(move || origin.get().is_some_and(|o| o.isolated));
-        let pinned = computed(move || target.with(|v| v.as_ref()?.worktree_base.clone()));
-        let isolated = signal(pinned.get_untracked().is_some());
-        let generation = signal(0u64);
-        let rows = signal(Vec::<DraftBranch>::new());
-        let loading = signal(false);
-        let selected = signal(None::<String>);
+        let pinned = computed(move || {
+            (!already_isolated.get())
+                .then(|| target.with(|v| v.as_ref()?.worktree_base.clone()))
+                .flatten()
+        });
         let scope = computed(move || {
             target.with(|t| t.as_ref().map(|t| (t.backend.clone(), t.project.clone())))
         });
-        effect(move || {
-            scope.get();
-            if already_isolated.get() {
-                isolated.set(false);
-                target.update(|v| {
-                    if let Some(t) = v {
-                        t.worktree_base = None;
-                    }
-                });
-            } else {
-                isolated.set(pinned.get_untracked().is_some());
+        // The mode follows the restored draft when the target or isolated
+        // origin changes, then belongs to the user until that key changes.
+        // Reading the pin untracked keeps choosing a branch from resetting the
+        // mode and restarting the branch query.
+        let isolated = linked_signal(move || {
+            let _ = scope.get();
+            !already_isolated.get() && pinned.with_untracked(|value| value.is_some())
+        });
+        let query_key = computed(move || (origin.get(), isolated.get()));
+        let rows = linked_signal(move || {
+            let _ = query_key.get();
+            Vec::<DraftBranch>::new()
+        });
+        let loading = linked_signal(move || {
+            let _ = query_key.get();
+            false
+        });
+        let selected = linked_signal(move || {
+            let _ = query_key.get();
+            None::<String>
+        });
+        let generation = Rc::new(Cell::new(0u64));
+        let task: Rc<RefCell<Option<Spawned<()>>>> = Rc::new(RefCell::new(None));
+        let endpoint = task.clone();
+        cleanup(move || {
+            if let Some(handle) = endpoint.borrow_mut().take() {
+                handle.cancel();
             }
         });
+        let effect_generation = generation.clone();
         effect(move || {
             let current = origin.get();
-            let visit = generation.get_untracked().wrapping_add(1);
-            generation.set(visit);
-            rows.set(Vec::new());
-            selected.set(None);
-            loading.set(false);
-            if !isolated.get() || already_isolated.get() {
+            let isolating = isolated.get();
+            let already = already_isolated.get();
+            if let Some(handle) = task.borrow_mut().take() {
+                handle.cancel();
+            }
+            let visit = effect_generation.get().wrapping_add(1);
+            effect_generation.set(visit);
+            if !isolating || already {
                 return;
             }
-            let (Some(provider), Some(source)) = (&provider, current) else {
+            let (Some(provider), Some(source)) = (provider.clone(), current.clone()) else {
                 return;
             };
-            let Ok(query) = (provider.branches)(source.clone()) else {
-                return;
-            };
-            loading.set(true);
-            spawn(async move {
+            let task_generation = effect_generation.clone();
+            let task_origin = origin;
+            let task_rows = rows;
+            let task_loading = loading;
+            let task_selected = selected;
+            let task_target = target;
+            let task_pinned = pinned;
+            let handle = spawn(async move {
+                let Ok(query) = (provider.branches)(source.clone()) else {
+                    return;
+                };
+                if task_generation.get() != visit {
+                    return;
+                }
+                task_loading.set(true);
                 loop {
-                    if generation.try_get() != Some(visit)
-                        || origin.try_get().flatten().as_ref() != Some(&source)
-                        || isolated.try_get() != Some(true)
-                        || already_isolated.try_get() == Some(true)
+                    if task_generation.get() != visit
+                        || task_origin.try_get().flatten().as_ref() != Some(&source)
                     {
                         return;
                     }
                     if let Some(result) = (query.poll)() {
-                        loading.set(false);
+                        task_loading.set(false);
                         if let Ok(mut branches) = result {
                             branches.sort_by_key(|r| !r.current);
-                            let pin = pinned.get_untracked();
+                            let pin = task_pinned.get_untracked();
                             // Never silently rebase a restored draft onto a new HEAD.
                             let chosen = match pin {
                                 Some(oid) => branches.iter().find(|r| r.oid == oid),
                                 None => branches.first(),
                             };
                             if let Some(branch) = chosen {
-                                selected.set(Some(branch.name.clone()));
-                                target.update(|v| {
+                                task_selected.set(Some(branch.name.clone()));
+                                task_target.update(|v| {
                                     if let Some(t) = v {
                                         t.worktree_base = Some(branch.oid.clone());
                                     }
                                 });
                             }
-                            rows.set(branches);
+                            task_rows.set(branches);
                         }
                         return;
                     }
                     nsh_core::element::timer(std::time::Duration::from_millis(30)).await;
                 }
             });
+            *task.borrow_mut() = Some(handle);
         });
-        let ready = computed(move || {
-            already_isolated.get() || !isolated.get() || pinned.get().is_some()
-        });
+        let ready =
+            computed(move || already_isolated.get() || !isolated.get() || pinned.get().is_some());
         let mode_label = move |mode| {
             tr(
                 copy,
@@ -142,7 +171,6 @@ impl Controls {
             move || tr(copy, MessageId::WorkspaceDraftCheckoutFolder),
             move || mode_label(already_isolated.get() || isolated.get()),
             move || {
-                let visit = generation.get();
                 [false, true]
                     .into_iter()
                     .map(|mode| {
@@ -151,8 +179,7 @@ impl Controls {
                             mode_label(mode),
                             mode == isolated.get(),
                             move || {
-                                if visit != generation.get_untracked()
-                                    || already_isolated.get_untracked()
+                                if already_isolated.get_untracked()
                                     || mode == isolated.get_untracked()
                                 {
                                     return;
@@ -212,13 +239,14 @@ impl Controls {
                 rows.get()
                     .into_iter()
                     .map(|row| {
+                        let generation = generation.clone();
                         let short_oid: String = row.oid.chars().take(10).collect();
                         let mut choice = option(
                             row.name.clone(),
                             row.name.clone(),
                             selected.get().as_ref() == Some(&row.name),
                             move || {
-                                if generation.get_untracked() != visit
+                                if generation.get() != visit
                                     || !isolated.get_untracked()
                                     || already_isolated.get_untracked()
                                 {

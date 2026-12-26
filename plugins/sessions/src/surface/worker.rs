@@ -491,6 +491,12 @@ impl SessionBinding {
                 }
                 *self.latest_scope.borrow_mut() = scope.clone();
                 self.scope.set(scope.clone());
+                if self.awaiting_create.get_untracked().is_some() {
+                    self.awaiting_create.set(None);
+                }
+                if self.awaiting_placement.get_untracked().is_some() {
+                    self.awaiting_placement.set(None);
+                }
                 self.window.store.set(Default::default());
                 self.sync_reading_to_worker();
             }

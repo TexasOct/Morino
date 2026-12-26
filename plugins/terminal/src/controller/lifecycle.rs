@@ -16,7 +16,10 @@ use super::{
     runtime::{CloseSettlement, ScopedFactory},
 };
 use crate::{
-    frame::TerminalFrame, pty::PtyOpener, runtime::TerminalRuntime, settlement::StartSettlement,
+    frame::TerminalFrame,
+    pty::PtyOpener,
+    runtime::{TerminalRuntime, TerminalSize},
+    settlement::StartSettlement,
 };
 
 pub(super) struct ClosePending {
@@ -34,6 +37,7 @@ impl Worker {
         scope: TerminalScope,
         opener: PtyOpener,
         attached: Option<u64>,
+        initial_size: TerminalSize,
     ) {
         if self.settlement.is_some()
             || self.runtime.is_some()
@@ -60,7 +64,10 @@ impl Worker {
         self.pending = Some((kind, request));
         let factory = match attached {
             Some(terminal) => ScopedFactory::attach(opener, scope.clone(), terminal),
-            None => ScopedFactory::launch(opener, scope.clone()),
+            None => {
+                self.size = initial_size;
+                ScopedFactory::launch(opener, scope.clone()).with_initial_size(initial_size)
+            }
         };
         let factory = factory.with_images(Some(self.images.clone()));
         #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -102,6 +102,11 @@ impl<O> Binding<O> {
             .launch_once(self.request, self.scope, self.opener)
     }
 
+    pub fn launch_with_size(self, size: crate::runtime::TerminalSize) -> Result<(), String> {
+        self.controller
+            .launch_once_with_size(self.request, self.scope, self.opener, size)
+    }
+
     pub fn launch_if_idle(self) -> Result<(), String> {
         if self
             .controller

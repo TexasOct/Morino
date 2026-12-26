@@ -6,7 +6,7 @@ use morino_ui_kit::{
     style::{self, SurfaceRole, dimension, space},
 };
 use nsh_base::ButtonElement;
-use nsh_core::prelude::*;
+use nsh_core::{element::linked_signal, prelude::*};
 
 use super::{Command, Grid, Rc, protocol::MAX_PASTE};
 use crate::view::page::{TerminalPageCopy, TerminalPageText};
@@ -52,11 +52,9 @@ impl Grid {
             let grid = self.clone();
             computed(move || running.get() && (grid.active)() && !(grid.blocked)())
         };
-        let control = signal(false);
-        effect(move || {
-            if !allowed.get() {
-                untracked(|| control.set(false));
-            }
+        let control = linked_signal(move || {
+            let _ = allowed.get();
+            false
         });
         let mut row = view()
             .flex_row()

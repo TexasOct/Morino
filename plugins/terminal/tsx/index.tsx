@@ -46,15 +46,12 @@ export const terminalPlugin: MorinoPlugin = definePlugin({
       requiresBackend: true,
       headerDivider: "none",
       render(ctx) {
-        const id = ctx.instance().id;
-        let count = mountCounts.get(id);
-        if (count === undefined) {
-          count = 1;
-          mountCounts.set(id, count);
-        }
+        const current = ctx.instance();
+        const count = (mountCounts.get(current.id) ?? 0) + 1;
+        mountCounts.set(current.id, count);
         return (
           <TerminalRustHost
-            resourceKey={ctx.instance().resourceKey}
+            resourceKey={current.resourceKey}
             mountCount={count}
           />
         );

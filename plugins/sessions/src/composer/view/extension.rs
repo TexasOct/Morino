@@ -80,7 +80,9 @@ fn card(
     effect(move || {
         let current = signal_view.get();
         if !current.enabled || !current.status.is_empty() {
-            untracked(|| submitting.set(false));
+            spawn(async move {
+                let _ = submitting.try_set(false);
+            });
         }
     });
     let editable = move || signal_view.get().enabled && !submitting.get();

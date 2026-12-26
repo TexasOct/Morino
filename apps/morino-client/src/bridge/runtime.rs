@@ -130,7 +130,10 @@ impl MorinoRuntime {
             let statuses = core.surface.workspace_statuses();
             LATEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snapshot.clone()));
             LAST_WORKSPACE_STATUSES.with(|slot| *slot.borrow_mut() = Some(statuses.clone()));
-            untracked(|| state.set(project_snapshot_with_statuses(&snapshot, statuses)));
+            let next = project_snapshot_with_statuses(&snapshot, statuses);
+            spawn(async move {
+                let _ = state.try_set(next);
+            });
         });
         cleanup(move || {
             ACTIVE_CONNECTION.with(|slot| *slot.borrow_mut() = None);
@@ -180,9 +183,7 @@ impl MorinoRuntime {
         let is_local = snapshot
             .daemons
             .iter()
-            .find(|daemon| {
-                daemon.connected && daemon.service.as_ref() == Some(&service)
-            })
+            .find(|daemon| daemon.connected && daemon.service.as_ref() == Some(&service))
             .is_some_and(|daemon| {
                 matches!(
                     daemon.endpoint,

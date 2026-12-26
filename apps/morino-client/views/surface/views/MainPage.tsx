@@ -13,6 +13,7 @@ export function MainPage() {
   return (
     <Each of={getMainPageKinds()} key={(kind) => kind}>
       {(kind) => {
+        const panelKind = kind();
         const instance = (): PanelInstance => ({
           id: `main:${kind()}`,
           resourceKey: `main:${kind()}`,
@@ -24,6 +25,7 @@ export function MainPage() {
           dirty: false,
           status: "idle",
         });
+        const panelContent = renderPluginPanel(panelKind, createPanelRenderContext(instance));
         const active = () => activeKind() === kind();
         return (
           <View
@@ -32,12 +34,12 @@ export function MainPage() {
             style={{ display: active() ? "flex" : "none", pointerEvents: "box-none" }}
           >
             <View
-              testID={`main-page-surface-${kind}`}
+              testID={`main-page-surface-${panelKind}`}
               class={`flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-pane ${
                 isCompactLayout() ? "" : "rounded-[12px] shadow-sm"
               }`}
             >
-              {renderPluginPanel(kind(), createPanelRenderContext(instance))}
+              {panelContent}
             </View>
           </View>
         );

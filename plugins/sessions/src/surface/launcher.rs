@@ -81,13 +81,6 @@ pub(super) fn install_create_follower(state: Rc<SessionBinding>, host: HostBridg
             });
         }
     });
-    effect(move || {
-        scope.get();
-        untracked(|| {
-            awaiting.set(None);
-            awaiting_placement.set(None);
-        });
-    });
 }
 
 pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement {

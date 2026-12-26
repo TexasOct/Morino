@@ -30,6 +30,9 @@ export function PaneHeader(props: {
   multiLeaf: boolean;
 }) {
   const spec = () => getPanelSpec(props.panel.kind);
+  const panelKind = props.panel.kind;
+  const pluginHeaderLeading = renderPluginHeaderLeading(panelKind, props.ctx);
+  const pluginHeaderBadge = renderPluginHeaderBadge(panelKind, props.ctx);
   const tabHovered = signal(false);
   const splitHovered = signal(false);
   const narrowHovered = signal(false);
@@ -267,7 +270,7 @@ export function PaneHeader(props: {
             </View>
           </If>
           <CorePanelHeaderLeading panelId={props.panel.id} />
-          {renderPluginHeaderLeading(props.panel.kind, props.ctx)}
+          {pluginHeaderLeading}
         </View>
 
         <View
@@ -278,7 +281,7 @@ export function PaneHeader(props: {
 
         <View class="flex-row items-center gap-1 flex-none">
           <CorePanelHeaderBadge panelId={props.panel.id} />
-          {renderPluginHeaderBadge(props.panel.kind, props.ctx)}
+          {pluginHeaderBadge}
           <If when={!compact()}>
             <Menu
               open={isSurfaceBlocked() ? false : null}

@@ -84,52 +84,56 @@ impl Links {
             if !still_current {
                 return;
             }
-            if watched.generation.get_untracked() != pending.generation || !(pending.valid)() {
-                untracked(|| watched.pending_reply.set(None));
-                return;
-            }
-            let reply = match reply {
-                Ok(value) => serde_json::from_value::<Vec<SharedBrowserLink>>(value)
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
-            batch(|| {
-                untracked(|| watched.pending.set(false));
-                match reply {
-                    Ok(records) => {
-                        untracked(|| {
-                            watched.records.set(records);
-                            watched.loaded.set(true);
-                            watched.error.set(false);
-                        });
-                    }
-                    Err(error) => {
-                        if !pending.write
-                            && should_silence_background_error(
-                                &error,
-                                pending.link_phase.get_untracked(),
-                            )
-                        {
-                            (pending.request_reconnect)();
-                            return;
-                        }
-                        untracked(|| watched.error.set(true));
-                        if let Some(feedback) = pending.feedback {
-                            feedback.with(|feedback| {
-                                if let Some(feedback) = feedback {
-                                    let message = if pending.write {
-                                        MessageId::BrowserLinksWriteFailed
-                                    } else {
-                                        MessageId::BrowserLinksUnavailable
-                                    };
-                                    (feedback.0)(UiText::message(message), FeedbackLevel::Error);
-                                }
-                            });
-                        }
-                    }
+            spawn(async move {
+                if watched.generation.get_untracked() != pending.generation || !(pending.valid)() {
+                    let _ = watched.pending_reply.try_set(None);
+                    return;
                 }
+                let reply = match reply {
+                    Ok(value) => serde_json::from_value::<Vec<SharedBrowserLink>>(value)
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                };
+                batch(|| {
+                    let _ = watched.pending.try_set(false);
+                    match reply {
+                        Ok(records) => {
+                            let _ = watched.records.try_set(records);
+                            let _ = watched.loaded.try_set(true);
+                            let _ = watched.error.try_set(false);
+                        }
+                        Err(error) => {
+                            if !pending.write
+                                && should_silence_background_error(
+                                    &error,
+                                    pending.link_phase.get_untracked(),
+                                )
+                            {
+                                (pending.request_reconnect)();
+                                let _ = watched.pending_reply.try_set(None);
+                                return;
+                            }
+                            let _ = watched.error.try_set(true);
+                            if let Some(feedback) = pending.feedback {
+                                feedback.with(|feedback| {
+                                    if let Some(feedback) = feedback {
+                                        let message = if pending.write {
+                                            MessageId::BrowserLinksWriteFailed
+                                        } else {
+                                            MessageId::BrowserLinksUnavailable
+                                        };
+                                        (feedback.0)(
+                                            UiText::message(message),
+                                            FeedbackLevel::Error,
+                                        );
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    let _ = watched.pending_reply.try_set(None);
+                });
             });
-            untracked(|| watched.pending_reply.set(None));
         });
         links
     }
@@ -273,28 +277,29 @@ impl Links {
                 && prev != LinkPhase::Connected
                 && let Some(scope) = self.scope.get_untracked()
             {
-                let valid = if Self::valid(&scope, &phase_host) {
-                    true
-                } else if let Some(new_scope) = phase_host
-                    .current_scope()
-                    .filter(|next| next.workspace == scope.inner.workspace)
-                {
-                    untracked(|| {
-                        self.scope.set(Some(Scope {
+                let phase_host = phase_host.clone();
+                spawn(async move {
+                    let valid = if Self::valid(&scope, &phase_host) {
+                        true
+                    } else if let Some(new_scope) = phase_host
+                        .current_scope()
+                        .filter(|next| next.workspace == scope.inner.workspace)
+                    {
+                        let _ = self.scope.try_set(Some(Scope {
                             inner: new_scope,
                             tab: scope.tab,
                         }));
-                    });
-                    true
-                } else {
-                    false
-                };
-                if valid
-                    && (self.error.get_untracked() || !self.loaded.get_untracked())
-                    && !self.pending.get_untracked()
-                {
-                    self.request(&phase_host, BrowserLinksAction::List, None);
-                }
+                        true
+                    } else {
+                        false
+                    };
+                    if valid
+                        && (self.error.get_untracked() || !self.loaded.get_untracked())
+                        && !self.pending.get_untracked()
+                    {
+                        self.request(&phase_host, BrowserLinksAction::List, None);
+                    }
+                });
             }
         });
         let tr = move |id| tr(copy, id);

@@ -89,7 +89,7 @@ impl SessionsWindowState {
             host_custody: Rc::default(),
             saved_session_tab_labels: signal(None),
             send_flight: SendFlightHost {
-                expecting_fresh_user: signal(false),
+                expecting_fresh_user: Rc::new(Cell::new(false)),
             },
             sequencer: ComposerSequencer::default(),
             visible_sessions: Rc::default(),

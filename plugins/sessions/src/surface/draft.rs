@@ -18,7 +18,7 @@ use morino_i18n::message::MessageId;
 use morino_ui_core::runtime::{draft::DraftOrigin, scope::ScopeStamp};
 use morino_ui_kit::{design::FeedbackLevel, occlusion::Occlusion, style::space::XS};
 use morino_ui_surface::plugin::{
-    FailureDisposition, GuardKind, HostBridge, HostCommand, RequestKind,
+    FailureDisposition, GuardKind, GuardLease, HostBridge, HostCommand, RequestKind,
 };
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -413,15 +413,16 @@ fn editor(
         })
     });
     let composing = signal(false);
-    let commit = signal(false);
+    let commit = Rc::new(Cell::new(false));
     let native = element_ref();
     let guards = host.guards().clone();
-    effect(move || {
-        if composing.get() {
-            let lease = guards.acquire(GuardKind::ImeComposition);
-            cleanup(move || drop(lease));
-        }
+    let ime_lease = Rc::new(RefCell::new(None::<GuardLease>));
+    let clear_ime_lease = ime_lease.clone();
+    cleanup(move || {
+        clear_ime_lease.borrow_mut().take();
     });
+    let composition_lease = ime_lease.clone();
+    let composition_guard = guards;
     let scope = state.scope;
     let connected = host.snapshot.connected;
     let busy = state.drafts.busy;
@@ -544,14 +545,6 @@ fn editor(
     };
     let press = send.clone();
     let after = send.clone();
-    effect(move || {
-        if !composing.get() && commit.get() {
-            untracked(|| {
-                commit.set(false);
-                after();
-            });
-        }
-    });
     if let Some(handle) = state.handle.clone() {
         let search_key = key.clone();
         let search_scope = computed(move || {
@@ -578,10 +571,29 @@ fn editor(
             state.drafts.edit(&key, text.clone());
             body.set(text)
         },
-        move |value| composing.set(value),
-        move |message| {
-            commit.set(false);
-            error(message)
+        {
+            let commit = commit.clone();
+            move |value| {
+                if value {
+                    if composition_lease.borrow().is_none() {
+                        *composition_lease.borrow_mut() =
+                            Some(composition_guard.acquire(GuardKind::ImeComposition));
+                    }
+                } else {
+                    composition_lease.borrow_mut().take();
+                }
+                composing.set(value);
+                if !value && commit.replace(false) {
+                    after();
+                }
+            }
+        },
+        {
+            let commit = commit.clone();
+            move |message| {
+                commit.set(false);
+                error(message)
+            }
         },
         move |paste| (attachments.paste)(paste),
         move || send(),
@@ -625,6 +637,7 @@ fn editor(
                 move || settings.picker(ComposerPickerKind::Options),
             ),
             dynamic(move || {
+                let commit = commit.clone();
                 let press = press.clone();
                 crate::style::send_action_with_status(disabled, computed(move || busy.get()))
                     .disabled(move || disabled.get())

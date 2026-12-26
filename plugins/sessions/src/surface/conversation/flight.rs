@@ -4,7 +4,11 @@
 //! commit; only its drawn offset animates. A send therefore never hides or
 //! delays a message, and the host signals live on the window state so a
 //! retained row observes the send that armed it.
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use morino_api::{SessionKey, commands::PromptMode};
 use morino_ui_message::view::SendFlightHost;
@@ -101,8 +105,17 @@ struct Observation {
     visible: bool,
 }
 
-/// Observe the active session's composer. `host` is window state, so the rows
-/// mounted by earlier commits read the same signal this effect writes.
+fn clear_expectation(flag: &Rc<Cell<bool>>, expiry: &Rc<RefCell<Option<Spawned<()>>>>) {
+    if let Some(handle) = expiry.borrow_mut().take() {
+        handle.cancel();
+    }
+    if flag.get() {
+        flag.set(false);
+    }
+}
+
+/// Observe the active session's composer. `host` is window state, so rows
+/// mounted by earlier commits read the same flag this observer updates.
 pub(super) fn observe(
     host: SendFlightHost,
     hosts: Memo<Vec<SessionComposerHost>>,
@@ -111,7 +124,15 @@ pub(super) fn observe(
 ) {
     let tracks: RefCell<HashMap<SessionKey, Track>> = RefCell::default();
     let shown: RefCell<Option<SessionKey>> = RefCell::default();
+    let expiry: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
+    let cleanup_expiry = expiry.clone();
+    cleanup(move || {
+        if let Some(handle) = cleanup_expiry.borrow_mut().take() {
+            handle.cancel();
+        }
+    });
     effect(move || {
+        let flag = &host.expecting_fresh_user;
         let visible = reading_visible.get();
         let active_key = session_key.get();
         let shown_key = visible.then(|| active_key.clone()).flatten();
@@ -127,7 +148,7 @@ pub(super) fn observe(
             }
         };
         if left {
-            untracked(|| host.expecting_fresh_user.set(false));
+            clear_expectation(flag, &expiry);
         }
         let Some(active_key) = active_key else {
             return;
@@ -138,7 +159,7 @@ pub(super) fn observe(
                 .cloned()
         });
         let Some(current_host) = current_host else {
-            untracked(|| host.expecting_fresh_user.set(false));
+            clear_expectation(flag, &expiry);
             return;
         };
         let composer = &current_host.composer;
@@ -160,26 +181,27 @@ pub(super) fn observe(
             decide(track, observed)
         };
         match decision {
-            Decision::Arm => untracked(|| host.expecting_fresh_user.set(true)),
-            Decision::Disarm => untracked(|| host.expecting_fresh_user.set(false)),
-            Decision::Idle => {}
-        }
-    });
-
-    // A rise that nothing consumed expires instead of capturing a later row.
-    effect(move || {
-        if !host.expecting_fresh_user.get() {
-            return;
-        }
-        spawn(async move {
-            for _ in 0..FLIGHT_GRACE_FRAMES {
-                nsh_core::element::next_frame().await;
-                if !host.expecting_fresh_user.get_untracked() {
-                    return;
+            Decision::Arm => {
+                if !flag.replace(true) {
+                    if let Some(handle) = expiry.borrow_mut().take() {
+                        handle.cancel();
+                    }
+                    let flag = flag.clone();
+                    let slot = expiry.clone();
+                    *slot.borrow_mut() = Some(spawn(async move {
+                        for _ in 0..FLIGHT_GRACE_FRAMES {
+                            nsh_core::element::next_frame().await;
+                            if !flag.get() {
+                                return;
+                            }
+                        }
+                        flag.set(false);
+                    }));
                 }
             }
-            host.expecting_fresh_user.set(false);
-        });
+            Decision::Disarm => clear_expectation(flag, &expiry),
+            Decision::Idle => {}
+        }
     });
 }
 

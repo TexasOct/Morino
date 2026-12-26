@@ -537,21 +537,26 @@ pub fn terminal_body(
     let notice = when(
         move || notice_text.get().is_some(),
         move || {
-            ui_kit::surface::empty_state(
-                "terminal",
-                move || {
-                    notice_text
-                        .get()
-                        .map_or_else(String::new, |(title, _)| title)
-                },
-                move || {
-                    notice_text
-                        .get()
-                        .map_or_else(String::new, |(_, detail)| detail)
-                },
-            )
+            view()
+                .absolute()
+                .inset_0()
+                .flex_col()
+                .child(ui_kit::surface::empty_state(
+                    "terminal",
+                    move || {
+                        notice_text
+                            .get()
+                            .map_or_else(String::new, |(title, _)| title)
+                    },
+                    move || {
+                        notice_text
+                            .get()
+                            .map_or_else(String::new, |(_, detail)| detail)
+                    },
+                ))
         },
     );
+    let in_tree = super::super::in_tree_grid();
     // Entry operations live only in PaneOptions. No duplicate page/header/tab.
     view()
         .flex_col()
@@ -570,8 +575,26 @@ pub fn terminal_body(
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .style_when(move || !show_grid.get(), |s| s.hidden())
-                .child(grid),
+                .child(
+                    view()
+                        .relative()
+                        .flex_1()
+                        .w_full()
+                        .h_full()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .style_when(
+                            move || !show_grid.get(),
+                            move |s| {
+                                if in_tree {
+                                    s.opacity(0.0).pointer_events(PointerEvents::None)
+                                } else {
+                                    s.hidden()
+                                }
+                            },
+                        )
+                        .child(grid),
+                )
+                .child(notice),
         )
-        .child(notice)
 }

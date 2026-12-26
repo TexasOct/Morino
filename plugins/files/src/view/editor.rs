@@ -375,10 +375,6 @@ fn loaded_document_surface(
     let independent = matches!(surface, Surface::Independent(..));
     let composing = custody.signal;
     let local = signal(row.get_untracked().text);
-    // The text the editor is handed, once: after the first edit the editor
-    // owns its sink, and pushing the same value back on every commit makes
-    // the platform append it to what was typed.
-    let controlled = signal(Some(row.get_untracked().text));
     let detected = computed(move || {
         catalog.with(|catalog| {
             let catalog = catalog.as_ref()?;
@@ -411,7 +407,10 @@ fn loaded_document_surface(
         set_interval(Duration::from_millis(200), move || tick.flush_if_dirty());
     }
     let initial_view = view_state.snapshot();
-    let preview_open = signal(initial_view.mode == FileViewMode::Preview);
+    let preview_open = signal(
+        initial_view.mode == FileViewMode::Preview
+            && preview_for(row.get_untracked().file.as_path(), false) == PreviewKind::Markdown,
+    );
     let preview_kind = signal(if initial_view.mode == FileViewMode::Preview {
         preview_for(row.get_untracked().file.as_path(), false)
     } else {
@@ -424,11 +423,6 @@ fn loaded_document_surface(
     // Grammar detection is not permission to offer a second code editor.
     let showing_preview =
         computed(move || preview_available.get() && preview_open.get() && !composing.get());
-    effect(move || {
-        if !preview_available.get() && !composing.get() && preview_open.get_untracked() {
-            untracked(|| preview_open.set(false));
-        }
-    });
     let mode_state = view_state.clone();
     effect(move || {
         mode_state.set_mode(if preview_open.get() {
@@ -456,10 +450,7 @@ fn loaded_document_surface(
         {
             untracked(|| pending.set(None));
             if local.get_untracked() != document.text {
-                untracked(|| {
-                    local.set(document.text.clone());
-                    controlled.set(Some(document.text));
-                });
+                untracked(|| local.set(document.text.clone()));
             }
         }
     });
@@ -962,7 +953,6 @@ fn loaded_document_surface(
                     };
                     // Never overwrite a user's text with an older worker snapshot.
                     local.set(text);
-                    controlled.set(None);
                     match result {
                         Ok(version) => {
                             pending.set(Some(version));

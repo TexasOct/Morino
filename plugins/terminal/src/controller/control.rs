@@ -12,7 +12,15 @@ impl Worker {
                 request,
                 scope,
                 opener,
-            } => self.start(TerminalReceiptKind::Launch, request, scope, opener, None),
+                initial_size,
+            } => self.start(
+                TerminalReceiptKind::Launch,
+                request,
+                scope,
+                opener,
+                None,
+                initial_size,
+            ),
             Command::Attach {
                 request,
                 scope,
@@ -24,6 +32,7 @@ impl Worker {
                 scope,
                 opener,
                 Some(terminal),
+                crate::runtime::TerminalSize::default(),
             ),
             Command::Write {
                 generation,

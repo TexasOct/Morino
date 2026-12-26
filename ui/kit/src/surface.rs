@@ -2,7 +2,10 @@
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use nsh_core::{element::ImageSrc, prelude::*};
+use nsh_core::{
+    element::{ImageSrc, linked_signal},
+    prelude::*,
+};
 
 use crate::style::{
     self, ColorRole, ModernStyled, RoleColor, dimension, motion, shape, space, typography,
@@ -268,7 +271,16 @@ pub fn edge_progress_bar(
     const SHEEN_CYCLE_MS: f32 = 1400.0;
 
     let track_width = signal(0.0_f32);
-    let phase = signal(0.0_f32);
+    let cycle_ms = computed(move || match state() {
+        EdgeProgress::Indeterminate => Some(INDETERMINATE_CYCLE_MS),
+        EdgeProgress::Determinate(r) if r > 0.0 && r < 1.0 => Some(SHEEN_CYCLE_MS),
+        _ => None,
+    });
+    let phase = linked_signal(move || {
+        let _ = cycle_ms.get();
+        let _ = style::animations_active();
+        0.0_f32
+    });
     let task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::new(RefCell::new(None));
     let cleanup_task = Rc::clone(&task);
     cleanup(move || {
@@ -280,28 +292,15 @@ pub fn edge_progress_bar(
         if let Some(handle) = task.borrow_mut().take() {
             handle.cancel();
         }
-        let mode = state();
-        let cycle_ms = match mode {
-            EdgeProgress::Indeterminate => Some(INDETERMINATE_CYCLE_MS),
-            EdgeProgress::Determinate(r) if r > 0.0 && r < 1.0 => Some(SHEEN_CYCLE_MS),
-            _ => None,
-        };
-        if let Some(cycle) = cycle_ms
+        if let Some(cycle) = cycle_ms.get()
             && style::animations_active()
         {
-            nsh_core::element::spawn(async move {
-                phase.set(0.0);
-            });
             let step = (FRAME_MS as f32) / cycle;
             *task.borrow_mut() = Some(set_interval(Duration::from_millis(FRAME_MS), move || {
                 phase.update(|p| {
                     *p = (*p + step).rem_euclid(1.0);
                 });
             }));
-        } else {
-            nsh_core::element::spawn(async move {
-                phase.set(0.0);
-            });
         }
     });
 

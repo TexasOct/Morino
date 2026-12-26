@@ -137,6 +137,8 @@ export function PaneCard(props: { leafId: string }) {
       <Each of={activeInlinePanels()} key={(panel) => panel.id}>
         {(panel) => {
           const ctx = createPanelRenderContext(panel);
+          const panelId = panel().id;
+          const panelContent = renderPluginPanel(panel().kind, ctx);
           return (
             <View class="flex-1 flex-col min-w-0 min-h-0">
               <PaneHeader
@@ -146,10 +148,10 @@ export function PaneCard(props: { leafId: string }) {
                 multiLeaf={isMultiLeaf()}
               />
               <FocusBoundary
-                resource={panel().id}
+                resource={panelId}
                 class="flex-1 flex-col min-w-0 min-h-0"
               >
-                {renderPluginPanel(panel().kind, ctx)}
+                {panelContent}
               </FocusBoundary>
             </View>
           );

@@ -124,11 +124,13 @@ fn initialize(
     attach: Option<u64>,
     mounted: Result<Rc<observation::Worker>, String>,
 ) -> Observation {
+    let initial_status = observation::Status::initial_for(&leaf.controller);
     let observation = Observation::new(
         attach,
         mounted.is_ok(),
         mounted.as_ref().ok().cloned(),
         mounted.err(),
+        initial_status,
     );
     install_retirement(leaf, &observation);
     let status = observation.status;
@@ -241,8 +243,9 @@ impl Observation {
         available: bool,
         worker: Option<Rc<observation::Worker>>,
         failure: Option<String>,
+        initial_status: Option<observation::Status>,
     ) -> Self {
-        let status = signal(None::<observation::Status>);
+        let status = signal(initial_status);
         Self {
             owner: Owner::current(),
             attach,

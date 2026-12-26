@@ -32,7 +32,7 @@ mod surfaces;
 
 use nsh_core::{
     AccessibilityRole,
-    element::{ImageSrc, Svg, Tokens, svg},
+    element::{ImageSrc, Svg, Tokens, linked_signal, svg},
     prelude::*,
 };
 pub use preset::{RoleColor, install_preset};
@@ -105,8 +105,8 @@ pub fn wave_dots(
     track_height: f32,
     active: impl Fn() -> bool + Copy + 'static,
 ) -> View {
-    let phase = signal(255u8);
     let animate = computed(move || active() && animations_active());
+    let phase = linked_signal(move || if animate.get() { 0 } else { 255 });
     let task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::new(RefCell::new(None));
     let cleanup_task = Rc::clone(&task);
     cleanup(move || {
@@ -119,14 +119,11 @@ pub fn wave_dots(
             handle.cancel();
         }
         if animate.get() {
-            untracked(|| phase.set(0));
             *task.borrow_mut() = Some(set_interval(Duration::from_millis(180), move || {
                 phase.update(|step| {
                     *step = if *step >= 8 { 0 } else { *step + 1 };
                 });
             }));
-        } else {
-            untracked(|| phase.set(255));
         }
     });
     let gap = (dot_size * 0.85).max(2.5);
@@ -400,11 +397,41 @@ const THEME_COLOR_TOKENS: [(&str, ColorRole); 42] = [
 
 /// Semantic translucent glass pill tokens exported to TSX alongside `THEME_COLOR_TOKENS`.
 const GLASS_THEME_TOKENS: [(&str, u32, f32, u32, f32); 5] = [
-    ("glass-fill", 0x18181c, 0x0c as f32 / 255.0, 0xffffff, 0x0e as f32 / 255.0),
-    ("glass-fill-hover", 0x18181c, 0x16 as f32 / 255.0, 0xffffff, 0x1a as f32 / 255.0),
-    ("glass-edge", 0x18181c, 0x24 as f32 / 255.0, 0xffffff, 0x22 as f32 / 255.0),
-    ("glass-specular", 0xffffff, 0xe0 as f32 / 255.0, 0xffffff, 0x18 as f32 / 255.0),
-    ("glass-shadow", 0x181e2c, 0x17 as f32 / 255.0, 0x000000, 0x4d as f32 / 255.0),
+    (
+        "glass-fill",
+        0x18181c,
+        0x0c as f32 / 255.0,
+        0xffffff,
+        0x0e as f32 / 255.0,
+    ),
+    (
+        "glass-fill-hover",
+        0x18181c,
+        0x16 as f32 / 255.0,
+        0xffffff,
+        0x1a as f32 / 255.0,
+    ),
+    (
+        "glass-edge",
+        0x18181c,
+        0x24 as f32 / 255.0,
+        0xffffff,
+        0x22 as f32 / 255.0,
+    ),
+    (
+        "glass-specular",
+        0xffffff,
+        0xe0 as f32 / 255.0,
+        0xffffff,
+        0x18 as f32 / 255.0,
+    ),
+    (
+        "glass-shadow",
+        0x181e2c,
+        0x17 as f32 / 255.0,
+        0x000000,
+        0x4d as f32 / 255.0,
+    ),
 ];
 
 /// Semantic Git status and graph-lane color tokens shared between `theme.json` and runtime `setTheme`.

@@ -316,18 +316,26 @@ fn watch_opening(
             return;
         }
         if model.with(|m| !m.connected() || m.files_composing()) {
-            untracked(|| open.set(false));
+            spawn(async move {
+                let _ = open.try_set(false);
+            });
         } else if armed.get() {
             if let Some(original) = witness.get() {
                 if original.state() != ExitState::Waiting
                     || popup.exit().as_ref() != Some(&original)
                 {
-                    untracked(|| open.set(false));
+                    spawn(async move {
+                        let _ = open.try_set(false);
+                    });
                 }
             } else if let Some(original) = popup.exit() {
-                untracked(|| witness.set(Some(original)));
+                spawn(async move {
+                    let _ = witness.try_set(Some(original));
+                });
             } else if popup.obscured() {
-                untracked(|| open.set(false));
+                spawn(async move {
+                    let _ = open.try_set(false);
+                });
             }
         }
     });

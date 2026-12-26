@@ -133,6 +133,9 @@ export function RetainedLayer() {
             });
           });
 
+          const panelId = panel().id;
+          const panelKind = panel().kind;
+          const panelContent = renderPluginPanel(panelKind, ctx);
           const ownerLeaf = () => findLeafContainingPanel(getVisibleRoot(), panel().id);
           const rect = () => {
             if (isSinglePaneLayout()) return { left: 0, top: 0, width: 1, height: 1 };
@@ -246,8 +249,8 @@ export function RetainedLayer() {
                   pointerEvents: dragStateForSelf() ? "none" : "auto",
                 }}
               >
-                <FocusBoundary resource={panel().id} class="flex-1 flex-col min-w-0 min-h-0">
-                  {renderPluginPanel(panel().kind, ctx)}
+                <FocusBoundary resource={panelId} class="flex-1 flex-col min-w-0 min-h-0">
+                  {panelContent}
                 </FocusBoundary>
               </View>
             </View>

@@ -208,12 +208,6 @@ impl Panel {
         effect(move || {
             let source = source.get();
             let scope = source.as_ref().map(|source| source.scope.clone());
-            let mut next = disclosure.get_untracked();
-            if next.scope != scope {
-                next.scope = scope;
-                next.generation = next.generation.wrapping_add(1);
-                next.collapsed.clear();
-            }
             let keys = source
                 .as_ref()
                 .map(|source| {
@@ -227,9 +221,22 @@ impl Panel {
                     .collect::<HashSet<_>>()
                 })
                 .unwrap_or_default();
-            next.collapsed.retain(|key| keys.contains(key));
-            if next != disclosure.get_untracked() {
-                untracked(|| disclosure.set(next));
+            let next = disclosure.with_untracked(|current| {
+                let mut next = current.clone();
+                if next.scope != scope {
+                    next.scope = scope;
+                    next.generation = next.generation.wrapping_add(1);
+                    next.collapsed.clear();
+                }
+                next.collapsed.retain(|key| keys.contains(key));
+                (next != *current).then(|| (current.clone(), next))
+            });
+            if let Some((expected, next)) = next {
+                spawn(async move {
+                    if disclosure.with_untracked(|current| current == &expected) {
+                        let _ = disclosure.try_set(next);
+                    }
+                });
             }
         });
         let rows = computed(move || {
@@ -238,7 +245,13 @@ impl Panel {
             };
             let disclosure = disclosure.get();
             let empty = HashSet::new();
-            let collapsed = if disclosure.scope.as_ref() == Some(&source.scope) {
+            let scope_matches = disclosure.scope.as_ref() == Some(&source.scope);
+            let generation = if scope_matches {
+                disclosure.generation
+            } else {
+                disclosure.generation.wrapping_add(1)
+            };
+            let collapsed = if scope_matches {
                 &disclosure.collapsed
             } else {
                 &empty
@@ -249,7 +262,7 @@ impl Panel {
                 collapsed,
             )
             .into_iter()
-            .map(|row| NativeRow::from_shared(copy, &source.scope, disclosure.generation, row))
+            .map(|row| NativeRow::from_shared(copy, &source.scope, generation, row))
             .collect()
         });
         Self {
@@ -264,11 +277,17 @@ impl Panel {
         let Some(source) = self.source.get_untracked() else {
             return;
         };
-        let disclosure = self.disclosure.get_untracked();
-        if source.scope != identity.scope
-            || disclosure.scope.as_ref() != Some(&identity.scope)
-            || disclosure.generation != generation
-        {
+        if source.scope != identity.scope {
+            return;
+        }
+        let mut disclosure = self.disclosure.get_untracked();
+        let scope_matches = disclosure.scope.as_ref() == Some(&identity.scope);
+        let expected_generation = if scope_matches {
+            disclosure.generation
+        } else {
+            disclosure.generation.wrapping_add(1)
+        };
+        if generation != expected_generation {
             return;
         }
         // Revalidate the full target too: epoch rotation must reject an already
@@ -283,19 +302,32 @@ impl Panel {
         if !eligible {
             return;
         }
-        self.disclosure.update(|state| {
-            if !state.collapsed.remove(&identity.key) {
-                state.collapsed.insert(identity.key.clone());
-            }
-        });
+        if !scope_matches {
+            disclosure.scope = Some(identity.scope.clone());
+            disclosure.generation = expected_generation;
+            disclosure.collapsed.clear();
+        }
+        if !disclosure.collapsed.remove(&identity.key) {
+            disclosure.collapsed.insert(identity.key.clone());
+        }
+        self.disclosure.set(disclosure);
     }
 
     fn select(&self, identity: &Identity, generation: u64) {
         let Some(source) = self.source.get_untracked() else {
             return;
         };
+        if source.scope != identity.scope {
+            return;
+        }
         let disclosure = self.disclosure.get_untracked();
-        if source.scope != identity.scope || disclosure.generation != generation {
+        let scope_matches = disclosure.scope.as_ref() == Some(&identity.scope);
+        let expected_generation = if scope_matches {
+            disclosure.generation
+        } else {
+            disclosure.generation.wrapping_add(1)
+        };
+        if generation != expected_generation {
             return;
         }
         if inventory_rows(
@@ -306,6 +338,13 @@ impl Panel {
         .iter()
         .any(|row| row.key == identity.key && row.observation == identity.target)
         {
+            if !scope_matches {
+                self.disclosure.set(Disclosure {
+                    scope: Some(identity.scope.clone()),
+                    generation: expected_generation,
+                    collapsed: HashSet::new(),
+                });
+            }
             self.selected.set(Some(identity.clone()));
         }
     }

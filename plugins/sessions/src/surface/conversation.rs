@@ -332,7 +332,9 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let preview_moved = signal(false);
     effect(move || {
         if !reading_visible.get() {
-            nsh_core::element::after_answer(move || shown.set(None));
+            spawn(async move {
+                let _ = shown.try_set(None);
+            });
         }
     });
     let history_key = source;
@@ -423,8 +425,8 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
         }),
     };
     let transcript_navigation = message_navigation.clone();
-    let flight = context.binding.window.send_flight;
-    flight::observe(flight, hosts, session_key, reading_active);
+    let flight = context.binding.window.send_flight.clone();
+    flight::observe(flight.clone(), hosts, session_key, reading_active);
     provide_context(flight);
     let root = view()
         .relative()

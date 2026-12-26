@@ -153,6 +153,7 @@ enum Command {
         request: u64,
         scope: TerminalScope,
         opener: PtyOpener,
+        initial_size: TerminalSize,
     },
     Attach {
         request: u64,
@@ -357,11 +358,22 @@ impl TerminalController {
         scope: TerminalScope,
         opener: PtyOpener,
     ) -> Result<(), String> {
+        self.launch_with_size(request, scope, opener, TerminalSize::default())
+    }
+
+    pub fn launch_with_size(
+        &self,
+        request: u64,
+        scope: TerminalScope,
+        opener: PtyOpener,
+        initial_size: TerminalSize,
+    ) -> Result<(), String> {
         *self.inner.latest_opener.lock_or_recover() = Some(opener.clone());
         self.send(Command::Launch {
             request,
             scope,
             opener,
+            initial_size,
         })
     }
 
@@ -374,12 +386,23 @@ impl TerminalController {
         scope: TerminalScope,
         opener: PtyOpener,
     ) -> Result<(), String> {
+        self.launch_once_with_size(request, scope, opener, TerminalSize::default())
+    }
+
+    pub fn launch_once_with_size(
+        &self,
+        request: u64,
+        scope: TerminalScope,
+        opener: PtyOpener,
+        initial_size: TerminalSize,
+    ) -> Result<(), String> {
         *self.inner.latest_opener.lock_or_recover() = Some(opener.clone());
         self.send_entry(
             Command::Launch {
                 request,
                 scope,
                 opener,
+                initial_size,
             },
             true,
         )
@@ -456,6 +479,14 @@ impl TerminalController {
 
     pub fn generation(&self) -> u64 {
         self.inner.generation.load(Ordering::Acquire)
+    }
+
+    /// Whether the single launch/attach entry was already admitted.
+    pub fn entry_admitted(&self) -> bool {
+        self.inner
+            .admission
+            .try_lock()
+            .is_ok_and(|admission| admission.entry_used)
     }
 
     pub fn write(&self, id: OperationId, bytes: Vec<u8>) -> Result<AppliedResult, String> {

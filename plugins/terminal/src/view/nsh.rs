@@ -52,8 +52,13 @@ pub(super) fn grid_container() -> View {
 /// How long a fresh grid waits for a compact snapshot before replaying raw
 /// journal bytes (for example when the emulator owner is already gone).
 const SNAPSHOT_WAIT: Duration = Duration::from_millis(750);
+/// Raw journal size small enough to replay directly on first mount without
+/// waiting for a compact snapshot round-trip.
+const DIRECT_REPLAY_MAX_BYTES: usize = 64 * 1024;
 /// Upper bound for one replay turn; the journal itself is capped at 8 MiB.
 const CATCH_UP_BYTES: usize = 8 * 1024 * 1024;
+/// Upper bound for coalescing live output bursts into one emulator feed.
+const LIVE_CATCH_UP_BYTES: usize = 256 * 1024;
 
 /// Cell metrics the component's font gives the grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,21 +158,45 @@ impl Metrics {
     }
 }
 
+/// Estimates initial PTY dimensions from a pane's outer bounds and mono font.
+/// Falls back to `TerminalSize::default()` if the bounds are unusable.
+pub(crate) fn estimate_terminal_size(
+    bounds: [f32; 4],
+    font: &TerminalFont,
+) -> crate::runtime::TerminalSize {
+    let width = bounds[2] - 2.0 * GRID_INSET;
+    let height = bounds[3] - 2.0 * GRID_INSET;
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return crate::runtime::TerminalSize::default();
+    }
+    let m = metrics(font);
+    let (columns, rows) = m.cells(nsh_core::Size::new(px(width), px(height)));
+    if columns < 2 || rows < 2 {
+        return crate::runtime::TerminalSize::default();
+    }
+    crate::runtime::TerminalSize {
+        rows: rows.min(u32::from(u16::MAX)) as u16,
+        columns: columns.min(u32::from(u16::MAX)) as u16,
+        cell_width: m.cell_width.ceil().clamp(1.0, 512.0) as u16,
+        cell_height: m.line_height.ceil().clamp(1.0, 512.0) as u16,
+    }
+}
+
 /// Pinned nsh-base resizes its emulator from the list's layout event, not
 /// from reactive font metrics. Change the list's *local* origin by two
 /// points when its pitch changes, cancelling that inset on the terminal
 /// element. This wakes the layout listener without moving the visible grid,
 /// losing selection/scrollback, or bypassing the emulator's resize settle.
-fn relayout_inset(measured: Memo<Metrics>) -> Signal<f32> {
-    let inset = signal(0.0);
+fn relayout_inset(measured: Memo<Metrics>) -> Memo<f32> {
+    let inset = Cell::new(0.0);
     let previous = Cell::new(measured.get_untracked());
-    effect(move || {
+    computed(move || {
         let next = measured.get();
         if previous.replace(next) != next {
-            untracked(|| inset.set(2.0 - inset.get_untracked()));
+            inset.set(2.0 - inset.get());
         }
-    });
-    inset
+        inset.get()
+    })
 }
 
 fn debug_line(message: impl Display) {
@@ -387,6 +416,34 @@ impl Grid {
         self.terminal.api::<TerminalApi>()
     }
 
+    fn send_resize(&self, size: Size) -> bool {
+        let Some(frame) = self.frame() else {
+            return false;
+        };
+        let sequence = self.sequence.get().wrapping_add(1).max(1);
+        let event = Event {
+            mount: frame.mount,
+            sequence,
+            generation: frame.generation,
+            stroke_revision: 0,
+            command: Command::Resize {
+                rows: size.0,
+                columns: size.1,
+                width: size.2,
+                height: size.3,
+            },
+        };
+        if !event.validate() {
+            return false;
+        }
+        if self.worker.submit_resize(event) {
+            self.sequence.set(sequence);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Moves the journal's new bytes into the component, resetting its parser on
     /// a gap so no suffix is fed into stale modes.
     fn pump(&self) {
@@ -421,24 +478,35 @@ impl Grid {
             // alternate-screen rows before layout settles the size, and an
             // identical PTY resize is not resent to make the program redraw.
             // Hold the journal until this component settles a usable geometry
-            // and the controller grid has taken that same size.
+            // and the controller grid has taken that same size (or the terminal
+            // has already settled and can no longer resize).
             if self.pending_replay.get() {
-                if replay_geometry(
-                    node,
-                    self.settled_node.get(),
-                    self.settled_cells.get(),
-                    self.worker.known_size(),
-                )
-                .is_none()
+                let settled = self.worker.is_terminal_settled();
+                let usable_settled = self.settled_node.get() == Some(node)
+                    && self
+                        .settled_cells
+                        .get()
+                        .is_some_and(|(columns, rows)| columns >= 2 && rows >= 2);
+                if !settled
+                    && replay_geometry(
+                        node,
+                        self.settled_node.get(),
+                        self.settled_cells.get(),
+                        self.worker.known_size(),
+                    )
+                    .is_none()
                 {
                     return;
                 }
+                if settled && !usable_settled {
+                    return;
+                }
                 self.pending_replay.set(false);
-                if previous.is_some() {
+                if previous.is_some() && !settled {
                     self.resend_resize();
                 }
                 let (epoch, snapshot, len) = stream.marker();
-                if !snapshot && (epoch != 0 || len != 0) {
+                if !snapshot && len > DIRECT_REPLAY_MAX_BYTES {
                     stream.request_snapshot();
                     self.worker.request_snapshot();
                     self.awaiting_snapshot.set(Some((epoch, Instant::now())));
@@ -463,6 +531,7 @@ impl Grid {
         }
         let mut total = 0usize;
         let mut replaying = false;
+        let mut pending = Vec::new();
         loop {
             let read = stream.read(
                 self.epoch.get(),
@@ -472,15 +541,26 @@ impl Grid {
             let epoch = read.epoch;
             let reset = epoch != self.epoch.get() || read.missed;
             if reset {
-                let allowed = read.snapshot || self.replay_fallback.get() == Some(epoch);
+                let marker_len = stream.marker().2;
+                let allowed = read.snapshot
+                    || self.replay_fallback.get() == Some(epoch)
+                    || (!read.missed && marker_len <= DIRECT_REPLAY_MAX_BYTES);
                 if !allowed {
-                    // A fresh parser epoch is raw history again: request a
+                    // A fresh parser epoch is large raw history: request a
                     // compact snapshot and wait instead of painting history.
+                    if !pending.is_empty() {
+                        api.write_bytes(&pending);
+                        pending.clear();
+                    }
                     stream.request_snapshot();
                     self.worker.request_snapshot();
                     self.awaiting_snapshot.set(Some((epoch, Instant::now())));
                     self.replay_fallback.set(None);
                     return;
+                }
+                if !pending.is_empty() {
+                    api.write_bytes(&pending);
+                    pending.clear();
                 }
                 self.replay_fallback.set(None);
                 replaying = true;
@@ -498,28 +578,35 @@ impl Grid {
                         read.bytes.len()
                     ));
                 }
-                api.write_bytes(&read.bytes);
+                pending.extend_from_slice(&read.bytes);
                 self.consumed_clear.set(false);
                 total = total.saturating_add(read.bytes.len());
             }
             self.offset.set(read.offset);
             if read.clear_after {
+                if !pending.is_empty() {
+                    api.write_bytes(&pending);
+                    pending.clear();
+                }
                 // The upstream API has no local-mutation entry point. An empty
                 // local write invalidates the view; the adapter sees this flag
                 // synchronously without feeding anything to its VT parser.
                 self.local_clear.set(true);
                 api.write_bytes(&[]);
                 self.consumed_clear.set(true);
-            }
-            // Live reads stay one bounded turn; replay epochs (snapshots and
-            // rare fallbacks) are drained before returning so the component
-            // paints the final screen once instead of animating every chunk.
-            if !replaying || read.bytes.is_empty() || total >= CATCH_UP_BYTES {
                 break;
             }
-            if stream.marker().0 != epoch {
+            let budget = if replaying {
+                CATCH_UP_BYTES
+            } else {
+                LIVE_CATCH_UP_BYTES
+            };
+            if read.bytes.is_empty() || total >= budget || stream.marker().0 != epoch {
                 break;
             }
+        }
+        if !pending.is_empty() {
+            api.write_bytes(&pending);
         }
     }
 
@@ -574,17 +661,15 @@ impl Grid {
             self.deferred.set(Some(size));
             return;
         }
-        self.deferred.set(None);
         if debug_line_enabled() {
             debug_line(format_args!("nsh-terminal resize -> {}x{}", size.1, size.0));
         }
-        self.sent.set(Some(size));
-        self.send(Command::Resize {
-            rows: size.0,
-            columns: size.1,
-            width: size.2,
-            height: size.3,
-        });
+        if self.send_resize(size) {
+            self.deferred.set(None);
+            self.sent.set(Some(size));
+        } else {
+            self.deferred.set(Some(size));
+        }
     }
 
     /// Flushes a resize that arrived before the first frame from the worker.
@@ -785,6 +870,14 @@ impl Grid {
     pub(super) fn setup(self: &Rc<Self>) {
         if self.setup.replace(true) {
             return;
+        }
+        {
+            let grid = self.clone();
+            effect(move || {
+                if grid.notice.get().is_some() {
+                    grid.pump();
+                }
+            });
         }
         {
             let grid = self.clone();
@@ -1082,15 +1175,23 @@ impl Grid {
                 grid.tracking().is_some()
             })
         };
+        let link_regions = {
+            let grid = self.clone();
+            computed(move || {
+                if tracking.get() {
+                    return Vec::new();
+                }
+                grid.notice.get();
+                grid.frame()
+                    .map(|frame| links::regions(&frame))
+                    .unwrap_or_default()
+            })
+        };
         let handler = self.clone();
         let overlay_metrics = measured;
         let overlay = dynamic(move || {
             if !tracking.get() {
-                handler.notice.get();
-                let Some(frame) = handler.frame() else {
-                    return view().into_element();
-                };
-                let regions = links::regions(&frame);
+                let regions = link_regions.get();
                 if regions.is_empty() {
                     return view().into_element();
                 }

@@ -193,7 +193,12 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
             })
         });
         if !waiting {
-            untracked(|| pending_thinking.set(None));
+            let pending = pending.clone();
+            spawn(async move {
+                if pending_thinking.with_untracked(|current| current.as_ref() == Some(&pending)) {
+                    let _ = pending_thinking.try_set(None);
+                }
+            });
         }
     });
 

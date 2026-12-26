@@ -234,6 +234,7 @@ impl Runtime {
         Self::observe_with(
             remote,
             terminal,
+            TerminalSize::default(),
             Arc::new(Store::default()),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             None,
@@ -244,12 +245,12 @@ impl Runtime {
     fn observe_with(
         remote: Box<dyn Pty>,
         terminal: WorkspaceTerminalId,
+        size: TerminalSize,
         images: Arc<Store>,
         #[cfg(any(target_os = "macos", target_os = "ios"))] termini: Option<
             Arc<crate::termini::Stream>,
         >,
     ) -> Result<Arc<Self>, TerminalStartError> {
-        let size = TerminalSize::default();
         let (queue, receive) = mpsc::channel(INPUT_QUEUE);
         let (clear, clear_receive) = mpsc::channel(INPUT_QUEUE);
         let (wake, readiness) = wait::channel();
@@ -644,6 +645,7 @@ pub(super) struct ScopedFactory {
     opener: PtyOpener,
     scope: TerminalScope,
     attached: Option<u64>,
+    initial_size: TerminalSize,
     images: Option<Arc<Store>>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: Option<Arc<crate::termini::Stream>>,
@@ -655,6 +657,7 @@ impl ScopedFactory {
             opener,
             scope,
             attached: None,
+            initial_size: TerminalSize::default(),
             images: None,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             termini: None,
@@ -666,10 +669,18 @@ impl ScopedFactory {
             opener,
             scope,
             attached: Some(terminal),
+            initial_size: TerminalSize::default(),
             images: None,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             termini: None,
         }
+    }
+
+    pub(super) fn with_initial_size(mut self, size: TerminalSize) -> Self {
+        if size.rows >= 2 && size.columns >= 2 {
+            self.initial_size = size;
+        }
+        self
     }
 
     pub(super) fn with_images(mut self, images: Option<Arc<Store>>) -> Self {
@@ -700,7 +711,7 @@ impl TerminalFactory for ScopedFactory {
                 "terminal root disagrees with the admitted workspace".into(),
             ));
         }
-        let size = TerminalSize::default();
+        let size = self.initial_size;
         let remote = match self.attached {
             Some(terminal) => self
                 .opener
@@ -711,6 +722,7 @@ impl TerminalFactory for ScopedFactory {
         Runtime::observe_with(
             remote,
             self.scope.terminal().clone(),
+            size,
             self.images.unwrap_or_else(|| Arc::new(Store::default())),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             self.termini,

@@ -1,6 +1,9 @@
 //! A client-owned browser tab. Only its logical ID is saved.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use morino_domain::workspace::{BrowserTabId, BrowserUrl};
 use morino_i18n::message::{MessageId, UiText};
@@ -468,12 +471,12 @@ impl BrowserChrome {
         let edited = self.edited;
         // Restoring a workspace must not start a renderer for every saved tab.
         // Once visited, keep the native view through tab switches and resizes.
-        let visited = signal(false);
+        let seen = Cell::new(false);
         let selection = self.host.clone();
-        effect(move || {
-            if !visited.get() && selection.is_browser_selected() {
-                untracked(|| visited.set(true));
-            }
+        let visited = computed(move || {
+            let next = seen.get() || selection.is_browser_selected();
+            seen.set(next);
+            next
         });
         let popup_host = self.host.clone();
         let popup_leaf = self.host.leaf_id();

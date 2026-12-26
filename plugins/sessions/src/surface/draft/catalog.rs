@@ -1,5 +1,9 @@
 //! Read the selected project's advertised settings through the workspace worker.
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use choices::{
     SettingsRequest, agent_choices, model_choices, model_value, options_choices, options_value,
@@ -54,12 +58,80 @@ enum Discovery {
     Failed(String),
 }
 
+impl PartialEq for Discovery {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Idle, Self::Idle) | (Self::Loading, Self::Loading) => true,
+            (Self::Failed(left), Self::Failed(right)) => left == right,
+            // Every accepted settings snapshot is a fresh observation.
+            (Self::Ready(_), Self::Ready(_)) => false,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct DiscoveryKey {
+    origin: DraftOrigin,
+    agent: Option<String>,
+}
+
+#[derive(Clone)]
+struct DiscoverySnapshot {
+    origin: DraftOrigin,
+    requested_agent: Option<String>,
+    confirmed: Option<SettingsRequest>,
+    state: Discovery,
+}
+
+impl DiscoverySnapshot {
+    fn loading(key: &DiscoveryKey) -> Self {
+        Self {
+            origin: key.origin.clone(),
+            requested_agent: key.agent.clone(),
+            confirmed: None,
+            state: Discovery::Loading,
+        }
+    }
+
+    fn failed(key: &DiscoveryKey, message: String) -> Self {
+        Self {
+            origin: key.origin.clone(),
+            requested_agent: key.agent.clone(),
+            confirmed: None,
+            state: Discovery::Failed(message),
+        }
+    }
+
+    fn ready(
+        key: &DiscoveryKey,
+        confirmed: SettingsRequest,
+        settings: ProjectAgentSettings,
+    ) -> Self {
+        Self {
+            origin: key.origin.clone(),
+            requested_agent: key.agent.clone(),
+            confirmed: Some(confirmed),
+            state: Discovery::Ready(Rc::new(settings)),
+        }
+    }
+
+    fn accepts(&self, key: &DiscoveryKey) -> bool {
+        self.origin == key.origin
+            && (self.requested_agent == key.agent
+                || self
+                    .confirmed
+                    .as_ref()
+                    .is_some_and(|(_, _, _, agent)| *agent == key.agent))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::surface) struct Controls {
     origin: Memo<Option<DraftOrigin>>,
     target: Signal<Option<WorkspaceDraftTarget>>,
-    discovery: Signal<Discovery>,
-    confirmed: Signal<Option<SettingsRequest>>,
+    discovery: Memo<Discovery>,
+    confirmed: Memo<Option<SettingsRequest>>,
     copy: Locale,
 }
 
@@ -120,67 +192,109 @@ impl Controls {
         origin: Memo<Option<DraftOrigin>>,
         target: Signal<Option<WorkspaceDraftTarget>>,
     ) -> Self {
-        let discovery = signal_with(Discovery::Idle, SignalEquals::Never);
-        let confirmed = signal(None);
         let service = host.service::<DraftCatalog>();
         // Re-query only on a scope or agent change. Model and thinking choices stay local.
         let requested =
             computed(move || target.with(|t| t.as_ref().map(|t| agent_label(&t.agent))));
-        let last_requested: Rc<RefCell<Option<SettingsRequest>>> = Rc::default();
-        let effect_requested = last_requested.clone();
+        let query_key = computed(move || {
+            Some(DiscoveryKey {
+                origin: origin.get()?,
+                agent: requested.get(),
+            })
+        });
+        let result = signal_with(None::<DiscoverySnapshot>, SignalEquals::Never);
+        let discovery = computed(move || {
+            let Some(key) = query_key.get() else {
+                return Discovery::Idle;
+            };
+            result.with(|snapshot| {
+                snapshot
+                    .as_ref()
+                    .filter(|snapshot| snapshot.accepts(&key))
+                    .map(|snapshot| snapshot.state.clone())
+                    .unwrap_or(Discovery::Idle)
+            })
+        });
+        let confirmed = computed(move || {
+            let Some(key) = query_key.get() else {
+                return None;
+            };
+            result.with(|snapshot| {
+                snapshot
+                    .as_ref()
+                    .filter(|snapshot| snapshot.accepts(&key))
+                    .and_then(|snapshot| snapshot.confirmed.clone())
+            })
+        });
+        let generation = Rc::new(Cell::new(0u64));
+        let task: Rc<RefCell<Option<Spawned<()>>>> = Rc::new(RefCell::new(None));
+        let endpoint = task.clone();
+        cleanup(move || {
+            if let Some(handle) = endpoint.borrow_mut().take() {
+                handle.cancel();
+            }
+        });
+        let effect_generation = generation.clone();
         effect(move || {
-            let current = origin.get();
-            let agent = requested.get();
-            let Some((provider, current)) = service.as_ref().zip(current) else {
-                effect_requested.borrow_mut().take();
-                untracked(|| {
-                    confirmed.set(None);
-                    discovery.set(Discovery::Idle);
-                });
+            let key = query_key.get();
+            if let Some(handle) = task.borrow_mut().take() {
+                handle.cancel();
+            }
+            let visit = effect_generation.get().wrapping_add(1);
+            effect_generation.set(visit);
+            let Some(key) = key else {
                 return;
             };
-            let key = (
-                current.request,
-                current.registry.clone(),
-                current.project.clone(),
-                agent.clone(),
-            );
-            if effect_requested.borrow().as_ref() == Some(&key) {
+            let covered = result.with_untracked(|snapshot| {
+                snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.accepts(&key))
+            });
+            if covered {
                 return;
             }
-            *effect_requested.borrow_mut() = Some(key);
-            untracked(|| {
-                confirmed.set(None);
-                discovery.set(Discovery::Idle);
-            });
-            let query = match (provider.discover)(current.clone(), agent.clone()) {
-                Ok(query) => query,
-                Err(message) => {
-                    untracked(|| discovery.set(Discovery::Failed(message)));
+            let Some(provider) = service.clone() else {
+                return;
+            };
+            let task_generation = effect_generation.clone();
+            let task_query_key = query_key;
+            let task_target = target;
+            let handle = spawn(async move {
+                if task_generation.get() != visit {
                     return;
                 }
-            };
-            let latched_requested = effect_requested.clone();
-            untracked(|| discovery.set(Discovery::Loading));
-            spawn(async move {
+                result.set(Some(DiscoverySnapshot::loading(&key)));
+                let query = match (provider.discover)(key.origin.clone(), key.agent.clone()) {
+                    Ok(query) => query,
+                    Err(message) => {
+                        result.set(Some(DiscoverySnapshot::failed(&key, message)));
+                        return;
+                    }
+                };
                 loop {
-                    if origin.try_get().flatten().as_ref() != Some(&current)
-                        || requested.try_get() != Some(agent.clone())
+                    if task_generation.get() != visit
+                        || task_query_key.try_get().flatten().as_ref() != Some(&key)
                     {
                         return;
                     }
-                    if let Some(result) = (query.poll)() {
-                        match result {
-                            Err(message) => discovery.set(Discovery::Failed(message)),
+                    if let Some(answer) = (query.poll)() {
+                        match answer {
+                            Err(message) => {
+                                result.set(Some(DiscoverySnapshot::failed(&key, message)));
+                            }
                             Ok(settings) => {
                                 let next = draft::default_target(
-                                    current.registry.backend.clone(),
-                                    current.project.clone(),
-                                    target.get_untracked().as_ref(),
+                                    key.origin.registry.backend.clone(),
+                                    key.origin.project.clone(),
+                                    task_target.get_untracked().as_ref(),
                                     &settings,
                                 );
-                                let mut latched =
-                                    (current.request, current.registry, current.project, agent);
+                                let mut latched = (
+                                    key.origin.request,
+                                    key.origin.registry.clone(),
+                                    key.origin.project.clone(),
+                                    key.agent.clone(),
+                                );
                                 if latched.3.is_none()
                                     && let Some(resolved_target) = &next
                                     && let morino_api::workspace::drafts::WorkspaceDraftAgent::Session {
@@ -190,12 +304,12 @@ impl Controls {
                                 {
                                     // Adopting the returned default agent must not re-trigger discovery.
                                     latched.3 = Some(resolved.clone());
-                                    *latched_requested.borrow_mut() = Some(latched.clone());
                                 }
                                 batch(|| {
-                                    confirmed.set(Some(latched));
-                                    target.set(next);
-                                    discovery.set(Discovery::Ready(Rc::new(settings)));
+                                    result.set(Some(DiscoverySnapshot::ready(
+                                        &key, latched, settings,
+                                    )));
+                                    task_target.set(next);
                                 });
                             }
                         }
@@ -204,6 +318,7 @@ impl Controls {
                     nsh_core::element::timer(Duration::from_millis(30)).await;
                 }
             });
+            *task.borrow_mut() = Some(handle);
         });
         let notify = host.clone();
         let copy = host.snapshot.locale;

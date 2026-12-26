@@ -140,33 +140,39 @@ pub(super) async fn run(parts: Parts<'_>) {
             }
         }
     };
-    while !stop.load(Ordering::Acquire) {
-        let generation = controller.generation();
-        if admission.lease.is_none() && generation != 0 {
-            match controller.try_claim_pointer(generation, mount) {
-                Ok(lease) => {
-                    custody_wait = None;
-                    admission.lease = Some(lease);
-                    admission.refresh_remote();
-                    let mut output = published.lock_or_recover();
-                    let mut meta = admission_meta.lock_or_recover();
-                    meta.source = (mount, generation);
-                    meta.custody_ready = true;
-                    drop(meta);
-                    if admission.remote != RemoteStroke::Released {
-                        output.fail(admission_meta, "Retained remote mouse button is not confirmed released; remount cannot clear it".into());
+    let claim_pointer =
+        |admission: &mut Admission, custody_wait: &mut Option<(PointerClaimError, Instant)>| {
+            let generation = controller.generation();
+            if admission.lease.is_none() && generation != 0 {
+                match controller.try_claim_pointer(generation, mount) {
+                    Ok(lease) => {
+                        *custody_wait = None;
+                        admission.lease = Some(lease);
+                        admission.refresh_remote();
+                        let mut output = published.lock_or_recover();
+                        let mut meta = admission_meta.lock_or_recover();
+                        meta.source = (mount, generation);
+                        meta.custody_ready = true;
+                        drop(meta);
+                        if admission.remote != RemoteStroke::Released {
+                            output.fail(admission_meta, "Retained remote mouse button is not confirmed released; remount cannot clear it".into());
+                        }
+                    }
+                    Err(PointerClaimError::GenerationChanged) => *custody_wait = None,
+                    Err(reason) => {
+                        if custody_wait.is_none_or(|(previous, _)| previous != reason) {
+                            *custody_wait = Some((reason, Instant::now()));
+                        }
                     }
                 }
-                Err(PointerClaimError::GenerationChanged) => custody_wait = None,
-                Err(reason) => {
-                    if custody_wait.is_none_or(|(previous, _)| previous != reason) {
-                        custody_wait = Some((reason, Instant::now()));
-                    }
-                }
+            } else {
+                *custody_wait = None;
             }
-        } else {
-            custody_wait = None;
-        }
+        };
+    claim_pointer(&mut admission, &mut custody_wait);
+    observe(custody_wait);
+    while !stop.load(Ordering::Acquire) {
+        claim_pointer(&mut admission, &mut custody_wait);
         match tokio::time::timeout(TURN, receiver.recv()).await {
             Ok(Some(admitted)) => {
                 if stop.load(Ordering::Acquire) {
@@ -260,6 +266,7 @@ pub(super) async fn run(parts: Parts<'_>) {
             let ready = meta.paused.is_none() && meta.custody_ready;
             meta.geometry_ready(ready);
         }
+        claim_pointer(&mut admission, &mut custody_wait);
         observe(custody_wait);
     }
 }

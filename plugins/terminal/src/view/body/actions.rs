@@ -4,7 +4,11 @@
 //! These functions only read observation facts: they never start, close or
 //! replay an operation, and the shell keeps presentation authority.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
 use morino_api::terminal_agents::TerminalAgentSnapshot;
 use nsh_core::prelude::*;
@@ -142,16 +146,17 @@ pub enum TerminalTabState {
 pub fn terminal_clean_exit(leaf: TerminalLeaf, attach: Option<u64>) -> Memo<bool> {
     let observation = observation(&leaf, attach);
     let status = observation.status;
-    let ran = signal(false);
-    effect(move || {
+    let ran = Cell::new(false);
+    computed(move || {
+        let status = status.get();
         if status
-            .get()
+            .as_ref()
             .is_some_and(|status| matches!(status.state, TerminalState::Running))
         {
-            untracked(|| ran.set(true));
+            ran.set(true);
         }
-    });
-    computed(move || ran.get() && status.get().is_some_and(|status| status.exit == Some(0)))
+        ran.get() && status.is_some_and(|status| status.exit == Some(0))
+    })
 }
 
 pub fn terminal_actions(

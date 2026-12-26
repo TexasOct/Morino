@@ -111,6 +111,7 @@ fn target(labels: &HashMap<NodeId, String>, label: &str) -> NodeId {
 #[derive(Default)]
 struct MountedLayout {
     labels: HashMap<NodeId, String>,
+    test_ids: HashMap<NodeId, String>,
     text: HashMap<NodeId, String>,
     frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
     parents: HashMap<NodeId, NodeId>,
@@ -124,6 +125,9 @@ impl MountedLayout {
                 match item {
                     MountItem::ViewProps { id, props } => {
                         self.disabled.insert(id, props.accessibility.state.disabled);
+                        if let Some(test_id) = props.test_id {
+                            self.test_ids.insert(id, test_id.to_string());
+                        }
                         if let Some(label) = props.accessibility.label {
                             self.labels.insert(id, label.to_string());
                         }
@@ -148,6 +152,7 @@ impl MountedLayout {
                     }
                     MountItem::Delete { id } => {
                         self.labels.remove(&id);
+                        self.test_ids.remove(&id);
                         self.text.remove(&id);
                         self.frames.remove(&id);
                         self.parents.remove(&id);
@@ -681,11 +686,16 @@ fn file_header_save_button_silently_flashes_saved_and_request_save_respects_guar
 
     // Confirmed save switches the button label to "Saved".
     press(&mut core, &mut layout, "Test complete save");
-    let save_id = target(&layout.labels, "Saved");
+    let save_id = *layout
+        .test_ids
+        .iter()
+        .find(|(_, test_id)| test_id.as_str() == "file-save-button")
+        .map(|(id, _)| id)
+        .expect("file save button test id");
     assert_eq!(layout.labels[&save_id], "Saved");
     assert_eq!(layout.disabled.get(&save_id).copied(), Some(true));
 
     // New edit clears the saved flash back to "Save file".
     press(&mut core, &mut layout, "Test edit again");
-    assert!(layout.labels.values().any(|label| label == "Save file"));
+    assert_eq!(layout.labels[&save_id], "Save file");
 }

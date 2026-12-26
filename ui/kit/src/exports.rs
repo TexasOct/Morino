@@ -273,9 +273,15 @@ pub enum IconName {
     /// Left sidebar icon.
     #[prop(rename = "panel-left")]
     PanelLeft,
+    /// Filled left sidebar icon (open state).
+    #[prop(rename = "panel-left-fill")]
+    PanelLeftFill,
     /// Right sidebar icon.
     #[prop(rename = "panel-right")]
     PanelRight,
+    /// Filled right sidebar icon (open state).
+    #[prop(rename = "panel-right-fill")]
+    PanelRightFill,
     /// Paperclip attachment icon.
     #[prop(rename = "paperclip")]
     Paperclip,
@@ -1210,7 +1216,9 @@ impl KitIcons {
             IconName::Moon,
             IconName::Palette,
             IconName::PanelLeft,
+            IconName::PanelLeftFill,
             IconName::PanelRight,
+            IconName::PanelRightFill,
             IconName::Paperclip,
             IconName::Plus,
             IconName::Refresh,
@@ -1328,7 +1336,9 @@ mod tests {
             "moon",
             "palette",
             "panel-left",
+            "panel-left-fill",
             "panel-right",
+            "panel-right-fill",
             "paperclip",
             "plus",
             "refresh",

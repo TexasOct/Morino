@@ -83,9 +83,11 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
     "panel-bottom-open" => "outline/layout-bottombar-expand.svg",
     "panel-left" => "outline/layout-sidebar.svg",
     "panel-left-close" => "outline/layout-sidebar-left-collapse.svg",
+    "panel-left-fill" => "filled/layout-sidebar.svg",
     "panel-left-open" => "outline/layout-sidebar-left-expand.svg",
     "panel-right" => "outline/layout-sidebar-right.svg",
     "panel-right-close" => "outline/layout-sidebar-right-collapse.svg",
+    "panel-right-fill" => "filled/layout-sidebar-right.svg",
     "panel-right-open" => "outline/layout-sidebar-right-expand.svg",
     "paperclip" => "outline/paperclip.svg",
     "pause" => "outline/player-pause.svg",
@@ -246,7 +248,9 @@ mod tests {
             ("star", "star-fill"),
             ("folder", "folder-open"),
             ("window-maximize", "window-restore"),
+            ("panel-left", "panel-left-fill"),
             ("panel-left-open", "panel-left-close"),
+            ("panel-right", "panel-right-fill"),
             ("panel-right-open", "panel-right-close"),
         ] {
             assert_ne!(markup(a).unwrap(), markup(b).unwrap(), "{a} / {b}");

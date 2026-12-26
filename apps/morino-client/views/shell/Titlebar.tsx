@@ -324,18 +324,16 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
           desktop={{ windowDrag: false }}
           selected={isSidebarOpen()}
           accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar")}
+          tooltip={sidebarTooltip(() => t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar"))}
           onPress={() => void runCommand("shell.sidebar")}
-          class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
-            isSidebarOpen() ? GLASS_CLASS.iconActive : GLASS_CLASS.iconQuiet
-          }`}
+          class={`items-center justify-center ${MOTION_CLASS.iconButton} ${GLASS_CLASS.iconQuiet} focus-visible:outline-2 focus-visible:outline-ring`}
           style={{
             width: LAYOUT.titlebarAction,
             height: LAYOUT.titlebarAction,
-            boxShadow: isSidebarOpen() ? glassShadow() : undefined,
           }}
         >
           <Icon
-            name="panel-left"
+            name={isSidebarOpen() ? "panel-left-fill" : "panel-left"}
             size={16}
             tintColor={token(isSidebarOpen() ? "foreground" : "muted-foreground")}
           />
@@ -420,18 +418,16 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
             desktop={{ windowDrag: false }}
             selected={isDrawerOpen()}
             accessibilityLabel={t(isDrawerOpen() ? "shell-hide-inspector" : "shell-show-inspector")}
+            tooltip={sidebarTooltip(() => t(isDrawerOpen() ? "shell-hide-inspector" : "shell-show-inspector"))}
             onPress={() => void runCommand("shell.inspector")}
-            class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
-              isDrawerOpen() ? GLASS_CLASS.iconActive : GLASS_CLASS.iconQuiet
-            }`}
+            class={`items-center justify-center ${MOTION_CLASS.iconButton} ${GLASS_CLASS.iconQuiet} focus-visible:outline-2 focus-visible:outline-ring`}
             style={{
               width: LAYOUT.titlebarAction,
               height: LAYOUT.titlebarAction,
-              boxShadow: isDrawerOpen() ? glassShadow() : undefined,
             }}
           >
             <Icon
-              name="panel-right"
+              name={isDrawerOpen() ? "panel-right-fill" : "panel-right"}
               size={16}
               tintColor={token(isDrawerOpen() ? "foreground" : "muted-foreground")}
             />
@@ -501,7 +497,11 @@ function MobileTitlebar() {
           onPress={() => void runCommand("shell.inspector")}
           class={`h-[32px] w-[32px] items-center justify-center rounded-[9px] hover:bg-hover/80 ${MOTION_CLASS.iconButton}`}
         >
-          <Icon name="panel-right" size={17} tintColor={token("muted-foreground")} />
+          <Icon
+            name={isDrawerOpen() ? "panel-right-fill" : "panel-right"}
+            size={17}
+            tintColor={token(isDrawerOpen() ? "foreground" : "muted-foreground")}
+          />
         </BaseButton>
       </If>
     </View>

@@ -1,6 +1,9 @@
 //! Embedded Fluent resources, active-to-English fallback, and safe diagnostics.
 
-use std::{collections::HashMap, sync::{Arc, OnceLock}};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use morino_domain::settings::locale::SupportedLocale;

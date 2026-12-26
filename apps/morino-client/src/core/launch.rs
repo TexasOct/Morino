@@ -1,9 +1,6 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use crate::{
-    daemon::ProfileId,
-    management::LocalProfile,
-};
+use crate::{daemon::ProfileId, management::LocalProfile};
 
 pub(crate) mod daemons;
 

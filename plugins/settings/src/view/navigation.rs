@@ -6,11 +6,7 @@ use morino_ui_kit::{
     design::{breakpoint, motion, weight},
     input::{search_field_frame, search_inner_input},
     row::section_heading,
-    style::{
-        self, ColorRole, ModernStyled, dimension,
-        shape::MOBILE_CARD,
-        space, typography,
-    },
+    style::{self, ColorRole, ModernStyled, dimension, shape::MOBILE_CARD, space, typography},
 };
 use nsh_core::{LayoutCurve, LayoutTransition, element::Composition, prelude::*};
 

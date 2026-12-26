@@ -5,8 +5,8 @@
 //! and compositions.
 
 use morino_ui_kit::style::{
-    self, ColorRole, ModernStyled, TypeRole, raised_surface, space,
-    typography::SETTINGS_TITLE, weight,
+    self, ColorRole, ModernStyled, TypeRole, raised_surface, space, typography::SETTINGS_TITLE,
+    weight,
 };
 use nsh_base::{ButtonElement, SelectElement};
 use nsh_core::prelude::*;

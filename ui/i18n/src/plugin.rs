@@ -157,18 +157,12 @@ mod tests {
         )
         .with_locale(SupportedLocale::ZhCn, "greeting = 你好\n");
 
-        assert_eq!(
-            catalog.tr(SupportedLocale::ZhCn, "greeting", &[]),
-            "你好"
-        );
+        assert_eq!(catalog.tr(SupportedLocale::ZhCn, "greeting", &[]), "你好");
         assert_eq!(
             catalog.tr(SupportedLocale::ZhCn, "fallback-only", &[]),
             "Fallback"
         );
-        assert_eq!(
-            catalog.tr(SupportedLocale::EnUs, "greeting", &[]),
-            "Hello"
-        );
+        assert_eq!(catalog.tr(SupportedLocale::EnUs, "greeting", &[]), "Hello");
     }
 
     #[test]

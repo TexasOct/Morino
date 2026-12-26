@@ -221,17 +221,12 @@ impl GitState {
     /// Seed one workspace summary for a client test.
     #[cfg(feature = "test-support")]
     pub fn seed_summary_for_test(&self, workspace: WorkspaceKey, summary: WorkspaceGitSummary) {
-        self.data
-            .borrow_mut()
-            .summaries
-            .insert(workspace, summary);
+        self.data.borrow_mut().summaries.insert(workspace, summary);
         self.bump_store(false);
     }
 
     pub fn apply_frame(&self, publication: GitPublication, accept_view: bool) {
-        self.data
-            .borrow_mut()
-            .apply_frame(publication, accept_view);
+        self.data.borrow_mut().apply_frame(publication, accept_view);
         self.bump_store(true);
     }
 
@@ -242,9 +237,7 @@ impl GitState {
 
     /// Remember the pane that opened Git from a drawer for this workspace.
     pub fn remember_source(&self, workspace: WorkspaceKey, resource: ResourceKey) {
-        self.sources_data
-            .borrow_mut()
-            .insert(workspace, resource);
+        self.sources_data.borrow_mut().insert(workspace, resource);
         self.bump_sources();
     }
 

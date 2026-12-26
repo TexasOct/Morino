@@ -25,10 +25,7 @@ pub use state::{GitState, GitStore};
 pub(crate) use worker::GitBindingHandle;
 use worker::{SharedState, shared_state};
 
-use crate::{
-    pane::GitPaneView,
-    reader::GitScope,
-};
+use crate::{pane::GitPaneView, reader::GitScope};
 
 /// The drawer id.
 pub const GIT_DRAWER_KIND: &str = "morino.git";

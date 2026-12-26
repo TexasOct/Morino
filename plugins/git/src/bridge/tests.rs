@@ -59,7 +59,10 @@ fn bridge_projects_snapshot_and_updates_pane_state() {
                         worktree: GitChange::Unchanged,
                         conflicted: false,
                         submodule: None,
-                        index_lines: Some(morino_api::git::GitLineStats { added: 4, removed: 1 }),
+                        index_lines: Some(morino_api::git::GitLineStats {
+                            added: 4,
+                            removed: 1,
+                        }),
                         worktree_lines: None,
                     }],
                 },
@@ -74,8 +77,14 @@ fn bridge_projects_snapshot_and_updates_pane_state() {
     assert!(snap.displayed_repository);
     assert_eq!(snap.status_counts.total, 1);
     assert_eq!(snap.status_counts.staged, 1);
-    assert_eq!(snap.head.as_ref().and_then(|h| h.branch.as_deref()), Some("main"));
-    assert_eq!(snap.head.as_ref().and_then(|h| h.short_oid.as_deref()), Some("01234567"));
+    assert_eq!(
+        snap.head.as_ref().and_then(|h| h.branch.as_deref()),
+        Some("main")
+    );
+    assert_eq!(
+        snap.head.as_ref().and_then(|h| h.short_oid.as_deref()),
+        Some("01234567")
+    );
 
     assert!(commands::update_pane(
         &state,
@@ -87,13 +96,16 @@ fn bridge_projects_snapshot_and_updates_pane_state() {
     assert!(pane.diff_split);
     assert!(pane.folded_paths.contains("src"));
 
-    let _ = (GitCommit {
-        oid: "0".repeat(40),
-        parents: vec![],
-        author: "Ada".into(),
-        committed_at: 0,
-        subject: "init".into(),
-    }, DemandLedger::default());
+    let _ = (
+        GitCommit {
+            oid: "0".repeat(40),
+            parents: vec![],
+            author: "Ada".into(),
+            committed_at: 0,
+            subject: "init".into(),
+        },
+        DemandLedger::default(),
+    );
 }
 
 #[test]
@@ -106,7 +118,8 @@ fn seed_worktree_default_derives_sibling_path() {
 
 #[test]
 fn parse_patch_json_returns_bounded_rows_with_inline_ranges() {
-    let raw = MorinoGit::parse_patch_json("@@ -1,1 +1,1 @@\n-old val\n+new val\n".to_owned(), false);
+    let raw =
+        MorinoGit::parse_patch_json("@@ -1,1 +1,1 @@\n-old val\n+new val\n".to_owned(), false);
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["limited"], false);
     assert_eq!(value["rows"].as_array().unwrap().len(), 3);
@@ -287,7 +300,11 @@ fn bridge_decodes_camelcase_worktree_diff_and_init_actions() {
         }
     })
     .to_string();
-    assert!(commands::update_pane(&binding.state, Some(&ws_json), &wt_patch));
+    assert!(commands::update_pane(
+        &binding.state,
+        Some(&ws_json),
+        &wt_patch
+    ));
     assert_eq!(
         binding
             .state

@@ -394,7 +394,8 @@ impl DaemonPool {
                 expected_backend,
                 result,
             } => {
-                let saved = primary.profile_store()
+                let saved = primary
+                    .profile_store()
                     .and_then(|store| store.add_paired(draft, expected_backend))
                     .map_err(|error| error.to_string());
                 match saved {
@@ -455,7 +456,8 @@ impl DaemonPool {
                 self.sync_catalog(primary);
             }
             Command::LoadProfiles { result } => {
-                let reply = primary.profile_store()
+                let reply = primary
+                    .profile_store()
                     .and_then(|store| store.load())
                     .map_err(|error| error.to_string());
                 let _ = result.try_send(reply);
@@ -494,8 +496,7 @@ impl DaemonPool {
         primary: &BackendOwner,
     ) -> Result<(), String> {
         let draft = crate::daemon::ProfileDraft::from_url(label, url).map_err(|e| e.to_string())?;
-        let store = primary.profile_store()
-            .map_err(|e| e.to_string())?;
+        let store = primary.profile_store().map_err(|e| e.to_string())?;
         let catalog = store.load().map_err(|e| e.to_string())?;
         let edit = if catalog.get(id).is_some() {
             ProfileEdit::Update {
@@ -590,7 +591,8 @@ impl DaemonPool {
                 .is_some_and(|control| control.client().closed_reason().is_none())
                 && let Some(backend) = sec.backend_id()
             {
-                let result = primary.profile_store()
+                let result = primary
+                    .profile_store()
                     .and_then(|store| store.validate_dial(&sec.record, backend));
                 match result {
                     Ok(_) => {
@@ -624,7 +626,8 @@ impl DaemonPool {
             );
         }
         let target =
-            match DaemonTarget::from_profile_record_in(&attempted, primary.credentials_directory()) {
+            match DaemonTarget::from_profile_record_in(&attempted, primary.credentials_directory())
+            {
                 Ok(target) => target,
                 Err(error) => {
                     let message = error.to_string();
@@ -685,7 +688,8 @@ impl DaemonPool {
         if self.active_backend_used_by_other(&service.backend, &attempted.id) {
             return Err(ProfileError::DuplicateBackend.to_string());
         }
-        let installed = primary.profile_store()
+        let installed = primary
+            .profile_store()
             .and_then(|store| store.validate_dial(attempted, &service.backend))
             .map_err(|error| error.to_string())?;
         let backend = service.backend.clone();

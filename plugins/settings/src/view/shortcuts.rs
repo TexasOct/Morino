@@ -100,7 +100,8 @@ fn row(
     if index > 0 {
         row_view = row_view.child(crate::style::settings_hairline());
     }
-    row_view.child(
+    row_view
+        .child(
             view()
                 .flex_row()
                 .items_center()
@@ -245,7 +246,10 @@ fn row(
                                         if row_conflict.get().is_some() || error.get().is_some() {
                                             AdaptiveColor::from(style::color(ColorRole::Danger))
                                         } else {
-                                            AdaptiveColor::from(style::tint(ColorRole::Accent, 0.55))
+                                            AdaptiveColor::from(style::tint(
+                                                ColorRole::Accent,
+                                                0.55,
+                                            ))
                                         }
                                     })
                                     .bg(move || {

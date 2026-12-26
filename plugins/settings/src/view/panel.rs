@@ -894,36 +894,26 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
                     .flex_1()
                     .m(px(space::XS))
                     .gap(px(3.0))
-                    .child(
-                        view()
-                            .h(px(4.0))
-                            .rounded(px(shape::INLINE))
-                            .bg(move || {
-                                fixed(
-                                    if dark {
-                                        ColorRole::Raised
-                                    } else {
-                                        ColorRole::Border
-                                    },
-                                    dark,
-                                )
-                            }),
-                    )
-                    .child(
-                        view()
-                            .flex_1()
-                            .rounded(px(shape::INLINE))
-                            .bg(move || {
-                                fixed(
-                                    if dark {
-                                        ColorRole::Chrome
-                                    } else {
-                                        ColorRole::Inset
-                                    },
-                                    dark,
-                                )
-                            }),
-                    ),
+                    .child(view().h(px(4.0)).rounded(px(shape::INLINE)).bg(move || {
+                        fixed(
+                            if dark {
+                                ColorRole::Raised
+                            } else {
+                                ColorRole::Border
+                            },
+                            dark,
+                        )
+                    }))
+                    .child(view().flex_1().rounded(px(shape::INLINE)).bg(move || {
+                        fixed(
+                            if dark {
+                                ColorRole::Chrome
+                            } else {
+                                ColorRole::Inset
+                            },
+                            dark,
+                        )
+                    })),
             )
     };
     view()

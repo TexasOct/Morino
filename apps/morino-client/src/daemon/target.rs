@@ -69,7 +69,10 @@ impl DaemonTarget {
 
     #[cfg(test)]
     pub(crate) fn from_profile_record(record: &ProfileRecord) -> Result<Self, ProfileError> {
-        Self::from_profile_record_in(record, &crate::persistence::preferences::paired_credentials_directory())
+        Self::from_profile_record_in(
+            record,
+            &crate::persistence::preferences::paired_credentials_directory(),
+        )
     }
 
     pub(crate) fn from_profile_record_in(

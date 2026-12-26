@@ -41,9 +41,8 @@ pub(crate) fn hosts_directory() -> PathBuf {
 /// Read-only local settings bootstrap. No daemon identity, registry or live
 /// workspace authority is needed for these client-global fields.
 pub fn load_local_preferences(directory: &Path) -> Result<SettingsPreferences, String> {
-    let document =
-        ClientPreferenceStore::read_local_document(&preferences_path(directory))
-            .map_err(|error| error.to_string())?;
+    let document = ClientPreferenceStore::read_local_document(&preferences_path(directory))
+        .map_err(|error| error.to_string())?;
     Ok(
         document.map_or_else(Default::default, |document| SettingsPreferences {
             appearance: document.appearance,

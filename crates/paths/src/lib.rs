@@ -128,9 +128,7 @@ impl UserPaths {
         if self.legacy_layout {
             self.root.join("update-coordination")
         } else {
-            self.root
-                .join("runtime")
-                .join("update-coordination")
+            self.root.join("runtime").join("update-coordination")
         }
     }
     pub fn runtime_history_store(&self) -> PathBuf {
@@ -164,10 +162,7 @@ impl UserPaths {
         if self.legacy_layout {
             self.data.join("remote-tls")
         } else {
-            self.root
-                .join("secrets")
-                .join("daemon")
-                .join("remote-tls")
+            self.root.join("secrets").join("daemon").join("remote-tls")
         }
     }
     pub fn paired_credentials(&self) -> PathBuf {
@@ -313,10 +308,7 @@ mod tests {
         let expected_root = default_root(Path::new("/users/example"), cfg!(target_os = "ios"));
         assert_eq!(paths.root(), expected_root);
         assert_eq!(paths.data(), expected_root.join("data/daemon"));
-        assert_eq!(
-            paths.sessions(),
-            expected_root.join("data/agents/sessions")
-        );
+        assert_eq!(paths.sessions(), expected_root.join("data/agents/sessions"));
         assert_eq!(paths.client(), expected_root.join("data/client"));
         assert_eq!(paths.runtime(), expected_root.join("runtime/daemon"));
         assert_eq!(
@@ -381,10 +373,7 @@ mod tests {
             paths.supervisor_runtime(),
             Path::new("/isolated/data/manager/local")
         );
-        assert_eq!(
-            paths.remote_tls(),
-            Path::new("/isolated/data/remote-tls")
-        );
+        assert_eq!(paths.remote_tls(), Path::new("/isolated/data/remote-tls"));
         assert_eq!(
             paths.paired_credentials(),
             Path::new("/isolated/client/paired-credentials")
@@ -402,10 +391,7 @@ mod tests {
         assert!(!paths.legacy_layout());
         assert_eq!(paths.root(), Path::new("/isolated/morino"));
         assert_eq!(paths.data(), Path::new("/isolated/daemon"));
-        assert_eq!(
-            paths.client(),
-            Path::new("/isolated/morino/data/client")
-        );
+        assert_eq!(paths.client(), Path::new("/isolated/morino/data/client"));
         assert_eq!(
             paths.runtime(),
             Path::new("/isolated/morino/runtime/daemon")

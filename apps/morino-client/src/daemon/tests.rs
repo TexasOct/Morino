@@ -538,9 +538,10 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
     assert_eq!(store.load().unwrap(), saved);
     assert!(saved.get(&profile_id).is_some());
 
-    let legacy_err = credentials::CredentialStore::new(&container.join(".morino/client/paired-credentials"))
-        .save(&creds)
-        .unwrap_err();
+    let legacy_err =
+        credentials::CredentialStore::new(&container.join(".morino/client/paired-credentials"))
+            .save(&creds)
+            .unwrap_err();
     assert_eq!(legacy_err.kind(), io::ErrorKind::PermissionDenied);
     assert!(!container.join(".morino").exists());
 }

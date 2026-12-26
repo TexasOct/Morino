@@ -20,8 +20,8 @@ pub(crate) fn install_connection_services(
 ) {
     if let Some(workspace) = connection.feature::<WorkspaceHandle>().cloned() {
         use morino_ui_sessions::surface::{
-            BranchQuery, DraftCatalog, DraftOrigin, DraftWorktreeProvisioner,
-            DraftWorktreeRequest, SettingsQuery,
+            BranchQuery, DraftCatalog, DraftOrigin, DraftWorktreeProvisioner, DraftWorktreeRequest,
+            SettingsQuery,
         };
         // Registry commands use the control connection's epoch. Workspace
         // observation has its own epoch, even on the same daemon.
@@ -61,61 +61,66 @@ pub(crate) fn install_connection_services(
         }));
 
         let creator_link = Rc::downgrade(connection);
-        services.services.register(Rc::new(DraftWorktreeProvisioner(
-            Rc::new(move |req: DraftWorktreeRequest| {
-                let worker = workspace.clone();
-                let link = creator_link.clone();
-                Box::pin(async move {
-                    let origin = req.origin;
-                    let receipt = worker.create_workspace(
-                        origin.request,
-                        origin.registry.clone(),
-                        origin.project.clone(),
-                        req.title,
-                        Some(req.worktree_base),
-                    )?;
-                    if let Some(connection) = link.upgrade() {
-                        connection.wake_worker();
-                    }
-                    let resolved = nsh_core::element::blocking(move || {
-                        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-                        loop {
-                            match receipt.try_lock() {
-                                Ok(mut slot) => {
-                                    if let Some(result) = slot.take() {
-                                        return Some(result);
-                                    }
-                                }
-                                Err(TryLockError::WouldBlock) => {}
-                                Err(_) => return None,
-                            }
-                            if std::time::Instant::now() >= deadline {
-                                return None;
-                            }
-                            std::thread::sleep(Duration::from_millis(25));
+        services
+            .services
+            .register(Rc::new(DraftWorktreeProvisioner(Rc::new(
+                move |req: DraftWorktreeRequest| {
+                    let worker = workspace.clone();
+                    let link = creator_link.clone();
+                    Box::pin(async move {
+                        let origin = req.origin;
+                        let receipt = worker.create_workspace(
+                            origin.request,
+                            origin.registry.clone(),
+                            origin.project.clone(),
+                            req.title,
+                            Some(req.worktree_base),
+                        )?;
+                        if let Some(connection) = link.upgrade() {
+                            connection.wake_worker();
                         }
+                        let resolved = nsh_core::element::blocking(move || {
+                            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                            loop {
+                                match receipt.try_lock() {
+                                    Ok(mut slot) => {
+                                        if let Some(result) = slot.take() {
+                                            return Some(result);
+                                        }
+                                    }
+                                    Err(TryLockError::WouldBlock) => {}
+                                    Err(_) => return None,
+                                }
+                                if std::time::Instant::now() >= deadline {
+                                    return None;
+                                }
+                                std::thread::sleep(Duration::from_millis(25));
+                            }
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        let (key, parent) = resolved.ok_or_else(|| {
+                            "Workspace creation timed out or stopped".to_owned()
+                        })??;
+                        if parent != origin.project || key.backend != origin.registry.backend {
+                            return Err(
+                                "Created workspace did not match the selected project".into()
+                            );
+                        }
+                        let connection = link
+                            .upgrade()
+                            .ok_or_else(|| "Workspace connection stopped".to_owned())?;
+                        let select_request = connection.select_provisioned(
+                            key.clone(),
+                            origin.request,
+                            origin.registry,
+                            parent,
+                        )?;
+                        connection.wake_worker();
+                        Ok((key, select_request))
                     })
-                    .await
-                    .ok()
-                    .flatten();
-                    let (key, parent) = resolved
-                        .ok_or_else(|| "Workspace creation timed out or stopped".to_owned())??;
-                    if parent != origin.project || key.backend != origin.registry.backend {
-                        return Err("Created workspace did not match the selected project".into());
-                    }
-                    let connection = link
-                        .upgrade()
-                        .ok_or_else(|| "Workspace connection stopped".to_owned())?;
-                    let select_request = connection.select_provisioned(
-                        key.clone(),
-                        origin.request,
-                        origin.registry,
-                        parent,
-                    )?;
-                    connection.wake_worker();
-                    Ok((key, select_request))
-                })
-            }),
-        )));
+                },
+            ))));
     }
 }

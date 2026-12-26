@@ -22,8 +22,11 @@ pub(in crate::backend) fn resolve(
     if !matches!(base.len(), 40 | 64) || !base.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(WireBackendError::invalid("A full base commit is required"));
     }
-    let path = allocate(daemon.worktrees_root(), &controller.repository().worktree_root)
-        .map_err(|error| WireBackendError::invalid(format!("Cannot allocate worktree: {error}")))?;
+    let path = allocate(
+        daemon.worktrees_root(),
+        &controller.repository().worktree_root,
+    )
+    .map_err(|error| WireBackendError::invalid(format!("Cannot allocate worktree: {error}")))?;
     let name = path
         .file_name()
         .expect("generated worktree name")

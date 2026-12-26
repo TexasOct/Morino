@@ -88,8 +88,10 @@ fn enqueue_and_refuse_all_settles_pending_draft_and_rename() {
 
 #[test]
 fn registry_capture_command_supports_connected_secondary_daemon() {
+    use crate::snapshot::{
+        DaemonEndpointSummary, DaemonRow, MemberFeedState, ProjectRow, WorkspaceRow,
+    };
     use morino_api::snapshots::RegistryVersion;
-    use crate::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState, ProjectRow, WorkspaceRow};
 
     let primary_backend = BackendId::parse("primary").unwrap();
     let remote_backend = BackendId::parse("remote").unwrap();
@@ -161,7 +163,10 @@ fn registry_capture_command_supports_connected_secondary_daemon() {
         naming,
     })
     .command(&snap, "New");
-    assert!(ws_cmd.is_ok(), "secondary workspace rename must succeed: {ws_cmd:?}");
+    assert!(
+        ws_cmd.is_ok(),
+        "secondary workspace rename must succeed: {ws_cmd:?}"
+    );
 
     let proj_cmd = RegistryCapture::Project(ProjectCapture {
         request: 5,
@@ -171,5 +176,8 @@ fn registry_capture_command_supports_connected_secondary_daemon() {
         version,
     })
     .command(&snap, "RenamedApp");
-    assert!(proj_cmd.is_ok(), "secondary project rename must succeed: {proj_cmd:?}");
+    assert!(
+        proj_cmd.is_ok(),
+        "secondary project rename must succeed: {proj_cmd:?}"
+    );
 }

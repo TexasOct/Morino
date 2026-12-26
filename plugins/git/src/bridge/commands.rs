@@ -10,7 +10,7 @@ use morino_api::{
         GitRepository, GitWorktreeCheckout, GitWorktreeDiffRequest,
     },
 };
-use morino_ui_surface::plugin::{ResourceKey, RequestKind};
+use morino_ui_surface::plugin::{RequestKind, ResourceKey};
 use serde::Deserialize;
 
 use super::{
@@ -28,7 +28,11 @@ use crate::{
 };
 
 #[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum ActionDto {
     Observe,
     Probe,
@@ -159,8 +163,8 @@ fn to_repo(dto: &RepositoryDto) -> GitRepository {
 }
 
 fn to_target(dto: &CommitTargetDto) -> Result<GitCommitTarget, String> {
-    let backend = BackendId::parse(&dto.service.backend)
-        .map_err(|_| "Invalid backend id".to_owned())?;
+    let backend =
+        BackendId::parse(&dto.service.backend).map_err(|_| "Invalid backend id".to_owned())?;
     let workspace: WorkspaceKey =
         serde_json::from_str(&dto.workspace_key).map_err(|e| e.to_string())?;
     let epoch = dto
@@ -191,8 +195,12 @@ fn to_file(dto: &CommitFileDto) -> Result<GitCommitFile, String> {
     };
     let path = GitPath::new(bytes).map_err(str::to_owned)?;
     let original_path = match (&dto.original_path_bytes, &dto.original_path) {
-        (Some(bytes), _) if !bytes.is_empty() => Some(GitPath::new(bytes.clone()).map_err(str::to_owned)?),
-        (_, Some(text)) if !text.is_empty() => Some(GitPath::new(text.as_bytes().to_vec()).map_err(str::to_owned)?),
+        (Some(bytes), _) if !bytes.is_empty() => {
+            Some(GitPath::new(bytes.clone()).map_err(str::to_owned)?)
+        }
+        (_, Some(text)) if !text.is_empty() => {
+            Some(GitPath::new(text.as_bytes().to_vec()).map_err(str::to_owned)?)
+        }
         _ => None,
     };
     Ok(GitCommitFile {
@@ -208,7 +216,9 @@ fn to_file(dto: &CommitFileDto) -> Result<GitCommitFile, String> {
 
 fn to_filter(dto: &GraphFilterDto) -> Result<GitGraphFilter, String> {
     let path = match (&dto.path_bytes, &dto.path) {
-        (Some(bytes), _) if !bytes.is_empty() => Some(GitPath::new(bytes.clone()).map_err(str::to_owned)?),
+        (Some(bytes), _) if !bytes.is_empty() => {
+            Some(GitPath::new(bytes.clone()).map_err(str::to_owned)?)
+        }
         (_, Some(text)) if !text.trim().is_empty() => {
             let trimmed = text.trim().trim_end_matches('/');
             if trimmed.is_empty() {
@@ -287,9 +297,9 @@ pub(crate) fn submit_action(
     let action_res: Result<GitAction, String> = match dto {
         ActionDto::Observe => Ok(GitAction::Observe),
         ActionDto::Probe => Ok(GitAction::Probe),
-        ActionDto::LogLatest { count } => {
-            Ok(GitAction::Log(GitLogPage::Latest(count.unwrap_or(LOG_PAGE))))
-        }
+        ActionDto::LogLatest { count } => Ok(GitAction::Log(GitLogPage::Latest(
+            count.unwrap_or(LOG_PAGE),
+        ))),
         ActionDto::LogOlder { skip, count } => Ok(GitAction::Log(GitLogPage::Older {
             skip,
             count: count.unwrap_or(LOG_PAGE),
@@ -399,13 +409,15 @@ pub(crate) fn submit_action(
                 },
             })
         }
-        ActionDto::AddWorktree { path, branch } => Ok(GitAction::Mutate(GitMutation::AddWorktree {
-            path: PathBuf::from(path.trim()),
-            checkout: GitWorktreeCheckout::NewBranch {
-                name: branch.trim().to_owned(),
-                start_point: None,
-            },
-        })),
+        ActionDto::AddWorktree { path, branch } => {
+            Ok(GitAction::Mutate(GitMutation::AddWorktree {
+                path: PathBuf::from(path.trim()),
+                checkout: GitWorktreeCheckout::NewBranch {
+                    name: branch.trim().to_owned(),
+                    start_point: None,
+                },
+            }))
+        }
         ActionDto::AddRemote { name, url } => {
             let name = name.trim();
             Ok(GitAction::Mutate(GitMutation::AddRemote {
@@ -495,13 +507,9 @@ struct HistoryFilePatchDto {
     file: CommitFileDto,
 }
 
-pub(crate) fn update_pane(
-    state: &GitState,
-    workspace_key: Option<&str>,
-    patch_json: &str,
-) -> bool {
-    let Some(ws) = parse_workspace_key(workspace_key)
-        .or_else(|| state.scope().map(|s| s.workspace))
+pub(crate) fn update_pane(state: &GitState, workspace_key: Option<&str>, patch_json: &str) -> bool {
+    let Some(ws) =
+        parse_workspace_key(workspace_key).or_else(|| state.scope().map(|s| s.workspace))
     else {
         return false;
     };
@@ -705,7 +713,10 @@ pub(crate) fn prepare_open_tile(
     OpenTileResultDto {
         ok: true,
         filter_cleared,
-        resource_key: Some(format!("git:{}", serde_json::to_string(&scope.workspace).unwrap_or_default())),
+        resource_key: Some(format!(
+            "git:{}",
+            serde_json::to_string(&scope.workspace).unwrap_or_default()
+        )),
         error_key: None,
     }
 }

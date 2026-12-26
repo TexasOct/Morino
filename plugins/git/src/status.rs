@@ -107,8 +107,8 @@ pub(crate) fn tone(change: GitChange) -> morino_ui_kit::style::ColorRole {
 
 #[cfg(test)]
 mod tests {
-    use morino_ui_kit::style::ColorRole;
     use super::*;
+    use morino_ui_kit::style::ColorRole;
 
     #[test]
     fn file_name_tone_uses_the_git_change_roles() {

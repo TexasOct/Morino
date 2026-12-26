@@ -9,8 +9,8 @@ use morino_api::{
     WorkspaceKey,
     git::{
         GitBranch, GitBranchNode, GitBranchTopology, GitChange, GitCommit, GitCommitFile,
-        GitCommitTarget, GitDiffContent, GitDiffSide, GitGraphCursor, GitGraphFilter,
-        GitLineStats, GitRepository, GitStatus, GitUnusable, GitWorktree,
+        GitCommitTarget, GitDiffContent, GitDiffSide, GitGraphCursor, GitGraphFilter, GitLineStats,
+        GitRepository, GitStatus, GitUnusable, GitWorktree,
     },
 };
 use morino_domain::settings::locale::SupportedLocale;
@@ -273,13 +273,14 @@ fn count_patch_lines(raw: &str) -> LineStatsDto {
 
 fn project_diff_content(content: &GitDiffContent, expanded: bool) -> DiffContentDto {
     match content {
-        GitDiffContent::Text(patch_str) | GitDiffContent::Sides { patch: patch_str, .. } => {
-            DiffContentDto::Text {
-                lines: count_patch_lines(patch_str),
-                parsed: project_patch(patch_str, expanded),
-                patch: patch_str.clone(),
-            }
-        }
+        GitDiffContent::Text(patch_str)
+        | GitDiffContent::Sides {
+            patch: patch_str, ..
+        } => DiffContentDto::Text {
+            lines: count_patch_lines(patch_str),
+            parsed: project_patch(patch_str, expanded),
+            patch: patch_str.clone(),
+        },
         GitDiffContent::Binary {
             before_bytes,
             after_bytes,
@@ -362,9 +363,8 @@ fn project_worktree(wt: &GitWorktree) -> TopologyWorktreeDto {
 }
 
 fn node_status(node: &GitBranchNode, baseline: Option<&str>) -> &'static str {
-    let merged = node.ahead == Some(0)
-        && node.behind.is_some_and(|b| b > 0)
-        && node.parent.is_some();
+    let merged =
+        node.ahead == Some(0) && node.behind.is_some_and(|b| b > 0) && node.parent.is_some();
     if baseline == Some(node.branch.reference.as_str()) {
         if node.branch.current {
             "baselineHead"
@@ -434,9 +434,12 @@ fn order_topology_nodes<'a>(topology: &'a GitBranchTopology) -> Vec<(&'a GitBran
         .nodes
         .iter()
         .filter(|n| {
-            n.parent
-                .as_deref()
-                .is_none_or(|p| !topology.nodes.iter().any(|other| other.branch.reference == p))
+            n.parent.as_deref().is_none_or(|p| {
+                !topology
+                    .nodes
+                    .iter()
+                    .any(|other| other.branch.reference == p)
+            })
         })
         .collect();
     roots.sort_by(|a, b| {
@@ -477,10 +480,14 @@ fn project_pane_state(pane: &GitPaneState) -> PaneStateDto {
         topology_branch: pane.topology_branch.clone(),
         graph_filter: project_filter(&pane.graph_filter),
         topology_rail_ratio: pane.topology_rail_ratio,
-        history_file: pane.files.history.as_ref().map(|h| HistoryFileSelectionDto {
-            target: project_target(&h.target),
-            file: project_file(&h.file),
-        }),
+        history_file: pane
+            .files
+            .history
+            .as_ref()
+            .map(|h| HistoryFileSelectionDto {
+                target: project_target(&h.target),
+                file: project_file(&h.file),
+            }),
         worktree_file: pane.files.worktree.as_ref().map(|w| WorktreeFileDto {
             workspace_key: serde_json::to_string(&w.workspace).unwrap_or_default(),
             repository: project_repo(&w.repository),
@@ -562,7 +569,11 @@ pub(crate) fn project_snapshot(
     let displayed_status = view.displayed_status();
     let head_oid = displayed_status
         .and_then(|s| s.head.oid.as_deref())
-        .or_else(|| view.snapshot.as_ref().and_then(|s| s.value.status.head.oid.as_deref()));
+        .or_else(|| {
+            view.snapshot
+                .as_ref()
+                .and_then(|s| s.value.status.head.oid.as_deref())
+        });
     let head = displayed_status
         .or_else(|| view.snapshot.as_ref().map(|s| &s.value.status))
         .map(|status| HeadDto {
@@ -577,8 +588,13 @@ pub(crate) fn project_snapshot(
 
     let repo = view.observed_repository();
     let status_version = displayed_status.map_or(0, GitStatus::version).to_string();
-    let (status_counts, status_groups, ordered_files) =
-        project_status_groups(displayed_status, repo, view.scope.as_ref().map(|s| &s.workspace), &pane.folded_paths, options.worktree_flat);
+    let (status_counts, status_groups, ordered_files) = project_status_groups(
+        displayed_status,
+        repo,
+        view.scope.as_ref().map(|s| &s.workspace),
+        &pane.folded_paths,
+        options.worktree_flat,
+    );
 
     let linked_wt_path = view
         .snapshot
@@ -591,14 +607,16 @@ pub(crate) fn project_snapshot(
             .as_ref()
             .map(|p| p.default_branch.clone())
             .filter(|b| !b.is_empty())
-            .or_else(|| {
-                (!view.setup.branch.is_empty()).then(|| view.setup.branch.clone())
-            })
+            .or_else(|| (!view.setup.branch.is_empty()).then(|| view.setup.branch.clone()))
             .unwrap_or_else(|| "main".to_owned()),
-        identity: view.probe.as_ref().and_then(|p| p.identity.as_ref()).map(|id| IdentityDto {
-            name: id.name.clone(),
-            email: id.email.clone(),
-        }),
+        identity: view
+            .probe
+            .as_ref()
+            .and_then(|p| p.identity.as_ref())
+            .map(|id| IdentityDto {
+                name: id.name.clone(),
+                email: id.email.clone(),
+            }),
         initialized: view.setup.initialized,
         busy: view.setup.busy.map(|s| setup_step_name(s).to_owned()),
         refusal: view.setup.refusal.clone(),
@@ -781,10 +799,7 @@ fn project_graph(view: &GitView, head_oid: Option<&str>, i18n: &mut I18n) -> Gra
             rows: Vec::new(),
         };
     };
-    let linear = view
-        .graph_filter
-        .as_ref()
-        .is_some_and(|f| f.first_parent);
+    let linear = view.graph_filter.as_ref().is_some_and(|f| f.first_parent);
     let lanes = graph::compute_graph_layout(&obs.value.commits, linear);
 
     // Map commit OID -> ref pills (HEAD, local branches, remotes, tags).
@@ -913,22 +928,18 @@ fn project_selected_commit(
                 filtered_lines.push(line);
             }
             let flat = options.inspector_flat || query.is_some();
-            let file_rows = changes::rows_with_mode(
-                &filtered_files,
-                &filtered_lines,
-                &pane.folded_paths,
-                flat,
-            )
-            .into_iter()
-            .map(|mut row| {
-                // Remap filtered index back to the full `changes_val.files` index.
-                if let Some(local_idx) = row.file {
-                    let matched_file = &filtered_files[local_idx];
-                    row.file = changes_val.files.iter().position(|f| f == matched_file);
-                }
-                project_change_row(row)
-            })
-            .collect();
+            let file_rows =
+                changes::rows_with_mode(&filtered_files, &filtered_lines, &pane.folded_paths, flat)
+                    .into_iter()
+                    .map(|mut row| {
+                        // Remap filtered index back to the full `changes_val.files` index.
+                        if let Some(local_idx) = row.file {
+                            let matched_file = &filtered_files[local_idx];
+                            row.file = changes_val.files.iter().position(|f| f == matched_file);
+                        }
+                        project_change_row(row)
+                    })
+                    .collect();
 
             CommitChangesDto {
                 subject: changes_val.commit.subject.clone(),
@@ -955,7 +966,12 @@ fn project_selected_commit(
                 refs: changes_val.refs.iter().map(|r| ref_pill(r)).collect(),
                 totals: sum_lines(changes_val.lines.iter().copied()),
                 files: changes_val.files.iter().map(project_file).collect(),
-                file_lines: changes_val.lines.iter().copied().map(project_lines).collect(),
+                file_lines: changes_val
+                    .lines
+                    .iter()
+                    .copied()
+                    .map(project_lines)
+                    .collect(),
                 file_rows,
             }
         })
@@ -1131,7 +1147,8 @@ fn project_topology(view: &GitView, i18n: &mut I18n, head_oid: Option<&str>) -> 
                 .iter()
                 .filter(|wt| {
                     wt.branch.as_deref() == Some(node.branch.reference.as_str())
-                        || wt.branch.as_deref() == Some(branch_name(&node.branch.reference).as_str())
+                        || wt.branch.as_deref()
+                            == Some(branch_name(&node.branch.reference).as_str())
                 })
                 .map(project_worktree)
                 .collect();

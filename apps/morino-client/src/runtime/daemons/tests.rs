@@ -332,7 +332,13 @@ fn host_profile_crud_works_offline_and_refuses_stale_edits() {
         .unwrap()
         .unwrap();
     assert!(removed.profiles.is_empty());
-    assert_eq!(ProfileStore::new(client.join("hosts")).unwrap().load().unwrap(), removed);
+    assert_eq!(
+        ProfileStore::new(client.join("hosts"))
+            .unwrap()
+            .load()
+            .unwrap(),
+        removed
+    );
     connection.stop();
 }
 

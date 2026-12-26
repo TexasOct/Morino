@@ -298,7 +298,11 @@ fn CatalogHarness() -> impl IntoElement {
                 isolated: false,
             })
         }),
-        branches: Rc::new(|_| Ok(BranchQuery { poll: Box::new(|| Some(Ok(Vec::new()))) })),
+        branches: Rc::new(|_| {
+            Ok(BranchQuery {
+                poll: Box::new(|| Some(Ok(Vec::new()))),
+            })
+        }),
         discover: Rc::new(|scope, agent| {
             assert_eq!(scope.workspace, Some(key().workspace));
             assert_eq!(scope.registry.epoch, 37);
@@ -387,7 +391,11 @@ fn agent_change_triggers_follow_up_discovery_and_confirms_new_agent() {
                     isolated: false,
                 })
             }),
-            branches: Rc::new(|_| Ok(BranchQuery { poll: Box::new(|| Some(Ok(Vec::new()))) })),
+            branches: Rc::new(|_| {
+                Ok(BranchQuery {
+                    poll: Box::new(|| Some(Ok(Vec::new()))),
+                })
+            }),
             discover: Rc::new(|_, agent| {
                 CALLS.with_borrow_mut(|items| items.push(agent.clone()));
                 let active = agent.unwrap_or_else(|| "local".to_owned());
@@ -2200,6 +2208,9 @@ fn draft_checkout_reports_ready_when_isolated_and_ignores_worktree_base() {
     assert_eq!(controls.worktree_base(), None);
 
     isolated_sig.set(true);
-    assert!(ready.get_untracked(), "already isolated workspace stays ready");
+    assert!(
+        ready.get_untracked(),
+        "already isolated workspace stays ready"
+    );
     assert_eq!(controls.worktree_base(), None);
 }

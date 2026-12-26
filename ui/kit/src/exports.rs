@@ -1368,8 +1368,14 @@ mod tests {
 
         let file_light = KitIcons::file_icon("main.rs".to_owned(), false);
         let file_dark = KitIcons::file_icon("main.rs".to_owned(), true);
-        assert!(file_light.starts_with("<svg"), "file light SVG must start with <svg");
-        assert!(file_dark.starts_with("<svg"), "file dark SVG must start with <svg");
+        assert!(
+            file_light.starts_with("<svg"),
+            "file light SVG must start with <svg"
+        );
+        assert!(
+            file_dark.starts_with("<svg"),
+            "file dark SVG must start with <svg"
+        );
         let folder_closed = KitIcons::folder_icon("src".to_owned(), false, true);
         let folder_open = KitIcons::folder_icon("src".to_owned(), true, true);
         assert!(folder_closed.starts_with("<svg"));
@@ -1378,11 +1384,26 @@ mod tests {
 
         let light_mark = KitIcons::brand_mark(false);
         let dark_mark = KitIcons::brand_mark(true);
-        assert!(light_mark.starts_with("<svg"), "light mark must start with <svg");
-        assert!(dark_mark.starts_with("<svg"), "dark mark must start with <svg");
-        assert_ne!(light_mark, dark_mark, "light and dark brand marks must differ");
-        assert!(light_mark.contains("#161616"), "light mark keeps base triad ink");
-        assert!(dark_mark.contains("#F2F2F2"), "dark mark derives light triad ink");
+        assert!(
+            light_mark.starts_with("<svg"),
+            "light mark must start with <svg"
+        );
+        assert!(
+            dark_mark.starts_with("<svg"),
+            "dark mark must start with <svg"
+        );
+        assert_ne!(
+            light_mark, dark_mark,
+            "light and dark brand marks must differ"
+        );
+        assert!(
+            light_mark.contains("#161616"),
+            "light mark keeps base triad ink"
+        );
+        assert!(
+            dark_mark.contains("#F2F2F2"),
+            "dark mark derives light triad ink"
+        );
 
         assert!((KitMaterial::sky_opacity(50.0) - 0.79).abs() < 1e-6);
         assert!(KitMaterial::enabled(

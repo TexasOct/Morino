@@ -13,8 +13,7 @@
 //! the upgrade before any state moves.
 
 use std::{
-    fs,
-    io,
+    fs, io,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -172,14 +171,8 @@ fn migration_pairs(paths: &UserPaths) -> Vec<(PathBuf, PathBuf)> {
         (root.join("surface"), paths.surface()),
         (root.join("sessions"), paths.sessions().to_path_buf()),
         (root.join("run"), paths.runtime()),
-        (
-            root.join("manager/local"),
-            paths.supervisor_runtime(),
-        ),
-        (
-            root.join("remote-tls"),
-            paths.remote_tls(),
-        ),
+        (root.join("manager/local"), paths.supervisor_runtime()),
+        (root.join("remote-tls"), paths.remote_tls()),
         (
             root.join("runtime-history-store"),
             paths.runtime_history_store(),
@@ -212,7 +205,10 @@ fn migrate_client(paths: &UserPaths) -> io::Result<()> {
     }
 
     // Client documents keep their lifecycle grouping under `data/client`.
-    move_path(&client.join("client-state-v4.json"), &client.join("preferences.json"))?;
+    move_path(
+        &client.join("client-state-v4.json"),
+        &client.join("preferences.json"),
+    )?;
     move_path(
         &client.join("daemon-profiles-v1.json"),
         &client.join("hosts/profiles.json"),
@@ -257,10 +253,7 @@ fn migrate_client(paths: &UserPaths) -> io::Result<()> {
         &client.join("sessions/bookmarks"),
     )?;
     move_path(&client.join("chromium"), &client.join("browser/profile"))?;
-    move_path(
-        &client.join("syntax-resources"),
-        &client.join("syntax"),
-    )?;
+    move_path(&client.join("syntax-resources"), &client.join("syntax"))?;
     move_path(
         &client.join("notifications-v1.redb"),
         &client.join("notifications.redb"),
@@ -272,10 +265,7 @@ fn migrate_client(paths: &UserPaths) -> io::Result<()> {
 
     // Update downloads are disposable caches; the selected channel stays with
     // client configuration.
-    move_path(
-        &client.join("updates/downloads"),
-        &paths.updater_cache(),
-    )?;
+    move_path(&client.join("updates/downloads"), &paths.updater_cache())?;
     move_path(
         &client.join("updates/channel-v1"),
         &client.join("updates/channel"),
@@ -285,11 +275,7 @@ fn migrate_client(paths: &UserPaths) -> io::Result<()> {
             let name = entry.file_name();
             let name_text = name.to_string_lossy();
             if name_text.starts_with("ota-") {
-                let target = paths
-                    .root()
-                    .join("cache")
-                    .join("updater")
-                    .join(&name);
+                let target = paths.root().join("cache").join("updater").join(&name);
                 move_path(&entry.path(), &target)?;
             }
         }
@@ -320,10 +306,7 @@ fn move_path(source: &Path, target: &Path) -> io::Result<bool> {
     if metadata.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!(
-                "refusing to migrate symlinked path {}",
-                source.display()
-            ),
+            format!("refusing to migrate symlinked path {}", source.display()),
         ));
     }
     if exists(target) {
@@ -368,10 +351,7 @@ fn write_marker(root: &Path) -> io::Result<()> {
     if exists(&target) {
         return Ok(());
     }
-    let temp = root.join(format!(
-        ".{LAYOUT_MARKER}.{}.tmp",
-        std::process::id()
-    ));
+    let temp = root.join(format!(".{LAYOUT_MARKER}.{}.tmp", std::process::id()));
     let body = format!("{{\"version\":{LAYOUT_VERSION}}}\n");
     fs::write(&temp, body)?;
     match fs::rename(&temp, &target) {

@@ -624,10 +624,8 @@ fn bridge_drawer_observes_distinct_worktrees_and_reports_presence_states() {
         client_directory: std::env::temp_dir(),
     };
     let (handle, mut rx) = GitHandle::for_test_with_rx(env);
-    let binding = super::worker::GitBinding::new(
-        Some(handle),
-        &nsh_core::prelude::Owner::current(),
-    );
+    let binding =
+        super::worker::GitBinding::new(Some(handle), &nsh_core::prelude::Owner::current());
     let demands = DemandLedger::default();
     crate::bridge::install_runtime(binding.clone(), demands.clone());
 
@@ -660,7 +658,10 @@ fn bridge_drawer_observes_distinct_worktrees_and_reports_presence_states() {
     assert_eq!(res["ok"], true);
     let intent_main = rx.try_recv().expect("main observe intent");
     assert_eq!(intent_main.scope.workspace, ws_main);
-    assert!(matches!(intent_main.action, crate::reader::GitAction::Observe));
+    assert!(matches!(
+        intent_main.action,
+        crate::reader::GitAction::Observe
+    ));
 
     // 2. Switching to a second linked worktree of the same repository submits independently.
     binding.state.apply_snapshot(GitPublication {
@@ -684,7 +685,10 @@ fn bridge_drawer_observes_distinct_worktrees_and_reports_presence_states() {
     assert_eq!(res["ok"], true);
     let intent_wt = rx.try_recv().expect("worktree observe intent");
     assert_eq!(intent_wt.scope.workspace, ws_wt);
-    assert!(matches!(intent_wt.action, crate::reader::GitAction::Observe));
+    assert!(matches!(
+        intent_wt.action,
+        crate::reader::GitAction::Observe
+    ));
 
     // 3. Stale workspace key is refused.
     let stale: serde_json::Value = serde_json::from_str(&MorinoGit::submit_action_json(
@@ -707,11 +711,8 @@ fn bridge_drawer_observes_distinct_worktrees_and_reports_presence_states() {
         },
         summaries: HashMap::new(),
     });
-    let absent: serde_json::Value = serde_json::from_str(&MorinoGit::snapshot_json(
-        Some(wt_key.clone()),
-        None,
-    ))
-    .unwrap();
+    let absent: serde_json::Value =
+        serde_json::from_str(&MorinoGit::snapshot_json(Some(wt_key.clone()), None)).unwrap();
     assert_eq!(absent["presence"]["kind"], "absent");
     assert_eq!(absent["setupStep"], "init");
 

@@ -15,9 +15,7 @@ const MAX_BYTES: usize = 64 * 1024;
 
 pub(super) fn lock(directory: &Path) -> Result<DeploymentLock, ProfileError> {
     prepare_directory(directory, sync_directory)?;
-    Ok(DeploymentLock::acquire(
-        &directory.join(LOCK),
-    )?)
+    Ok(DeploymentLock::acquire(&directory.join(LOCK))?)
 }
 
 fn sync_directory(directory: &Path) -> std::io::Result<()> {

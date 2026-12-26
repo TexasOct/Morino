@@ -19,7 +19,10 @@ use morino_api::{
 };
 use morino_domain::workspace::WorkspaceId;
 
-use super::{GitAction, GitIntent, GitLogPage, GitPresence, GitReader, GitScope, GitView, LOG_PAGE, LOG_WINDOW_MAX};
+use super::{
+    GitAction, GitIntent, GitLogPage, GitPresence, GitReader, GitScope, GitView, LOG_PAGE,
+    LOG_WINDOW_MAX,
+};
 use crate::port::{GitService, PreparedGit};
 
 fn sample_view() -> GitView {

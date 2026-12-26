@@ -329,7 +329,9 @@ impl TilingNode {
                 if *child_axis == axis {
                     first.axis_span_weight(axis) + second.axis_span_weight(axis)
                 } else {
-                    first.axis_span_weight(axis).max(second.axis_span_weight(axis))
+                    first
+                        .axis_span_weight(axis)
+                        .max(second.axis_span_weight(axis))
                 }
             }
         }

@@ -3288,7 +3288,10 @@ fn append_to_stage_auto_tiles_with_spiral_rotation_and_balanced_ratios() {
         let geom3 = frame.stage_geometry();
         let rb3 = geom3.leaf_rects[&frame.instance(&b).unwrap().leaf];
         let rc3 = geom3.leaf_rects[&frame.instance(&c).unwrap().leaf];
-        assert!((rb3[0] - rc3[0]).abs() < 2.0, "2->3 rotates vertically on right pane");
+        assert!(
+            (rb3[0] - rc3[0]).abs() < 2.0,
+            "2->3 rotates vertically on right pane"
+        );
         assert!(rc3[1] > rb3[1], "third pane stacks below second");
 
         let d = open(&mut frame, "mock.inline", "d", PlacementHint::AppendToStage);
@@ -3296,10 +3299,19 @@ fn append_to_stage_auto_tiles_with_spiral_rotation_and_balanced_ratios() {
         assert_eq!(geom4.leaf_rects.len(), 4);
         let ra4 = geom4.leaf_rects[&frame.instance(&a).unwrap().leaf];
         let rd4 = geom4.leaf_rects[&frame.instance(&d).unwrap().leaf];
-        assert!((ra4[0] - rd4[0]).abs() < 2.0, "3->4 splits largest left pane vertically");
+        assert!(
+            (ra4[0] - rd4[0]).abs() < 2.0,
+            "3->4 splits largest left pane vertically"
+        );
         for rect in geom4.leaf_rects.values() {
-            assert!((rect[2] - ra4[2]).abs() < 2.0, "4 panes form equal 2x2 widths");
-            assert!((rect[3] - ra4[3]).abs() < 2.0, "4 panes form equal 2x2 heights");
+            assert!(
+                (rect[2] - ra4[2]).abs() < 2.0,
+                "4 panes form equal 2x2 widths"
+            );
+            assert!(
+                (rect[3] - ra4[3]).abs() < 2.0,
+                "4 panes form equal 2x2 heights"
+            );
         }
 
         // Ultrawide 2400x800: 1 -> 2 -> 3 produces 3 equal horizontal columns.
@@ -3318,7 +3330,13 @@ fn append_to_stage_auto_tiles_with_spiral_rotation_and_balanced_ratios() {
         let wra = wide_geom.leaf_rects[&wide.instance(&wa).unwrap().leaf];
         let wrb = wide_geom.leaf_rects[&wide.instance(&wb).unwrap().leaf];
         let wrc = wide_geom.leaf_rects[&wide.instance(&wc).unwrap().leaf];
-        assert!(wra[3] > 790.0 && wrb[3] > 790.0 && wrc[3] > 790.0, "3 ultrawide columns stay full height");
-        assert!((wra[2] - wrb[2]).abs() < 4.0 && (wrb[2] - wrc[2]).abs() < 4.0, "3 ultrawide columns rebalance to ~1/3 width each");
+        assert!(
+            wra[3] > 790.0 && wrb[3] > 790.0 && wrc[3] > 790.0,
+            "3 ultrawide columns stay full height"
+        );
+        assert!(
+            (wra[2] - wrb[2]).abs() < 4.0 && (wrb[2] - wrc[2]).abs() < 4.0,
+            "3 ultrawide columns rebalance to ~1/3 width each"
+        );
     });
 }

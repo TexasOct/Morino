@@ -3,7 +3,6 @@
 //! it does not leave a pretend background connection after this process exits.
 use std::{ffi::OsString, process::ExitCode};
 
-
 use crate::daemon::{
     ProfileConnections, ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore,
 };
@@ -88,8 +87,7 @@ fn text(value: Option<OsString>, name: &str) -> Result<String, String> {
 
 pub(crate) fn run(command: Command) -> ExitCode {
     let result = (|| {
-        let store = crate::daemon::profile_store()
-            .map_err(|e| e.to_string())?;
+        let store = crate::daemon::profile_store().map_err(|e| e.to_string())?;
         execute(store, command)
     })();
     match result {

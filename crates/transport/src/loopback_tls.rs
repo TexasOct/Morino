@@ -63,7 +63,7 @@ impl Server {
         params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
         let ca = params.self_signed(&ca_key).map_err(io::Error::other)?;
         let client_ca = Issuer::new(params, ca_key);
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let verifier = WebPkiClientVerifier::builder_with_provider(
             Arc::new(trust(ca.der().clone())?),
             provider.clone(),
@@ -171,7 +171,7 @@ impl ClientKey {
                 "invalid loopback TLS port",
             ));
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut config = ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(io::Error::other)?
@@ -308,7 +308,7 @@ mod tests {
         assert!(!accepted(&listener, &server, enroll(&other, &server)).await);
         assert!(!accepted(&listener, &server, enroll(&server, &other)).await);
 
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut config = ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()

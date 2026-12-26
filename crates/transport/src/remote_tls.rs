@@ -353,7 +353,7 @@ impl RemoteServerIdentity {
 
         let mut roots = RootCertStore::empty();
         roots.add(ca_cert).map_err(io::Error::other)?;
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let verifier =
             WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
                 .allow_unauthenticated()
@@ -1056,7 +1056,7 @@ pub async fn connect_pairing_with_relay(
     expected_pin: [u8; 32],
     relay: Option<Arc<dyn RelayConnector>>,
 ) -> io::Result<client::TlsStream<BoxedAsyncStream>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = Arc::new(PinnedServerVerifier {
         expected_pin,
         provider: provider.clone(),
@@ -1101,7 +1101,7 @@ impl PairedClient {
         client_cert_der: Vec<u8>,
         client_key_der: Vec<u8>,
     ) -> io::Result<Self> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let verifier = Arc::new(PinnedServerVerifier {
             expected_pin,
             provider: provider.clone(),

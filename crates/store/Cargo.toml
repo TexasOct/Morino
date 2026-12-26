@@ -24,7 +24,7 @@ serde.workspace                 = true
 serde_json.workspace            = true
 sha2.workspace                  = true
 tokio.workspace                 = true
-unicode-segmentation            = "=1.13.3"
+unicode-segmentation            = "=1.14.0"
 
 [dev-dependencies]
 morino-client-store = { workspace = true, features = ["test-support"] }

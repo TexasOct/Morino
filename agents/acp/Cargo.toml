@@ -4,7 +4,7 @@ name              = "morino-acp"
 version.workspace = true
 
 [dependencies]
-agent-client-protocol           = { version = "=5.6.1", features = ["process"] }
+agent-client-protocol           = { version = "=5.10.0", features = ["process"] }
 async-channel                   = "2"
 async-io                        = "2"
 async-process                   = "2"
@@ -23,7 +23,7 @@ tokio.workspace                 = true
 rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
-agent-client-protocol  = { version = "=5.6.1", features = ["process"] }
+agent-client-protocol  = { version = "=5.10.0", features = ["process"] }
 morino-api.workspace   = true
 morino-host.workspace  = true
 morino-store.workspace = true

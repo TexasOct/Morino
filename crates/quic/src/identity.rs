@@ -178,7 +178,7 @@ pub struct ClientIdentity {
 
 /// The current rustls crypto provider.
 pub fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// SHA-256 of a certificate's SubjectPublicKeyInfo.

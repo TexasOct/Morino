@@ -197,6 +197,19 @@ class ReleaseGates(unittest.TestCase):
             text = workflow.read_text(encoding="utf-8")
             redundant = re.findall(r"(secrets\.[A-Z0-9_]+)\s*\|\|\s*\1\b", text)
             self.assertEqual(redundant, [], f"{workflow.name}: {redundant}")
+        self.assertIn(
+            "secrets.MORINO_SELF_SIGNED_P12_BASE64 || secrets.OCTARIUM_SELF_SIGNED_P12_BASE64",
+            app_release,
+        )
+        self.assertIn(
+            "secrets.MORINO_SELF_SIGNED_PASSWORD || secrets.OCTARIUM_SELF_SIGNED_PASSWORD",
+            app_release,
+        )
+        release = (workflows / "release.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "secrets.MORINO_NIGHTLY_MANIFEST_KEY || secrets.OCTARIUM_NIGHTLY_MANIFEST_KEY",
+            release,
+        )
 
 
 if __name__ == "__main__":

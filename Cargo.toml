@@ -66,7 +66,7 @@ morino-pi             = { path = "agents/pi" }
 alacritty_terminal = "=0.26.0"
 anyhow = "1.0"
 base64 = "=0.23.1"
-clap = { version = "=4.6.7", features = ["derive"] }
+clap = { version = "=4.6.10", features = ["derive"] }
 errno = "0.3"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
@@ -80,11 +80,11 @@ image = { version = "=0.25.10", default-features = false, features = [
     "tiff",
     "webp",
 ] }
-jiff = "=1.1.0"
+jiff = "=1.1.1"
 libc = "0.2"
 markdown = "=1.0.0"
 nix = { version = "0.32", features = ["fs", "user"] }
-notify = "=9.0.0"
+notify = "=9.0.1"
 nsh-base = { version = "0.11", default-features = false, features = ["editor"] }
 nsh-core = { version = "0.11" }
 nsh-ios-app = { version = "0.11", default-features = false }
@@ -94,20 +94,19 @@ nsh-platform-macos = { version = "0.11", default-features = false }
 nsh-updater = "0.11"
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",
-    "rustls-ring",
+    "rustls-aws-lc-rs",
     "log",
 ] }
-rcgen = { version = "=0.14.10", features = ["x509-parser"] }
+rcgen = { version = "=0.14.12", features = ["x509-parser"] }
 redb = "5"
-rusqlite = { version = "=0.43.0", features = ["bundled", "hooks", "limits"] }
 rust-pty = "=0.6.1"
-rustls = { version = "=0.23.47", default-features = false, features = ["ring", "std", "logging"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "std", "logging"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 sha2 = "0.11"
 subtle = "=2.6.1"
 tempfile = "3.15"
-tokio = { version = "=1.54.1", features = [
+tokio = { version = "=1.55.0", features = [
     "rt-multi-thread",
     "net",
     "time",
@@ -115,14 +114,14 @@ tokio = { version = "=1.54.1", features = [
     "macros",
     "signal",
 ] }
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
-tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
-tracing-subscriber = { version = "=0.3.23", default-features = false, features = [
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws-lc-rs"] }
+tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = [
     "registry",
     "std",
 ] }
 unic-langid = "=0.9.6"
-ureq = { version = "3.4.2", default-features = false, features = ["rustls", "gzip"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
 url = "2.5"
 vte = "=0.15.0"
 webpki-roots = "=1.0.12"

@@ -788,7 +788,7 @@ fn session_row(
         ));
     let status_slot = style::animated_leading_slot(
         light_visible,
-        dimension::SIDEBAR_STATUS_SLOT,
+        dimension::ICON,
         dimension::ICON,
         0.0,
         space::XS,
@@ -865,7 +865,7 @@ fn external_panel_row(
     } else if !renders_status
         && let Some(status) = status
     {
-        style::animated_status_light(status, dimension::SIDEBAR_STATUS_SLOT, space::XS)
+        style::animated_status_light(status, dimension::ICON, space::XS)
             .test_id("sidebar-row-status-slot")
             .into_element()
     } else {

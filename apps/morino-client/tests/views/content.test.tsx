@@ -107,12 +107,16 @@ test("sidebar panel rows align flush-left when idle and expand status slot when 
   check(inset >= 7 && inset <= 10, `expected flush-left icon inset in [7, 10], got ${inset}`);
 
   await app.press("id:toggle-content-a-status");
-  await app.waitUntil(() => Math.abs(readRowSlots(app).status.width - 10) <= 0.5, { timeout: 1000 });
+  await app.waitUntil(() => Math.abs(readRowSlots(app).status.width - 16) <= 0.5, { timeout: 1000 });
   const running = readRowSlots(app);
+  check(
+    running.status.width === running.icon.width && running.status.height === running.icon.height,
+    `expected active status slot and icon slot to share 16x16 area, status=${JSON.stringify(running.status)} icon=${JSON.stringify(running.icon)}`,
+  );
   const shift = running.icon.x - idle.icon.x;
   check(
-    Math.abs(shift - 14) <= 1,
-    `expected icon to shift right by ~14pt when running, got ${shift}`,
+    Math.abs(shift - 20) <= 1,
+    `expected icon to shift right by ~20pt when running, got ${shift}`,
   );
 
   await app.press("id:toggle-content-a-status");

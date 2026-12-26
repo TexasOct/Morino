@@ -1240,7 +1240,7 @@ fn animated_status_light_collapses_when_normal_and_expands_when_active() {
         view()
             .flex_row()
             .child(
-                animated_status_light(status, dimension::SIDEBAR_STATUS_SLOT, space::XS)
+                animated_status_light(status, dimension::ICON, space::XS)
                     .test_id("animated-status"),
             )
             .child(
@@ -1319,11 +1319,11 @@ fn animated_status_light_collapses_when_normal_and_expands_when_active() {
 
     assert_eq!(
         width_after(&mut core, labels["Set running"], &mut current_width),
-        Some(dimension::SIDEBAR_STATUS_SLOT)
+        Some(dimension::ICON)
     );
     assert_eq!(
         width_after(&mut core, labels["Set done"], &mut current_width),
-        Some(dimension::SIDEBAR_STATUS_SLOT)
+        Some(dimension::ICON)
     );
     assert_eq!(
         width_after(&mut core, labels["Set normal"], &mut current_width),

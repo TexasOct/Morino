@@ -222,7 +222,7 @@ fn panel_sidebar_status(panel_id: &str) -> AnyElement {
     if !renders_status && let Some(status) = status {
         return style::animated_status_light(
             status,
-            style::dimension::SIDEBAR_STATUS_SLOT,
+            style::dimension::ICON,
             space::XS,
         )
         .into_element();

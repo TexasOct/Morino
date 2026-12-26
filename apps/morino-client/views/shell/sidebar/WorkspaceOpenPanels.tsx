@@ -1,4 +1,4 @@
-import { asIconName, Icon, LAYOUT, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { asIconName, Icon, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelSidebarLeading, CorePanelSidebarStatus } from "morino-client/native";
@@ -40,7 +40,7 @@ function AnimatedSidebarStatusSlot(props: { status: () => string }) {
       testID="sidebar-row-status-slot"
       class="flex-none items-center justify-center overflow-hidden"
       style={{
-        width: visible() ? LAYOUT.sidebarStatusSlot : 0,
+        width: visible() ? 16 : 0,
         height: 16,
         marginRight: visible() ? 4 : 0,
         opacity: visible() ? 1 : 0,

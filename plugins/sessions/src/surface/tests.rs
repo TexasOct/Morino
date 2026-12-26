@@ -1998,7 +1998,7 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
     }
     let session_status_slot = session_status_slot.expect("session status slot");
     let session_icon_slot = session_icon_slot.expect("session icon slot");
-    for term_x in terminal_leading_x {
+    for &term_x in &terminal_leading_x {
         assert!(
             (frames[&session_icon_slot].origin.x.0 - term_x).abs() <= 0.5,
             "idle session icon ({}) must align flush-left with terminal glyph ({term_x})",
@@ -2006,7 +2006,7 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         );
     }
 
-    // Active status expands the session status slot to SIDEBAR_STATUS_SLOT to the left of the icon.
+    // Active status expands the session status slot to ICON (16x16), matching the icon slot footprint.
     assert!(core.component_event(
         labels["Toggle session running"],
         EventKind::Press,
@@ -2025,13 +2025,25 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
     );
     assert_eq!(
         frames[&session_status_slot].size.width.0,
-        ui_kit::design::dimension::SIDEBAR_STATUS_SLOT,
-        "running session row must expand status slot to SIDEBAR_STATUS_SLOT"
+        ui_kit::design::dimension::ICON,
+        "running session row must expand status slot to ICON (16pt)"
+    );
+    assert_eq!(
+        frames[&session_status_slot].size,
+        frames[&session_icon_slot].size,
+        "active status slot and icon slot must occupy the exact same 16x16 footprint"
     );
     assert!(
         frames[&session_status_slot].origin.x.0 < frames[&session_icon_slot].origin.x.0,
         "status slot must sit to the left of the icon slot when active"
     );
+    for &term_x in &terminal_leading_x {
+        assert!(
+            (frames[&session_status_slot].origin.x.0 - term_x).abs() <= 0.5,
+            "active session status slot ({}) must align with terminal glyph ({term_x})",
+            frames[&session_status_slot].origin.x.0
+        );
+    }
     assert!(core.component_event(
         labels["Toggle session running"],
         EventKind::Press,

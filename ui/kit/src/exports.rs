@@ -351,6 +351,69 @@ pub enum IconName {
     /// Terminal alias for `square-terminal`.
     #[prop(rename = "terminal")]
     Terminal,
+    /// Arrow down icon.
+    #[prop(rename = "arrow-down")]
+    ArrowDown,
+    /// Arrow right icon.
+    #[prop(rename = "arrow-right")]
+    ArrowRight,
+    /// Calendar icon.
+    #[prop(rename = "calendar")]
+    Calendar,
+    /// Chevron up icon.
+    #[prop(rename = "chevron-up")]
+    ChevronUp,
+    /// Up-down selector icon.
+    #[prop(rename = "chevrons-up-down")]
+    ChevronsUpDown,
+    /// Clock icon.
+    #[prop(rename = "clock")]
+    Clock,
+    /// Cloud / remote icon.
+    #[prop(rename = "cloud")]
+    Cloud,
+    /// Single file icon.
+    #[prop(rename = "file")]
+    File,
+    /// Text file icon.
+    #[prop(rename = "file-text")]
+    FileText,
+    /// Collapse all icon.
+    #[prop(rename = "fold")]
+    Fold,
+    /// All branches git icon.
+    #[prop(rename = "git-all")]
+    GitAll,
+    /// Git commit icon.
+    #[prop(rename = "git-commit")]
+    GitCommit,
+    /// Stacked layers icon.
+    #[prop(rename = "layers")]
+    Layers,
+    /// Close left panel icon.
+    #[prop(rename = "panel-left-close")]
+    PanelLeftClose,
+    /// Open left panel icon.
+    #[prop(rename = "panel-left-open")]
+    PanelLeftOpen,
+    /// Close right panel icon.
+    #[prop(rename = "panel-right-close")]
+    PanelRightClose,
+    /// Whitespace / space icon.
+    #[prop(rename = "space")]
+    Space,
+    /// Git tag icon.
+    #[prop(rename = "tag")]
+    Tag,
+    /// Expand all icon.
+    #[prop(rename = "unfold")]
+    Unfold,
+    /// User / author icon.
+    #[prop(rename = "user")]
+    User,
+    /// Wrap text icon.
+    #[prop(rename = "wrap-text")]
+    WrapText,
 }
 
 /// Metadata for one theme preset swatch row.
@@ -1057,6 +1120,16 @@ impl KitIcons {
         crate::icons::markup(key).map(str::to_owned)
     }
 
+    /// Returns the Catppuccin SVG markup for a file name in light or dark flavor.
+    pub fn file_icon(name: String, dark: bool) -> String {
+        crate::file_icons::file_markup(&name, dark).to_owned()
+    }
+
+    /// Returns the Catppuccin SVG markup for a folder name and expansion state.
+    pub fn folder_icon(name: String, expanded: bool, dark: bool) -> String {
+        crate::file_icons::folder_markup(&name, expanded, dark).to_owned()
+    }
+
     /// Resolves an arbitrary name to a canonical icon registry key if registered.
     pub fn resolve(name: String) -> String {
         let key = canonical_icon_key(&name);
@@ -1151,6 +1224,27 @@ impl KitIcons {
             IconName::Pencil,
             IconName::Trash,
             IconName::Terminal,
+            IconName::ArrowDown,
+            IconName::ArrowRight,
+            IconName::Calendar,
+            IconName::ChevronUp,
+            IconName::ChevronsUpDown,
+            IconName::Clock,
+            IconName::Cloud,
+            IconName::File,
+            IconName::FileText,
+            IconName::Fold,
+            IconName::GitAll,
+            IconName::GitCommit,
+            IconName::Layers,
+            IconName::PanelLeftClose,
+            IconName::PanelLeftOpen,
+            IconName::PanelRightClose,
+            IconName::Space,
+            IconName::Tag,
+            IconName::Unfold,
+            IconName::User,
+            IconName::WrapText,
         ]
     }
 }
@@ -1244,12 +1338,43 @@ mod tests {
             "pencil",
             "trash",
             "terminal",
+            "arrow-down",
+            "arrow-right",
+            "calendar",
+            "chevron-up",
+            "chevrons-up-down",
+            "clock",
+            "cloud",
+            "file",
+            "file-text",
+            "fold",
+            "git-all",
+            "git-commit",
+            "layers",
+            "panel-left-close",
+            "panel-left-open",
+            "panel-right-close",
+            "space",
+            "tag",
+            "unfold",
+            "user",
+            "wrap-text",
         ] {
             assert!(
                 KitIcons::markup(name.to_owned()).is_some(),
                 "missing SVG markup for icon `{name}`"
             );
         }
+
+        let file_light = KitIcons::file_icon("main.rs".to_owned(), false);
+        let file_dark = KitIcons::file_icon("main.rs".to_owned(), true);
+        assert!(file_light.starts_with("<svg"), "file light SVG must start with <svg");
+        assert!(file_dark.starts_with("<svg"), "file dark SVG must start with <svg");
+        let folder_closed = KitIcons::folder_icon("src".to_owned(), false, true);
+        let folder_open = KitIcons::folder_icon("src".to_owned(), true, true);
+        assert!(folder_closed.starts_with("<svg"));
+        assert!(folder_open.starts_with("<svg"));
+        assert_ne!(folder_closed, folder_open);
 
         let light_mark = KitIcons::brand_mark(false);
         let dark_mark = KitIcons::brand_mark(true);

@@ -57,6 +57,7 @@ export interface PanelContribution {
   render(ctx: PanelRenderContext): JSX.Element;
   onLifecycle?(ctx: PanelRenderContext, event: import("./lifecycle").LifecycleEvent): void;
   handleAction?(ctx: PanelRenderContext, action: string, payload: unknown): boolean | Promise<boolean>;
+  renderHeaderLeading?(ctx: PanelRenderContext): JSX.Element;
   renderHeaderActions?(ctx: PanelRenderContext): JSX.Element;
   tabMenuEntries?(ctx: PanelRenderContext): readonly TabMenuEntry[];
   hideCompactHeader?(ctx: PanelRenderContext): boolean;

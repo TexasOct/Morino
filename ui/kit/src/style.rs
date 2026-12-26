@@ -407,6 +407,21 @@ const GLASS_THEME_TOKENS: [(&str, u32, f32, u32, f32); 5] = [
     ("glass-shadow", 0x181e2c, 0x17 as f32 / 255.0, 0x000000, 0x4d as f32 / 255.0),
 ];
 
+/// Semantic Git status and graph-lane color tokens shared between `theme.json` and runtime `setTheme`.
+const GIT_THEME_TOKENS: [(&str, u32, u32); 11] = [
+    ("git-added", 0x14723c, 0x4ed48e),
+    ("git-modified", 0x8a5600, 0xe8ba62),
+    ("git-deleted", 0xa63a33, 0xff9d94),
+    ("git-renamed", 0x6236b0, 0xc8acf9),
+    ("git-conflict", 0xb0380a, 0xf59969),
+    ("git-lane-blue", 0x32649c, 0x8db6e2),
+    ("git-lane-violet", 0x704b9e, 0xbb9ce3),
+    ("git-lane-green", 0x33704f, 0x86c4a2),
+    ("git-lane-amber", 0x975a26, 0xe1ad78),
+    ("git-lane-cyan", 0x287482, 0x7cc6ce),
+    ("git-lane-rose", 0x974b70, 0xd9a0bc),
+];
+
 pub fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
     let mut theme = Theme::default();
     for (name, role) in THEME_COLOR_TOKENS {
@@ -418,6 +433,15 @@ pub fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
             AdaptiveColor::new(
                 nsh_core::color::rgb(l_rgb).to_hsla().alpha(l_alpha),
                 nsh_core::color::rgb(d_rgb).to_hsla().alpha(d_alpha),
+            ),
+        );
+    }
+    for (name, l_rgb, d_rgb) in GIT_THEME_TOKENS {
+        theme.set_color(
+            name,
+            AdaptiveColor::new(
+                nsh_core::color::rgb(l_rgb).to_hsla(),
+                nsh_core::color::rgb(d_rgb).to_hsla(),
             ),
         );
     }
@@ -433,6 +457,7 @@ pub fn theme_css_vars(preset: Option<ThemePreset>) -> Vec<(&'static str, String,
         .iter()
         .map(|(name, _)| *name)
         .chain(GLASS_THEME_TOKENS.iter().map(|(name, _, _, _, _)| *name))
+        .chain(GIT_THEME_TOKENS.iter().map(|(name, _, _)| *name))
         .filter_map(|name| {
             tokens
                 .color(name)

@@ -18,9 +18,9 @@ use crate::{
     },
     port::GitService,
     reader::{
-        GitAction, GitIntent, GitReader, GitScope, GitView, OverviewDemand, WorkspaceGitSummary,
+        GitAction, GitIntent, GitReader, GitScope, GitView, OverviewDemand, Submit,
+        WorkspaceGitSummary,
     },
-    view::git::Submit,
 };
 
 /// The mounted ingress shares the worker's request epoch. Admission here only

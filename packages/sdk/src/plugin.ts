@@ -24,6 +24,7 @@ export interface MorinoPlugin {
   commands?: CommandContribution[];
   actions?: import("./actions").ActionHandlers;
   statusBar?: StatusBarContribution[];
+  i18n?: import("./i18n").PluginI18nDefinition;
   onActivate?(host: HostContext): void;
   onDeactivate?(): void;
 }

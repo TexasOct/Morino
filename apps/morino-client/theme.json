@@ -48,7 +48,18 @@
       "glass-fill-hover": "#18181c16",
       "glass-edge": "#18181c24",
       "glass-specular": "#ffffffe0",
-      "glass-shadow": "#181e2c17"
+      "glass-shadow": "#181e2c17",
+      "git-added": "#14723cff",
+      "git-modified": "#8a5600ff",
+      "git-deleted": "#a63a33ff",
+      "git-renamed": "#6236b0ff",
+      "git-conflict": "#b0380aff",
+      "git-lane-blue": "#32649cff",
+      "git-lane-violet": "#704b9eff",
+      "git-lane-green": "#33704fff",
+      "git-lane-amber": "#975a26ff",
+      "git-lane-cyan": "#287482ff",
+      "git-lane-rose": "#974b70ff"
     },
     "dark": {
       "radius": "8px",
@@ -98,7 +109,18 @@
       "glass-fill-hover": "#ffffff1a",
       "glass-edge": "#ffffff22",
       "glass-specular": "#ffffff18",
-      "glass-shadow": "#0000004d"
+      "glass-shadow": "#0000004d",
+      "git-added": "#4ed48eff",
+      "git-modified": "#e8ba62ff",
+      "git-deleted": "#ff9d94ff",
+      "git-renamed": "#c8acf9ff",
+      "git-conflict": "#f59969ff",
+      "git-lane-blue": "#8db6e2ff",
+      "git-lane-violet": "#bb9ce3ff",
+      "git-lane-green": "#86c4a2ff",
+      "git-lane-amber": "#e1ad78ff",
+      "git-lane-cyan": "#7cc6ceff",
+      "git-lane-rose": "#d9a0bcff"
     }
   }
 }

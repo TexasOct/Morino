@@ -23,7 +23,7 @@
         "./plugins/files/tsx/index.tsx"
       ],
       "@morino/plugin-git": [
-        "./plugins/git/tsx/index.tsx"
+        "./plugins/git/views/index.tsx"
       ],
       "@morino/plugin-sessions": [
         "./plugins/sessions/tsx/index.tsx"

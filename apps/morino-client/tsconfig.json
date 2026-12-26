@@ -9,6 +9,8 @@
     "views/**/*.tsx",
     "tests/views/**/*.ts",
     "tests/views/**/*.tsx",
+    "../../plugins/git/views/**/*.ts",
+    "../../plugins/git/views/**/*.tsx",
     "../../ui/surface/tsx/**/*.ts"
   ]
 }

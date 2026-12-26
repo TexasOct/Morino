@@ -89,6 +89,7 @@ export interface StorageService {
 export interface I18nService {
   locale(): string;
   tr(key: string): string;
+  trArgs?(key: string, args: Record<string, string | number>): string;
 }
 
 /** Lightweight publish/subscribe bus across plugins and host. */

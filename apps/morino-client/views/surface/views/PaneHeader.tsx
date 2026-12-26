@@ -5,7 +5,7 @@ import { Icon, LAYOUT, MOTION_CLASS, StatusDot, type IconName, type StatusTone }
 import { computed, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelHeaderBadge, CorePanelHeaderLeading, CorePanelInlineEditor, CorePanelLeading } from "morino-client/native";
-import { getPanelContribution, getPanelSpec, renderPluginHeaderBadge } from "@/plugins/registry";
+import { getPanelContribution, getPanelSpec, renderPluginHeaderBadge, renderPluginHeaderLeading } from "@/plugins/registry";
 import { activeWorkspace, isCompactLayout, t, uiTypeStyle } from "@/state";
 import { dispatch } from "@/host/actions";
 import { collectLeaves, findLeaf } from "@/surface/model";
@@ -267,6 +267,7 @@ export function PaneHeader(props: {
             </View>
           </If>
           <CorePanelHeaderLeading panelId={props.panel.id} />
+          {renderPluginHeaderLeading(props.panel.kind, props.ctx)}
         </View>
 
         <View

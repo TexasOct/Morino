@@ -6,6 +6,8 @@ export { Field } from "./Field";
 export {
   asIconName,
   BrandLogo,
+  FileIcon,
+  FolderIcon,
   Icon,
   type IconName,
   type IconProps,

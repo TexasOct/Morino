@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod diagnostics;
 pub mod format;
 pub mod message;
+pub mod plugin;
 
 #[cfg(test)]
 #[path = "../tests/support/test_support.rs"]
@@ -12,6 +13,7 @@ mod test_support;
 use catalog::Catalog;
 use message::{MessageId, UiText, UiValue};
 use morino_domain::settings::locale::SupportedLocale;
+pub use plugin::PluginCatalog;
 
 pub struct I18n {
     locale: SupportedLocale,
@@ -37,6 +39,16 @@ impl I18n {
 
     pub fn tr(&mut self, id: MessageId, args: &[(&'static str, UiValue)]) -> String {
         self.catalog.tr(self.locale, id, args)
+    }
+
+    /// Registers an isolated plugin localization catalog (must define at least one language).
+    pub fn register_plugin_catalog(&mut self, plugin_id: &'static str, catalog: PluginCatalog) {
+        self.catalog.register_plugin_catalog(plugin_id, catalog);
+    }
+
+    /// Formats a message key from a registered plugin catalog for the active locale.
+    pub fn tr_plugin(&mut self, plugin_id: &str, key: &str, args: &[(&str, UiValue)]) -> String {
+        self.catalog.tr_plugin(self.locale, plugin_id, key, args)
     }
 
     pub fn render(&mut self, text: &UiText) -> String {

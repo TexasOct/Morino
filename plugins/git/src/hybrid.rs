@@ -3,7 +3,7 @@
 //! Business state, repository observation and diff/topology views belong to
 //! the shared Rust `ClientCore`/`SurfaceCore`. The TSX host mounts both the
 //! Git tiling panel and the Git drawer through `CorePanelHost`.
-//! The UI manifest itself lives in `plugins/git/tsx/index.tsx`.
+//! The UI manifest itself lives in `plugins/git/views/index.tsx`.
 
 use std::{cell::RefCell, collections::HashMap};
 

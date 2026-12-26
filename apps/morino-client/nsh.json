@@ -29,7 +29,8 @@
   "rust": [
     ".",
     "../../ui/kit",
-    "../../plugins/plugin-sdk"
+    "../../plugins/plugin-sdk",
+    "../../plugins/git"
   ],
   "resolve": {
     "alias": {
@@ -37,7 +38,7 @@
       "@morino/kit": "../../packages/kit/src/index.ts",
       "@morino/plugin-browser": "../../plugins/browser/tsx/index.tsx",
       "@morino/plugin-files": "../../plugins/files/tsx/index.tsx",
-      "@morino/plugin-git": "../../plugins/git/tsx/index.tsx",
+      "@morino/plugin-git": "../../plugins/git/views/index.tsx",
       "@morino/plugin-sessions": "../../plugins/sessions/tsx/index.tsx",
       "@morino/plugin-settings": "../../plugins/settings/tsx/index.tsx",
       "@morino/plugin-terminal": "../../plugins/terminal/tsx/index.tsx",

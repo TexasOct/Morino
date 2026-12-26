@@ -42,6 +42,13 @@ export {
   type StatusBarContribution,
   type TabMenuEntry,
 } from "./contributions";
+export {
+  definePluginI18n,
+  validatePluginI18n,
+  type PluginI18nDefinition,
+  type PluginLocaleBundle,
+  type PluginTranslator,
+} from "./i18n";
 export { type CloseDecision, type LifecycleEvent } from "./lifecycle";
 export {
   definePlugin,

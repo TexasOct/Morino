@@ -115,7 +115,7 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
         class="flex-row items-center gap-[8.25px] rounded-[9px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="copy" size={14} tintColor={token("muted-foreground")} />
-        <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("git-copy-path")}</Text>
+        <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("common-copy-path")}</Text>
       </MenuItem>
       <If when={localHost()}>
         <MenuItem

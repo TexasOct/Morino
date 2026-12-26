@@ -10,13 +10,20 @@
 //! raw path, comparison side and the observed status revision. Labels and row
 //! indexes are never identities.
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+};
 
 use morino_api::{
     WorkspaceKey,
     git::{GitCommitFile, GitCommitTarget, GitGraphFilter, GitPath, GitRepository},
 };
-use nsh_core::prelude::{Owner, Signal, signal, untracked};
+use nsh_core::{
+    element::{EngineId, engine_id},
+    prelude::{Owner, Signal, signal, untracked},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GitPaneView {
@@ -106,35 +113,75 @@ pub struct GitPaneState {
 
 #[derive(Clone)]
 pub struct GitPaneStore {
-    panes: Signal<HashMap<WorkspaceKey, GitPaneState>>,
+    data: Rc<RefCell<HashMap<WorkspaceKey, GitPaneState>>>,
+    rev: Rc<Cell<u64>>,
+    version: Signal<u64>,
+    engine: Option<EngineId>,
 }
 
 impl GitPaneStore {
     pub fn new(owner: &Owner) -> Self {
         owner.run(|| Self {
-            panes: signal(HashMap::new()),
+            data: Rc::new(RefCell::new(HashMap::new())),
+            rev: Rc::new(Cell::new(0)),
+            version: signal(0),
+            engine: engine_id(),
         })
+    }
+
+    fn in_reactive_runtime(&self) -> bool {
+        self.engine.is_some() && engine_id() == self.engine
     }
 
     /// Read one workspace's pane state. Tracks the signal in a reactive read.
     pub fn state(&self, workspace: &WorkspaceKey) -> GitPaneState {
-        self.panes
-            .with(|panes| panes.get(workspace).cloned().unwrap_or_default())
+        if self.in_reactive_runtime() {
+            let _ = self.version.get();
+        }
+        self.data
+            .borrow()
+            .get(workspace)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Subscribes to any pane-state update across all workspaces.
+    pub(crate) fn track(&self) {
+        if self.in_reactive_runtime() {
+            let _ = self.version.get();
+        }
+    }
+
+    /// Flushes pane mutations made outside the reactive runtime into `version`.
+    pub(crate) fn sync_reactive(&self) {
+        if !self.in_reactive_runtime() {
+            return;
+        }
+        let current = self.rev.get();
+        if self.version.get_untracked() != current {
+            untracked(|| self.version.set(current));
+        }
     }
 
     pub fn update(&self, workspace: &WorkspaceKey, update: impl FnOnce(&mut GitPaneState)) {
-        let next = self.panes.with_untracked(|panes| {
+        let next_rev = {
+            let mut panes = self.data.borrow_mut();
             let current = panes.get(workspace).cloned().unwrap_or_default();
             let mut next = current.clone();
             update(&mut next);
-            (next != current).then_some(next)
-        });
-        if let Some(next) = next {
-            untracked(|| {
-                self.panes.update(|panes| {
-                    panes.insert(workspace.clone(), next);
-                });
-            });
+            if next == current {
+                None
+            } else {
+                panes.insert(workspace.clone(), next);
+                let next_rev = self.rev.get().wrapping_add(1);
+                self.rev.set(next_rev);
+                Some(next_rev)
+            }
+        };
+        if let Some(next_rev) = next_rev
+            && self.in_reactive_runtime()
+        {
+            untracked(|| self.version.set(next_rev));
         }
     }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@morino/plugin-git",
   "exports": {
-    "@morino/plugin-git": "tsx/index.tsx"
+    "@morino/plugin-git": "views/index.tsx"
   }
 }

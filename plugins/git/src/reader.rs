@@ -178,6 +178,9 @@ pub struct GitIntent {
     pub action: GitAction,
 }
 
+/// Admits one exact Git intent into the reader; `Err` is shown as refusal.
+pub type Submit = std::rc::Rc<dyn Fn(GitIntent) -> Result<(), String>>;
+
 #[derive(Clone, Default, PartialEq)]
 pub struct GitView {
     pub scope: Option<GitScope>,
@@ -1780,3 +1783,6 @@ impl Drop for GitReader {
         self.withdraw();
     }
 }
+
+#[cfg(test)]
+mod authority_tests;

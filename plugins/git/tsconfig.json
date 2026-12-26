@@ -1,0 +1,12 @@
+{
+  "extends": [
+    "../../apps/morino-client/.nsh/tsconfig.json",
+    "../../tsconfig.base.json"
+  ],
+  "include": [
+    "views/**/*.ts",
+    "views/**/*.tsx",
+    "tests/views/**/*.ts",
+    "tests/views/**/*.tsx"
+  ]
+}

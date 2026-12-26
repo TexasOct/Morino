@@ -10,10 +10,7 @@ use morino_ui_core::runtime::{
 use tokio::sync::mpsc;
 
 use super::publication::{GitPublication, Publisher};
-use crate::{
-    reader::{GitIntent, OverviewDemand},
-    view::git::Submit,
-};
+use crate::reader::{GitIntent, OverviewDemand, Submit};
 
 #[derive(Clone)]
 pub struct GitHandle {
@@ -67,6 +64,20 @@ impl GitHandle {
             publisher: Publisher::new(env.ui_wake.clone()),
             env,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_rx(env: RuntimeEnv) -> (Self, mpsc::Receiver<GitIntent>) {
+        let (tx, rx) = mpsc::channel(8);
+        (
+            Self {
+                demand: OverviewDemand::default(),
+                intents: tx,
+                publisher: Publisher::new(env.ui_wake.clone()),
+                env,
+            },
+            rx,
+        )
     }
 
     #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Attach the Git worker mailbox and summary projection to the surface plugin.
+//! Attach the Git worker mailbox, bridge runtime, and summary projection to the surface plugin.
 use std::{cell::OnceCell, rc::Rc};
 
 use morino_ui_core::runtime::{
@@ -9,21 +9,22 @@ use morino_ui_surface::plugin::{
     DemandLedger, HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
     WorkspaceVcsService,
 };
-use nsh_core::prelude::{Owner, Signal, batch, effect, signal};
+use nsh_core::prelude::{Owner, Signal, batch, cleanup, effect, signal};
 
 use super::{GitPlugin, state::GitState};
 use crate::plugin::GitHandle;
 
 pub(super) type SharedState = Rc<OnceCell<Rc<GitBinding>>>;
+pub(crate) type GitBindingHandle = Rc<GitBinding>;
 
-pub(super) struct GitBinding {
+pub(crate) struct GitBinding {
     pub state: Rc<GitState>,
     pub handle: Option<GitHandle>,
     pub scope: Signal<ScopeStamp>,
 }
 
 impl GitBinding {
-    pub(super) fn new(handle: Option<GitHandle>, owner: &Owner) -> Rc<Self> {
+    pub(crate) fn new(handle: Option<GitHandle>, owner: &Owner) -> Rc<Self> {
         Rc::new(Self {
             state: Rc::new(GitState::new(owner)),
             handle,
@@ -32,10 +33,11 @@ impl GitBinding {
     }
 
     pub(super) fn poll(&self, scope: &ScopeStamp) {
-        let Some(handle) = &self.handle else { return };
-        let publication = handle.try_take();
-        let changed = self.scope.with_untracked(|old| !old.matches(scope));
         batch(|| {
+            crate::bridge::sync_engine_tick();
+            let Some(handle) = &self.handle else { return };
+            let publication = handle.try_take();
+            let changed = self.scope.with_untracked(|old| !old.matches(scope));
             if changed {
                 self.scope.set(scope.clone());
             }
@@ -95,6 +97,10 @@ impl Worker for GitWorker {
             self.state.set(state.clone()).is_ok(),
             "start workers before restoring panels"
         );
+        crate::bridge::install_runtime(state.clone(), self.demands.clone());
+        cleanup(|| {
+            crate::bridge::clear_runtime();
+        });
         cx.services.register(state.state.clone());
         cx.services
             .register(Rc::new(WorkspaceVcsService(state.state.clone())));

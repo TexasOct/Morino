@@ -9,6 +9,7 @@ import {
   activeSettingsCategory,
   activeWorkspace,
   isDrawerOpen,
+  localeVersion,
   setSettingsCategory,
   t,
   workspace,
@@ -152,8 +153,15 @@ export function getHostContext(): HostContext {
       },
     },
     i18n: {
-      locale: () => MorinoI18n.currentLocale(),
+      locale: () => {
+        localeVersion();
+        return MorinoI18n.currentLocale();
+      },
       tr: (key: string) => t(key),
+      trArgs: (key: string, args: Record<string, string | number>) => {
+        localeVersion();
+        return MorinoI18n.trArgs(key, JSON.stringify(args));
+      },
     },
     events: {
       emit: (topic: string, payload?: unknown) => emitHostEvent(topic, payload),

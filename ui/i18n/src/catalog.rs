@@ -1,6 +1,6 @@
 //! Embedded Fluent resources, active-to-English fallback, and safe diagnostics.
 
-use std::sync::{Arc, OnceLock};
+use std::{collections::HashMap, sync::{Arc, OnceLock}};
 
 use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use morino_domain::settings::locale::SupportedLocale;
@@ -9,6 +9,7 @@ use unic_langid::LanguageIdentifier;
 use super::{
     diagnostics::{Diagnostic, DiagnosticKind, Diagnostics},
     message::{MessageId, UiText, UiValue},
+    plugin::PluginCatalog,
 };
 
 const ENGLISH_RESOURCE: &str = include_str!("../locales/en-US.ftl");
@@ -48,6 +49,7 @@ pub struct Catalog {
     english: FluentBundle<Arc<FluentResource>>,
     chinese: FluentBundle<Arc<FluentResource>>,
     diagnostics: Diagnostics,
+    plugins: HashMap<&'static str, PluginCatalog>,
 }
 
 impl Default for Catalog {
@@ -66,6 +68,25 @@ impl Catalog {
             english,
             chinese,
             diagnostics,
+            plugins: HashMap::new(),
+        }
+    }
+
+    pub fn register_plugin_catalog(&mut self, plugin_id: &'static str, catalog: PluginCatalog) {
+        self.plugins.insert(plugin_id, catalog);
+    }
+
+    pub fn tr_plugin(
+        &mut self,
+        locale: SupportedLocale,
+        plugin_id: &str,
+        key: &str,
+        args: &[(&str, UiValue)],
+    ) -> String {
+        if let Some(catalog) = self.plugins.get_mut(plugin_id) {
+            catalog.tr(locale, key, args)
+        } else {
+            key.to_owned()
         }
     }
 
@@ -82,6 +103,7 @@ impl Catalog {
         match text {
             UiText::Verbatim(value) => value.clone(),
             UiText::Message { id, args } => self.tr(locale, *id, args),
+            UiText::Plugin { plugin, key, args } => self.tr_plugin(locale, plugin, key, args),
         }
     }
 

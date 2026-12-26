@@ -7,6 +7,7 @@
  * capabilities and never replace TSX-owned UI manifests.
  */
 import {
+  validatePluginI18n,
   type ActionHandler,
   type ActionType,
   type DrawerRenderContext,
@@ -240,6 +241,16 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
     }
 
     const hasRustBackend = Boolean(req);
+    if (plugin.i18n) {
+      const i18nError = validatePluginI18n(plugin.i18n);
+      if (i18nError) {
+        errors.push({
+          pluginId,
+          level: "error",
+          message: i18nError,
+        });
+      }
+    }
     nextSummaries.push({
       id: plugin.id,
       name: plugin.name,
@@ -528,6 +539,16 @@ export function renderPluginPanel(kind: string, ctx: PanelRenderContext): JSX.El
     return PluginUnavailableCard({ pluginId: owner.pluginId, errors });
   }
   return owner.contribution.render(ctx);
+}
+
+export function renderPluginHeaderLeading(
+  kind: string,
+  ctx: PanelRenderContext,
+): JSX.Element | null {
+  const owner = panelOwners.get(kind);
+  if (!owner || blockingDiagnostics.has(owner.pluginId)) return null;
+  if (!owner.contribution.renderHeaderLeading) return null;
+  return owner.contribution.renderHeaderLeading(ctx);
 }
 
 export function renderPluginHeaderBadge(

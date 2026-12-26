@@ -195,6 +195,10 @@ impl MorinoI18n {
                     "name" => "name",
                     "project" => "project",
                     "workspace" => "workspace",
+                    "remote" => "remote",
+                    "requirement" => "requirement",
+                    "version" => "version",
+                    "window" => "window",
                     _ => return None,
                 };
                 let ui = match value {

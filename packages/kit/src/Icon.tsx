@@ -12,6 +12,8 @@ export interface IconProps {
 
 const uriCache = new Map<string, string>();
 const brandMarkCache = new Map<boolean, string>();
+const fileIconCache = new Map<string, string>();
+const folderIconCache = new Map<string, string>();
 
 function brandLogoSource(dark: boolean): string {
   const cached = brandMarkCache.get(dark);
@@ -20,6 +22,55 @@ function brandLogoSource(dark: boolean): string {
   const uri = markup ? `data:image/svg+xml;utf8,${encodeURIComponent(markup)}` : "";
   brandMarkCache.set(dark, uri);
   return uri;
+}
+
+function fileIconSource(name: string, dark: boolean): string {
+  const key = `${dark ? "d" : "l"}:${name}`;
+  const cached = fileIconCache.get(key);
+  if (cached !== undefined) return cached;
+  const markup = KitIcons.fileIcon(name, dark);
+  const uri = markup ? `data:image/svg+xml;utf8,${encodeURIComponent(markup)}` : "";
+  fileIconCache.set(key, uri);
+  return uri;
+}
+
+function folderIconSource(name: string, expanded: boolean, dark: boolean): string {
+  const key = `${dark ? "d" : "l"}:${expanded ? "1" : "0"}:${name}`;
+  const cached = folderIconCache.get(key);
+  if (cached !== undefined) return cached;
+  const markup = KitIcons.folderIcon(name, expanded, dark);
+  const uri = markup ? `data:image/svg+xml;utf8,${encodeURIComponent(markup)}` : "";
+  folderIconCache.set(key, uri);
+  return uri;
+}
+
+/** Catppuccin file icon exported from Rust `morino-ui-kit` with reactive light/dark theme. */
+export function FileIcon(props: { name: string; size?: number; class?: string }) {
+  const s = () => props.size ?? 14;
+  return (
+    <Image
+      src={fileIconSource(props.name, colorScheme() === "dark")}
+      class={`flex-none overflow-hidden ${props.class ?? ""}`}
+      style={{ width: s(), height: s() }}
+    />
+  );
+}
+
+/** Catppuccin folder icon exported from Rust `morino-ui-kit` with reactive open/closed & theme. */
+export function FolderIcon(props: {
+  name: string;
+  expanded: boolean;
+  size?: number;
+  class?: string;
+}) {
+  const s = () => props.size ?? 14;
+  return (
+    <Image
+      src={folderIconSource(props.name, props.expanded, colorScheme() === "dark")}
+      class={`flex-none overflow-hidden ${props.class ?? ""}`}
+      style={{ width: s(), height: s() }}
+    />
+  );
 }
 
 /** Adaptive light/dark Morino equilateral triad brand mark exported from Rust `morino-ui-kit`. */

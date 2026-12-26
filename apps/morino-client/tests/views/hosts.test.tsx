@@ -2,10 +2,15 @@ import { open, test } from "nsh/test";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
 import {
   activeConnectionBanner,
+  formatLatencyMs,
+  hasLatency,
   hostMenuEntries,
   hostMenuPhaseLabelKey,
   hostPhaseLabelKey,
   hostPhaseTone,
+  isRelayHost,
+  latencyTone,
+  latencyToneTextClass,
   normalizePairingCode,
   parsePairingEnvelope,
   parseTransportEnvelope,
@@ -162,6 +167,7 @@ test("host manager workbench navigates host details, projects and layered pairin
   await app.press("id:host-manage-open");
   await app.waitFor("id:host-manager-dialog");
   await app.waitFor("id:host-manager-local");
+  await app.waitFor("id:host-detail-latency");
   await app.waitFor("id:host-pair-device-button");
   await app.press("id:host-detail-projects");
   await app.waitFor("id:host-subpage-back");
@@ -221,7 +227,8 @@ test("transport envelope parsing and summary meta cover direct and relay states"
   }));
   check(relay.ok && relay.synced && relay.transport?.relay.secretConfigured === true, "relay mode parsed");
   check(
-    transportSummaryMeta(relay.transport, translate) === "navigator-transport-mode-relay · Cloudflare",
+    transportSummaryMeta(relay.transport, translate)
+      === "navigator-transport-mode-relay · navigator-transport-status-connected",
     "relay summary meta",
   );
   const embedded = parsePairingEnvelope(JSON.stringify({
@@ -250,4 +257,45 @@ test("transport envelope parsing and summary meta cover direct and relay states"
       === "navigator-transport-mode-relay · navigator-transport-status-error",
     "relay error summary meta",
   );
+});
+
+test("latency formatting and tone helpers handle sub-ms, thresholds and missing values", () => {
+  check(!hasLatency(null) && !hasLatency(undefined) && !hasLatency(Number.NaN) && !hasLatency(-1), "invalid latency rejected");
+  check(hasLatency(0) && hasLatency(18), "valid latency accepted");
+  check(formatLatencyMs(null) === "—" && formatLatencyMs(undefined) === "—", "missing latency dash");
+  check(formatLatencyMs(0) === "<1 ms" && formatLatencyMs(0.4) === "<1 ms", "sub-ms formatting");
+  check(formatLatencyMs(18) === "18 ms" && formatLatencyMs(123.6) === "124 ms", "integer ms formatting");
+  check(latencyTone(null) === "idle" && latencyToneTextClass("idle") === "text-muted-foreground", "idle tone");
+  check(latencyTone(0) === "done" && latencyTone(79) === "done" && latencyToneTextClass("done") === "text-status-done", "done tone");
+  check(latencyTone(80) === "warning" && latencyTone(250) === "warning" && latencyToneTextClass("warning") === "text-status-warning", "warning tone");
+  check(latencyTone(251) === "error" && latencyToneTextClass("error") === "text-status-error", "error tone");
+});
+
+test("isRelayHost prioritizes live transport mode then host and profile flags", () => {
+  const directTransport = {
+    mode: "direct" as const,
+    direct: { listeningPort: 47879, endpoints: [], advertiseHosts: [], managedByEnv: false },
+    relay: { provider: null, url: null, secretConfigured: false, managedByEnv: false, status: { state: "disabled" as const } },
+    availableProviders: [],
+  };
+  const relayTransport = { ...directTransport, mode: "relay" as const };
+  const relayHost = host({ key: "r1", primary: false, endpointKind: "pairedTls", isRelay: true });
+  const directHost = host({ key: "d1", primary: false, endpointKind: "pairedTls", isRelay: null });
+  const relayProfile = {
+    id: "r1",
+    label: "Relay",
+    endpointText: "https://relay.example.com",
+    endpointHint: "https://relay.example.com",
+    addressLocked: true,
+    isPaired: true,
+    isRelay: true,
+  };
+  const directProfile = { ...relayProfile, id: "d1", isRelay: false };
+
+  check(isRelayHost(directHost, directProfile, relayTransport), "live relay transport wins");
+  check(!isRelayHost(relayHost, relayProfile, directTransport), "live direct transport wins");
+  check(isRelayHost(relayHost, directProfile, null), "host.isRelay fallback");
+  check(isRelayHost(directHost, relayProfile, null), "profile.isRelay fallback");
+  check(!isRelayHost(directHost, directProfile, null), "direct host stays false");
+  check(!isRelayHost(null, null, null), "null inputs stay false");
 });

@@ -78,7 +78,8 @@ fn wide_viewport_renders_qr_side_by_side_with_code_and_relay() {
     let text = render_text(&state, 140, 56, false);
     assert!(text.contains("◆ Morino · fedora-texas"), "{text}");
     assert!(text.contains("482 913"), "{text}");
-    assert!(text.contains("Cloudflare Worker · active"), "{text}");
+    assert!(text.contains("https://relay.example.com · active"), "{text}");
+    assert!(!text.contains("Cloudflare Worker"), "{text}");
     assert!(text.contains("SPKI Pin"), "{text}");
     assert!(text.contains("Link"), "{text}");
     assert!(
@@ -190,8 +191,10 @@ fn pending_approval_raw_link_and_devices_revoke_render_cleanly() {
     });
     transport_state.apply_input(InputAction::OpenTransport, now);
     let transport_view = render_text(&transport_state, 100, 28, false);
+    assert!(transport_view.contains("Morino Relay"), "{transport_view}");
+    assert!(transport_view.contains("Relay URL"), "{transport_view}");
     assert!(
-        transport_view.contains("Cloudflare Worker"),
+        !transport_view.contains("Cloudflare Worker"),
         "{transport_view}"
     );
     assert!(transport_view.contains("Tailscale"), "{transport_view}");

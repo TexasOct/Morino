@@ -59,14 +59,14 @@ impl RelaySummary {
 
     pub(crate) fn compact_label(&self) -> String {
         match self {
-            Self::CloudflareWorker { .. } => "Cloudflare Worker · active".to_owned(),
+            Self::CloudflareWorker { url } => format!("{url} · active"),
             Self::Tailscale { target, port } => format!("Tailscale · {target}:{port}"),
         }
     }
 
     pub(crate) fn plain_label(&self) -> String {
         match self {
-            Self::CloudflareWorker { url } => format!("{url} (Cloudflare Worker)"),
+            Self::CloudflareWorker { url } => url.clone(),
             Self::Tailscale { target, port } => format!("Tailscale {target}:{port}"),
         }
     }

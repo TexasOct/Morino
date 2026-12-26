@@ -132,7 +132,11 @@ export function HostPill() {
             />
           </If>
           <View class="flex-none">
-            <Icon name="server" size={13} tintColor={token("muted-foreground")} />
+            <Icon
+              name={selectedHost()?.host.isRelay === true ? "cloud" : "server"}
+              size={13}
+              tintColor={token("muted-foreground")}
+            />
           </View>
           <Text
             class={`min-w-0 shrink truncate ${TYPE.small} text-foreground`}
@@ -254,6 +258,11 @@ export function HostPill() {
                   {subtitle()}
                 </Text>
               </View>
+              <If when={host().isRelay === true}>
+                <View testID={`host-menu-relay-icon-${host().key}`} class="flex-none">
+                  <Icon name="cloud" size={12} tintColor={token("muted-foreground")} />
+                </View>
+              </If>
             </MenuItem>
           );
         }}

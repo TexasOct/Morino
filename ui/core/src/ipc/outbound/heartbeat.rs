@@ -48,6 +48,7 @@ struct Probe {
     nonce: [u8; 16],
     admitted: Instant,
     writing: bool,
+    write_started: Option<Instant>,
     sent: Option<Instant>,
 }
 
@@ -59,6 +60,7 @@ pub(super) struct Heartbeat {
     pending: Option<Probe>,
     wake_probe_requested: bool,
     wake_probe_active: bool,
+    latency_probe_requested: bool,
     snapshot: LinkHealthSnapshot,
 }
 
@@ -76,6 +78,7 @@ impl Heartbeat {
             pending: None,
             wake_probe_requested: false,
             wake_probe_active: false,
+            latency_probe_requested: false,
             snapshot: LinkHealthSnapshot {
                 health: LinkHealth::Unverified,
                 consecutive_misses: 0,
@@ -88,6 +91,12 @@ impl Heartbeat {
 
     fn request_wake_probe(&mut self) {
         self.wake_probe_requested = true;
+    }
+
+    fn request_latency_probe(&mut self) {
+        if self.pending.is_none() {
+            self.latency_probe_requested = true;
+        }
     }
 
     #[cfg(test)]
@@ -116,6 +125,7 @@ impl Heartbeat {
             // Immediately run a fast wake probe to verify peer liveness.
             self.pending = None;
             self.wake_probe_requested = false;
+            self.latency_probe_requested = false;
             self.wake_probe_active = true;
             self.snapshot.wake_probe_active = true;
             self.snapshot.health = LinkHealth::Unverified;
@@ -160,11 +170,13 @@ impl Heartbeat {
                     };
             }
         }
-        if self.pending.is_none() && now >= self.retry_at {
+        if self.pending.is_none() && (now >= self.retry_at || self.latency_probe_requested) {
+            self.latency_probe_requested = false;
             self.pending = Some(Probe {
                 nonce,
                 admitted: now,
                 writing: false,
+                write_started: None,
                 sent: None,
             });
             return Some(nonce);
@@ -207,6 +219,7 @@ impl Heartbeat {
             .as_mut()
             .expect("the pending probe was validated");
         probe.writing = true;
+        probe.write_started = Some(now);
         Some(probe.nonce)
     }
 
@@ -232,8 +245,8 @@ impl Heartbeat {
             && bytes == probe.nonce
         {
             // Reader may win the race with send() returning to the monitor.
-            self.snapshot.last_round_trip =
-                probe.sent.map(|sent| now.saturating_duration_since(sent));
+            let started = probe.sent.or(probe.write_started).unwrap_or(probe.admitted);
+            self.snapshot.last_round_trip = Some(now.saturating_duration_since(started));
             self.pending = None;
             self.received(now);
         }
@@ -277,6 +290,10 @@ impl HeartbeatEvents {
         self.0.lock_or_recover().request_wake_probe();
     }
 
+    pub(super) fn request_latency_probe(&self) {
+        self.0.lock_or_recover().request_latency_probe();
+    }
+
     pub(super) fn waiting_to_send(&self, nonce: &[u8; 16]) -> bool {
         self.0.lock_or_recover().waiting_to_send(nonce)
     }
@@ -318,7 +335,8 @@ impl Heartbeat {
         let suspended = continuous_delta.saturating_sub(awake_delta) >= SLEEP_GAP
             || continuous_delta > SCHEDULER_GAP
             || now.saturating_duration_since(self.last_tick) > SCHEDULER_GAP;
-        let due = (self.pending.is_none() && now >= self.retry_at)
+        let due = (self.pending.is_none()
+            && (now >= self.retry_at || self.latency_probe_requested))
             || suspended
             || self.wake_probe_requested;
         let mut nonce = [0; 16];
@@ -572,5 +590,84 @@ mod tests {
         assert!(!state.snapshot.wake_probe_active);
         assert_eq!(state.snapshot.wake_verified_seq, 1);
         assert_eq!(state.snapshot.health, LinkHealth::Responsive);
+    }
+
+    #[test]
+    fn fast_pong_before_sent_records_write_started_round_trip() {
+        let now = Instant::now();
+        let mut state = Heartbeat::new(now);
+        state.queue_test_probe(now, [11; 16]);
+        let write_started = now + Duration::from_millis(10);
+        assert_eq!(state.unsent(write_started), Some([11; 16]));
+        state.pong(&[11; 16], write_started + Duration::from_millis(3));
+        assert_eq!(
+            state.snapshot.last_round_trip,
+            Some(Duration::from_millis(3))
+        );
+        assert_eq!(state.snapshot.health, LinkHealth::Responsive);
+    }
+
+    #[test]
+    fn latency_probe_triggers_immediate_ping_without_disrupting_health_or_wake_state() {
+        let now = Instant::now();
+        let start = ClockSample {
+            awake: Duration::from_secs(10),
+            continuous: Duration::from_secs(10),
+        };
+        let mut state = Heartbeat::new_at(now, start);
+        state.received(now);
+        assert_eq!(state.snapshot.health, LinkHealth::Responsive);
+        assert_eq!(state.snapshot.wake_verified_seq, 0);
+
+        state.request_latency_probe();
+        // Receiving business frames must not cancel an explicit latency probe.
+        state.received(now + Duration::from_millis(50));
+        assert_eq!(
+            state.tick_at(
+                now + Duration::from_millis(50),
+                ClockSample {
+                    awake: Duration::from_millis(10_050),
+                    continuous: Duration::from_millis(10_050),
+                },
+                [12; 16]
+            ),
+            Some([12; 16])
+        );
+        assert_eq!(state.snapshot.health, LinkHealth::Responsive);
+        assert!(!state.snapshot.wake_probe_active);
+        assert_eq!(state.snapshot.wake_verified_seq, 0);
+        let sent = now + Duration::from_millis(55);
+        state.sent(&[12; 16], sent);
+        state.pong(&[12; 16], sent + Duration::from_millis(18));
+        assert_eq!(
+            state.snapshot.last_round_trip,
+            Some(Duration::from_millis(18))
+        );
+        assert_eq!(state.snapshot.wake_verified_seq, 0);
+    }
+
+    #[test]
+    fn latency_probe_is_coalesced_when_probe_is_already_in_flight() {
+        let now = Instant::now();
+        let mut state = Heartbeat::new(now);
+        state.queue_test_probe(now, [13; 16]);
+        state.sent(&[13; 16], now);
+        state.request_latency_probe();
+        assert!(!state.latency_probe_requested);
+        assert!(
+            state
+                .tick(now + Duration::from_millis(100), [14; 16])
+                .is_none()
+        );
+        state.pong(&[13; 16], now + Duration::from_millis(120));
+        assert_eq!(
+            state.snapshot.last_round_trip,
+            Some(Duration::from_millis(120))
+        );
+        assert!(
+            state
+                .tick(now + Duration::from_millis(200), [15; 16])
+                .is_none()
+        );
     }
 }

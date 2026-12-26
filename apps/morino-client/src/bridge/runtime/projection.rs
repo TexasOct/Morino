@@ -129,6 +129,10 @@ pub struct HostSummary {
     pub can_edit_host_name: bool,
     /// Whether the connected daemon's member activity feed is currently stale.
     pub activity_stale: Option<bool>,
+    /// Latest measured daemon control-lane round-trip time in milliseconds, when connected.
+    pub latency_ms: Option<u32>,
+    /// Whether this host connects through a relay server (`PairedTls` with `port == 0`).
+    pub is_relay: Option<bool>,
 }
 
 /// One host chip projected for the Archive modal filter bar.
@@ -316,8 +320,14 @@ pub(super) fn host_endpoint(daemon: &morino_ui_workspace::snapshot::DaemonRow) -
         DaemonEndpointSummary::Remote { host, port } => {
             ("remote".to_owned(), format!("{host}:{port}"))
         }
-        DaemonEndpointSummary::PairedTls { port: 0, .. } => {
-            ("pairedTls".to_owned(), "Relay".to_owned())
+        DaemonEndpointSummary::PairedTls { host, port: 0, .. } => {
+            let trimmed = host.trim();
+            let address = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("relay") {
+                "Relay".to_owned()
+            } else {
+                trimmed.to_owned()
+            };
+            ("pairedTls".to_owned(), address)
         }
         DaemonEndpointSummary::PairedTls { host, port, .. } => {
             ("pairedTls".to_owned(), format!("{host}:{port}"))
@@ -371,6 +381,20 @@ pub(in crate::bridge) fn host_summary(
         activity_stale: (daemon.connected
             && daemon.member_feed == morino_ui_workspace::snapshot::MemberFeedState::Stale)
             .then_some(true),
+        latency_ms: daemon
+            .connected
+            .then(|| {
+                daemon
+                    .link_health
+                    .and_then(|health| health.last_round_trip)
+                    .map(|rtt| rtt.as_millis().min(u32::MAX as u128) as u32)
+            })
+            .flatten(),
+        is_relay: matches!(
+            daemon.endpoint,
+            morino_ui_workspace::snapshot::DaemonEndpointSummary::PairedTls { port: 0, .. }
+        )
+        .then_some(true),
     }
 }
 

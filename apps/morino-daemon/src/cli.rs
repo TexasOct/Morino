@@ -159,11 +159,11 @@ struct TransportDirectArgs {
 
 #[derive(Debug, Args)]
 struct TransportRelayArgs {
-    /// Relay provider backend (`cloudflare` or `tailscale`).
-    #[arg(long, default_value = "cloudflare", value_name = "PROVIDER")]
+    /// Relay provider backend (`morino` or `tailscale`).
+    #[arg(long, default_value = "morino", value_name = "PROVIDER")]
     provider: String,
 
-    /// Relay Worker URL (required when switching to a new Cloudflare Worker).
+    /// Relay server URL (required when configuring a new relay server).
     #[arg(long, value_name = "URL")]
     url: Option<String>,
 
@@ -265,10 +265,10 @@ fn resolve(
                             let provider = relay.provider.trim().to_ascii_lowercase();
                             if !matches!(
                                 provider.as_str(),
-                                "cloudflare" | "cloudflare_worker" | "tailscale"
+                                "morino" | "relay" | "cloudflare" | "cloudflare_worker" | "tailscale"
                             ) {
                                 bail!(
-                                    "unsupported relay provider `{}`; expected `cloudflare` or `tailscale`",
+                                    "unsupported relay provider `{}`; expected `morino` or `tailscale`",
                                     relay.provider
                                 );
                             }
@@ -745,6 +745,30 @@ mod tests {
             action.command,
             PairCommand::Transport(TransportCommand::Direct {
                 advertise: vec!["box.example.com".into(), "100.64.0.8".into()],
+            })
+        );
+
+        let Action::Pair(action) = parse_with_env(
+            &[
+                "morino-daemon",
+                "pair",
+                "transport",
+                "relay",
+                "--url",
+                "https://relay.example.com",
+                "--secret-stdin",
+            ],
+            None,
+        )
+        .unwrap() else {
+            panic!("expected transport relay default provider");
+        };
+        assert_eq!(
+            action.command,
+            PairCommand::Transport(TransportCommand::Relay {
+                provider: "morino".into(),
+                url: Some("https://relay.example.com".into()),
+                secret_stdin: true,
             })
         );
 

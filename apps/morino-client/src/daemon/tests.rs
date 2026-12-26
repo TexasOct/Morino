@@ -579,4 +579,29 @@ fn relay_only_paired_tls_profile_validates_and_drops_direct_endpoints() {
             ..
         } if endpoints.is_empty()
     ));
+
+    let store_creds = credentials::CredentialStore::new(&creds_dir);
+    store_creds
+        .save(&credentials::PairedCredentials {
+            device_id: "dev-relay-1".into(),
+            server_pin: format!("sha256:{}", "cd".repeat(32)),
+            client_cert_der_b64: "AQID".into(),
+            client_key_der_b64: "BAUG".into(),
+            relay: Some(morino_wire::pairing::WireRelayGrant::CloudflareWorker {
+                url: "https://relay.example.com/".into(),
+                host_id: "h".repeat(64),
+                device_id: "dev-relay-1".into(),
+                device_relay_key_b64: "AQID".into(),
+            }),
+        })
+        .unwrap();
+    let target_with_relay = DaemonTarget::from_profile_record_in(record, &creds_dir).unwrap();
+    assert_eq!(
+        target_with_relay.endpoint_summary(),
+        morino_ui_workspace::snapshot::DaemonEndpointSummary::PairedTls {
+            host: "https://relay.example.com".into(),
+            port: 0,
+            device_id: "dev-relay-1".into(),
+        }
+    );
 }

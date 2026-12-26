@@ -61,6 +61,7 @@ const pairingTarget = signal<HostTarget | null>(null);
 const transportSnapshot = signal<TransportSnapshot | null>(null);
 const transportSaving = signal(false);
 const transportError = signal<string | null>(null);
+const probingLatency = signal(false);
 
 const clientPairing = signal<ClientPairingSnapshot>({
   discovering: false,
@@ -74,6 +75,8 @@ const clientDeviceName = signal("");
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 let clientPollTimer: ReturnType<typeof setInterval> | null = null;
+let latencyTimer: ReturnType<typeof setInterval> | null = null;
+let latencySpinTimer: ReturnType<typeof setTimeout> | null = null;
 
 function stopTimers() {
   if (pollTimer !== null) {
@@ -88,6 +91,34 @@ function stopTimers() {
     clearInterval(clientPollTimer);
     clientPollTimer = null;
   }
+  if (latencyTimer !== null) {
+    clearInterval(latencyTimer);
+    latencyTimer = null;
+  }
+  if (latencySpinTimer !== null) {
+    clearTimeout(latencySpinTimer);
+    latencySpinTimer = null;
+  }
+}
+
+function probeLatency() {
+  try {
+    MorinoHosts.probeLatency();
+  } catch {
+    // Ignore in offline/test harnesses.
+  }
+}
+
+function handleProbeLatency() {
+  probeLatency();
+  probingLatency.set(true);
+  if (latencySpinTimer !== null) {
+    clearTimeout(latencySpinTimer);
+  }
+  latencySpinTimer = setTimeout(() => {
+    probingLatency.set(false);
+    latencySpinTimer = null;
+  }, 350);
 }
 
 function hostKeyFor(target: HostTarget): string | null {
@@ -322,6 +353,7 @@ function closeAll() {
   stopTimers();
   error.set(null);
   busy.set(false);
+  probingLatency.set(false);
   closeHostManagerDialog();
 }
 
@@ -347,7 +379,10 @@ export function HostManager() {
     if (!isOpen) {
       stopTimers();
       queueMicrotask(() => {
-        if (!cancelled) cancelActivePairing();
+        if (!cancelled) {
+          cancelActivePairing();
+          probingLatency.set(false);
+        }
       });
       return () => {
         cancelled = true;
@@ -360,11 +395,16 @@ export function HostManager() {
       error.set(null);
       page.set(compact ? { kind: "list" } : { kind: "details", target: { kind: "local" } });
       loadProfiles();
+      probeLatency();
       refreshPairingStatus({ kind: "local" });
       refreshTransport({ kind: "local" });
     });
 
     stopTimers();
+    latencyTimer = setInterval(() => {
+      if (!open()) return;
+      probeLatency();
+    }, 3000);
     pollTimer = setInterval(() => {
       if (!open()) return;
       const current = page();
@@ -407,6 +447,7 @@ export function HostManager() {
     error.set(null);
     transportError.set(null);
     page.set({ kind: "details", target });
+    probeLatency();
     refreshPairingStatus(target);
     refreshTransport(target);
   };
@@ -759,6 +800,8 @@ export function HostManager() {
                     profiles={profiles}
                     deviceCount={() => pairingDevices().length}
                     transport={transportSnapshot}
+                    probingLatency={probingLatency}
+                    onProbeLatency={handleProbeLatency}
                     blocked={busy}
                     onPair={beginHostPairing}
                     onOpenTransport={(tgt) => {
@@ -964,6 +1007,8 @@ export function HostManager() {
                     profiles={profiles}
                     deviceCount={() => pairingDevices().length}
                     transport={transportSnapshot}
+                    probingLatency={probingLatency}
+                    onProbeLatency={handleProbeLatency}
                     blocked={busy}
                     onPair={beginHostPairing}
                     onOpenTransport={(tgt) => {

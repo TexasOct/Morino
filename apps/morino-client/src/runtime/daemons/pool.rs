@@ -306,6 +306,7 @@ impl DaemonPool {
                     // A label change does not revoke a live lane. An in-flight
                     // dial is still fenced against the old record below.
                     existing.record = record;
+                    existing.refresh_relay_address(primary.credentials_directory());
                     next.push(existing);
                     continue;
                 }
@@ -314,6 +315,7 @@ impl DaemonPool {
             next.push(SecondaryDaemon::from_record(
                 record,
                 primary.client_directory(),
+                primary.credentials_directory(),
             ));
         }
         for mut removed in self.secondary.drain(..) {
@@ -448,6 +450,24 @@ impl DaemonPool {
                     {
                         sec.reconnect.retry_now(now);
                         self.dirty = true;
+                    }
+                }
+            }
+            Command::ProbeLatency => {
+                if primary
+                    .control()
+                    .is_ok_and(|control| control.client().closed_reason().is_none())
+                {
+                    primary.probe_latency_now();
+                }
+                for sec in &self.secondary {
+                    if sec.connected
+                        && let Some(owner) = &sec.owner
+                        && owner
+                            .control()
+                            .is_ok_and(|control| control.client().closed_reason().is_none())
+                    {
+                        owner.probe_latency_now();
                     }
                 }
             }
@@ -697,6 +717,7 @@ impl DaemonPool {
         let link_health = owner.link_health();
         let sec = &mut self.secondary[index];
         sec.record = installed;
+        sec.refresh_relay_address(primary.credentials_directory());
         sec.owner = Some(owner);
         sec.cached.set(service, &registry);
         sec.hostname = hostname;

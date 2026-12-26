@@ -144,6 +144,20 @@ impl CredentialStore {
     }
 }
 
+pub(crate) fn relay_address_for_device(credentials_dir: &Path, device_id: &str) -> Option<String> {
+    let creds = CredentialStore::new(credentials_dir).load(device_id).ok()?;
+    match creds.relay? {
+        WireRelayGrant::CloudflareWorker { url, .. } => {
+            let trimmed = url.trim().trim_end_matches('/');
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        WireRelayGrant::Tailscale { target, port, .. } => {
+            let trimmed = target.trim();
+            (!trimmed.is_empty()).then(|| format!("{trimmed}:{port}"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;

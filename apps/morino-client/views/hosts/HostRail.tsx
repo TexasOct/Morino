@@ -5,8 +5,13 @@ import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native"
 import { t } from "@/state";
 import {
   findHostForTarget,
+  formatLatencyMs,
+  hasLatency,
   hostDotClass,
   hostMenuPhaseLabelKey,
+  isRelayHost,
+  latencyTone,
+  latencyToneTextClass,
   targetsEqual,
   type HostTarget,
   type PairReturn,
@@ -136,9 +141,20 @@ export function HostRail(props: {
         >
           <HostDot idx={0} online={localOnline()} />
           <View class="flex-col flex-1 min-w-0 gap-0.5">
-            <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-              {localName()}
-            </Text>
+            <View class="flex-row items-center gap-1.5 min-w-0">
+              <Text class={`${TYPE.workspace} font-medium text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
+                {localName()}
+              </Text>
+              <If when={localOnline() && hasLatency(localRow()?.latencyMs)}>
+                <Text
+                  testID="host-rail-latency-local"
+                  class={`${TYPE.micro} flex-none ${latencyToneTextClass(latencyTone(localRow()?.latencyMs))}`}
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {formatLatencyMs(localRow()?.latencyMs)}
+                </Text>
+              </If>
+            </View>
             <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
               {localSub()}
             </Text>
@@ -156,9 +172,20 @@ export function HostRail(props: {
         >
           <HostDot idx={1} online={attachedRow()?.connected === true} />
           <View class="flex-col flex-1 min-w-0 gap-0.5">
-            <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-              {attachedRow()?.hostname || t("navigator-host-attached")}
-            </Text>
+            <View class="flex-row items-center gap-1.5 min-w-0">
+              <Text class={`${TYPE.workspace} font-medium text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
+                {attachedRow()?.hostname || t("navigator-host-attached")}
+              </Text>
+              <If when={attachedRow()?.connected === true && hasLatency(attachedRow()?.latencyMs)}>
+                <Text
+                  testID="host-rail-latency-attached"
+                  class={`${TYPE.micro} flex-none ${latencyToneTextClass(latencyTone(attachedRow()?.latencyMs))}`}
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {formatLatencyMs(attachedRow()?.latencyMs)}
+                </Text>
+              </If>
+            </View>
             <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
               {t(hostMenuPhaseLabelKey(attachedRow()?.phase ?? "disconnected"))}
             </Text>
@@ -228,15 +255,37 @@ export function HostRail(props: {
                   >
                     <HostDot idx={idx()} online={host()?.connected === true} />
                     <View class="flex-col flex-1 min-w-0 gap-0.5">
-                      <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-                        {host()?.hostname || entry().label}
-                      </Text>
-                      <Text
-                        class={`${TYPE.secondary} ${isWarn() ? "text-status-warning" : "text-muted-foreground"}`}
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {subText()}
-                      </Text>
+                      <View class="flex-row items-center gap-1.5 min-w-0">
+                        <Text class={`${TYPE.workspace} font-medium text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
+                          {host()?.hostname || entry().label}
+                        </Text>
+                        <If when={host()?.connected === true && hasLatency(host()?.latencyMs)}>
+                          <Text
+                            testID={`host-rail-latency-${entry().id}`}
+                            class={`${TYPE.micro} flex-none ${latencyToneTextClass(latencyTone(host()?.latencyMs))}`}
+                            style={{ fontVariant: ["tabular-nums"] }}
+                          >
+                            {formatLatencyMs(host()?.latencyMs)}
+                          </Text>
+                        </If>
+                      </View>
+                      <View class="flex-row items-center gap-1 min-w-0">
+                        <If when={isRelayHost(host(), entry())}>
+                          <View testID={`host-rail-relay-icon-${entry().id}`} class="flex-none">
+                            <Icon
+                              name="cloud"
+                              size={11}
+                              tintColor={token(isWarn() ? "status-warning" : "muted-foreground")}
+                            />
+                          </View>
+                        </If>
+                        <Text
+                          class={`${TYPE.secondary} flex-1 min-w-0 ${isWarn() ? "text-status-warning" : "text-muted-foreground"}`}
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {subText()}
+                        </Text>
+                      </View>
                     </View>
                   </BaseButton>
                   <View

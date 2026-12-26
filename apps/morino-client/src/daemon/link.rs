@@ -84,6 +84,12 @@ impl DaemonLink {
         }
     }
 
+    pub(crate) fn probe_latency_now(&self) {
+        if let Some(control) = &self.control {
+            control.client().probe_latency_now();
+        }
+    }
+
     pub(crate) fn server_hostname(&self) -> Option<Option<String>> {
         self.control
             .as_ref()

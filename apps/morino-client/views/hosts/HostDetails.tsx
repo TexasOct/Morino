@@ -5,8 +5,13 @@ import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native"
 import { t } from "@/state";
 import {
   findHostForTarget,
+  formatLatencyMs,
+  hasLatency,
   hostMenuPhaseLabelKey,
   hostPhaseTone,
+  isRelayHost,
+  latencyTone,
+  latencyToneTextClass,
   transportSummaryMeta,
   type HostTarget,
   type PairReturn,
@@ -15,7 +20,7 @@ import {
 } from "@/hosts/model";
 
 function NavRow(props: {
-  icon: "globe" | "link" | "folder";
+  icon: "globe" | "cloud" | "link" | "folder";
   testID: string;
   label: string;
   meta: string;
@@ -92,6 +97,8 @@ export function HostDetails(props: {
   profiles: () => ProfileEntry[] | null;
   deviceCount: () => number;
   transport: () => TransportSnapshot | null;
+  probingLatency: () => boolean;
+  onProbeLatency: () => void;
   blocked: () => boolean;
   onPair: (target: HostTarget, returnTo: PairReturn) => void;
   onOpenTransport: (target: HostTarget) => void;
@@ -120,9 +127,16 @@ export function HostDetails(props: {
   };
   const remoteAddress = () => {
     if (props.target().kind !== "remote") return "";
-    return host()?.endpointAddress || profile()?.endpointText || "";
+    const address = host()?.endpointAddress || profile()?.endpointText || "";
+    if (!address || address === "Relay") {
+      const transport = props.transport();
+      const relayUrl = transport?.mode === "relay" ? transport.relay.url?.trim().replace(/\/+$/, "") : "";
+      if (relayUrl) return relayUrl;
+    }
+    return address;
   };
   const showAddressRow = () => props.target().kind === "remote" && remoteAddress().length > 0;
+  const isRelay = () => isRelayHost(host(), profile(), props.transport());
   const connected = () => host()?.connected === true;
   const connecting = () => host()?.connecting === true;
   const canPair = () => connected() && host()?.canManagePairing === true;
@@ -161,6 +175,17 @@ export function HostDetails(props: {
             tone={hostPhaseTone(host()?.phase ?? "disconnected")}
             dot
           />
+          <If when={isRelay()}>
+            <View
+              testID="host-detail-relay-badge"
+              class="flex-row items-center gap-1 rounded-full border border-border/55 bg-inset px-2 py-0.5 flex-none"
+            >
+              <Icon name="cloud" size={11} tintColor={token("muted-foreground")} />
+              <Text class={`${TYPE.secondary} font-medium text-muted-foreground`}>
+                {t("navigator-transport-mode-relay")}
+              </Text>
+            </View>
+          </If>
         </View>
 
         {/* Action pills */}
@@ -292,21 +317,65 @@ export function HostDetails(props: {
       {/* Grouped Settings-Style Card */}
       <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
         <If when={showAddressRow()}>
-          <View class="flex-row items-center justify-between gap-3 px-4 py-3">
-            <Text class={`${TYPE.workspace} font-medium text-foreground`}>
+          <View class="flex-row min-h-[44px] items-center gap-2.5 px-4 py-3">
+            <Icon name={isRelay() ? "cloud" : "server"} size={14} tintColor={token("muted-foreground")} />
+            <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
               {t("navigator-host-address")}
             </Text>
             <Text class={`${TYPE.secondary} text-muted-foreground text-right flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
               {remoteAddress()}
             </Text>
           </View>
+          <View class="h-px w-full bg-border/35" />
         </If>
-        <If when={host()?.canManagePairing === true}>
-          <If when={showAddressRow()}>
-            <View class="h-px w-full bg-border/35" />
+        <View
+          testID="host-detail-latency"
+          class="flex-row min-h-[44px] items-center gap-2.5 px-4 py-3"
+        >
+          <Icon name="circle-gauge" size={14} tintColor={token("muted-foreground")} />
+          <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
+            {t("navigator-host-latency")}
+          </Text>
+          <If
+            when={connected()}
+            else={
+              <Text
+                testID="host-detail-latency-value"
+                class={`${TYPE.secondary} text-muted-foreground`}
+              >
+                {"—"}
+              </Text>
+            }
+          >
+            <Text
+              testID="host-detail-latency-value"
+              class={`${TYPE.secondary} ${hasLatency(host()?.latencyMs) ? `font-medium ${latencyToneTextClass(latencyTone(host()?.latencyMs))}` : "text-muted-foreground"}`}
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {hasLatency(host()?.latencyMs)
+                ? formatLatencyMs(host()?.latencyMs)
+                : t("navigator-host-latency-measuring")}
+            </Text>
+            <BaseButton
+              testID="host-detail-latency-refresh"
+              disabled={props.blocked()}
+              accessibilityLabel={t("navigator-host-latency-refresh")}
+              onPress={props.onProbeLatency}
+              class={`h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
+            >
+              <If
+                when={props.probingLatency()}
+                else={<Icon name="refresh-cw" size={12} tintColor={token("muted-foreground")} />}
+              >
+                <Spinner name="refresh-cw" size={12} tintColor={token("muted-foreground")} />
+              </If>
+            </BaseButton>
           </If>
+        </View>
+        <View class="h-px w-full bg-border/35" />
+        <If when={host()?.canManagePairing === true}>
           <NavRow
-            icon="globe"
+            icon={isRelay() ? "cloud" : "globe"}
             testID="host-detail-transport"
             label={t("navigator-transport-title")}
             meta={transportSummaryMeta(props.transport(), t)}
@@ -322,8 +391,6 @@ export function HostDetails(props: {
             disabled={props.blocked()}
             onPress={() => props.onOpenDevices(props.target())}
           />
-        </If>
-        <If when={showAddressRow() || host()?.canManagePairing === true}>
           <View class="h-px w-full bg-border/35" />
         </If>
         <NavRow

@@ -2,6 +2,38 @@ import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native"
 
 export type HostPhase = "connected" | "syncing" | "connecting" | "reconnecting" | "disconnected" | "unsupported";
 export type HostTone = "done" | "running" | "error" | "idle";
+export type LatencyTone = "done" | "warning" | "error" | "idle";
+
+export function hasLatency(ms: number | null | undefined): ms is number {
+  return typeof ms === "number" && Number.isFinite(ms) && ms >= 0;
+}
+
+export function formatLatencyMs(ms: number | null | undefined): string {
+  if (!hasLatency(ms)) return "—";
+  if (ms < 1) return "<1 ms";
+  return `${Math.round(ms)} ms`;
+}
+
+export function latencyTone(ms: number | null | undefined): LatencyTone {
+  if (!hasLatency(ms)) return "idle";
+  if (ms < 80) return "done";
+  if (ms <= 250) return "warning";
+  return "error";
+}
+
+export function latencyToneTextClass(tone: LatencyTone): string {
+  switch (tone) {
+    case "done":
+      return "text-status-done";
+    case "warning":
+      return "text-status-warning";
+    case "error":
+      return "text-status-error";
+    case "idle":
+    default:
+      return "text-muted-foreground";
+  }
+}
 
 export interface HostMenuEntry {
   key: string;
@@ -329,7 +361,7 @@ export function parseTransportEnvelope(raw: string): TransportEnvelope {
 
 export function transportProviderName(kind: RelayProviderKind | null): string {
   if (kind === "tailscale") return "Tailscale";
-  return "Cloudflare Worker";
+  return "Morino";
 }
 
 export function transportStatusTone(snapshot: TransportSnapshot | null): "done" | "running" | "warning" | "error" | "muted" {
@@ -363,18 +395,24 @@ export function transportSummaryMeta(
       ? `${translate("navigator-transport-mode-direct")} · :${port}`
       : translate("navigator-transport-mode-direct");
   }
-  const provider = snapshot.relay.provider === "tailscale" ? "Tailscale" : "Cloudflare";
+  const relay = translate("navigator-transport-mode-relay");
   switch (snapshot.relay.status.state) {
     case "connected":
-      return `${translate("navigator-transport-mode-relay")} · ${provider}`;
+      return snapshot.relay.provider === "tailscale"
+        ? `${relay} · Tailscale`
+        : `${relay} · ${translate("navigator-transport-status-connected")}`;
     case "connecting":
-      return `${translate("navigator-transport-mode-relay")} · ${translate("navigator-transport-status-connecting")}`;
+      return `${relay} · ${translate("navigator-transport-status-connecting")}`;
     case "reconnecting":
-      return `${translate("navigator-transport-mode-relay")} · ${translate("navigator-transport-status-reconnecting")}`;
+      return `${relay} · ${translate("navigator-transport-status-reconnecting")}`;
+    case "needs_auth":
+      return `${relay} · ${translate("navigator-transport-status-needs-auth")}`;
     case "error":
-      return `${translate("navigator-transport-mode-relay")} · ${translate("navigator-transport-status-error")}`;
+      return `${relay} · ${translate("navigator-transport-status-error")}`;
     default:
-      return `${translate("navigator-transport-mode-relay")} · ${provider}`;
+      return snapshot.relay.provider === "tailscale"
+        ? `${relay} · Tailscale`
+        : relay;
   }
 }
 
@@ -483,6 +521,18 @@ export interface ProfileEntry {
   endpointHint: string | null;
   addressLocked: boolean;
   isPaired: boolean;
+  isRelay?: boolean;
+}
+
+export function isRelayHost(
+  host: HostSummary | null | undefined,
+  profile?: ProfileEntry | null,
+  transport?: TransportSnapshot | null,
+): boolean {
+  if (transport) return transport.mode === "relay";
+  if (host?.isRelay === true) return true;
+  if (profile?.isRelay === true) return true;
+  return false;
 }
 
 export interface ProfileCatalogEnvelope {
@@ -575,6 +625,7 @@ export function parseProfileCatalog(raw: string): ProfileCatalogEnvelope {
             endpointHint: asString(entry.endpointHint),
             addressLocked: entry.addressLocked === true,
             isPaired: entry.isPaired === true,
+            isRelay: entry.isRelay === true,
           }];
         })
       : [];

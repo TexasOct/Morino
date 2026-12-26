@@ -56,6 +56,11 @@ impl Outbound {
         self.probe_wake.notify_one();
     }
 
+    pub fn probe_latency_now(&self) {
+        self.heartbeat.request_latency_probe();
+        self.probe_wake.notify_one();
+    }
+
     pub(crate) fn lane(&self) -> &Arc<ControlLane> {
         &self.lane
     }

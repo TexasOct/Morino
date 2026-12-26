@@ -19,6 +19,7 @@ use crate::{
 pub(super) struct SecondaryDaemon {
     pub(super) record: ProfileRecord,
     pub(super) owner: Option<BackendOwner>,
+    pub(super) relay_address: Option<String>,
     pub(super) cached: CachedRegistry,
     pub(super) hostname: Option<String>,
     pub(super) connected: bool,
@@ -30,10 +31,23 @@ pub(super) struct SecondaryDaemon {
 }
 
 impl SecondaryDaemon {
-    pub(super) fn from_record(record: ProfileRecord, client_directory: &Path) -> Self {
-        let owner = DaemonTarget::from_profile_record_in(&record, client_directory)
+    pub(super) fn from_record(
+        record: ProfileRecord,
+        client_directory: &Path,
+        credentials_directory: &Path,
+    ) -> Self {
+        let owner = DaemonTarget::from_profile_record_in(&record, credentials_directory)
             .ok()
             .map(|target| BackendOwner::new_target(target, client_directory.to_path_buf()));
+        let relay_address = match &record.configuration.endpoint {
+            ProfileEndpoint::PairedTls {
+                port: 0, device_id, ..
+            } => crate::daemon::credentials::relay_address_for_device(
+                credentials_directory,
+                device_id,
+            ),
+            _ => None,
+        };
         let error = if record.configuration.endpoint.is_unsupported() {
             Some(ProfileError::Unsupported.to_string())
         } else if record.expected_backend.is_none() {
@@ -47,6 +61,7 @@ impl SecondaryDaemon {
         Self {
             record,
             owner,
+            relay_address,
             cached: CachedRegistry::default(),
             hostname: None,
             connected: false,
@@ -56,6 +71,18 @@ impl SecondaryDaemon {
             error,
             explicitly_disconnected: false,
         }
+    }
+
+    pub(super) fn refresh_relay_address(&mut self, credentials_directory: &Path) {
+        self.relay_address = match &self.record.configuration.endpoint {
+            ProfileEndpoint::PairedTls {
+                port: 0, device_id, ..
+            } => crate::daemon::credentials::relay_address_for_device(
+                credentials_directory,
+                device_id,
+            ),
+            _ => None,
+        };
     }
 
     pub(super) fn backend_id(&self) -> Option<&BackendId> {
@@ -81,7 +108,11 @@ impl SecondaryDaemon {
                 device_id,
                 ..
             } => snapshot::DaemonEndpointSummary::PairedTls {
-                host: host.clone(),
+                host: if *port == 0 {
+                    self.relay_address.clone().unwrap_or_else(|| host.clone())
+                } else {
+                    host.clone()
+                },
                 port: *port,
                 device_id: device_id.clone(),
             },

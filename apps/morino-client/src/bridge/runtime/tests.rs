@@ -210,3 +210,122 @@ fn browse_error_json_encodes_ok_false_and_empty_entries() {
     assert_eq!(value["error"], "Not connected");
     assert_eq!(value["entries"], serde_json::json!([]));
 }
+
+#[test]
+fn host_summary_projects_latency_ms_only_when_connected() {
+    use morino_ui_core::ipc::outbound::{LinkHealth, LinkHealthSnapshot};
+    use morino_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
+
+    let make_row = |connected: bool, rtt: Option<Duration>| DaemonRow {
+        key: LOCAL_DAEMON_ROW.to_owned(),
+        id: None,
+        label: "Local".to_owned(),
+        primary: true,
+        connected,
+        connecting: false,
+        connect_supported: false,
+        service: None,
+        verified_backend: None,
+        registry_version: None,
+        hostname: None,
+        endpoint: DaemonEndpointSummary::Unix {
+            socket: "/tmp/d.sock".into(),
+        },
+        error: None,
+        member_feed: MemberFeedState::Live,
+        link_health: Some(LinkHealthSnapshot {
+            health: LinkHealth::Responsive,
+            consecutive_misses: 0,
+            last_round_trip: rtt,
+            wake_probe_active: false,
+            wake_verified_seq: 0,
+        }),
+        can_manage_host: true,
+        can_manage_pairing: true,
+        reconnect: Default::default(),
+        projects: Vec::new(),
+        workspaces: Vec::new(),
+    };
+    let snap = Snapshot::connecting(1);
+
+    assert_eq!(
+        host_summary(&make_row(true, Some(Duration::from_micros(400))), &snap, 0).latency_ms,
+        Some(0)
+    );
+    assert_eq!(
+        host_summary(&make_row(true, Some(Duration::from_millis(42))), &snap, 0).latency_ms,
+        Some(42)
+    );
+    assert_eq!(
+        host_summary(&make_row(true, None), &snap, 0).latency_ms,
+        None
+    );
+    assert_eq!(
+        host_summary(&make_row(false, Some(Duration::from_millis(42))), &snap, 0).latency_ms,
+        None
+    );
+}
+
+#[test]
+fn host_endpoint_projects_relay_server_url_with_placeholder_fallback() {
+    use morino_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
+
+    let make_row = |host: &str| DaemonRow {
+        key: "pair-1".to_owned(),
+        id: None,
+        label: "Remote".to_owned(),
+        primary: false,
+        connected: true,
+        connecting: false,
+        connect_supported: true,
+        service: None,
+        verified_backend: None,
+        registry_version: None,
+        hostname: None,
+        endpoint: DaemonEndpointSummary::PairedTls {
+            host: host.to_owned(),
+            port: 0,
+            device_id: "dev-1".to_owned(),
+        },
+        error: None,
+        member_feed: MemberFeedState::Live,
+        link_health: None,
+        can_manage_host: true,
+        can_manage_pairing: true,
+        reconnect: Default::default(),
+        projects: Vec::new(),
+        workspaces: Vec::new(),
+    };
+    let snap = Snapshot::connecting(1);
+
+    assert_eq!(
+        host_summary(&make_row("https://relay.example.com"), &snap, 1).endpoint_address,
+        "https://relay.example.com"
+    );
+    assert_eq!(
+        host_summary(&make_row("https://relay.example.com"), &snap, 1).is_relay,
+        Some(true)
+    );
+    assert_eq!(
+        host_summary(&make_row("relay"), &snap, 1).endpoint_address,
+        "Relay"
+    );
+    assert_eq!(
+        host_summary(&make_row(""), &snap, 1).endpoint_address,
+        "Relay"
+    );
+
+    let mut direct_row = make_row("192.168.1.10");
+    direct_row.endpoint = DaemonEndpointSummary::PairedTls {
+        host: "192.168.1.10".to_owned(),
+        port: 47879,
+        device_id: "dev-1".to_owned(),
+    };
+    assert_eq!(host_summary(&direct_row, &snap, 1).is_relay, None);
+
+    let mut unix_row = make_row("");
+    unix_row.endpoint = DaemonEndpointSummary::Unix {
+        socket: "/tmp/d.sock".into(),
+    };
+    assert_eq!(host_summary(&unix_row, &snap, 0).is_relay, None);
+}

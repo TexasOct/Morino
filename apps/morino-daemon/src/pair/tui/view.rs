@@ -438,7 +438,7 @@ fn build_code_rail(
 
     if is_relay {
         let mode_label = match relay {
-            Some(RelaySummary::CloudflareWorker { .. }) => "Relay · Cloudflare Worker",
+            Some(RelaySummary::CloudflareWorker { .. }) => "Relay",
             Some(RelaySummary::Tailscale { .. }) => "Relay · Tailscale",
             None => "Relay",
         };
@@ -462,7 +462,7 @@ fn build_code_rail(
             Some(WireRelayStatus::Disabled) | None => (
                 relay
                     .map(RelaySummary::compact_label)
-                    .unwrap_or_else(|| "Cloudflare Worker".to_owned()),
+                    .unwrap_or_else(|| "Relay · active".to_owned()),
                 theme.success(),
             ),
         };
@@ -621,9 +621,9 @@ fn render_transport_tab(frame: &mut Frame<'_>, area: Rect, state: &PairState, th
                 Span::styled(if prov_focused { "❯ " } else { "  " }, theme.accent()),
                 Span::styled(
                     if form.provider == WireRelayProviderKind::CloudflareWorker {
-                        "◉ Cloudflare Worker"
+                        "◉ Morino Relay"
                     } else {
-                        "○ Cloudflare Worker"
+                        "○ Morino Relay"
                     },
                     if form.provider == WireRelayProviderKind::CloudflareWorker {
                         theme.tab_active()
@@ -631,7 +631,7 @@ fn render_transport_tab(frame: &mut Frame<'_>, area: Rect, state: &PairState, th
                         theme.muted()
                     },
                 ),
-                Span::styled("   Self-hosted E2EE worker", theme.muted()),
+                Span::styled("   Self-hosted E2EE relay + P2P", theme.muted()),
             ]));
             lines.push(Line::from(vec![
                 Span::styled("  ┃  ", theme.rail()),
@@ -659,7 +659,7 @@ fn render_transport_tab(frame: &mut Frame<'_>, area: Rect, state: &PairState, th
             lines.push(Line::from(vec![
                 Span::styled("  ┃  ", theme.rail()),
                 Span::styled(if url_focused { "❯ " } else { "  " }, theme.accent()),
-                Span::styled("Worker URL   ", theme.muted()),
+                Span::styled("Relay URL    ", theme.muted()),
                 Span::styled(
                     url_text,
                     if url_focused {

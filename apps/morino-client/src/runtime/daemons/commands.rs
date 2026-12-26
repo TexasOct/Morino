@@ -35,6 +35,7 @@ pub(in crate::runtime) enum Command {
         id: ProfileId,
     },
     ProbeOffline,
+    ProbeLatency,
     PlatformSignal(morino_ui_core::runtime::activity::PlatformSignal),
     #[cfg(any(test, feature = "service-tests"))]
     Reload,
@@ -225,6 +226,19 @@ impl Connection {
             .is_ok()
         {
             self.wake_worker();
+        }
+    }
+
+    pub(crate) fn probe_daemon_latency(&self) -> bool {
+        if self
+            .panes
+            .try_send(mailbox_command(Command::ProbeLatency))
+            .is_ok()
+        {
+            self.wake_worker();
+            true
+        } else {
+            false
         }
     }
 

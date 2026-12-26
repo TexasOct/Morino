@@ -280,9 +280,7 @@ pub(crate) fn run_transport_relay(
                 .filter(|raw| !raw.is_empty())
                 .or_else(|| current.relay.url.clone());
             let Some(final_url) = resolved_url else {
-                eprintln!(
-                    "error: --url <URL> is required when configuring Cloudflare Worker relay"
-                );
+                eprintln!("error: --url <URL> is required when configuring a relay server");
                 return ExitCode::FAILURE;
             };
             let secret = if secret_stdin {
@@ -379,12 +377,12 @@ fn print_transport_summary(transport: &WireTransportSnapshot, use_color: bool) {
             }
         }
         WireTransportMode::Relay => {
-            let provider = match transport.relay.provider {
-                Some(WireRelayProviderKind::CloudflareWorker) => "Cloudflare Worker",
-                Some(WireRelayProviderKind::Tailscale) => "Tailscale",
-                None => "unconfigured",
+            let mode_label = match transport.relay.provider {
+                Some(WireRelayProviderKind::CloudflareWorker) => "Relay · Morino Relay",
+                Some(WireRelayProviderKind::Tailscale) => "Relay · Tailscale",
+                None => "Relay (unconfigured)",
             };
-            println!("  Mode        Relay · {provider}");
+            println!("  Mode        {mode_label}");
             if let Some(url) = &transport.relay.url {
                 println!("  URL         {url}");
             }
@@ -498,7 +496,11 @@ pub(crate) fn run_plain_pair(
 
     println!("  Code        {}", format_code(&session.code));
     if let Some(summary) = relay {
-        println!("  Mode        Relay · Cloudflare Worker");
+        let mode_label = match summary {
+            RelaySummary::CloudflareWorker { .. } => "Relay",
+            RelaySummary::Tailscale { .. } => "Relay · Tailscale",
+        };
+        println!("  Mode        {mode_label}");
         println!("  Relay       {}", summary.plain_label());
         println!("  Inbound     none (0 open ports)");
     } else {

@@ -29,6 +29,7 @@ pub(crate) enum DaemonTarget {
         device_id: String,
         expected_backend: Option<String>,
         credentials_directory: PathBuf,
+        relay_address: Option<String>,
     },
     #[cfg(test)]
     Connector(Arc<dyn crate::ipc::BusinessConnector>),
@@ -112,6 +113,14 @@ impl DaemonTarget {
                     }
                     list
                 };
+                let relay_address = if *port == 0 {
+                    crate::daemon::credentials::relay_address_for_device(
+                        credentials_directory,
+                        device_id,
+                    )
+                } else {
+                    None
+                };
                 Ok(Self::PairedTls {
                     endpoints: list,
                     port: *port,
@@ -119,6 +128,7 @@ impl DaemonTarget {
                     device_id: device_id.clone(),
                     expected_backend,
                     credentials_directory: credentials_directory.to_path_buf(),
+                    relay_address,
                 })
             }
             endpoint if endpoint.remote_tcp().is_some() => {
@@ -163,9 +173,14 @@ impl DaemonTarget {
                 endpoints,
                 port,
                 device_id,
+                relay_address,
                 ..
             } => DaemonEndpointSummary::PairedTls {
-                host: endpoints.first().cloned().unwrap_or_default(),
+                host: if *port == 0 {
+                    relay_address.clone().unwrap_or_default()
+                } else {
+                    endpoints.first().cloned().unwrap_or_default()
+                },
                 port: *port,
                 device_id: device_id.clone(),
             },

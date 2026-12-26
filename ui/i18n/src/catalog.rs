@@ -427,7 +427,7 @@ mod tests {
                 "host" => Some(UiValue::Text("mini-texas.local".into())),
                 "address" => Some(UiValue::Text("192.168.31.160:47879".into())),
                 "port" => Some(UiValue::Text("47879".into())),
-                "provider" => Some(UiValue::Text("Cloudflare Worker".into())),
+                "provider" => Some(UiValue::Text("Morino".into())),
                 "device" => Some(UiValue::Text("iPhone 18 Pro".into())),
                 "remote" => Some(UiValue::Text("origin".into())),
                 "panel" => Some(UiValue::Text("panel".into())),

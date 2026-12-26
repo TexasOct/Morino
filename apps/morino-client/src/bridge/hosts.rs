@@ -45,6 +45,14 @@ impl MorinoHosts {
             .unwrap_or_default()
     }
 
+    /// Schedules a non-disruptive Ping/Pong latency probe on every connected daemon link.
+    pub fn probe_latency() -> bool {
+        let Some(connection) = active_connection() else {
+            return false;
+        };
+        connection.probe_daemon_latency()
+    }
+
     /// Selects a host by focusing its first available workspace.
     pub fn switch_host(host_key: String) -> bool {
         let Some(connection) = active_connection() else {
@@ -447,8 +455,9 @@ impl MorinoHosts {
             return failure("Profile not found");
         };
         let endpoint = &record.configuration.endpoint;
+        let credentials_dir = crate::persistence::preferences::paired_credentials_directory();
         let draft = if profile_address_locked(record)
-            || address.trim() == profile_endpoint_text(endpoint)
+            || address.trim() == profile_endpoint_text(endpoint, &credentials_dir)
         {
             Ok(ProfileDraft {
                 label: label.trim().to_owned(),
@@ -677,7 +686,7 @@ fn profile_address_locked(record: &ProfileRecord) -> bool {
     record.expected_backend.is_some() || record.configuration.endpoint.is_unsupported()
 }
 
-fn profile_endpoint_text(endpoint: &ProfileEndpoint) -> String {
+fn profile_endpoint_text(endpoint: &ProfileEndpoint, credentials_dir: &std::path::Path) -> String {
     match endpoint {
         ProfileEndpoint::Unix { socket } => format!("unix://{}", socket.display()),
         ProfileEndpoint::Url { url } => url.clone(),
@@ -687,7 +696,10 @@ fn profile_endpoint_text(endpoint: &ProfileEndpoint) -> String {
             format!("tcp://[{host}]:{port}")
         }
         ProfileEndpoint::Remote { host, port, .. } => format!("tcp://{host}:{port}"),
-        ProfileEndpoint::PairedTls { port: 0, .. } => "Relay".to_owned(),
+        ProfileEndpoint::PairedTls {
+            port: 0, device_id, ..
+        } => crate::daemon::credentials::relay_address_for_device(credentials_dir, device_id)
+            .unwrap_or_else(|| "Relay".to_owned()),
         ProfileEndpoint::PairedTls { host, port, .. }
             if host.contains(':') && !host.starts_with('[') =>
         {
@@ -697,9 +709,14 @@ fn profile_endpoint_text(endpoint: &ProfileEndpoint) -> String {
     }
 }
 
-fn profile_endpoint_hint(record: &ProfileRecord) -> Option<String> {
+fn profile_endpoint_hint(
+    record: &ProfileRecord,
+    credentials_dir: &std::path::Path,
+) -> Option<String> {
     match &record.configuration.endpoint {
-        ProfileEndpoint::PairedTls { port: 0, .. } => None,
+        ProfileEndpoint::PairedTls {
+            port: 0, device_id, ..
+        } => crate::daemon::credentials::relay_address_for_device(credentials_dir, device_id),
         ProfileEndpoint::PairedTls { host, port, .. }
         | ProfileEndpoint::Remote { host, port, .. } => Some(format!("{host}:{port}")),
         ProfileEndpoint::Url { url } => Some(url.clone()),
@@ -708,6 +725,7 @@ fn profile_endpoint_hint(record: &ProfileRecord) -> Option<String> {
 }
 
 fn serialize_profile_catalog(catalog: &ProfileCatalog) -> String {
+    let credentials_dir = crate::persistence::preferences::paired_credentials_directory();
     let profiles: Vec<_> = catalog
         .profiles
         .iter()
@@ -716,13 +734,18 @@ fn serialize_profile_catalog(catalog: &ProfileCatalog) -> String {
                 record.configuration.endpoint,
                 ProfileEndpoint::PairedTls { .. }
             );
+            let is_relay = matches!(
+                record.configuration.endpoint,
+                ProfileEndpoint::PairedTls { port: 0, .. }
+            );
             serde_json::json!({
                 "id": record.id.as_str(),
                 "label": record.configuration.label,
-                "endpointText": profile_endpoint_text(&record.configuration.endpoint),
-                "endpointHint": profile_endpoint_hint(record),
+                "endpointText": profile_endpoint_text(&record.configuration.endpoint, &credentials_dir),
+                "endpointHint": profile_endpoint_hint(record, &credentials_dir),
                 "addressLocked": profile_address_locked(record),
                 "isPaired": is_paired,
+                "isRelay": is_relay,
             })
         })
         .collect();

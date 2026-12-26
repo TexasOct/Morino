@@ -265,6 +265,10 @@ impl BackendOwner {
         self.link.probe_wake_now();
     }
 
+    pub(in crate::runtime) fn probe_latency_now(&self) {
+        self.link.probe_latency_now();
+    }
+
     pub(in crate::runtime) fn server_hostname(&self) -> Option<Option<String>> {
         self.link.server_hostname()
     }

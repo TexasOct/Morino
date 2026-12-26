@@ -571,6 +571,11 @@ impl RemoteClient {
         self.outbound.probe_wake_now();
     }
 
+    /// Immediately schedule a non-disruptive Ping to measure round-trip latency on this lane.
+    pub fn probe_latency_now(&self) {
+        self.outbound.probe_latency_now();
+    }
+
     /// Fail closed after an uncertain resource registration or withdrawal.
     /// The daemon reclaims connection-owned interests on EOF; accepted business
     /// work is not cancelled or replayed.

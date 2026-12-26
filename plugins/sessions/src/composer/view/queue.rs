@@ -184,7 +184,6 @@ pub(super) fn status(
     });
 
     let resume_state = state.clone();
-    let clear_header_state = state.clone();
     let clear_banner_state = state.clone();
     let render = state;
 
@@ -264,47 +263,6 @@ pub(super) fn status(
         .bg(style::color(ColorRole::SelectedRow))
         .shadow(style::selected_row_shadows())
         .style_when(dark, |s| s.shadow(style::selected_row_shadows_for(true)))
-        .child(
-            view()
-                .test_id("session-queue-header")
-                .style_when(
-                    move || rows.with(|r| matches!(r.as_slice(), [only] if only.card.mutable)),
-                    |s| s.hidden(),
-                )
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .w_full()
-                .min_w(px(0.0))
-                .pl(px(space::SM))
-                .pr(px(COMPOSER_TOOLBAR_INSET_X + dimension::BORDER))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(space::XS))
-                        .min_w(px(0.0))
-                        .child(
-                            text(move || tr(copy, MessageId::SessionQueueTitle, &[]))
-                                .modern_type(COMPOSER_HINT)
-                                .style_when(style::is_touch_layout, |s| {
-                                    s.modern_type(typography::MOBILE_META)
-                                })
-                                .font_weight(weight::MEDIUM)
-                                .text_color(style::color(ColorRole::Muted)),
-                        )
-                        .child(
-                            text(move || rows.with(Vec::len).to_string())
-                                .modern_type(COMPOSER_HINT)
-                                .tabular_nums()
-                                .text_color(style::color(ColorRole::Quiet)),
-                        ),
-                )
-                .child(when(
-                    move || !paused.get() && clearable.get(),
-                    move || clear_button(clear_header_state.clone(), "session-queue-clear"),
-                )),
-        )
         .child(when(
             move || paused.get(),
             move || {
@@ -2439,7 +2397,7 @@ mod tests {
                             b.frame
                         ),
                         "session-queue-header" => {
-                            assert_eq!(b.frame.size.height.0 > 0.0, count > 1)
+                            panic!("session-queue-header must not be rendered")
                         }
                         _ => {}
                     }

@@ -34,7 +34,6 @@ fn lifecycle_events_encode_without_invalid_fields() {
         "stage",
         "stage_worker",
         "checkpoint",
-        "browser_shutdown",
         "swap",
         "commit_worker",
     ] {

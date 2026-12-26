@@ -13,7 +13,6 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-import chromium
 import distribute
 
 
@@ -102,38 +101,6 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(old.read_bytes(), b"old version")
 
 
-class ChromiumDownloadTests(unittest.TestCase):
-    def test_download_verifies_the_archive_and_reuses_the_cache(self):
-        content = b"pinned cef archive"
-        digest = hashlib.sha256(content).hexdigest()
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            with (
-                patch.object(chromium, "ARCHIVE_SHA256", digest),
-                patch.object(
-                    chromium.urllib.request,
-                    "urlretrieve",
-                    side_effect=lambda _url, path: Path(path).write_bytes(content),
-                ) as retrieve,
-            ):
-                first = chromium.download(root)
-                second = chromium.download(root)
-            self.assertEqual(first, second)
-            self.assertEqual(first.read_bytes(), content)
-            retrieve.assert_called_once()
-            with (
-                patch.object(chromium, "ARCHIVE_SHA256", "0" * 64),
-                patch.dict(os.environ, {}, clear=False),
-                patch.object(
-                    chromium.urllib.request,
-                    "urlretrieve",
-                    side_effect=lambda _url, path: Path(path).write_bytes(content),
-                ),
-                self.assertRaisesRegex(RuntimeError, "Integrity mismatch"),
-            ):
-                chromium.download(root / "other")
-
-
 class LayoutTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="Morino layout ")
@@ -158,88 +125,14 @@ class LayoutTests(unittest.TestCase):
         self.plist(app)
         distribute.verify_layout(app)
 
-    def test_preview_requires_explicit_cef_layout_and_rejects_extra_helper(self):
+    def test_macos_rejects_extra_framework_payload(self):
         app = self.root / "Morino.app"
         for name in distribute.BINARIES:
             self.binary(f"Morino.app/Contents/MacOS/{name}")
-        with (app / "Contents/Info.plist").open("wb") as stream:
-            plistlib.dump({
-                "CFBundleExecutable": "Morino",
-                "CFBundleIdentifier": "app.morino.client",
-                "CFBundleVersion": "0.1.0",
-            }, stream)
-        payload = self.root / "cef"
-        self.binary(f"cef/{chromium.FRAMEWORK}/Chromium Embedded Framework")
-        self.binary(f"cef/{chromium.FRAMEWORK}/Libraries/libcef_sandbox.dylib")
-        for name in ("LICENSE.txt", "CREDITS.html"):
-            (payload / name).write_text("fixture")
-        self.binary(chromium.HELPER_BINARY)
-        chromium.install(app, payload, self.root / chromium.HELPER_BINARY)
+        self.plist(app)
+        self.binary("Morino.app/Contents/Frameworks/Unexpected.app/Contents/MacOS/extra")
         with self.assertRaisesRegex(RuntimeError, "Unexpected macOS bundle binary payload"):
             distribute.verify_layout(app)
-        distribute.verify_layout(app, allow_cef=True)
-        self.binary("Morino.app/Contents/Frameworks/Unexpected.app/Contents/MacOS/extra")
-        with self.assertRaisesRegex(RuntimeError, "Unexpected CEF framework or helper layout"):
-            distribute.verify_layout(app, allow_cef=True)
-
-    def test_cef_signing_assigns_jit_entitlement_to_gpu_and_renderer(self):
-        framework = self.root / chromium.FRAMEWORK
-        helpers = {self.root / f"{name}.app" for name in chromium.HELPERS}
-        calls = []
-
-        def record(*args):
-            entitlements = {}
-            if "--entitlements" in args:
-                with args[args.index("--entitlements") + 1].open("rb") as stream:
-                    entitlements = plistlib.load(stream)
-            calls.append((args[-1], "runtime" in args, entitlements))
-
-        chromium.sign(framework, helpers, "test-identity", record)
-        self.assertEqual(calls[0], (framework, False, {}))
-        self.assertEqual({bundle for bundle, _, _ in calls[1:]}, helpers)
-        for bundle, hardened, entitlements in calls[1:]:
-            self.assertTrue(hardened)
-            jit = bundle.stem.endswith((" (GPU)", " (Renderer)"))
-            self.assertEqual(entitlements, {"com.apple.security.cs.allow-jit": True} if jit else {})
-
-    def test_cef_nightly_uses_the_app_signing_keychain(self):
-        calls = []
-        chromium.sign(self.root / chromium.FRAMEWORK, {self.root / "Helper.app"},
-                      "fingerprint", lambda *args: calls.append(args), keychain="nightly")
-        self.assertEqual(len(calls), 2)
-        for args in calls:
-            self.assertIn("--timestamp=none", args)
-            self.assertEqual(args[args.index("--keychain") + 1], "nightly")
-
-    def test_cef_self_signed_helpers_skip_hardened_runtime(self):
-        framework = self.root / chromium.FRAMEWORK
-        helpers = {self.root / f"{name}.app" for name in chromium.HELPERS}
-        calls = []
-
-        def record(*args):
-            entitlements = {}
-            if "--entitlements" in args:
-                with args[args.index("--entitlements") + 1].open("rb") as stream:
-                    entitlements = plistlib.load(stream)
-            calls.append((args[-1], "runtime" in args, entitlements))
-
-        chromium.sign(
-            framework, helpers, "fingerprint", record,
-            keychain="nightly", hardened=False,
-        )
-        self.assertEqual(calls[0], (framework, False, {}))
-        self.assertEqual({bundle for bundle, _, _ in calls[1:]}, helpers)
-        for bundle, hardened, entitlements in calls[1:]:
-            self.assertFalse(hardened)
-            jit = bundle.stem.endswith((" (GPU)", " (Renderer)"))
-            self.assertEqual(entitlements, {"com.apple.security.cs.allow-jit": True} if jit else {})
-
-    def test_bad_cef_archive_is_rejected_before_extraction(self):
-        archive = self.root / "cef.tar.bz2"
-        archive.write_bytes(b"not the pinned CEF archive")
-        with self.assertRaisesRegex(RuntimeError, "pinned SHA-256"):
-            with chromium.verified_payload(archive):
-                self.fail("unexpected CEF payload")
 
     def test_macos_rejects_extra_binary_payload(self):
         app = self.root / "Morino.app"
@@ -468,25 +361,6 @@ class FormalReleaseTests(unittest.TestCase):
             p.chmod(0o755)
         return stage, daemon, supervisor
 
-    def cef_payload(self, root):
-        payload = root / "cef-payload"
-        framework = payload / chromium.FRAMEWORK
-        for path in (
-            framework / "Chromium Embedded Framework",
-            framework / "Libraries/libcef_sandbox.dylib",
-            payload / "LICENSE.txt",
-            payload / "CREDITS.html",
-        ):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("cef fixture")
-        return payload
-
-    def cef_helper(self, root):
-        helper = root / "morino-cef-helper"
-        helper.write_text("cef helper fixture")
-        helper.chmod(0o755)
-        return helper
-
     def write_nsh_bundle(self, nsh_out, bundle_id, version):
         app = Path(nsh_out) / "Morino.app"
         contents = app / "Contents"
@@ -524,7 +398,7 @@ class FormalReleaseTests(unittest.TestCase):
                     "reason": "compiler-artifact",
                     "target": {"name": name, "kind": ["bin"]},
                     "executable": str(Path(__file__).resolve()),
-                }) for name in ("morino-daemon", "morino-supervisor", chromium.HELPER_BINARY))
+                }) for name in ("morino-daemon", "morino-supervisor"))
             if len(args) >= 3 and args[1:3] == ("package", "--target"):
                 out_dir = args[args.index("--out") + 1]
                 bundle_id = args[args.index("--id") + 1]
@@ -578,13 +452,11 @@ class FormalReleaseTests(unittest.TestCase):
             root = Path(temp)
             calls = []
             out = root / "out"
-            payload = self.cef_payload(root)
             with (
                 patch.dict(os.environ, {"MORINO_OTA_PUBLIC_KEYS": "keyA,keyB"}),
                 patch.object(distribute, "OUT", out),
                 patch.object(distribute, "find_nsh", return_value="nsh"),
                 patch.object(distribute, "release_config", return_value=self.config),
-                patch.object(distribute, "resolve_cef", return_value=nullcontext(payload)),
                 patch.object(distribute.platform, "system", return_value="Darwin"),
                 patch.object(distribute.platform, "machine", return_value="arm64"),
                 patch.object(
@@ -604,6 +476,10 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertEqual(info["CFBundleIdentifier"], self.config["MORINO_BUNDLE_ID"])
             self.assertEqual(info["CFBundleIconFile"], "AppIcon")
             self.assertEqual(info["CFBundleIconName"], "AppIcon")
+            self.assertEqual(
+                info["NSAppTransportSecurity"],
+                {"NSAllowsLocalNetworking": True},
+            )
             self.assertTrue((app / "Contents/Resources/Assets.car").is_file())
             updater_cfg = json.loads(
                 (app / "Contents/Resources/nsh/assets/nsh-updater.json").read_text()
@@ -645,20 +521,9 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertEqual({a[-1].name for a in exe_signs}, set(distribute.BINARIES))
             app_sign = next(a for a in app_signs if a[-1].name == "Morino.app")
             self.assertIn("--entitlements", app_sign)
-            self.assertEqual(
-                len([a for a in app_signs if a[-1].name == chromium.FRAMEWORK]), 1
-            )
-            self.assertEqual(
-                len([
-                    a for a in app_signs
-                    if a[-1].suffix == ".app" and a[-1].name != "Morino.app"
-                ]),
-                len(chromium.HELPERS),
-            )
             for args in app_signs:
                 self.assertIn("--timestamp", args)
-                if args[-1].name != chromium.FRAMEWORK:
-                    self.assertIn("runtime", args)
+                self.assertIn("runtime", args)
                 self.assertNotIn("--deep", args)
             self.assertLess(image, sign_image)
             self.assertLess(sign_image, submit)
@@ -672,40 +537,6 @@ class FormalReleaseTests(unittest.TestCase):
             final_tar = index(lambda a: a[0] == "/usr/bin/tar" and "-c" in a and archive in a)
             self.assertLess(app_staple, final_tar)
             self.assertLess(final_tar, image)
-
-    def test_self_signed_nightly_helpers_are_not_hardened(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            stage, daemon, supervisor = self.fixture(root)
-            calls = []
-            env = {
-                "MORINO_SELF_SIGNED_FINGERPRINT": "AB" * 20,
-                "MORINO_SELF_SIGNED_KEYCHAIN": str(root / "nightly.keychain-db"),
-            }
-            with (
-                patch.dict(os.environ, env),
-                patch.object(distribute, "find_nsh", return_value="nsh"),
-                patch.object(distribute, "run", side_effect=self.fake_tools(calls)),
-                patch.object(
-                    distribute,
-                    "collect_notices",
-                    side_effect=lambda s, n: (s / "licenses").mkdir(),
-                ),
-            ):
-                distribute.macos(
-                    stage, daemon, supervisor,
-                    cef_payload=self.cef_payload(root),
-                    cef_helper=self.cef_helper(root),
-                )
-            helper_names = {f"{name}.app" for name in chromium.HELPERS}
-            helper_signs = [
-                args for args in calls
-                if args[0] == "codesign" and "--sign" in args
-                and str(args[-1]).split("/")[-1] in helper_names
-            ]
-            self.assertEqual(len(helper_signs), len(chromium.HELPERS))
-            for args in helper_signs:
-                self.assertNotIn("--options", args)
 
     def predecessor(self, root):
         app = root / "previous" / "Morino.app"
@@ -740,7 +571,6 @@ class FormalReleaseTests(unittest.TestCase):
                     patch.object(distribute, "run", side_effect=inspect_mounted_image):
                 distribute.macos(
                     stage, daemon, supervisor, self.config, client_only_from=predecessor,
-                    cef_payload=self.cef_payload(root), cef_helper=self.cef_helper(root),
                 )
             app_bin = stage / "Morino.app/Contents/MacOS"
             for name in distribute.SERVICE_BINARIES:
@@ -773,7 +603,6 @@ class FormalReleaseTests(unittest.TestCase):
             ):
                 distribute.macos(
                     stage, None, None, self.config, client_only_from=predecessor,
-                    cef_payload=self.cef_payload(root), cef_helper=self.cef_helper(root),
                 )
             self.assertEqual(calls[-1][:2], ("hdiutil", "detach"))
 
@@ -810,8 +639,6 @@ class FormalReleaseTests(unittest.TestCase):
                     with self.assertRaises(subprocess.CalledProcessError):
                         distribute.macos(
                             stage, daemon, supervisor, self.config,
-                            cef_payload=self.cef_payload(Path(temp)),
-                            cef_helper=self.cef_helper(Path(temp)),
                         )
                 if forbidden:
                     self.assertFalse(any(a[0] == forbidden for a in calls if forbidden != "xcrun" or a[:3] == ("xcrun", "notarytool", "submit") and a[3].suffix == ".dmg"))
@@ -826,8 +653,6 @@ class FormalReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "not Accepted"):
                     distribute.macos(
                         stage, daemon, supervisor, self.config,
-                        cef_payload=self.cef_payload(Path(temp)),
-                        cef_helper=self.cef_helper(Path(temp)),
                     )
             self.assertTrue((stage / "notary-app-log.json").is_file())
             self.assertIn("Invalid", (stage / "notary-app-submit.json").read_text())
@@ -889,7 +714,6 @@ class FormalReleaseTests(unittest.TestCase):
                 patch.object(distribute, "OUT", Path(temp) / "out"),
                 patch.object(distribute.platform, "system", return_value="Darwin"),
                 patch.object(distribute.platform, "machine", return_value="arm64"),
-                patch.object(distribute, "resolve_cef", return_value=nullcontext(Path(temp))),
                 patch.object(distribute, "run", return_value="{}"),
                 patch.object(distribute, "macos") as package,
                 patch("sys.argv", ["distribute.py"]),
@@ -909,36 +733,29 @@ class FormalReleaseTests(unittest.TestCase):
             patch.object(distribute, "run", return_value=artifacts),
             self.assertRaisesRegex(RuntimeError, "morino-supervisor"),
         ):
-            distribute.build_binaries("appkit", cef_payload=Path("/tmp/cef-payload"))
+            distribute.build_binaries("appkit")
 
-    def test_darwin_build_requests_client_and_helper_with_cef(self):
+    def test_darwin_build_requests_service_binaries_only(self):
         with (
             patch.object(distribute.platform, "system", return_value="Darwin"),
             patch.object(distribute, "run", side_effect=self.fake_tools([])) as run,
         ):
-            result = distribute.build_binaries("appkit", cef_payload=Path("/tmp/cef-payload"))
-            self.assertEqual(len(result), 3)
+            result = distribute.build_binaries("appkit")
+            self.assertEqual(len(result), 2)
         command = run.call_args.args
         self.assertIn("morino-daemon", command)
         self.assertIn("morino-supervisor", command)
-        self.assertIn("morino-client", command)
-        self.assertIn(chromium.HELPER_BINARY, command)
+        self.assertNotIn("morino-client", command)
         self.assertIn("morino-client/appkit", command)
-        self.assertEqual(run.call_args.kwargs["env"]["CEF_PATH"], "/tmp/cef-payload")
 
-    def test_client_only_build_requests_only_the_helper(self):
+    def test_client_only_build_skips_cargo_build_on_darwin(self):
         with (
             patch.object(distribute.platform, "system", return_value="Darwin"),
-            patch.object(distribute, "run", side_effect=self.fake_tools([])) as run,
+            patch.object(distribute, "run") as run,
         ):
-            result = distribute.build_binaries(
-                "appkit", client_only=True, cef_payload=Path("/tmp/cef-payload")
-            )
-            self.assertEqual(len(result), 1)
-        command = run.call_args.args
-        self.assertIn("morino-client", command)
-        self.assertNotIn("morino-daemon", command)
-        self.assertNotIn("morino-supervisor", command)
+            result = distribute.build_binaries("appkit", client_only=True)
+            self.assertEqual(result, ())
+        run.assert_not_called()
 
     def test_nsh_package_shares_root_target_dir_and_uses_thin_lto(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -955,16 +772,12 @@ class FormalReleaseTests(unittest.TestCase):
                 patch.object(distribute, "find_nsh", return_value="nsh"),
                 patch.object(distribute, "run", side_effect=invoke),
             ):
-                distribute.macos(
-                    stage, daemon, supervisor, self.config,
-                    cef_payload=self.cef_payload(Path(temp)),
-                    cef_helper=self.cef_helper(Path(temp)),
-                )
+                distribute.macos(stage, daemon, supervisor, self.config)
             env = captured["env"]
             self.assertEqual(env["CARGO_TARGET_DIR"], str(distribute.ROOT / "target"))
             self.assertEqual(env["CARGO_PROFILE_RUNNER_LTO"], "thin")
             self.assertEqual(env["CARGO_PROFILE_RUNNER_CODEGEN_UNITS"], "4")
-            self.assertEqual(env["CEF_PATH"], str(self.cef_payload(Path(temp))))
+            self.assertNotIn("CEF_PATH", env)
 
     def test_staple_retries_are_bounded(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -984,8 +797,6 @@ class FormalReleaseTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     distribute.macos(
                         stage, daemon, supervisor, self.config,
-                        cef_payload=self.cef_payload(Path(temp)),
-                        cef_helper=self.cef_helper(Path(temp)),
                     )
             self.assertEqual(sum(failure(a) for a in calls), 3)
             self.assertFalse(any(a[0] == "spctl" for a in calls))

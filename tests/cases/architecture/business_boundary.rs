@@ -218,7 +218,12 @@ fn browser_runtime_and_navigation_stay_in_the_plugin() {
     assert!(!files.is_empty());
     for path in files.into_iter().filter(|path| !is_test(path)) {
         let code = code_only(&super::rust_layout::mask_test_items(&source(&path)));
-        for name in ["cef::", "BrowserWindowState", "pending_browser_timers"] {
+        for name in [
+            "cef::",
+            "morino_ui_browser::engine",
+            "BrowserWindowState",
+            "pending_browser_timers",
+        ] {
             assert!(!code.contains(name), "{} uses {name}", path.display());
         }
     }

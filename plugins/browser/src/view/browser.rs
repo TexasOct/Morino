@@ -55,7 +55,7 @@ fn tool_icon(icon: &str) -> impl IntoElement {
         .accessibility_elements_hidden(true)
 }
 
-/// Shared reactive state connecting a browser pane's header chrome and Chromium body.
+/// Shared reactive state connecting a browser pane's header chrome and WebView body.
 #[derive(Clone)]
 pub(crate) struct BrowserChrome {
     host: BrowserApi,
@@ -346,7 +346,7 @@ impl BrowserChrome {
                 move || {
                     let dev_web = dev_web.clone();
                     make_button("code")
-                        .accessibility_label("Chromium DevTools")
+                        .accessibility_label("Web Inspector")
                         .disabled(blocked)
                         .on_press(move || dev_web.with_surface(|web| web.dev_tools()))
                 },
@@ -400,7 +400,7 @@ impl BrowserChrome {
         .into_element()
     }
 
-    /// Trailing pane-header actions: DevTools (when Chromium) and workspace links.
+    /// Trailing pane-header actions: Web Inspector (when available) and workspace links.
     pub(crate) fn header_badge(&self) -> AnyElement {
         let this = self.clone();
         let show = self.clone();

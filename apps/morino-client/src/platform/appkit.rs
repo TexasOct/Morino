@@ -19,12 +19,6 @@ const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 static TSX_BOOTSTRAP: OnceLock<Result<(), ()>> = OnceLock::new();
 
 fn prepare_native() {
-    #[cfg(target_arch = "aarch64")]
-    if let Some(main) = objc2::MainThreadMarker::new()
-        && let Err(error) = super::native::chromium::prepare(main, false)
-    {
-        eprintln!("Chromium unavailable: {error}");
-    }
     let image_budget = nsh_core::image::budget();
     image_budget.set_limit(image_budget.limit().min(DECODED_IMAGE_BUDGET_BYTES));
 }

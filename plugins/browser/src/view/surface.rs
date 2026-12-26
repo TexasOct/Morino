@@ -1,4 +1,4 @@
-//! Chromium-backed browser surface: the native component, its commands and events.
+//! Cross-platform WebView-backed browser surface: native component commands and events.
 
 use morino_domain::workspace::BrowserUrl;
 use nsh_core::{element::WebNavigation, prelude::*};
@@ -12,12 +12,9 @@ pub(super) struct Surface {
 }
 
 pub(super) fn available() -> bool {
-    #[cfg(all(feature = "chromium", target_os = "macos", target_arch = "aarch64"))]
-    let available = crate::chromium::available();
-    #[cfg(not(all(feature = "chromium", target_os = "macos", target_arch = "aarch64")))]
-    let available = false;
+    let available = crate::engine::available();
     #[cfg(test)]
-    let available = use_context::<super::TestChromiumAvailable>().is_some() || available;
+    let available = use_context::<super::TestWebViewAvailable>().is_some() || available;
     available
 }
 
@@ -44,6 +41,11 @@ impl Surface {
         self.command(component::RELOAD);
     }
 
+    #[allow(dead_code)]
+    pub(super) fn hard_reload(self) {
+        self.command(component::HARD_RELOAD);
+    }
+
     pub(super) fn stop_loading(self) {
         self.command(component::STOP);
     }
@@ -68,7 +70,7 @@ impl Surface {
         close: impl Fn() + 'static,
         popup: impl Fn(Option<BrowserUrl>) + 'static,
     ) -> AnyElement {
-        let native = native(component::CHROMIUM_COMPONENT)
+        let native = native(component::WEBVIEW_COMPONENT)
             .prop(component::INITIAL_URL, json!(source))
             .flex_1()
             .min_h(px(0.0))

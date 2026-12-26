@@ -14,15 +14,11 @@ and credential files it owns. No secrets, publishing, or CI configuration are ad
 here. Credentials and signing identity availability are checked before output
 staging or Cargo build, including an authenticated notary history request.
 
-macOS packaging requires the pinned Chromium payload: it downloads the archive
-automatically into the output's `downloads/` cache after SHA-256 verification, or
-uses `--cef-archive` when supplied. The app must carry the exact CEF framework,
-sandbox library and five helper bundles; nested signing covers the framework and
-helpers, with JIT entitlements on the GPU and Renderer helpers. Self-signed
-Nightly builds omit Hardened Runtime on CEF helpers because their certificate
-has no Team ID; Hardened Runtime library validation would reject the CEF
-framework and sandbox library. CEF version, Chromium version and archive
-digest are recorded in build provenance.
+macOS packaging ships only `Morino`, `morino-daemon`, and `morino-supervisor`
+under `Contents/MacOS` with no bundled browser framework or helper subprocesses.
+The browser plugin uses the host OS's native WebView (`WKWebView` on macOS).
+Packaging also sets `NSAppTransportSecurity.NSAllowsLocalNetworking = true` in
+`Contents/Info.plist` so embedded WebViews can reach local HTTP/WS dev servers.
 
 Outputs remain fixed at `target/distribution/morino-only/darwin-arm64` and an
 existing directory fails rather than being deleted or reused. Archive that exact

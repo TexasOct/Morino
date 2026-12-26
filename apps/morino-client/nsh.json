@@ -30,6 +30,7 @@
     ".",
     "../../ui/kit",
     "../../plugins/plugin-sdk",
+    "../../plugins/browser",
     "../../plugins/git"
   ],
   "resolve": {

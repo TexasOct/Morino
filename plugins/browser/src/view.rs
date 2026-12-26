@@ -1,4 +1,4 @@
-//! Dock browser toolbar, Chromium host, and workspace links dialog views.
+//! Dock browser toolbar, WebView host, and workspace links dialog views.
 
 use std::rc::Rc;
 
@@ -21,4 +21,4 @@ pub(crate) fn tr(copy: TabCopy, id: MessageId) -> String {
 
 #[cfg(test)]
 #[derive(Clone)]
-pub(crate) struct TestChromiumAvailable;
+pub(crate) struct TestWebViewAvailable;

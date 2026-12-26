@@ -11,7 +11,7 @@ const BROWSER_MANIFEST: ClientPluginManifest = ClientPluginManifest {
     id: "browser",
     name: "Browser",
     kind: ClientPluginKind::Hybrid,
-    capabilities: &["cef-native-view", "browser-links-rpc"],
+    capabilities: &["webview-native-view", "browser-links-rpc"],
     panels: &[
         ClientPanelContract {
             kind: "browser",

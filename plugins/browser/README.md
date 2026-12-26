@@ -1,66 +1,69 @@
 # morino-ui-browser
 
-The plugin owns Chromium initialization, browser tabs, private navigation,
-the toolbar and page view, and the workspace links modal.
+The plugin owns the cross-platform WebView browser engine boundary, browser
+tabs, private navigation, toolbar/page views, the standalone
+`morino-ui-browser/native` module, and the workspace links modal.
 
 ## Entry points
 
 | Path | Owns |
 | --- | --- |
-| `src/lib.rs` | crate boundary and module declarations |
+| `src/lib.rs` | crate boundary, module declarations, and `#[native_module("morino-ui-browser/native")]` export |
+| `src/hybrid.rs` | `BrowserBackend` NSH module, `BrowserHybridPlugin`, and `NativeComponentRegistrar` hook |
+| `src/engine.rs` | cross-platform engine dispatcher (`engine_kind`, `available`, `default_config`, `register_native_views`) |
+| `src/engine/policy.rs` | platform-neutral `BrowserEngineConfig`, desktop User-Agent generation, loopback TLS host allowlist, and navigation scheme rules |
+| `src/engine/macos.rs` | macOS `WKWebView` backend (desktop Safari UA, desktop content mode, Web Inspector, loopback self-signed TLS, KVO SPA sync, ephemeral store, full `WKUIDelegate`) |
+| `src/engine/unsupported.rs` | fallback stub for platforms pending their own `engine/<os>.rs` backend (iOS `WKWebView`, Windows `WebView2`, Linux `WebKitGTK`) |
+| `src/component.rs` | native component name (`morino/browser-webview`), property, command and event constants |
 | `src/surface.rs` | `BrowserPlugin`, `PanelProvider`/`PanelInstance` registration, window URL integration and tests |
 | `src/window.rs` | `BrowserWindowState` (`urls` and `titles`), `BrowserScope`, and the narrow `BrowserApi` host port |
 | `src/tab.rs` | `KIND`, resource identity, tab title fallback and icon |
 | `src/ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `morino-ui-core::ipc` |
-| `src/component.rs` | native component, property, command and event names |
-| `src/chromium.rs`, `src/chromium/` | CEF initialization, profile, helper entry point, event pump, native views and shutdown |
-| `src/view.rs` | shared feedback and translation helpers |
-| `src/view/surface.rs` | Chromium native component element, commands, event decoding and `WebNavigation` projection |
-| `src/view/browser.rs` | dock browser toolbar, address field, navigation state, title/address/popup handling and native body mount |
-| `src/view/links.rs` | `Links` workspace shared-links dialog modal |
+| `src/view/` | Rust surface adapter (`surface.rs`), dock browser toolbar (`browser.rs`), and workspace links modal (`links.rs`) |
+| `tsx/` | self-contained TSX browser UI (`index.tsx`) and `nativeComponent` binding (`native.ts`) |
 
-## Chromium-only design
+## Cross-platform WebView design
 
-The plugin renders only the host's Chromium component. There is no WebView
-element, engine switch, or fallback path.
-
-- **Host seam.** Both macOS arm64 hosts register `CHROMIUM_COMPONENT` and
-  adapt the plugin's component to the client's `NativeView`. The plugin checks
-  runtime readiness. Without the `chromium` feature, a supported target and a
-  ready runtime, the panel shows `BrowserUnavailable`.
-- **Component contract.** The plugin mounts `chromium-browser` with the
-  `initialUrl` prop and talks to it through `ElementRef::command`:
-  `load`, `back`, `forward`, `reload`, `stop`, `devTools`. The CEF adapter emits native
-  events that the plugin decodes in `view/surface.rs`: `navigation`, `loaded`,
-  `address`, `title`, `popup`, `error`, `unavailable`, `focused`.
-- **Navigation state.** Successful loads and same-document address changes update the address bar and the
-  in-memory URL; `title` feeds the tab title with `tab::title` as fallback;
-  `popup` opens a new Dock browser tab through `BrowserApi::open_browser_at`
-  for HTTP(S) and blank targets while the CEF adapter suppresses native CEF popup
-  windows. `navigation` drives back/forward/reload/stop controls.
-- **Privacy.** One Chromium runtime serves all tabs. Each tab gets an isolated
-  in-memory request context on first display. Chromium Safe Storage uses the
-  mock keychain on macOS. The CEF root directory holds runtime data.
-- **Lifecycle.** Tab identity and layout sync across clients. URLs and titles
-  stay in memory. A retained view preserves the page across switches and pane
-  changes. Closing releases the page and its private context. Restored slots
-  start blank.
+- **Zero host intrusion.** `morino-plugin-sdk` defines a platform-neutral
+  `NativeViewHandle` / `PluginNativeView` / `NativeViewRegistrar` contract with
+  no OS crate dependencies. `apps/morino-client` invokes installed plugins'
+  `register_native_components` without knowing about the browser or `WKWebView`.
+- **No Chromium/CEF payload.** The app ships no bundled browser engine,
+  helper subprocesses, or `NSApplication` swizzling. On macOS, `WebKit.framework`
+  is loaded dynamically at runtime; future iOS, Windows, and Linux backends drop
+  into `src/engine/<os>.rs` implementing the same `PluginNativeView` trait and
+  consuming `BrowserEngineConfig`.
+- **Dev-server-ready defaults.**
+  - **Desktop UA without engine spoofing:** macOS/iOS read the host Safari
+    marketing version (`/Applications/Safari.app/Contents/Info.plist`, falling
+    back to `18.3`) to emit `Version/<ver> Safari/605.1.15`; Windows uses a
+    modern Edge/WebView2 UA. WebKit never impersonates `Chrome/`.
+  - **Desktop layout:** sets `preferredContentMode = Desktop` so narrow split
+    panes do not trigger mobile or unsupported-browser banners.
+  - **Web Inspector:** enables `developerExtrasEnabled` and `inspectable` in
+    both Debug and Release builds, plus the `devTools` command.
+  - **Loopback self-signed HTTPS:** trusts server-trust certificates solely for
+    `localhost`, `*.localhost`, `127.0.0.1`, and `::1`; public hosts use strict
+    default validation.
+  - **SPA routing:** observes `URL`, `title`, `canGoBack`, `canGoForward`, and
+    `loading` via KVO and removes all observers before dropping `WKWebView`.
+  - **Cache & privacy:** uses an ephemeral `WKWebsiteDataStore` per tab with
+    `hardReload` (`reloadFromOrigin`) and `clearSiteData` commands.
+- **Component contract.** Both Rust and TSX views mount `morino/browser-webview`
+  with `initialUrl` and send commands `load`, `back`, `forward`, `reload`,
+  `hardReload`, `stop`, `devTools`, `clearSiteData`. Backends emit `navigation`,
+  `loaded`, `address`, `title`, `popup`, `error`, `unavailable`, `focused`.
 - **Links overlay.** Workspace shared links use the daemon RPC through
   `BrowserApi` and `BrowserFeedback`; refreshing the dialog never navigates the
-  page. Native view occlusion follows the Frame's modal/overlay contract.
-
-The client coordinates startup and shutdown and provides the helper binary
-entry point. Packaging pins and signs the CEF payload. See the macOS client
-README for the bundle contract.
+  page.
 
 ## Boundaries
 
 - Browser tabs are client-owned and never open a daemon stream or backend
   execution path.
-- Window layout, active selection checks and workspace link RPCs cross through
-  `BrowserApi` rather than reaching into `morino-client` internals.
-- Notification toasts are delivered through the optional `BrowserFeedback` UI
-  context installed by the client feedback seam.
+- `morino-ui-browser` owns all OS WebView dependencies under target-gated
+  `src/engine/<os>.rs`; `morino-plugin-sdk` and `apps/morino-client` stay free
+  of browser-specific native code.
 - `nsh-base`, `morino-ui-kit` and `morino-ui-surface` own the visual and
   plugin contracts; this crate owns the browser implementation.
 

@@ -1,6 +1,7 @@
-//! Client-owned Chromium browser tab plugin, window URL state, and dock views.
+//! Client-owned WebView browser tab plugin, window URL state, and dock views.
 
 mod component;
+pub mod engine;
 pub mod hybrid;
 pub mod ipc;
 mod surface;
@@ -12,5 +13,8 @@ pub use hybrid::{BrowserBackend, rust_plugin};
 pub use surface::{BROWSER_KIND, BrowserPlugin};
 pub use tab::{resource, tab_id};
 
-#[cfg(all(feature = "chromium", target_os = "macos", target_arch = "aarch64"))]
-pub mod chromium;
+/// Typed Browser native bridge exported as `morino-ui-browser/native`.
+#[nsh_core::prelude::native_module("morino-ui-browser/native")]
+pub fn native(registry: &mut nsh_core::element::Registry) {
+    registry.module::<BrowserBackend>();
+}

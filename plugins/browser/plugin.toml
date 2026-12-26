@@ -1,4 +1,4 @@
-capabilities   = ["cef-native-view", "browser-links-rpc"]
+capabilities   = ["webview-native-view", "browser-links-rpc"]
 id             = "browser"
 kind           = "hybrid"
 name           = "Browser"

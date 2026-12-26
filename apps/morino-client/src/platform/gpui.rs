@@ -22,10 +22,6 @@ const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 static TSX_BOOTSTRAP: OnceLock<Result<(), ()>> = OnceLock::new();
 
 fn prepare_native(mtm: MainThreadMarker) {
-    #[cfg(target_arch = "aarch64")]
-    if let Err(error) = super::native::chromium::prepare(mtm, true) {
-        eprintln!("Chromium unavailable: {error}");
-    }
     assert!(
         quit::install(mtm),
         "could not install the GPUI native quit bridge"

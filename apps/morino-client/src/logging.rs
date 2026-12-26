@@ -190,7 +190,6 @@ static UPDATE_INSTALL_FAILED: EventSpec = EventSpec::new(
             "stage",
             "stage_worker",
             "checkpoint",
-            "browser_shutdown",
             "swap",
             "commit_worker",
         ]),

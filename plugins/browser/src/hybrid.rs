@@ -6,8 +6,8 @@ use std::{
 };
 
 use morino_domain::workspace::BrowserUrl;
-use morino_plugin_sdk::MorinoRustPlugin;
-use nsh_core::{element::Registry, prelude::*};
+use morino_plugin_sdk::{MorinoRustPlugin, NativeComponentRegistrar};
+use nsh_core::prelude::*;
 use serde_json::{Value, json};
 
 /// Per-tab navigation state owned by Rust for the Browser hybrid plugin.
@@ -19,8 +19,10 @@ pub struct BrowserNavigationState {
     pub url: String,
     /// Last reported page title.
     pub title: String,
-    /// Whether the embedded Chromium/CEF framework is available in this host bundle.
-    pub cef_available: bool,
+    /// Whether the platform native WebView backend is available on this host.
+    pub webview_available: bool,
+    /// Active engine identifier (e.g. `macos-wkwebview`, `windows-webview2`, `unsupported`).
+    pub engine: String,
 }
 
 thread_local! {
@@ -28,28 +30,9 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
 }
 
-/// Checks whether the packaged macOS Chromium/CEF framework and helper are present.
-pub fn cef_bundle_present() -> bool {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        let Ok(exe) = std::env::current_exe() else {
-            return false;
-        };
-        let Some(contents) = exe.parent().and_then(|dir| dir.parent()) else {
-            return false;
-        };
-        let frameworks = contents.join("Frameworks");
-        frameworks
-            .join("Chromium Embedded Framework.framework/Chromium Embedded Framework")
-            .is_file()
-            && frameworks
-                .join("morino Helper.app/Contents/MacOS/morino Helper")
-                .is_file()
-    }
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    {
-        false
-    }
+/// Checks whether the platform native WebView engine is available on this host.
+pub fn webview_available() -> bool {
+    crate::engine::available()
 }
 
 /// Typed browser URL-validation and navigation state backend paired with the TSX Browser plugin UI.
@@ -82,7 +65,8 @@ impl BrowserBackend {
         raw_url: String,
     ) -> Result<BrowserNavigationState, String> {
         let url = Self::normalize_url(raw_url)?;
-        let cef_available = cef_bundle_present();
+        let webview_available = webview_available();
+        let engine = crate::engine::engine_kind().as_str().to_owned();
         let next = TAB_STATES.with(|map| {
             let mut map = map.borrow_mut();
             let title = map
@@ -93,7 +77,8 @@ impl BrowserBackend {
                 resource_id: resource_id.clone(),
                 url,
                 title,
-                cef_available,
+                webview_available,
+                engine,
             };
             map.insert(resource_id, state.clone());
             state
@@ -161,11 +146,14 @@ impl MorinoRustPlugin for BrowserHybridPlugin {
     }
 
     fn capabilities(&self) -> Vec<String> {
-        vec!["cef-native-view".to_owned(), "browser-links-rpc".to_owned()]
+        vec![
+            "webview-native-view".to_owned(),
+            "browser-links-rpc".to_owned(),
+        ]
     }
 
-    fn register_native_modules(&self, registry: &mut Registry) {
-        registry.module::<BrowserBackend>();
+    fn register_native_components(&self, registrar: &mut NativeComponentRegistrar<'_>) {
+        crate::engine::register_native_views(registrar);
     }
 
     fn invoke(

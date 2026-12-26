@@ -21,7 +21,6 @@ import urllib.request
 from pathlib import Path
 
 import apple_icons
-import chromium
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-only"
@@ -328,23 +327,27 @@ def write_updater_config(app, bundle_id, updater_version):
     return target
 
 
-def resolve_cef(args):
-    archive = args.cef_archive or chromium.download(OUT)
-    return chromium.verified_payload(archive)
+def configure_macos_plist(app):
+    """Enable local-network HTTP/WS dev-server access in macOS Info.plist."""
+    plist_path = app / "Contents/Info.plist"
+    with plist_path.open("rb") as stream:
+        info = plistlib.load(stream)
+    ats = dict(info.get("NSAppTransportSecurity") or {})
+    ats["NSAllowsLocalNetworking"] = True
+    info["NSAppTransportSecurity"] = ats
+    with plist_path.open("wb") as stream:
+        plistlib.dump(info, stream)
 
 
 def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
-          client_only_from=None, cef_payload=None, cef_helper=None, identity=None):
+          client_only_from=None, identity=None):
     if host not in CLIENT_HOSTS:
         raise RuntimeError(f"Unsupported macOS packaging client host: {host}")
-    if cef_payload is None or cef_helper is None:
-        raise RuntimeError("macOS packaging requires the pinned Chromium payload and helper")
     retained = None
     if client_only_from is not None:
         if not release or client_only_from.name != "Morino.app":
             raise RuntimeError("Client-only packaging requires a formal predecessor Morino.app")
-        predecessor_cef = (client_only_from / "Contents/Frameworks" / chromium.FRAMEWORK).is_dir()
-        verify_layout(client_only_from, allow_cef=predecessor_cef)
+        verify_layout(client_only_from)
         retained = service_payload(client_only_from, release)
         verify_publisher(client_only_from, release, release["MORINO_BUNDLE_ID"])
         daemon, supervisor = (client_only_from / "Contents/MacOS" / name for name in SERVICE_BINARIES)
@@ -367,7 +370,6 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
     # single-threaded fat-LTO bottleneck on 3-core macOS CI runners.
     nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
     nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
-    nsh_env["CEF_PATH"] = str(cef_payload)
     run(
         find_nsh(),
         "package",
@@ -387,6 +389,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
         raise RuntimeError("nsh package did not produce Morino.app")
     shutil.move(str(built_app), str(app))
     apple_icons.install_macos_icon(app, run_cmd=run)
+    configure_macos_plist(app)
     entitlements = nsh_stage / "Morino.entitlements"
     entitlements_path = None
     if entitlements.is_file():
@@ -406,8 +409,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
             executable.chmod(0o755)
     write_updater_config(app, bundle_id, updater_version)
 
-    chromium.install(app, cef_payload, cef_helper)
-    verify_layout(app, allow_cef=True)
+    verify_layout(app)
 
     signing_identity = (
         release["MORINO_SIGN_IDENTITY"]
@@ -435,11 +437,8 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
 
     if signing_identity:
         retained_paths = {c / "MacOS" / name for name in retained or ()}
-        framework, helpers = chromium.validate(c / "Frameworks")
-        framework_binary = (framework / "Chromium Embedded Framework").resolve()
-        retained_paths.update(bundle / "Contents/MacOS" / bundle.stem for bundle in helpers)
         for p in sorted(c.rglob("*"), key=lambda p: (-len(p.parts), str(p))):
-            if p in retained_paths or p.resolve() == framework_binary:
+            if p in retained_paths:
                 continue
             if p.is_file() and not p.is_symlink() and "Mach-O" in run("file", "-b", p):
                 run(
@@ -450,10 +449,6 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
                     signing_identity,
                     p,
                 )
-        chromium.sign(
-            framework, helpers, signing_identity, run,
-            keychain=keychain, hardened=not self_signed,
-        )
         outer_args = ["codesign", "--force", *sign_args]
         if entitlements_path is not None and entitlements_path.is_file():
             outer_args.extend(["--entitlements", entitlements_path])
@@ -490,7 +485,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
             packaged_app = extracted / app.name
             if list(extracted.iterdir()) != [packaged_app] or packaged_app.is_symlink():
                 raise RuntimeError("Final tar.gz must contain one Morino.app bundle")
-            verify_layout(packaged_app, allow_cef=True)
+            verify_layout(packaged_app)
             verify_publisher(packaged_app, release, release["MORINO_BUNDLE_ID"])
             run("xcrun", "stapler", "validate", packaged_app)
             run("spctl", "--assess", "--type", "execute", "--verbose=2", packaged_app)
@@ -516,7 +511,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
         try:
             contained_app = mount / app.name
-            verify_layout(contained_app, allow_cef=True)
+            verify_layout(contained_app)
             for signed in (contained_app, *(contained_app / "Contents/MacOS" / name for name in BINARIES)):
                 run("codesign", "--verify", "--strict", "-R", requirement, signed)
         finally:
@@ -541,7 +536,7 @@ def macos(stage, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
         try:
             contained_app = mount / app.name
-            verify_layout(contained_app, allow_cef=True)
+            verify_layout(contained_app)
             verify_publisher(contained_app, release, release["MORINO_BUNDLE_ID"])
             if retained is not None and service_payload(contained_app, release) != retained:
                 raise RuntimeError("Final DMG changed the retained service payload")
@@ -666,7 +661,7 @@ def linux(stage, binary, daemon, supervisor):
     return [deb, image, tar_archive]
 
 
-def verify_layout(root, *, allow_cef=False):
+def verify_layout(root):
     root = root.resolve()
     mac_bundle = root.suffix == ".app"
     mac_executables = root / "Contents/MacOS"
@@ -674,19 +669,11 @@ def verify_layout(root, *, allow_cef=False):
     native_payload_suffixes = {
         ".a", ".aar", ".apk", ".app", ".dylib", ".framework", ".ipa", ".so", ".xcframework",
     }
-    cef_framework = None
-    cef_helpers = set()
-    if mac_bundle and allow_cef:
-        cef_framework, cef_helpers = chromium.validate(root / "Contents/Frameworks")
     for p in root.rglob("*"):
         if p.name in {"node_modules", "runtime", "auth.json", "sessions"}:
             raise RuntimeError(f"Forbidden payload: {p}")
         if p.is_symlink() and not p.resolve().is_relative_to(root):
             raise RuntimeError(f"Escaping symlink: {p}")
-        if cef_framework is not None and (
-            p.is_relative_to(cef_framework) or any(p.is_relative_to(helper) for helper in cef_helpers)
-        ):
-            continue
         if mac_bundle and p not in mac_binaries and (
             p.parent == mac_executables
             or p.suffix.lower() in native_payload_suffixes
@@ -709,20 +696,17 @@ def verify_layout(root, *, allow_cef=False):
     print(f"Morino-only layout passed: {root}", flush=True)
 
 
-def build_binaries(host=DEFAULT_CLIENT_HOST, *, client_only=False, cef_payload=None):
+def build_binaries(host=DEFAULT_CLIENT_HOST, *, client_only=False):
     """Build Cargo executables not produced by `nsh package` (or Linux client + companions)."""
     if host not in CLIENT_HOSTS:
         raise RuntimeError(f"Unsupported packaging client host: {host}")
     env = os.environ.copy()
     is_darwin = platform.system() == "Darwin"
     if is_darwin:
-        if cef_payload is None:
-            raise RuntimeError("The macOS client requires the pinned Chromium payload")
-        packages = [] if client_only else ["morino-daemon", "morino-supervisor"]
-        names = [] if client_only else list(SERVICE_BINARIES)
-        packages.append("morino-client")
-        names.append(chromium.HELPER_BINARY)
-        env["CEF_PATH"] = str(cef_payload)
+        if client_only:
+            return ()
+        packages = ["morino-daemon", "morino-supervisor"]
+        names = list(SERVICE_BINARIES)
         extra_flags = ["--no-default-features", "--features", f"morino-client/{host}"]
     else:
         packages = ["morino-client", "morino-daemon", "morino-supervisor"]
@@ -784,10 +768,6 @@ def main():
         help=f"macOS NSH client host to package (default: {DEFAULT_CLIENT_HOST})",
     )
     parser.add_argument(
-        "--cef-archive", type=Path, metavar="CEF_ARCHIVE",
-        help="Use this pinned macOS arm64 CEF archive instead of downloading it",
-    )
-    parser.add_argument(
         "--formal-release",
         action="store_true",
         help="Require macOS Developer ID, expected publisher and notarization",
@@ -805,13 +785,9 @@ def main():
         parser.error("--formal-release requires a native macOS arm64 build")
     if args.client_host and platform.system() != "Darwin":
         parser.error("--client-host picks a macOS NSH host")
-    if args.cef_archive and (
-        args.verify or platform.system() != "Darwin" or platform.machine() != "arm64"
-    ):
-        parser.error("--cef-archive requires a native macOS arm64 build")
     release = release_config() if args.formal_release else None
     if args.verify:
-        verify_layout(args.verify, allow_cef=True)
+        verify_layout(args.verify)
         return
     native = {("Darwin", "arm64"): "darwin-arm64", ("Linux", "x86_64"): "linux-x64"}[
         (platform.system(), platform.machine())
@@ -820,14 +796,10 @@ def main():
     stage = Path(args.output_dir or OUT) / native
     if stage.exists():
         parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
-    if native == "darwin-arm64":
-        with resolve_cef(args) as cef_payload:
-            package(args, release, native, host, stage, cef_payload)
-    else:
-        package(args, release, native, host, stage, None)
+    package(args, release, native, host, stage)
 
 
-def package(args, release, native, host, stage, cef_payload):
+def package(args, release, native, host, stage):
     commit = run("git", "rev-parse", "HEAD", cwd=ROOT)
     identity = nightly_identity(commit, requested=args.nightly)
     if identity:
@@ -837,17 +809,13 @@ def package(args, release, native, host, stage, cef_payload):
         built = build_binaries(
             host,
             client_only=bool(args.client_only_from),
-            cef_payload=cef_payload,
         )
         if args.client_only_from:
             daemon = supervisor = None
-            cef_helper = built[0] if built else None
         else:
-            daemon, supervisor, *helpers = built
-            cef_helper = helpers[0] if helpers else None
+            daemon, supervisor = built
     else:
         binary, daemon, supervisor = build_binaries(host)
-        cef_helper = None
 
     provenance = {
         "source_commit": commit,
@@ -866,13 +834,6 @@ def package(args, release, native, host, stage, cef_payload):
         provenance["self_signed_fingerprint"] = fingerprint
     if native == "darwin-arm64" and (nightly := os.environ.get("MORINO_OTA_NIGHTLY_BUILD")):
         provenance["nightly_build"] = int(nightly)
-    if cef_payload is not None:
-        provenance.update({
-            "payload": "Morino client with Chromium, daemon and local supervisor",
-            "cef_version": chromium.CEF_VERSION,
-            "chromium_version": chromium.CHROMIUM_VERSION,
-            "cef_archive_sha256": chromium.ARCHIVE_SHA256,
-        })
     collect_notices(stage, native)
     artifacts = (
         macos(
@@ -882,17 +843,12 @@ def package(args, release, native, host, stage, cef_payload):
             release,
             host,
             client_only_from=args.client_only_from,
-            cef_payload=cef_payload,
-            cef_helper=cef_helper,
             identity=identity,
         )
         if native == "darwin-arm64"
         else linux(stage, binary, daemon, supervisor)
     )
-    verify_layout(
-        stage / ("Morino.app" if native == "darwin-arm64" else "Morino.AppDir"),
-        allow_cef=native == "darwin-arm64",
-    )
+    verify_layout(stage / ("Morino.app" if native == "darwin-arm64" else "Morino.AppDir"))
     (stage / "SHA256SUMS").write_text(
         "".join(f"{sha(p)}  {p.name}\n" for p in artifacts)
     )

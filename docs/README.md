@@ -22,7 +22,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 接入或扩展会话 Agent、Terminal Agent | [适配指南](agent-adapters.md) | `agents/*`、`crates/agents`、`crates/terminal-agents`、daemon 注册表 | `agent-adapters` · [适配结果维度报表](agent-adapters.md#适配结果维度报表) |
 | 改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `L1/agent-protocol/lib` · `L2/agent-protocol/contracts` |
 | 改 Git、终端、PTY | [代码与终端](business/code-and-terminal.md) | `crates/git`、`crates/terminal-agents`、`plugins/terminal` | `L1/git/lib` · `L1/ui-terminal/lib` · `L3/service/pty` |
-| 改内置浏览器、Chromium/CEF 接入、工具栏或工作区链接 | [plugins/browser/README.md](../plugins/browser/README.md) · [工作区与文件](business/workspaces.md#dock-与布局) | `plugins/browser`、`apps/morino-client/src/platform/native/chromium.rs`、`packaging/chromium.py` | `L1/ui-browser/lib` · `L1/packaging/python-tests` |
+| 改内置浏览器、跨平台 WebView 接入、工具栏或工作区链接 | [plugins/browser/README.md](../plugins/browser/README.md) · [工作区与文件](business/workspaces.md#dock-与布局) | `plugins/browser`、`plugins/plugin-sdk/src/native.rs`、`packaging/distribute.py` | `L1/ui-browser/lib` · `L1/packaging/python-tests` |
 | 加依赖、搬模块、写测试、跑质量门禁 | [工程约定](engineering.md) | 受影响 crate | `python3 scripts/test_harness.py plan --explain` |
 | 接入 UI 模块，或改窗口、焦点、输入事件、标签行为 | [窗口与事件](architecture/window-and-events.md) · [行为契约与归属](architecture/window-and-events.md#通用行为契约与代码归属) | `apps/morino-client/src/core`、`ui/surface`、功能 crate | `client-native` · `L0/workspace/architecture` |
 | 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/kit`、`ui/surface`、`apps/morino-client/src/core` | `L4/design/manual-visual` |

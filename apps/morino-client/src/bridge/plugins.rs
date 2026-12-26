@@ -38,6 +38,13 @@ pub(crate) fn register_native_modules(registry: &mut Registry) {
     REGISTRY.with(|catalog| catalog.register_native_modules(registry));
 }
 
+/// Registers platform native views supplied by installed Rust plugins.
+pub(crate) fn register_native_components(
+    registrar: &mut morino_plugin_sdk::NativeComponentRegistrar<'_>,
+) {
+    REGISTRY.with(|catalog| catalog.register_native_components(registrar));
+}
+
 /// Host runtime exposing Rust backend capabilities, close custody, and lifecycle hooks.
 #[module]
 pub struct MorinoPlugins;

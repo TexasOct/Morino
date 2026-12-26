@@ -491,9 +491,9 @@ mod tests {
     }
 
     #[component]
-    fn ChromiumBrowserHarness() -> impl IntoElement {
+    fn WebViewBrowserHarness() -> impl IntoElement {
         use nsh_core::prelude::*;
-        provide_context(crate::view::TestChromiumAvailable);
+        provide_context(crate::view::TestWebViewAvailable);
         let visible = signal(false);
         let mut host = workspace_host();
         host.snapshot.visible = computed(move || visible.get());
@@ -557,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn chromium_mounts_once_on_first_display_and_survives_tab_switches() {
+    fn webview_mounts_once_on_first_display_and_survives_tab_switches() {
         use nsh_core::{MountItem, ViewKind};
         let mut core = Core::new(
             ApproxTextEngine,
@@ -565,7 +565,7 @@ mod tests {
         );
         core.set_components(nsh_base::registry());
         let mut toggle = None;
-        core.mount_root(&Root::new::<ChromiumBrowserHarness>(|| ()));
+        core.mount_root(&Root::new::<WebViewBrowserHarness>(|| ()));
         let mut native = None;
         for selected in [false, true, false, true] {
             if let Some(id) = toggle {
@@ -590,7 +590,7 @@ mod tests {
                         MountItem::Create {
                             kind: ViewKind::WebView,
                             ..
-                        } => panic!("unexpected WebView"),
+                        } => panic!("unexpected built-in NSH WebView"),
                         MountItem::ViewProps { id, props }
                             if props.test_id.as_deref() == Some("toggle-visible") =>
                         {
@@ -608,16 +608,18 @@ mod tests {
     }
 
     #[test]
-    fn browser_without_chromium_never_falls_back_to_a_web_view() {
+    fn browser_without_native_webview_never_mounts_builtin_web_view() {
         let kinds = mounted_view_kinds::<BrowserWorkspaceHarness>();
-        assert!(
-            !kinds.contains(&nsh_core::ViewKind::Native),
-            "kinds: {kinds:?}"
-        );
         assert!(
             !kinds.contains(&nsh_core::ViewKind::WebView),
             "kinds: {kinds:?}"
         );
+        if !crate::engine::available() {
+            assert!(
+                !kinds.contains(&nsh_core::ViewKind::Native),
+                "kinds: {kinds:?}"
+            );
+        }
     }
 
     #[component]

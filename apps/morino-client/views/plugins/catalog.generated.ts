@@ -14,7 +14,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     id: "browser",
     name: "Browser",
     kind: "hybrid",
-    capabilities: ["cef-native-view", "browser-links-rpc"],
+    capabilities: ["webview-native-view", "browser-links-rpc"],
     panels: [
       {
         kind: "browser",

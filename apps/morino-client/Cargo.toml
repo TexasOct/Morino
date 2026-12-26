@@ -20,10 +20,6 @@ service-tests = []
 name = "morino"
 path = "src/main.rs"
 
-[[bin]]
-name = "morino-cef-helper"
-path = "src/bin/cef_helper.rs"
-
 [dependencies]
 base64.workspace     = true
 chrono               = { version = "0.4", default-features = false, features = ["std"] }
@@ -50,7 +46,7 @@ morino-plugin-sdk.workspace   = true
 morino-protocol.workspace     = true
 morino-sync.workspace         = true
 morino-transport.workspace    = true
-morino-ui-browser             = { workspace = true, features = ["chromium"] }
+morino-ui-browser.workspace    = true
 morino-ui-core.workspace      = true
 morino-ui-files.workspace     = true
 morino-ui-git.workspace       = true

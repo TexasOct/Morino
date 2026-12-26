@@ -15,7 +15,7 @@ mod layout;
 mod notifications;
 pub(crate) mod occlusion;
 mod panel;
-mod plugins;
+pub(crate) mod plugins;
 mod preferences;
 mod runtime;
 mod storage;

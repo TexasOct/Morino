@@ -111,7 +111,7 @@ platforms = ["any"]
 
 [surfaces.platform-packaging]
 default_targets = []
-description = "Packaging, macOS distribution, iOS simulator/device packaging, CEF/Chromium, standalone daemon packaging"
+description = "Packaging, macOS distribution, iOS simulator/device packaging, standalone daemon packaging"
 escalate = [
     "iOS simulator sandbox verification (`L4/platform/ios-sim`) and native DMG/AppImage builds are explicit platform runs",
 ]

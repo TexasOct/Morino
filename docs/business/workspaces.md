@@ -109,7 +109,7 @@ Dock 是纯展示状态的持久化：
   `UnavailableResourceReason`，不静默丢弃用户布局。
 - 恢复时只恢复仍然存在的资源；恢复不是"重新执行"，不重放任何业务操作。
 - 切换时先呈现目标分栏布局。目标工作区的首份快照通过服务和工作区身份校验后，呈现可交互的 Dock。各分栏独立恢复当前选中的会话并加载历史。未选中的标签保留在 Dock，选中时按需恢复。
-- 内置浏览器和其他 Dock 标签一样可拖拽、分栏。网页由本机 Chromium 渲染，组件不可用时显示提示，不回退到 WebView。客户端按 Workspace 保存标签 ID、位置和最后成功打开的 HTTP(S) 地址；在支持 `workspace.surface_sync.v1` 的 daemon 上，浏览器标签的开闭、当前 HTTP(S) URL 与 `page_title` 会跨端同步（地址栏草稿、浏览历史和 Cookie 仍不上传）。切换标签或移动到另一分栏后会重新挂载网页，从保存或同步的地址打开。
+- 内置浏览器和其他 Dock 标签一样可拖拽、分栏。网页由插件自带的跨平台原生 WebView 渲染（macOS 为 `WKWebView`），无可用后端时显示不可用提示。客户端按 Workspace 保存标签 ID、位置和最后成功打开的 HTTP(S) 地址；在支持 `workspace.surface_sync.v1` 的 daemon 上，浏览器标签的开闭、当前 HTTP(S) URL 与 `page_title` 会跨端同步（地址栏草稿、浏览历史和 Cookie 仍不上传）。切换标签或移动到另一分栏后会重新挂载网页，从保存或同步的地址打开。
 
 ### 工作区浏览器链接
 

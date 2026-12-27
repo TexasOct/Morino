@@ -197,6 +197,10 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
             eprintln!("morino-daemon adopted {adopted} live PTY(s) from supervisor");
         }
     }
+    let pruned = state.reconcile_surface();
+    if pruned > 0 {
+        eprintln!("morino-daemon pruned {pruned} stale surface entry(s) on startup");
+    }
     // Never advertise opt-in TLS when this process also exposes development TCP.
     let mut local_tls = if !listen.unix_only && listen.unix.is_some() && listen.remote.is_none() {
         let (control, listener) =

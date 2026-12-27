@@ -4,7 +4,7 @@
 //! open terminals add no OS thread. Disconnect does not close it; explicit
 //! close, workspace retirement and daemon drain do.
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     ffi::OsString,
     fmt::Display,
     fs::OpenOptions,
@@ -641,6 +641,21 @@ impl PtyService {
         }
         result
     }
+    pub(crate) fn live_terminal_ids(&self) -> BTreeSet<(WorkspaceId, WorkspaceTerminalId)> {
+        self.state
+            .lock_or_recover()
+            .terminals
+            .values()
+            .filter_map(|terminal| {
+                if terminal.closing.load(Ordering::Acquire) {
+                    return None;
+                }
+                let raw_id = terminal.identity.as_ref()?;
+                let term_id = WorkspaceTerminalId::parse(raw_id).ok()?;
+                Some((terminal.workspace.workspace.clone(), term_id))
+            })
+            .collect()
+    }
     pub(crate) fn has_workspace_terminals(&self, workspace: &WorkspaceKey) -> bool {
         self.state
             .lock_or_recover()
@@ -1204,7 +1219,8 @@ fn finish(owned: &Terminal, outcome: Outcome) {
     }
     output.programs.foreground_ended();
     output.finished = Some(Instant::now());
-    let exited_status = (!owned.closing.load(Ordering::Acquire)).then(|| match &output.status {
+    let closing = owned.closing.load(Ordering::Acquire);
+    let exited_status = (!closing).then(|| match &output.status {
         WirePtyStatus::Exited { code } => SyncedTerminalStatus::Exited { code: *code },
         WirePtyStatus::Failed { detail } => SyncedTerminalStatus::Failed {
             detail: detail.clone(),
@@ -1214,12 +1230,15 @@ fn finish(owned: &Terminal, outcome: Outcome) {
         }
     });
     drop(output);
-    if let Some(status) = exited_status
-        && let Some(surface) = &owned.surface
+    if let Some(surface) = &owned.surface
         && let Some(raw_id) = &owned.identity
         && let Ok(term_id) = WorkspaceTerminalId::parse(raw_id)
     {
-        surface.on_terminal_exited(&owned.workspace, &term_id, status);
+        if closing {
+            surface.on_terminal_closed(&owned.workspace, &term_id);
+        } else if let Some(status) = exited_status {
+            surface.on_terminal_exited(&owned.workspace, &term_id, status);
+        }
     }
     owned.output_changed();
 }

@@ -811,6 +811,25 @@ impl SurfaceService {
             self.wake_observers_and_writer();
         }
     }
+
+    pub(crate) fn reconcile<FW, FT>(&self, keep_workspace: FW, keep_tab: FT) -> usize
+    where
+        FW: FnMut(&WorkspaceId) -> bool,
+        FT: FnMut(&WorkspaceId, &morino_domain::workspace::SyncedTabRecord) -> bool,
+    {
+        let pruned = {
+            let mut runtime = self.0.state.lock_or_recover();
+            let pruned = runtime.doc.reconcile(keep_workspace, keep_tab);
+            if pruned > 0 {
+                self.commit(&mut runtime);
+            }
+            pruned
+        };
+        if pruned > 0 {
+            self.wake_observers_and_writer();
+        }
+        pruned
+    }
 }
 
 #[cfg(test)]
@@ -1117,5 +1136,54 @@ mod tests {
         );
 
         service.shutdown();
+    }
+
+    #[test]
+    fn reconcile_prunes_stale_entries_bumps_revision_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = surface_state_path(dir.path());
+        let backend_id = BackendId::parse("local-b1").unwrap();
+        let ws = WorkspaceKey {
+            backend: backend_id.clone(),
+            workspace: WorkspaceId::new(),
+        };
+        let live_term = WorkspaceTerminalId::new();
+        let stale_term = WorkspaceTerminalId::new();
+        let service = SurfaceService::open(path.clone(), backend_id.clone(), None);
+        service.on_terminal_opened(&ws, live_term.clone(), None);
+        service.on_terminal_opened(&ws, stale_term.clone(), None);
+        let rev_before = service.snapshot(ClientFormFactor::Desktop).revision;
+
+        let pruned = service.reconcile(
+            |id| id == &ws.workspace,
+            |_, record| match &record.key {
+                SyncedTabKey::Terminal { terminal } => terminal == &live_term,
+                _ => true,
+            },
+        );
+        assert_eq!(pruned, 1);
+        let snap = service.snapshot(ClientFormFactor::Desktop);
+        assert!(snap.revision > rev_before);
+        let tabs = &snap.workspaces[&ws.workspace].tabs;
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(
+            tabs[0].key,
+            SyncedTabKey::Terminal {
+                terminal: live_term
+            }
+        );
+
+        let rev_after = snap.revision;
+        assert_eq!(service.reconcile(|id| id == &ws.workspace, |_, _| true), 0);
+        assert_eq!(
+            service.snapshot(ClientFormFactor::Desktop).revision,
+            rev_after
+        );
+        service.shutdown();
+
+        let reloaded = load_surface_state(&path, backend_id.as_str())
+            .unwrap()
+            .expect("persisted doc");
+        assert_eq!(reloaded.workspaces[&ws.workspace].tabs.len(), 1);
     }
 }

@@ -23,7 +23,7 @@ use morino_api::{
 };
 use morino_domain::{
     session::permission::PermissionConsumerGuard,
-    workspace::{ProjectId, WorkspaceTerminalId},
+    workspace::{ProjectId, SyncedTabKey, WorkspaceTerminalId},
 };
 use morino_host::{
     LocalBackendOwner, OwnerShutdownPoll, WorkspaceAcquirePoll, WorkspaceAcquireToken,
@@ -272,6 +272,31 @@ impl DaemonState {
 
     pub(crate) fn worktrees_root(&self) -> &Path {
         &self.worktrees_root
+    }
+
+    pub(crate) fn reconcile_surface(&self) -> usize {
+        let Ok(backend_state) = self
+            .owner
+            .lock_or_recover()
+            .registry()
+            .backend_state_snapshot()
+        else {
+            return 0;
+        };
+        let live_terminals = self.pty.live_terminal_ids();
+        self.surface.reconcile(
+            |ws_id| backend_state.workspaces.contains_key(ws_id),
+            |ws_id, record| match &record.key {
+                SyncedTabKey::Session { session } => {
+                    backend_state.open_sessions.contains(session)
+                        && backend_state.session_owner(session) == Some(ws_id)
+                }
+                SyncedTabKey::Terminal { terminal } => {
+                    live_terminals.contains(&(ws_id.clone(), terminal.clone()))
+                }
+                SyncedTabKey::File { .. } | SyncedTabKey::Git | SyncedTabKey::Browser { .. } => true,
+            },
+        )
     }
 
     pub(crate) fn with_process_host(mut self, process_host: Option<Arc<dyn ProcessHost>>) -> Self {

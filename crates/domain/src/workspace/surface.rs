@@ -627,6 +627,62 @@ impl SurfaceStateDocument {
         changed
     }
 
+    /// Prune unauthorized workspaces and tabs using caller-supplied predicates,
+    /// then repair derived focus and form-factor layouts so stale entries can
+    /// never survive startup or authority reconciliation.
+    pub fn reconcile<FW, FT>(&mut self, mut keep_workspace: FW, mut keep_tab: FT) -> usize
+    where
+        FW: FnMut(&WorkspaceId) -> bool,
+        FT: FnMut(&WorkspaceId, &SyncedTabRecord) -> bool,
+    {
+        let mut pruned = 0usize;
+        let stale_workspaces: Vec<WorkspaceId> = self
+            .workspaces
+            .keys()
+            .filter(|ws_id| !keep_workspace(ws_id))
+            .cloned()
+            .collect();
+        for ws_id in stale_workspaces {
+            if self.prune_workspace(&ws_id) {
+                pruned = pruned.saturating_add(1);
+            }
+        }
+
+        let remaining_workspaces: Vec<WorkspaceId> = self.workspaces.keys().cloned().collect();
+        for ws_id in remaining_workspaces {
+            let stale_tabs: Vec<SyncedTabKey> = self
+                .workspaces
+                .get(&ws_id)
+                .map(|ws_state| {
+                    ws_state
+                        .tabs
+                        .iter()
+                        .filter(|record| !keep_tab(&ws_id, record))
+                        .map(|record| record.key.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if stale_tabs.is_empty() {
+                continue;
+            }
+            for key in stale_tabs {
+                let closed = self
+                    .workspaces
+                    .get_mut(&ws_id)
+                    .is_some_and(|ws_state| ws_state.close_tab(&key));
+                if closed {
+                    self.reconcile_bucket_focus_after_close(&ws_id, &key);
+                    pruned = pruned.saturating_add(1);
+                }
+            }
+        }
+
+        if pruned > 0 {
+            self.sanitize();
+        }
+        pruned
+    }
+
     pub fn sanitize(&mut self) {
         let mut live_by_ws: BTreeMap<WorkspaceId, BTreeSet<SyncedTabKey>> = BTreeMap::new();
         for (ws_id, state) in &mut self.workspaces {
@@ -876,5 +932,138 @@ mod tests {
         assert!(doc.prune_workspace(&ws));
         assert!(!doc.desktop.workspace_focus.contains_key(&ws));
         assert!(!doc.mobile.workspace_focus.contains_key(&ws));
+    }
+
+    #[test]
+    fn reconcile_prunes_stale_workspaces_and_tabs_and_repairs_buckets() {
+        let mut doc = SurfaceStateDocument::new("b1".into());
+        let ws_keep = WorkspaceId::new();
+        let ws_drop = WorkspaceId::new();
+        let live_session = SyncedTabKey::Session {
+            session: SessionId::new("live-s"),
+        };
+        let stale_session = SyncedTabKey::Session {
+            session: SessionId::new("stale-s"),
+        };
+        let stale_term = SyncedTabKey::Terminal {
+            terminal: WorkspaceTerminalId::new(),
+        };
+        let git = SyncedTabKey::Git;
+
+        {
+            let state = doc.workspaces.entry(ws_keep.clone()).or_default();
+            state
+                .open_tab(
+                    live_session.clone(),
+                    "Live".into(),
+                    SyncedTabPayload::Session,
+                    true,
+                )
+                .unwrap();
+            state
+                .open_tab(
+                    stale_session.clone(),
+                    "StaleS".into(),
+                    SyncedTabPayload::Session,
+                    true,
+                )
+                .unwrap();
+            state
+                .open_tab(
+                    stale_term.clone(),
+                    "StaleT".into(),
+                    SyncedTabPayload::Terminal {
+                        osc_title: None,
+                        agent_kind: None,
+                        status: SyncedTerminalStatus::Running,
+                    },
+                    true,
+                )
+                .unwrap();
+            state
+                .open_tab(git.clone(), "Git".into(), SyncedTabPayload::Git, false)
+                .unwrap();
+        }
+        doc.workspaces
+            .entry(ws_drop.clone())
+            .or_default()
+            .open_tab(git.clone(), "Git".into(), SyncedTabPayload::Git, true)
+            .unwrap();
+        doc.set_bucket_focus(ClientFormFactor::Desktop, &ws_keep, Some(stale_term.clone()))
+            .unwrap();
+        doc.set_bucket_focus(ClientFormFactor::Mobile, &ws_keep, Some(stale_session.clone()))
+            .unwrap();
+        doc.desktop.workspace_layouts.insert(
+            ws_keep.clone(),
+            FormFactorWorkspaceLayout::Desktop(DesktopLayoutSnapshot {
+                stages: vec![DesktopStageSnapshot {
+                    stage_id: 1,
+                    tiling: DesktopTilingNode::Leaf { leaf_id: 1 },
+                    panes: vec![DesktopPaneSnapshot {
+                        leaf_id: 1,
+                        items: vec![
+                            stale_term.clone(),
+                            stale_session.clone(),
+                            live_session.clone(),
+                        ],
+                        selected: Some(stale_term.clone()),
+                    }],
+                    active_leaf: Some(1),
+                    maximized_leaf: None,
+                }],
+                active_stage: Some(1),
+                drawer: DrawerLayoutSnapshot::default(),
+                revision: 1,
+            }),
+        );
+        doc.mobile.workspace_layouts.insert(
+            ws_keep.clone(),
+            FormFactorWorkspaceLayout::Mobile(MobileLayoutSnapshot {
+                tab_order: vec![stale_term.clone(), live_session.clone()],
+                drawer: DrawerLayoutSnapshot::default(),
+                revision: 1,
+            }),
+        );
+        doc.set_bucket_focus(ClientFormFactor::Desktop, &ws_drop, Some(git.clone()))
+            .unwrap();
+
+        let pruned = doc.reconcile(
+            |ws| ws == &ws_keep,
+            |_, record| record.key == live_session || record.key == git,
+        );
+        assert_eq!(pruned, 3);
+        assert!(!doc.workspaces.contains_key(&ws_drop));
+        assert!(!doc.desktop.workspace_focus.contains_key(&ws_drop));
+        let kept_keys: Vec<_> = doc.workspaces[&ws_keep]
+            .tabs
+            .iter()
+            .map(|r| r.key.clone())
+            .collect();
+        assert_eq!(kept_keys, vec![live_session.clone(), git.clone()]);
+        assert_eq!(
+            doc.desktop.workspace_focus[&ws_keep].active_tab,
+            Some(git.clone())
+        );
+        assert_eq!(
+            doc.mobile.workspace_focus[&ws_keep].active_tab,
+            Some(git.clone())
+        );
+        if let FormFactorWorkspaceLayout::Desktop(layout) = &doc.desktop.workspace_layouts[&ws_keep]
+        {
+            assert_eq!(layout.stages[0].panes[0].items, vec![live_session.clone()]);
+            assert_eq!(layout.stages[0].panes[0].selected, None);
+        } else {
+            panic!("expected desktop layout");
+        }
+
+        // Second pass is a no-op.
+        assert_eq!(
+            doc.reconcile(
+                |ws| ws == &ws_keep,
+                |_, record| record.key == live_session
+                    || matches!(record.key, SyncedTabKey::Git),
+            ),
+            0
+        );
     }
 }

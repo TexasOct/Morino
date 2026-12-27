@@ -206,7 +206,14 @@ class PrebuiltAssemblyTests(unittest.TestCase):
                 (notices / "README.txt").write_text("ok", encoding="utf-8")
 
             with (
-                patch.dict(os.environ, {"MORINO_BUNDLE_ID": "app.morino.should-be-stripped"}),
+                patch.dict(
+                    os.environ,
+                    {
+                        **prebuilt.clean_build_env(),
+                        "MORINO_BUNDLE_ID": "app.morino.should-be-stripped",
+                    },
+                    clear=True,
+                ),
                 patch.object(distribute.platform, "system", return_value="Darwin"),
                 patch.object(distribute.platform, "machine", return_value="arm64"),
                 patch.object(distribute, "find_nsh", return_value="nsh"),
@@ -223,11 +230,12 @@ class PrebuiltAssemblyTests(unittest.TestCase):
                 patch.dict(
                     os.environ,
                     {
+                        **prebuilt.clean_build_env(),
                         "MORINO_BUNDLE_ID": "app.morino.nightly",
                         "MORINO_OTA_PUBLIC_KEYS": "keyA,keyB,keyC",
                         "MORINO_OTA_NIGHTLY_IDENTITY": "0.1.0-nightly.202612280102",
                     },
-                    clear=False,
+                    clear=True,
                 ),
                 patch.object(distribute, "OUT", out_dir),
                 patch.object(distribute.platform, "system", return_value="Darwin"),
@@ -301,11 +309,12 @@ class PrebuiltAssemblyTests(unittest.TestCase):
                 patch.dict(
                     os.environ,
                     {
+                        **prebuilt.clean_build_env(),
                         "MORINO_BUNDLE_ID": "app.morino.ui",
                         "MORINO_OTA_PUBLIC_KEYS": "linuxKey1,linuxKey2",
                         "MORINO_OTA_NIGHTLY_IDENTITY": "0.1.0-nightly.202612280102",
                     },
-                    clear=False,
+                    clear=True,
                 ),
                 patch.object(distribute, "OUT", out_dir),
                 patch.object(distribute.platform, "system", return_value="Linux"),

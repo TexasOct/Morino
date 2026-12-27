@@ -298,6 +298,23 @@ impl Transcripts {
         revisions: (u64, u64),
         identity: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
+        let (rows, join, _) =
+            self.project_committed_with_local(service, snapshot, committed, revisions, identity, &[]);
+        (rows, join)
+    }
+
+    /// Project the committed window, live snapshot tail, and unconfirmed optimistic
+    /// local user messages, transferring each local message's stable `RowId` onto
+    /// the confirmed user row once it arrives.
+    pub fn project_committed_with_local(
+        &mut self,
+        service: &ServiceId,
+        snapshot: &SessionSnapshot,
+        committed: &[SessionEntry],
+        revisions: (u64, u64),
+        identity: u64,
+        local_messages: &[crate::controller::LocalMessageView],
+    ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin, Vec<String>) {
         let (pages, _reader) = revisions;
         let join = if committed.is_empty() {
             HistoryJoin::NoBoundary
@@ -341,12 +358,106 @@ impl Transcripts {
         // The published window is a moving suffix: append only what the client
         // has not committed yet, by native id. Messages already owned keep their
         // position, so a sliding window can never repeat, reorder or unload rows.
-        let (timeline, sequences, completed) = merge_committed_timeline(
+        let (mut timeline, sequences, completed) = merge_committed_timeline(
             &cache.conversation.timeline,
             &snapshot.conversation.timeline,
             &snapshot.conversation.timeline_sequences,
             &snapshot.transcript.completed,
         );
+
+        let mut confirmed_local_ids = Vec::new();
+        let mut confirmed_release_keys = Vec::new();
+        let mut remaining_locals = Vec::new();
+        if !local_messages.is_empty() {
+            use morino_domain::session::message::{ContentBlock, MessageRole, MessageVisibility};
+            let visible_user_indices: Vec<usize> = timeline
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, item)| match item {
+                    TimelineItem::Message(m) | TimelineItem::HistoryMessage(m)
+                        if m.role == MessageRole::User
+                            && m.visibility == MessageVisibility::Visible =>
+                    {
+                        Some(idx)
+                    }
+                    _ => None,
+                })
+                .collect();
+
+            let mut used_fallback_indices: HashSet<usize> = HashSet::new();
+            for local in local_messages {
+                let reserved = projector.presentation.reserve_client_key(&local.id);
+                if local.wire_client_message_id != local.id {
+                    projector
+                        .presentation
+                        .bind_wire_client_key(&local.wire_client_message_id, reserved);
+                }
+                let matched_exact = local.state.is_sending_like()
+                    && visible_user_indices.iter().any(|&idx| match &timeline[idx] {
+                        TimelineItem::Message(m) | TimelineItem::HistoryMessage(m) => {
+                            m.client_message_id.as_deref()
+                                == Some(local.wire_client_message_id.as_str())
+                        }
+                        _ => false,
+                    });
+                if matched_exact {
+                    confirmed_release_keys
+                        .push((local.id.clone(), local.wire_client_message_id.clone()));
+                    confirmed_local_ids.push(local.id.clone());
+                    continue;
+                }
+                // Fallback for legacy daemons that do not echo client_message_id.
+                if matches!(
+                    local.state,
+                    crate::controller::LocalDeliveryState::DeliveredAwaitingEcho
+                ) {
+                    let expected_text = local.text.trim();
+                    let expected_images = local.images.len();
+                    let matched_idx = visible_user_indices
+                        .iter()
+                        .skip(local.baseline_user_count)
+                        .copied()
+                        .find(|&idx| {
+                            if used_fallback_indices.contains(&idx) {
+                                return false;
+                            }
+                            let msg = match &timeline[idx] {
+                                TimelineItem::Message(m) | TimelineItem::HistoryMessage(m) => m,
+                                _ => return false,
+                            };
+                            if msg.client_message_id.is_some() {
+                                return false;
+                            }
+                            let mut text = String::new();
+                            let mut img_count = 0usize;
+                            for block in &msg.blocks {
+                                match block {
+                                    ContentBlock::Text(part) => text.push_str(part),
+                                    ContentBlock::Image { .. } => img_count += 1,
+                                    _ => {}
+                                }
+                            }
+                            text.trim() == expected_text && img_count == expected_images
+                        });
+                    if let Some(idx) = matched_idx {
+                        used_fallback_indices.insert(idx);
+                        // Stamp correlation id on the local copy so Presentation transfers the RowId.
+                        match &mut timeline[idx] {
+                            TimelineItem::Message(m) | TimelineItem::HistoryMessage(m) => {
+                                m.client_message_id = Some(local.wire_client_message_id.clone());
+                            }
+                            _ => {}
+                        }
+                        confirmed_release_keys
+                            .push((local.id.clone(), local.wire_client_message_id.clone()));
+                        confirmed_local_ids.push(local.id.clone());
+                        continue;
+                    }
+                }
+                remaining_locals.push((local, reserved));
+            }
+        }
+
         let has_extra_history = snapshot.conversation.history_entries.iter().any(|meta| {
             meta.id
                 .as_deref()
@@ -396,10 +507,124 @@ impl Transcripts {
                 .map_or(0, |window| window.timeline_start),
             pages,
         };
-        (
-            project_projector_read(capture_viewports, projector, snapshot, read),
-            join,
-        )
+        let base_rows = project_projector_read(capture_viewports, projector, snapshot, read);
+        for (local_id, wire_id) in &confirmed_release_keys {
+            projector.presentation.release_client_key(local_id);
+            if wire_id != local_id {
+                projector.presentation.release_client_key(wire_id);
+            }
+        }
+        if remaining_locals.is_empty() {
+            return (base_rows, join, confirmed_local_ids);
+        }
+        let mut combined = (*base_rows).clone();
+        for (local, (src_key, disp_key)) in remaining_locals {
+            let delivery_state = match &local.state {
+                crate::controller::LocalDeliveryState::QueuedBehindActive
+                | crate::controller::LocalDeliveryState::Sending
+                | crate::controller::LocalDeliveryState::DeliveredAwaitingEcho => {
+                    rows::RowDeliveryState::Sending
+                }
+                crate::controller::LocalDeliveryState::Failed(_) => rows::RowDeliveryState::Failed,
+                crate::controller::LocalDeliveryState::UnknownOutcome(_) => {
+                    rows::RowDeliveryState::UnknownOutcome
+                }
+            };
+            let delivery_error = local.state.error_text().map(|msg| match msg {
+                morino_plugin_sdk::i18n::message::UiText::Verbatim(s) => s.to_string(),
+                other => {
+                    crate::i18n::register();
+                    let mut i18n = morino_plugin_sdk::i18n::I18n::new(projector.locale.locale());
+                    i18n.render(other)
+                }
+            });
+            let row = rows::local_user_row(
+                projector.namespace,
+                disp_key,
+                src_key.0,
+                local.id.clone(),
+                &local.text,
+                &local.images,
+                &local.files,
+                delivery_state,
+                delivery_error,
+                local.created_at_ms,
+                &projector.locale,
+            );
+            combined.push(row);
+        }
+        (Arc::new(combined), join, confirmed_local_ids)
+    }
+
+    /// Project only optimistic local messages when no backend reading snapshot
+    /// is available yet (e.g. immediately after creating a session from Draft).
+    pub fn project_local_only(
+        &mut self,
+        key: &SessionKey,
+        local_messages: &[crate::controller::LocalMessageView],
+    ) -> (Arc<Vec<TranscriptRow>>, u64) {
+        let namespace = self
+            .projectors
+            .get(key)
+            .map(|p| p.namespace)
+            .unwrap_or_else(rows::next_namespace);
+        let locale = self.locale.clone();
+        let rows: Vec<TranscriptRow> = local_messages
+            .iter()
+            .enumerate()
+            .map(|(idx, local)| {
+                let disp_key = self
+                    .projectors
+                    .get(key)
+                    .map(|_| {
+                        // Reuse projector key allocation only when already initialized.
+                        crate::message::presentation::DisplayKey(
+                            u64::MAX.saturating_sub(idx as u64 * 2),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        crate::message::presentation::DisplayKey(
+                            u64::MAX.saturating_sub(idx as u64 * 2),
+                        )
+                    });
+                let src_key = u64::MAX.saturating_sub(idx as u64 * 2 + 1);
+                let delivery_state = match &local.state {
+                    crate::controller::LocalDeliveryState::QueuedBehindActive
+                    | crate::controller::LocalDeliveryState::Sending
+                    | crate::controller::LocalDeliveryState::DeliveredAwaitingEcho => {
+                        rows::RowDeliveryState::Sending
+                    }
+                    crate::controller::LocalDeliveryState::Failed(_) => {
+                        rows::RowDeliveryState::Failed
+                    }
+                    crate::controller::LocalDeliveryState::UnknownOutcome(_) => {
+                        rows::RowDeliveryState::UnknownOutcome
+                    }
+                };
+                let delivery_error = local.state.error_text().map(|msg| match msg {
+                    morino_plugin_sdk::i18n::message::UiText::Verbatim(s) => s.to_string(),
+                    other => {
+                        crate::i18n::register();
+                        let mut i18n = morino_plugin_sdk::i18n::I18n::new(locale.locale());
+                        i18n.render(other)
+                    }
+                });
+                rows::local_user_row(
+                    namespace,
+                    disp_key,
+                    src_key,
+                    local.id.clone(),
+                    &local.text,
+                    &local.images,
+                    &local.files,
+                    delivery_state,
+                    delivery_error,
+                    local.created_at_ms,
+                    &locale,
+                )
+            })
+            .collect();
+        (Arc::new(rows), namespace)
     }
 
     /// The dedicated around query proved this exact native ID on the current

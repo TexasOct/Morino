@@ -130,6 +130,14 @@ impl PartialEq for Section {
     }
 }
 
+/// Delivery lifecycle for an optimistic local user message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowDeliveryState {
+    Sending,
+    Failed,
+    UnknownOutcome,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowPresentation {
     User,
@@ -236,6 +244,14 @@ pub struct RowRecord {
     /// its own disclosure stays separate from each child's payload disclosure.
     pub group: bool,
     pub children: Vec<TranscriptRow>,
+    /// Delivery lifecycle for optimistic local user messages (`None` = confirmed).
+    pub delivery_state: Option<RowDeliveryState>,
+    /// Optional localized delivery failure or uncertainty reason.
+    pub delivery_error: Option<String>,
+    /// Stable local client correlation ID for retry/edit/dismiss commands.
+    pub client_message_id: Option<String>,
+    /// Creation time in Unix epoch ms (used to delay the sending indicator).
+    pub local_created_at_ms: Option<u64>,
 }
 
 /// Project grouped rows into native records under one namespace.
@@ -376,6 +392,113 @@ pub fn project_reusing(
     projected
 }
 
+/// Build an immutable optimistic local user transcript row with stable identity.
+#[allow(clippy::too_many_arguments)]
+pub fn local_user_row(
+    namespace: u64,
+    display_key: DisplayKey,
+    source_key: u64,
+    local_id: String,
+    text: &str,
+    images: &[morino_domain::session::PromptImage],
+    files: &[PromptFile],
+    delivery_state: RowDeliveryState,
+    delivery_error: Option<String>,
+    local_created_at_ms: u64,
+    locale: &SessionLocale,
+) -> TranscriptRow {
+    let row_id = RowId::new(namespace, display_key);
+    let mut sections = Vec::new();
+    let mut idx = 0usize;
+    for image in images {
+        let block = morino_domain::session::message::ContentBlock::Image {
+            mime_type: Some(image.mime_type.clone()),
+            data: Some(image.data.to_string()),
+        };
+        let prepared = Content::blocks(std::slice::from_ref(&block), false).remove(0);
+        let label = image
+            .display_name
+            .clone()
+            .unwrap_or_else(|| image.mime_type.clone());
+        sections.push(Section {
+            key: (row_id, Some(source_key), 0, idx),
+            presentation: SectionPresentation::Body,
+            streaming: false,
+            label,
+            text: prepared.text,
+            kind: ReadingKind::Plain,
+            formatted: None,
+            markdown_context: None,
+            image: prepared.image,
+            file: None,
+        });
+        idx += 1;
+    }
+    for file in files {
+        sections.push(Section {
+            key: (row_id, Some(source_key), 0, idx),
+            presentation: SectionPresentation::Body,
+            streaming: false,
+            label: file.name.clone(),
+            text: Arc::from(""),
+            kind: ReadingKind::Plain,
+            formatted: None,
+            markdown_context: None,
+            image: None,
+            file: Some(file.clone()),
+        });
+        idx += 1;
+    }
+    if !text.trim().is_empty() {
+        sections.push(Section {
+            key: (row_id, Some(source_key), 0, idx),
+            presentation: SectionPresentation::Body,
+            streaming: false,
+            label: String::new(),
+            text: Arc::from(text),
+            kind: ReadingKind::Plain,
+            formatted: None,
+            markdown_context: None,
+            image: None,
+            file: None,
+        });
+    }
+    TranscriptRow(Arc::new(RowRecord {
+        id: row_id,
+        presentation: RowPresentation::User,
+        activity_visual: ActivityVisual::Other,
+        alert: None,
+        title: String::new(),
+        status: String::new(),
+        status_is_activity: false,
+        compact_info: false,
+        status_only: false,
+        command_group: false,
+        activity_state: None,
+        activity_status: String::new(),
+        execution_duration: None,
+        summary: String::new(),
+        expandable: false,
+        disclosure: false,
+        sources: vec![(namespace, source_key)],
+        accessibility_label: locale::role(&MessageRole::User)
+            .map(|id| locale.text(id))
+            .unwrap_or_default(),
+        error: matches!(delivery_state, RowDeliveryState::Failed),
+        repeat_count: 1,
+        sections,
+        sent_at: None,
+        work_started_at: None,
+        work_footer: false,
+        group: false,
+        children: Vec::new(),
+        delivery_state: Some(delivery_state),
+        delivery_error,
+        client_message_id: Some(local_id),
+        local_created_at_ms: Some(local_created_at_ms),
+    }))
+}
+
 // Provider envelopes remain in Presentation for source fidelity, not in the
 // user's reading surface. Classify by producer-owned kinds, never JSON keys.
 fn user_visible(row: &DisplayRow) -> bool {
@@ -419,6 +542,10 @@ fn native_row(
         work_footer: false,
         group: false,
         children: Vec::new(),
+        delivery_state: None,
+        delivery_error: None,
+        client_message_id: None,
+        local_created_at_ms: None,
     };
     match &row.body {
         DisplayBody::Prose { role, blocks } => {

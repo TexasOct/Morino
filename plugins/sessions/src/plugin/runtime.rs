@@ -585,6 +585,8 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
 
     fn poll_creation(&mut self, request: u64) -> bool {
         let state = &mut self.state;
+        let session_handle = &mut self.session;
+        let dirty = &mut self.assembly.dirty;
         self.creations
             .poll_registered(request, |update| match update {
                 CreationUpdate::Settled(submission) => {
@@ -593,6 +595,19 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 }
                 CreationUpdate::Created(submission, session) => {
                     state.created = Some((submission, session));
+                }
+                CreationUpdate::FirstPromptStarted(dispatched) => {
+                    let key = dispatched.session.clone();
+                    let _ = session_handle.seed_local_message(
+                        &dispatched.session,
+                        dispatched.service,
+                        dispatched.client_message_id,
+                        dispatched.text,
+                        dispatched.images,
+                        dispatched.handle,
+                        dispatched.receipt,
+                    );
+                    dirty.push(key);
                 }
                 CreationUpdate::Failed(error) => state.error = Some(error),
             })

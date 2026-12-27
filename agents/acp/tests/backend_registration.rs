@@ -55,6 +55,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
                     text: String::new(),
                     images: vec![image.clone()],
                     mode: PromptMode::Prompt,
+                    client_message_id: None,
                 })
             });
             let result = sent.wait_timeout(Duration::from_secs(5)).unwrap();
@@ -97,6 +98,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
                         text: String::new(),
                         images: vec![large_image.clone()],
                         mode: PromptMode::Prompt,
+                        client_message_id: None,
                     })
                 });
                 let result = large.wait_timeout(Duration::from_secs(5)).unwrap();
@@ -112,6 +114,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
                     text: "x".repeat(max_bytes),
                     images: vec![],
                     mode: PromptMode::Prompt,
+                    client_message_id: None,
                 })
             });
             let result = oversized.wait_timeout(Duration::from_secs(5)).unwrap();

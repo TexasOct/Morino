@@ -226,6 +226,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         text: String,
         images: Vec<PromptImage>,
         mode: PromptMode,
+        client_message_id: Option<String>,
         completion: CommandCompletion,
     ) {
         self.collect_prompt_delivery();
@@ -348,6 +349,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 .expect("old intent");
             if let Some(resource) = self.state.sessions.get_mut(&key.session) {
                 resource.withdraw_command_submission(old.version);
+                resource.withdraw_client_message_id(old.version);
             }
             for observer in old.observers {
                 self.finish_superseded_prompt_observer(
@@ -425,6 +427,11 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             && let Some(resource) = self.state.sessions.get_mut(&key.session)
         {
             resource.note_command_submission(version, name);
+        }
+        if let Some(cid) = client_message_id.filter(|s| !s.trim().is_empty())
+            && let Some(resource) = self.state.sessions.get_mut(&key.session)
+        {
+            resource.note_client_message_id(version, cid);
         }
         self.state.retain(
             completion.id().clone(),
@@ -856,6 +863,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         if let Some(slot) = self.state.sessions.prompts.remove(id) {
             if let Some(resource) = self.state.sessions.get_mut(id) {
                 resource.withdraw_command_submission(slot.version);
+                resource.withdraw_client_message_id(slot.version);
             }
             self.state.services.runtime.retire_prompt(id);
             for observer in slot.observers {

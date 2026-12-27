@@ -1,14 +1,22 @@
-import { isTouchCompact, TYPE } from "@morino/kit";
+import { Icon, isTouchCompact, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { Text, View } from "nsh";
+import { cleanup, effect, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { trSession } from "../state/i18n";
+import { dispatchSessionCommand, markLocalRowAnimated } from "../state/store";
 import type { TranscriptRowDto } from "../state/types";
 import { CopyIconButton, ReplyFooter } from "./CopyButton";
 import { DisclosureRow, WorkFooterRow } from "./DisclosureRow";
+import {
+  MESSAGE_ENTER_MS,
+  MESSAGE_ENTER_SCALE,
+  MESSAGE_ENTER_TRANSLATE_Y,
+  SENDING_INDICATOR_DELAY_MS,
+} from "./motion";
 import { SectionView, UserAttachmentStrip } from "./SectionView";
 import { MESSAGE_STYLE } from "./styles";
 
-/** Right-aligned user prompt bubble with optional attachments and timestamp/copy footer. */
+/** Right-aligned user prompt bubble with optional attachments, optimistic delivery state, and actions. */
 export function UserMessageRow(props: {
   sessionKeyJson: () => string;
   row: () => TranscriptRowDto;
@@ -22,10 +30,129 @@ export function UserMessageRow(props: {
       .filter((t) => t.length > 0)
       .join("\n\n");
 
+  const deliveryState = () => props.row().deliveryState ?? "confirmed";
+  const clientMessageId = () => props.row().clientMessageId ?? null;
+  const isSending = () => deliveryState() === "sending";
+  const isFailed = () => deliveryState() === "failed";
+  const isUnknown = () => deliveryState() === "unknown";
+
+  const entered = signal(true);
+  const showSendingHint = signal(false);
+
+  let enterTimer: ReturnType<typeof setTimeout> | null = null;
+  let sendingTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastAnimatedId = "";
+
+  const clearTimers = () => {
+    if (enterTimer !== null) {
+      clearTimeout(enterTimer);
+      enterTimer = null;
+    }
+    if (sendingTimer !== null) {
+      clearTimeout(sendingTimer);
+      sendingTimer = null;
+    }
+  };
+
+  cleanup(clearTimers);
+
+  // Play the enter animation once per optimistic local rowId.
+  effect(() => {
+    const id = props.row().id;
+    const key = props.sessionKeyJson();
+    const cid = props.row().clientMessageId;
+    if (id === lastAnimatedId) return;
+    lastAnimatedId = id;
+    if (enterTimer !== null) {
+      clearTimeout(enterTimer);
+      enterTimer = null;
+    }
+    if (cid && !reduceMotion() && markLocalRowAnimated(key, id)) {
+      untracked(() => entered.set(false));
+      enterTimer = setTimeout(() => {
+        enterTimer = null;
+        if (lastAnimatedId === id) {
+          entered.set(true);
+        }
+      }, 16);
+    } else {
+      untracked(() => entered.set(true));
+    }
+  });
+
+  // Delay the subtle "Sending…" indicator by 400ms so fast local confirms never flash.
+  effect(() => {
+    const state = deliveryState();
+    const id = props.row().id;
+    const createdAt = props.row().localCreatedAtMs ?? Date.now();
+    if (sendingTimer !== null) {
+      clearTimeout(sendingTimer);
+      sendingTimer = null;
+    }
+    if (state !== "sending") {
+      untracked(() => showSendingHint.set(false));
+      return;
+    }
+    const elapsed = Math.max(0, Date.now() - createdAt);
+    const remaining = Math.max(0, SENDING_INDICATOR_DELAY_MS - elapsed);
+    if (remaining === 0) {
+      untracked(() => showSendingHint.set(true));
+      return;
+    }
+    untracked(() => showSendingHint.set(false));
+    sendingTimer = setTimeout(() => {
+      sendingTimer = null;
+      if (props.row().id === id && (props.row().deliveryState ?? "confirmed") === "sending") {
+        showSendingHint.set(true);
+      }
+    }, remaining);
+  });
+
+  const retryAction = () => {
+    const cid = clientMessageId();
+    if (!cid) return;
+    dispatchSessionCommand(
+      { type: "retryLocalMessage", sessionKeyJson: props.sessionKeyJson(), clientMessageId: cid },
+      props.host,
+    );
+  };
+
+  const editAction = () => {
+    const cid = clientMessageId();
+    if (!cid) return;
+    dispatchSessionCommand(
+      { type: "editLocalMessage", sessionKeyJson: props.sessionKeyJson(), clientMessageId: cid },
+      props.host,
+    );
+  };
+
+  const dismissAction = () => {
+    const cid = clientMessageId();
+    if (!cid) return;
+    dispatchSessionCommand(
+      { type: "dismissLocalMessage", sessionKeyJson: props.sessionKeyJson(), clientMessageId: cid },
+      props.host,
+    );
+  };
+
   return (
     <View
       testID={`session-row-user-${props.row().id}`}
       class={`group/user-message w-full flex-col items-end ${isTouchCompact() ? "gap-[2px]" : "gap-[4px]"}`}
+      style={
+        reduceMotion()
+          ? undefined
+          : {
+              opacity: entered() ? 1 : 0,
+              transform: [
+                { translateY: entered() ? 0 : MESSAGE_ENTER_TRANSLATE_Y },
+                { scale: entered() ? 1 : MESSAGE_ENTER_SCALE },
+              ],
+              transitionProperty: "opacity, transform",
+              transitionDuration: `${MESSAGE_ENTER_MS}ms`,
+              transitionTimingFunction: "ease-out",
+            }
+      }
     >
       <View
         class="flex-col items-end gap-1.5"
@@ -42,7 +169,13 @@ export function UserMessageRow(props: {
         </If>
         <If when={textSections().length > 0}>
           <View
-            class={`bg-user-message border border-border/20 ${
+            class={`bg-user-message border ${
+              isFailed()
+                ? "border-status-error/50"
+                : isUnknown()
+                  ? "border-status-warning/50"
+                  : "border-border/20"
+            } ${
               isTouchCompact()
                 ? "rounded-tl-[20px] rounded-tr-[20px] rounded-bl-[20px] rounded-br-[6px] px-[14px] py-[9px]"
                 : "rounded-tl-[24px] rounded-tr-[24px] rounded-bl-[24px] rounded-br-[6px] px-[20px] py-[12px]"
@@ -66,30 +199,120 @@ export function UserMessageRow(props: {
         </If>
       </View>
 
-      <View
-        testID={`session-user-meta-${props.row().id}`}
-        class={`flex-row items-center justify-end gap-1.5 ${
-          isTouchCompact()
-            ? "h-[34px] opacity-100"
-            : "h-[26px] opacity-0 group-hover/user-message:opacity-100 group-focus-within/user-message:opacity-100 transition-opacity duration-[130ms] ease-out motion-reduce:transition-none"
-        }`}
-      >
-        <If when={Boolean(props.row().sentAtText)}>
-          <Text
-            class={`${isTouchCompact() ? "text-[12px] leading-[16px] text-muted-foreground/85" : `${TYPE.secondary} text-muted-foreground`}`}
-            style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {props.row().sentAtText ?? ""}
-          </Text>
-        </If>
-        <If when={Boolean(copyText() && props.host)}>
-          <CopyIconButton
-            testID={`session-user-copy-${props.row().id}`}
-            label={trSession("session-copy-reply", undefined, props.host)}
-            onCopy={() => props.host?.daemon.copyText(copyText())}
-          />
-        </If>
-      </View>
+      <If when={isFailed() || isUnknown()}>
+        <View
+          testID={`session-user-delivery-${props.row().id}`}
+          class="flex-row flex-wrap items-center justify-end gap-2 pt-0.5"
+        >
+          <View class="flex-row items-center gap-1">
+            <Icon
+              name="alert-circle"
+              size={14}
+              tintColor={token(isFailed() ? "status-error" : "status-warning")}
+            />
+            <Text
+              class={`${TYPE.secondary} ${isFailed() ? "text-status-error" : "text-status-warning"}`}
+            >
+              {props.row().deliveryError ||
+                trSession(
+                  isFailed() ? "session-message-failed" : "session-message-unknown-outcome",
+                  undefined,
+                  props.host,
+                )}
+            </Text>
+          </View>
+          <View class="flex-row items-center gap-1">
+            <If when={isFailed() && Boolean(clientMessageId())}>
+              <BaseButton
+                testID={`session-local-retry-${props.row().id}`}
+                accessibilityLabel={trSession("session-message-retry", undefined, props.host)}
+                onPress={retryAction}
+                class={`rounded-[8px] px-2 py-1 bg-foreground/7 hover:bg-foreground/12 ${MOTION_CLASS.button}`}
+              >
+                <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                  {trSession("session-message-retry", undefined, props.host)}
+                </Text>
+              </BaseButton>
+              <BaseButton
+                testID={`session-local-edit-${props.row().id}`}
+                accessibilityLabel={trSession("session-message-edit", undefined, props.host)}
+                onPress={editAction}
+                class={`rounded-[8px] px-2 py-1 bg-foreground/7 hover:bg-foreground/12 ${MOTION_CLASS.button}`}
+              >
+                <Text class={`${TYPE.secondary} text-foreground`}>
+                  {trSession("session-message-edit", undefined, props.host)}
+                </Text>
+              </BaseButton>
+            </If>
+            <If when={isUnknown() && Boolean(clientMessageId())}>
+              <BaseButton
+                testID={`session-local-resend-${props.row().id}`}
+                accessibilityLabel={trSession("session-message-resend", undefined, props.host)}
+                onPress={retryAction}
+                class={`rounded-[8px] px-2 py-1 bg-foreground/7 hover:bg-foreground/12 ${MOTION_CLASS.button}`}
+              >
+                <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                  {trSession("session-message-resend", undefined, props.host)}
+                </Text>
+              </BaseButton>
+            </If>
+            <If when={Boolean(clientMessageId())}>
+              <BaseButton
+                testID={`session-local-dismiss-${props.row().id}`}
+                accessibilityLabel={trSession("session-message-dismiss", undefined, props.host)}
+                onPress={dismissAction}
+                class={`rounded-[8px] px-2 py-1 hover:bg-foreground/8 ${MOTION_CLASS.button}`}
+              >
+                <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                  {trSession("session-message-dismiss", undefined, props.host)}
+                </Text>
+              </BaseButton>
+            </If>
+          </View>
+        </View>
+      </If>
+
+      <If when={!isFailed() && !isUnknown()}>
+        <View
+          testID={`session-user-meta-${props.row().id}`}
+          class={`flex-row items-center justify-end gap-1.5 ${
+            isSending() && showSendingHint()
+              ? isTouchCompact()
+                ? "h-[34px] opacity-100"
+                : "h-[26px] opacity-100"
+              : isTouchCompact()
+                ? "h-[34px] opacity-100"
+                : "h-[26px] opacity-0 group-hover/user-message:opacity-100 group-focus-within/user-message:opacity-100 transition-opacity duration-[130ms] ease-out motion-reduce:transition-none"
+          }`}
+        >
+          <If when={isSending() && showSendingHint()}>
+            <View
+              testID={`session-user-sending-${props.row().id}`}
+              class="flex-row items-center gap-1"
+            >
+              <Spinner size={12} tintColor={token("muted-foreground")} />
+              <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                {trSession("session-message-sending", undefined, props.host)}
+              </Text>
+            </View>
+          </If>
+          <If when={!isSending() && Boolean(props.row().sentAtText)}>
+            <Text
+              class={`${isTouchCompact() ? "text-[12px] leading-[16px] text-muted-foreground/85" : `${TYPE.secondary} text-muted-foreground`}`}
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {props.row().sentAtText ?? ""}
+            </Text>
+          </If>
+          <If when={Boolean(copyText() && props.host)}>
+            <CopyIconButton
+              testID={`session-user-copy-${props.row().id}`}
+              label={trSession("session-copy-reply", undefined, props.host)}
+              onCopy={() => props.host?.daemon.copyText(copyText())}
+            />
+          </If>
+        </View>
+      </If>
     </View>
   );
 }

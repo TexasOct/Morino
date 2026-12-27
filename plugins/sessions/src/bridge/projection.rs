@@ -280,6 +280,16 @@ fn project_transcript_row(
         status_only: row.status_only,
         compact_info: row.compact_info,
         command_group: row.command_group,
+        delivery_state: match row.delivery_state {
+            None => "confirmed",
+            Some(crate::message::rows::RowDeliveryState::Sending) => "sending",
+            Some(crate::message::rows::RowDeliveryState::Failed) => "failed",
+            Some(crate::message::rows::RowDeliveryState::UnknownOutcome) => "unknown",
+        }
+        .to_owned(),
+        delivery_error: row.delivery_error.clone(),
+        client_message_id: row.client_message_id.clone(),
+        local_created_at_ms: row.local_created_at_ms,
     }
 }
 

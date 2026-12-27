@@ -20,6 +20,19 @@ import type {
 } from "../state/types";
 
 const SEARCH_THRESHOLD = 6;
+const AGENT_OPTION_PREFIX = "session-agent-option-";
+
+function agentBrandKey(choice: Pick<SettingChoiceDto, "id" | "label">): string {
+  const id = choice.id.startsWith(AGENT_OPTION_PREFIX)
+    ? choice.id.slice(AGENT_OPTION_PREFIX.length)
+    : choice.id;
+  return id || choice.label;
+}
+
+function selectedAgentBrandKey(control: SettingControlDto): string {
+  const selected = control.choices.find((c) => c.selected);
+  return selected ? agentBrandKey(selected) : control.value;
+}
 
 type SelectorSlot = "agent" | "model" | "thinking" | "options";
 
@@ -122,7 +135,7 @@ function DesktopSettingPicker(props: {
               disabled={!choice().enabled}
               leading={
                 props.showAgentIcon ? (
-                  <AgentIcon name={choice().id} size={15} />
+                  <AgentIcon name={agentBrandKey(choice())} size={15} />
                 ) : undefined
               }
               trailing={
@@ -183,7 +196,7 @@ function DesktopSettingPicker(props: {
             <Spinner size={12} />
           </If>
           <If when={!props.control().loading && Boolean(props.showAgentIcon)}>
-            <AgentIcon name={props.control().value} size={14} />
+            <AgentIcon name={selectedAgentBrandKey(props.control())} size={14} />
           </If>
           <If when={!props.control().loading && props.slot === "thinking"}>
             <Icon name="brain" size={14} tintColor={token("icon")} />
@@ -226,7 +239,11 @@ function MobileUnifiedSelector(props: {
   const dragIdx = signal<number | null>(null);
   const pendingThinking = signal<PendingThinking | null>(null);
   const effectiveAgentKey = () =>
-    props.selectors().agent?.value || props.agentMarkKey?.() || null;
+    (props.selectors().agent
+      ? selectedAgentBrandKey(props.selectors().agent!)
+      : null) ||
+    props.agentMarkKey?.() ||
+    null;
 
   effect(() => {
     const pending = pendingThinking();
@@ -681,7 +698,7 @@ function MobileUnifiedSelector(props: {
                       } ${!choice().enabled ? "opacity-45" : "opacity-100"}`}
                     >
                       <If when={ctx.slot === "agent"}>
-                        <AgentIcon name={choice().id} size={18} />
+                        <AgentIcon name={agentBrandKey(choice())} size={18} />
                       </If>
                       <View class="flex-1 min-w-0 flex-col items-start">
                         <Text
@@ -837,7 +854,10 @@ function MobileUnifiedSelector(props: {
                       {trSession("workspace-draft-agent", undefined, props.host)}
                     </Text>
                     <View class="flex-1 min-w-0 flex-row items-center justify-end gap-1.5">
-                      <AgentIcon name={props.selectors().agent!.value} size={15} />
+                      <AgentIcon
+                        name={selectedAgentBrandKey(props.selectors().agent!)}
+                        size={15}
+                      />
                       <Text
                         class={`${TYPE.mobileUi} min-w-0 shrink text-right text-muted-foreground truncate`}
                         style={{ numberOfLines: 1 }}
@@ -977,7 +997,11 @@ export function SelectorControls(props: {
   host?: HostContext;
 }) {
   const effectiveAgentKey = () =>
-    props.selectors().agent?.value || props.agentMarkKey?.() || null;
+    (props.selectors().agent
+      ? selectedAgentBrandKey(props.selectors().agent!)
+      : null) ||
+    props.agentMarkKey?.() ||
+    null;
 
   return (
     <If

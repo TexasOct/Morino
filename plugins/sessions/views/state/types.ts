@@ -127,6 +127,10 @@ export interface TranscriptRowDto {
   statusOnly?: boolean;
   compactInfo?: boolean;
   commandGroup?: boolean;
+  deliveryState?: "sending" | "confirmed" | "failed" | "unknown";
+  deliveryError?: string | null;
+  clientMessageId?: string | null;
+  localCreatedAtMs?: number | null;
 }
 
 export interface HistoryPagingDto {
@@ -403,6 +407,9 @@ export type SessionBridgeCommand =
       dataJson: string;
     }
   | { type: "composerSend"; sessionKeyJson: string }
+  | { type: "retryLocalMessage"; sessionKeyJson: string; clientMessageId: string }
+  | { type: "editLocalMessage"; sessionKeyJson: string; clientMessageId: string }
+  | { type: "dismissLocalMessage"; sessionKeyJson: string; clientMessageId: string }
   | { type: "composerStop"; sessionKeyJson: string }
   | { type: "composerRemoveAttachment"; sessionKeyJson: string; id: string }
   | { type: "composerImportPaths"; sessionKeyJson: string; paths: string[] }

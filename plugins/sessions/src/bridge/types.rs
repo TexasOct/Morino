@@ -212,6 +212,14 @@ pub struct TranscriptRowDto {
     pub compact_info: bool,
     /// Whether this row groups shell commands.
     pub command_group: bool,
+    /// Delivery lifecycle (`sending`, `confirmed`, `failed`, `unknown`).
+    pub delivery_state: String,
+    /// Localized delivery failure or uncertainty message, if any.
+    pub delivery_error: Option<String>,
+    /// Stable local client message ID for retry/edit/dismiss commands.
+    pub client_message_id: Option<String>,
+    /// Unix epoch ms when the local message was created.
+    pub local_created_at_ms: Option<u64>,
 }
 
 /// One in-place replacement patch for a single transcript row.
@@ -792,6 +800,24 @@ pub(crate) enum SessionBridgeCommand {
     ComposerSend {
         #[serde(rename = "sessionKeyJson")]
         session_key_json: String,
+    },
+    RetryLocalMessage {
+        #[serde(rename = "sessionKeyJson")]
+        session_key_json: String,
+        #[serde(rename = "clientMessageId")]
+        client_message_id: String,
+    },
+    EditLocalMessage {
+        #[serde(rename = "sessionKeyJson")]
+        session_key_json: String,
+        #[serde(rename = "clientMessageId")]
+        client_message_id: String,
+    },
+    DismissLocalMessage {
+        #[serde(rename = "sessionKeyJson")]
+        session_key_json: String,
+        #[serde(rename = "clientMessageId")]
+        client_message_id: String,
     },
     ComposerStop {
         #[serde(rename = "sessionKeyJson")]

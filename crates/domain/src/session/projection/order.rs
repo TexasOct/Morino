@@ -475,6 +475,8 @@ impl ConversationState {
     }
 
     pub(super) fn inherit_message_order(item: &mut TimelineItem, previous: &TimelineItem) {
+        let is_history_replacing_live = matches!(item, TimelineItem::HistoryMessage(_))
+            && matches!(previous, TimelineItem::Message(_));
         let (
             TimelineItem::Message(next) | TimelineItem::HistoryMessage(next),
             TimelineItem::Message(old) | TimelineItem::HistoryMessage(old),
@@ -485,6 +487,13 @@ impl ConversationState {
         let exact = (next.source_entry_id.is_some() && next.source_entry_id == old.source_entry_id)
             || (next.producer_message_id.is_some()
                 && next.producer_message_id == old.producer_message_id);
+        let should_copy_client_id = next.client_message_id.is_none()
+            && old.client_message_id.is_some()
+            && ((exact
+                && next.role == old.role
+                && next.tool_call_id == old.tool_call_id
+                && next.tool_name == old.tool_name)
+                || (next.role == old.role && is_history_replacing_live));
         if exact
             && next.role == old.role
             && next.tool_call_id == old.tool_call_id
@@ -492,6 +501,11 @@ impl ConversationState {
         {
             next.observation_sequence = old.observation_sequence;
             next.block_sequences = old.block_sequences.clone();
+            if next.client_message_id.is_none() && old.client_message_id.is_some() {
+                next.client_message_id.clone_from(&old.client_message_id);
+            }
+        } else if should_copy_client_id {
+            next.client_message_id.clone_from(&old.client_message_id);
         }
     }
 
@@ -513,12 +527,24 @@ impl ConversationState {
                 _ => false,
             })
             .collect::<Vec<_>>();
-        if message.observation_sequence.is_none()
+        if (message.observation_sequence.is_none() || message.client_message_id.is_none())
             && let [previous] = candidates.as_slice()
         {
+            let prev_seq = message.observation_sequence;
+            let prev_blocks = if prev_seq.is_some() {
+                Some(message.block_sequences.clone())
+            } else {
+                None
+            };
             Self::inherit_message_order(&mut item, previous);
             if let TimelineItem::HistoryMessage(inherited) = item {
                 *message = inherited;
+                if let Some(seq) = prev_seq {
+                    message.observation_sequence = Some(seq);
+                }
+                if let Some(blocks) = prev_blocks {
+                    message.block_sequences = blocks;
+                }
             }
         }
         // Canonical invocations retain their actual ToolStart location, not the

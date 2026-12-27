@@ -1604,9 +1604,10 @@ impl Composer {
                 .collect(),
             binding: row.composer.binding,
             restoration: row.composer.restoration,
-            // Resolve from the matching durable worker projection, never from
+            // Resolve from the matching worker projection, never from
             // the pre-edit revision visible when the user clicks.
             durable_revision: 0,
+            client_message_id: None,
         };
         let request = self.model.with(|model| model.request());
         batch(|| {
@@ -1686,9 +1687,7 @@ impl Composer {
         let Some(mode) = draft.mode else {
             return;
         };
-        let Some(durable_revision) = draft.durable_revision else {
-            return;
-        };
+        let durable_revision = draft.durable_revision.unwrap_or(0);
         if !draft.sendable || draft.text != capture.text || self.handoff_pending() {
             return;
         }
@@ -1703,6 +1702,9 @@ impl Composer {
             submission,
             durable_revision,
             mode,
+            client_message_id: (mode == api::commands::PromptMode::Prompt
+                && crate::compact_instructions(&capture.text).is_none())
+            .then(crate::controller::next_client_message_id),
             ..capture.clone()
         };
         batch(|| {

@@ -16,12 +16,14 @@ use crate::composer::edits::EditAck;
 
 mod attachment_draft;
 pub(crate) mod composer;
+pub mod outbox;
 mod store;
 pub use attachment_draft::{
     AttachmentContent, AttachmentSource, AttachmentView, ImportAttachments,
     MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, load_workspace_attachment,
 };
 pub use composer::{ComposerView, ConfirmedSend, SendIntent};
+pub use outbox::{LocalDeliveryState, LocalMessageView, next_client_message_id};
 pub use store::SessionDraftStore;
 
 type PersistenceFactory =
@@ -165,5 +167,62 @@ impl SessionHandle {
 
     pub fn feedback(&mut self, key: &SessionKey, message: String) {
         let _ = self.with_composers(|owner| owner.feedback(key, message));
+    }
+
+    pub fn local_messages(&self, key: &SessionKey) -> Vec<LocalMessageView> {
+        self.with_composers(|owner| owner.local_messages(key))
+            .unwrap_or_default()
+    }
+
+    pub fn confirm_local_messages(&self, key: &SessionKey, confirmed_ids: &[String]) -> bool {
+        self.with_composers(|owner| owner.confirm_local_messages(key, confirmed_ids))
+            .unwrap_or(false)
+    }
+
+    pub fn retry_local_message(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        key: &SessionKey,
+        local_id: &str,
+    ) -> Result<(), String> {
+        self.with_composers(|owner| owner.retry_local_message(backend, snapshot, key, local_id))?
+    }
+
+    pub fn edit_local_message(&mut self, key: &SessionKey, local_id: &str) -> Result<(), String> {
+        self.with_composers(|owner| owner.edit_local_message(key, local_id))?
+    }
+
+    pub fn dismiss_local_message(
+        &mut self,
+        key: &SessionKey,
+        local_id: &str,
+    ) -> Result<(), String> {
+        self.with_composers(|owner| owner.dismiss_local_message(key, local_id))?
+    }
+
+    pub fn advance_queued_outbox(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+    ) -> bool {
+        self.with_composers(|owner| owner.advance_queued_outbox(backend, snapshot))
+            .unwrap_or(false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn seed_local_message(
+        &mut self,
+        key: &SessionKey,
+        service: ServiceId,
+        client_message_id: String,
+        text: String,
+        images: Vec<morino_domain::session::PromptImage>,
+        handle: morino_api::RequestHandle<morino_api::CommandResult>,
+        receipt: crate::controller::lifecycle::creation::FirstPromptReceipt,
+    ) -> Result<(), String> {
+        self.with_composers(|owner| {
+            owner.seed_local_message(key, service, client_message_id, text, images, handle, receipt)
+        })?
     }
 }

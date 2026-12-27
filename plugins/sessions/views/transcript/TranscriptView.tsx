@@ -45,6 +45,7 @@ export function TranscriptView(props: {
   let userInputUntil = 0;
   let lastSessionKey = "";
   let lastPublication = -1;
+  let lastLocalTailId = "";
 
   const hasUserScrollInput = (now: number) =>
     dragging || coasting || now < userInputUntil;
@@ -107,9 +108,11 @@ export function TranscriptView(props: {
     coasting = false;
     userInputUntil = 0;
     lastPublication = -1;
+    lastLocalTailId = "";
   });
 
   // Pin to tail when live content updates while following (skip initial mount, older paging, user scroll, or disclosure hold).
+  // Smoothly scroll to end when the user sends a new optimistic local message.
   effect(() => {
     const snap = props.snapshot();
     const pub = snap.publication;
@@ -117,6 +120,34 @@ export function TranscriptView(props: {
     if (pub === lastPublication) return;
     const prevPub = lastPublication;
     lastPublication = pub;
+    const tail = rowCount > 0 ? snap.rows[rowCount - 1] : null;
+    const isNewLocalSend =
+      tail !== null &&
+      tail.presentation === "user" &&
+      tail.deliveryState === "sending" &&
+      tail.id !== lastLocalTailId;
+    if (isNewLocalSend && tail) {
+      lastLocalTailId = tail.id;
+      const now = Date.now();
+      dragging = false;
+      coasting = false;
+      userInputUntil = 0;
+      const isDetachedOrBehind = snap.history.detached || snap.history.hasNewer;
+      if (!atLatest() || isDetachedOrBehind) {
+        setAtLatest(true);
+        dispatchSessionCommand(
+          {
+            type: "navigateMessages",
+            sessionKeyJson: snap.sessionKeyJson,
+            action: isDetachedOrBehind ? "jumpLatest" : "follow",
+          },
+          props.host,
+        );
+      }
+      programmaticUntil = now + 450;
+      listRef?.scrollToEnd({ animated: true });
+      return;
+    }
     if (prevPub === -1) return;
     const now = Date.now();
     if (

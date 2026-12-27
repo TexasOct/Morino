@@ -153,6 +153,8 @@ pub enum WireCommand {
         text: String,
         images: Vec<WirePromptImage>,
         mode: WirePromptMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_message_id: Option<String>,
     },
     Settings {
         session: WireSessionKey,
@@ -471,11 +473,13 @@ impl TryFrom<WireCommand> for Command {
                 text,
                 images,
                 mode,
+                client_message_id,
             } => Command::PromptWithImages {
                 session: session.to_api()?,
                 text,
                 images: images.into_iter().map(Into::into).collect(),
                 mode: mode.into(),
+                client_message_id,
             },
             WireCommand::Settings { session, intent } => Command::Settings {
                 session: session.to_api()?,
@@ -777,11 +781,13 @@ impl TryFrom<&Command> for WireCommand {
                 text,
                 images,
                 mode,
+                client_message_id,
             } => Self::PromptWithImages {
                 session: WireSessionKey::from(session),
                 text: text.clone(),
                 images: images.iter().map(Into::into).collect(),
                 mode: (*mode).into(),
+                client_message_id: client_message_id.clone(),
             },
             Command::Settings { session, intent } => Self::Settings {
                 session: WireSessionKey::from(session),

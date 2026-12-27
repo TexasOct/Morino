@@ -330,7 +330,11 @@ impl SessionResource {
             if let SessionEntryKind::Message(message) = &mut entry.kind {
                 self.cache_first_message(message);
                 // The persisted row is the final projection of this message.
+                if message.source_entry_id.is_none() {
+                    message.source_entry_id.clone_from(&entry.meta.id);
+                }
                 self.label_live_user_message(message);
+                self.tag_live_user_client_message_id(message);
             }
             for effect in self.conversation.apply_appended_entry(entry) {
                 match effect {
@@ -367,6 +371,7 @@ impl SessionResource {
             // A live user row is replaced by its persisted entry below; pair the
             // owed command here so both projections show it.
             self.label_live_user_message(message);
+            self.tag_live_user_client_message_id(message);
         }
         if let SessionEvent::MessageStart { message } | SessionEvent::MessageEnd { message } =
             &pi_event

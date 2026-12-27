@@ -169,6 +169,7 @@ fn d_queue(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
                     vec![image_a_payload(image)]
                 },
                 mode,
+                client_message_id: None,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -1075,6 +1076,7 @@ fn queued(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
                 text: " \nsame\n\t".into(),
                 images: vec![image_a_payload("YWJj")],
                 mode,
+                client_message_id: None,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -1324,6 +1326,7 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
                     text: recovered.text.clone(),
                     images: recovered.images.clone(),
                     mode: recovered.mode,
+                    client_message_id: None,
                 })
                 .unwrap();
             h.worker.inner.run_once();
@@ -1653,6 +1656,7 @@ fn typed_item_pending_original_prompt_blocks_mutation_until_its_genuine_receipt_
             text: " \nheld\t".into(),
             images: vec![image_a_payload("YWJj")],
             mode: PromptMode::FollowUp,
+            client_message_id: None,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -1944,6 +1948,7 @@ fn replace_text_edits_in_place_preserving_slot_and_images_and_rejects_empty() {
             text: "plain".into(),
             images: vec![],
             mode: PromptMode::FollowUp,
+            client_message_id: None,
         })
         .unwrap();
     h.worker.inner.run_once();

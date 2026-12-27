@@ -12,8 +12,9 @@ pub use actions::{
 };
 pub use drafts::{
     AttachmentContent, AttachmentSource, AttachmentView, ComposerView, ConfirmedSend, DraftFactory,
-    ImportAttachments, MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, SendIntent, SessionDraftStore,
-    load_workspace_attachment,
+    ImportAttachments, LocalDeliveryState, LocalMessageView, MAX_COMPOSER_ATTACHMENTS,
+    RemoveAttachment, SendIntent, SessionDraftStore, load_workspace_attachment,
+    next_client_message_id,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use drafts::composer::test_snapshot;

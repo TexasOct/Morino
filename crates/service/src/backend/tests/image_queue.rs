@@ -19,6 +19,7 @@ fn image_rpc_refusal_and_unconsumed_exit_restore_without_replay() {
                 text: "held".into(),
                 images: vec![image.clone()],
                 mode: PromptMode::Steer,
+                client_message_id: None,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -64,6 +65,7 @@ fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() 
             text: String::new(),
             images: vec![image.clone()],
             mode: PromptMode::Steer,
+            client_message_id: None,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -140,6 +142,7 @@ fn consumed_image_only_queue_is_not_restored_from_pi_stale_empty_text() {
             text: String::new(),
             images: vec![image.clone()],
             mode: PromptMode::FollowUp,
+            client_message_id: None,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -195,6 +198,7 @@ fn image_changes_supersede_same_text_while_opening_delivery_is_held() {
         text: "same".into(),
         images: vec![image],
         mode: PromptMode::Prompt,
+        client_message_id: None,
     };
     let first = h.backend.command(submit(image_a_payload("YWJj"))).unwrap();
     h.worker.inner.run_once();

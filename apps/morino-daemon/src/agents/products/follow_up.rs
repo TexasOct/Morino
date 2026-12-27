@@ -906,6 +906,7 @@ mod tests {
                                 display_name: None,
                             }]
                         },
+                        client_message_id: None,
                     })
                 });
                 let outcome = request.wait_timeout(Duration::from_secs(3)).unwrap();

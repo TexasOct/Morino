@@ -365,6 +365,10 @@ pub struct SessionResource {
     pending_commands: VecDeque<(u64, String)>,
     /// Display command keyed by the exact user text Pi persisted for it.
     command_labels: HashMap<String, String>,
+    /// Client correlation IDs awaiting their echoed visible user message.
+    pending_client_message_ids: VecDeque<(u64, String)>,
+    /// Client correlation IDs keyed by committed `source_entry_id`.
+    client_message_ids_by_entry: HashMap<String, String>,
     // Current observations plus retained ID tombstones; None fences reuse.
     tool_clocks: BTreeMap<String, Option<ObservedToolTiming>>,
     transcript_revision: TranscriptRevision,

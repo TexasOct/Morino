@@ -13,6 +13,10 @@ export const DISCLOSURE_SPRING = {
 
 export const DISCLOSURE_SETTLE_MS = 280;
 export const DISCLOSURE_COLLAPSE_MS = 220;
+export const MESSAGE_ENTER_MS = 240;
+export const MESSAGE_ENTER_TRANSLATE_Y = 10;
+export const MESSAGE_ENTER_SCALE = 0.985;
+export const SENDING_INDICATOR_DELAY_MS = 400;
 const LOWER_HALF = 0.5;
 
 /** True when a disclosure header sits in the viewport's lower half and should reveal upward. */

@@ -40,9 +40,20 @@ struct CreationSettlement {
     result: Result<(SessionKey, Option<FirstPrompt>), String>,
 }
 
+pub struct FirstPromptDispatched {
+    pub session: SessionKey,
+    pub service: morino_api::ServiceId,
+    pub client_message_id: String,
+    pub text: String,
+    pub images: Vec<PromptImage>,
+    pub handle: RequestHandle<CommandResult>,
+    pub receipt: FirstPromptReceipt,
+}
+
 pub enum CreationUpdate {
     Settled(u64),
     Created(u64, SessionKey),
+    FirstPromptStarted(FirstPromptDispatched),
     Failed(String),
 }
 
@@ -118,10 +129,14 @@ impl Creations {
         match settled.result {
             Ok((session, first)) => {
                 publish(CreationUpdate::Created(settled.submission, session));
-                if let Some(first) = first
-                    && let Some(error) = self.send_first(first, request)
-                {
-                    publish(CreationUpdate::Failed(error));
+                if let Some(first) = first {
+                    match self.send_first(first, request) {
+                        Ok(Some(dispatched)) => {
+                            publish(CreationUpdate::FirstPromptStarted(dispatched));
+                        }
+                        Ok(None) => {}
+                        Err(error) => publish(CreationUpdate::Failed(error)),
+                    }
                 }
             }
             Err(error) => publish(CreationUpdate::Failed(error)),
@@ -174,40 +189,46 @@ impl Creations {
     }
 
     /// The host publishes the correlated tab before admitting its first prompt.
-    fn send_first(&mut self, prompt: FirstPrompt, published_request: u64) -> Option<String> {
+    fn send_first(
+        &mut self,
+        prompt: FirstPrompt,
+        published_request: u64,
+    ) -> Result<Option<FirstPromptDispatched>, String> {
         let FirstPrompt {
             request,
             session,
             first,
             backend,
         } = prompt;
-        let command = if first.images.is_empty() {
-            Command::Prompt {
-                session,
-                text: first.text,
-                mode: PromptMode::Prompt,
-            }
-        } else {
-            Command::PromptWithImages {
-                session,
-                text: first.text,
-                images: first.images,
-                mode: PromptMode::Prompt,
-            }
+        let client_message_id = crate::controller::next_client_message_id();
+        let command = Command::PromptWithImages {
+            session: session.clone(),
+            text: first.text.clone(),
+            images: first.images.clone(),
+            mode: PromptMode::Prompt,
+            client_message_id: Some(client_message_id.clone()),
         };
         match backend.command(command) {
-            Ok(handle) => self.first_prompts.push((request, handle, first.receipt)),
+            Ok(handle) => Ok(Some(FirstPromptDispatched {
+                session,
+                service: backend.identity(),
+                client_message_id,
+                text: first.text,
+                images: first.images,
+                handle,
+                receipt: first.receipt,
+            })),
             Err(error) => {
                 *first.receipt.lock_or_recover() = Some(false);
                 if published_request == request {
-                    return Some(format!(
+                    return Err(format!(
                         "Could not send the first message: {}",
                         crate::controller::error_copy::user_facing_error_summary(&error)
                     ));
                 }
+                Ok(None)
             }
         }
-        None
     }
 
     pub fn poll_first_prompts(&mut self, published_request: u64) -> Option<String> {
@@ -351,28 +372,65 @@ mod tests {
             .unwrap();
         let mut settled = false;
         let mut created = None;
-        assert!(creations.poll_registered(2, |update| {
-            assert_eq!(original.commands.lock_or_recover().len(), 1);
-            match update {
-                CreationUpdate::Settled(10) => settled = true,
-                CreationUpdate::Created(10, session) => {
-                    assert!(settled);
-                    created = Some(session);
-                }
-                _ => panic!("unexpected creation update"),
+        let mut first_dispatched = None;
+        assert!(creations.poll_registered(2, |update| match update {
+            CreationUpdate::Settled(10) => {
+                assert_eq!(original.commands.lock_or_recover().len(), 1);
+                settled = true;
             }
+            CreationUpdate::Created(10, session) => {
+                assert_eq!(original.commands.lock_or_recover().len(), 1);
+                assert!(settled);
+                created = Some(session);
+            }
+            CreationUpdate::FirstPromptStarted(dispatched) => {
+                assert!(created.is_some());
+                assert_eq!(original.commands.lock_or_recover().len(), 2);
+                assert_eq!(dispatched.session, key);
+                assert_eq!(dispatched.text, "original prompt");
+                assert_eq!(dispatched.service, original.identity());
+                assert!(!dispatched.client_message_id.is_empty());
+                first_dispatched = Some(dispatched);
+            }
+            _ => panic!("unexpected creation update"),
         }));
         assert_eq!(created.as_ref(), Some(&key));
+        let first_dispatched = first_dispatched.expect("first prompt dispatched");
         let commands = original.commands.lock_or_recover();
         assert!(
             matches!(&commands[0], Command::CreateSessionInitialized { workspace, .. } if workspace == &key.workspace)
         );
         assert!(
-            matches!(&commands[1], Command::Prompt { session, text, .. } if session == &key && text == "original prompt")
+            matches!(
+                &commands[1],
+                Command::PromptWithImages {
+                    session,
+                    text,
+                    images,
+                    mode: PromptMode::Prompt,
+                    client_message_id,
+                } if session == &key
+                    && text == "original prompt"
+                    && images.is_empty()
+                    && client_message_id.as_deref() == Some(first_dispatched.client_message_id.as_str())
+            )
         );
         drop(commands);
         assert!(replacement.commands.lock_or_recover().is_empty());
 
+        let mut composers =
+            crate::controller::input::drafts::composer::Composers::without_persistence();
+        composers
+            .seed_local_message(
+                &first_dispatched.session,
+                first_dispatched.service,
+                first_dispatched.client_message_id,
+                first_dispatched.text,
+                first_dispatched.images,
+                first_dispatched.handle,
+                first_dispatched.receipt,
+            )
+            .unwrap();
         let prompt = original.next();
         prompt.begin_execution().unwrap();
         prompt
@@ -382,6 +440,14 @@ mod tests {
             )))
             .unwrap();
         assert!(creations.poll_first_prompts(2).is_none());
+        let changed = composers.tick();
+        assert!(changed.contains(&key));
+        let locals = composers.local_messages(&key);
+        assert_eq!(locals.len(), 1);
+        assert!(matches!(
+            locals[0].state,
+            crate::controller::input::drafts::LocalDeliveryState::UnknownOutcome(_)
+        ));
         assert_eq!(*receipt.lock_or_recover(), Some(false));
         assert!(!creations.poll_registered(2, |_| panic!("duplicate creation update")));
         assert!(creations.poll_first_prompts(2).is_none());

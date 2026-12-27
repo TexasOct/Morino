@@ -20,6 +20,8 @@ use super::SessionResource;
 
 /// Bounded submissions a stalled producer may owe a message for.
 const MAX_PENDING_COMMANDS: usize = 32;
+/// Bounded cache of entry_id -> client_message_id mappings retained for replays.
+const MAX_CLIENT_MESSAGE_IDS: usize = 256;
 
 impl SessionResource {
     pub fn command_inventory(&self) -> Option<&CommandInventory> {
@@ -109,6 +111,97 @@ impl SessionResource {
         self.command_labels.insert(key, label);
     }
 
+    /// Remember the client correlation ID owed to this prompt version.
+    pub fn note_client_message_id(&mut self, version: u64, client_message_id: String) {
+        if client_message_id.trim().is_empty() {
+            return;
+        }
+        if self
+            .pending_client_message_ids
+            .iter()
+            .any(|(pending, _)| *pending == version)
+        {
+            return;
+        }
+        self.pending_client_message_ids
+            .push_back((version, client_message_id));
+        if self.pending_client_message_ids.len() > MAX_PENDING_COMMANDS {
+            self.pending_client_message_ids.pop_front();
+        }
+    }
+
+    /// Withdraw a client correlation ID when its prompt version is superseded or refused.
+    pub fn withdraw_client_message_id(&mut self, version: u64) {
+        self.pending_client_message_ids
+            .retain(|(pending, _)| *pending != version);
+    }
+
+    fn cache_client_message_id(&mut self, entry_id: &str, client_message_id: &str) {
+        if entry_id.trim().is_empty() || client_message_id.trim().is_empty() {
+            return;
+        }
+        if self.client_message_ids_by_entry.len() >= MAX_CLIENT_MESSAGE_IDS
+            && !self.client_message_ids_by_entry.contains_key(entry_id)
+            && let Some(oldest) = self.client_message_ids_by_entry.keys().next().cloned()
+        {
+            self.client_message_ids_by_entry.remove(&oldest);
+        }
+        self.client_message_ids_by_entry
+            .insert(entry_id.to_owned(), client_message_id.to_owned());
+    }
+
+    /// Tag an echoed visible user message with the oldest pending client correlation ID,
+    /// avoiding double-pop when a live `MessageEnd` is followed by `EntryAppended`.
+    pub(super) fn tag_live_user_client_message_id(&mut self, message: &mut NormalizedMessage) {
+        if message.role != MessageRole::User || message.visibility != MessageVisibility::Visible {
+            return;
+        }
+        if let Some(existing) = message.client_message_id.clone() {
+            if let Some(entry_id) = message.source_entry_id.clone() {
+                self.cache_client_message_id(&entry_id, &existing);
+            }
+            return;
+        }
+        if let Some(entry_id) = message.source_entry_id.as_deref()
+            && let Some(cached) = self.client_message_ids_by_entry.get(entry_id).cloned()
+        {
+            message.client_message_id = Some(cached);
+            return;
+        }
+        // Anti-double-pop guard: if a live message in the timeline already matches
+        // this incoming user message and carries a client_message_id, inherit it
+        // rather than popping the next pending submission.
+        let matched_live = self.conversation.timeline.iter().find_map(|item| {
+            let morino_domain::TimelineItem::Message(existing) = item else {
+                return None;
+            };
+            if existing.role != MessageRole::User {
+                return None;
+            }
+            let cid = existing.client_message_id.as_deref()?;
+            let same_producer = message.producer_message_id.is_some()
+                && message.producer_message_id == existing.producer_message_id;
+            let same_content = !same_producer
+                && existing.blocks == message.blocks
+                && existing.visibility == message.visibility;
+            (same_producer || same_content).then(|| cid.to_owned())
+        });
+        if let Some(cid) = matched_live {
+            message.client_message_id = Some(cid.clone());
+            if let Some(entry_id) = message.source_entry_id.clone() {
+                self.cache_client_message_id(&entry_id, &cid);
+            }
+            return;
+        }
+        let Some((_, cid)) = self.pending_client_message_ids.pop_front() else {
+            return;
+        };
+        message.client_message_id = Some(cid.clone());
+        if let Some(entry_id) = message.source_entry_id.clone() {
+            self.cache_client_message_id(&entry_id, &cid);
+        }
+    }
+
     /// Project a history batch with the labels this client already paired.
     pub fn apply_labeled_history_batch(
         &mut self,
@@ -183,11 +276,18 @@ impl SessionResource {
     /// An exact message replacement retains its original row and cursor, even
     /// when its final observation is immediately followed by runtime exit.
     pub(crate) fn apply_labeled_history_entry_update(&mut self, mut entry: SessionEntry) -> bool {
-        if let SessionEntryKind::Message(message) = &mut entry.kind
-            && let Some(key) = user_text_key(message)
-            && let Some(label) = self.command_labels.get(&key)
-        {
-            message.command = Some(label.clone());
+        if let SessionEntryKind::Message(message) = &mut entry.kind {
+            if let Some(key) = user_text_key(message)
+                && let Some(label) = self.command_labels.get(&key)
+            {
+                message.command = Some(label.clone());
+            }
+            if message.client_message_id.is_none()
+                && let Some(entry_id) = entry.meta.id.as_deref()
+                && let Some(cid) = self.client_message_ids_by_entry.get(entry_id)
+            {
+                message.client_message_id = Some(cid.clone());
+            }
         }
         if !self.conversation.apply_history_entry_update(entry) {
             return false;
@@ -202,11 +302,18 @@ impl SessionResource {
     /// replay must never consume a submission that still awaits its message.
     fn label_known_user_messages(&mut self, batch: &mut HistoryBatch) {
         for entry in &mut batch.entries {
-            if let SessionEntryKind::Message(message) = &mut entry.kind
-                && let Some(key) = user_text_key(message)
-                && let Some(label) = self.command_labels.get(&key)
-            {
-                message.command = Some(label.clone());
+            if let SessionEntryKind::Message(message) = &mut entry.kind {
+                if let Some(key) = user_text_key(message)
+                    && let Some(label) = self.command_labels.get(&key)
+                {
+                    message.command = Some(label.clone());
+                }
+                if message.client_message_id.is_none()
+                    && let Some(entry_id) = entry.meta.id.as_deref()
+                    && let Some(cid) = self.client_message_ids_by_entry.get(entry_id)
+                {
+                    message.client_message_id = Some(cid.clone());
+                }
             }
         }
     }

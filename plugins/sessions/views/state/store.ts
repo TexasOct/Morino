@@ -167,6 +167,7 @@ class BoundedMediaCache {
 const localRev = signal(0);
 const disclosureVersion = signal(0);
 const disclosures = new Map<string, Set<string>>();
+const animatedLocalRows = new Map<string, Set<string>>();
 const imageCache = new BoundedMediaCache(
   MAX_MEDIA_CACHE_ENTRIES,
   MAX_MEDIA_CACHE_BYTES,
@@ -234,6 +235,7 @@ function bumpLocal() {
 export function setSessionsBridgeAdapter(adapter: SessionsBridgeAdapter | null) {
   activeAdapter = adapter ?? defaultAdapter;
   disclosures.clear();
+  animatedLocalRows.clear();
   imageCache.clear();
   attachmentCache.clear();
   emptyDraftTexts.clear();
@@ -601,9 +603,33 @@ export function pruneSessionUiState(sessionKeyJson: string) {
   const prefix = `${sessionKeyJson}\0`;
   imageCache.deleteByPrefix(prefix);
   attachmentCache.deleteByPrefix(prefix);
+  animatedLocalRows.delete(sessionKeyJson);
   if (disclosures.delete(sessionKeyJson)) {
     disclosureVersion.update((n) => n + 1);
   }
+}
+
+/** Records that an optimistic local row has played its enter animation (once per rowId). */
+export function markLocalRowAnimated(sessionKeyJson: string, rowId: string): boolean {
+  let set = animatedLocalRows.get(sessionKeyJson);
+  if (set) {
+    animatedLocalRows.delete(sessionKeyJson);
+  } else {
+    while (animatedLocalRows.size >= MAX_DISCLOSURE_SESSIONS) {
+      const oldest = animatedLocalRows.keys().next().value;
+      if (oldest === undefined) break;
+      animatedLocalRows.delete(oldest);
+    }
+    set = new Set<string>();
+  }
+  animatedLocalRows.set(sessionKeyJson, set);
+  if (set.has(rowId)) return false;
+  if (set.size >= MAX_DISCLOSURES_PER_SESSION) {
+    const oldestRow = set.values().next().value;
+    if (oldestRow !== undefined) set.delete(oldestRow);
+  }
+  set.add(rowId);
+  return true;
 }
 
 /** Looks up a transcript image data URI with byte-budgeted LRU caching. */

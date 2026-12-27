@@ -439,6 +439,7 @@ fn image_only_acceptance_leaves_placeholder_eligible_for_later_original_text() {
             text: String::new(),
             images: vec![image_a_payload("YWJj")],
             mode: PromptMode::Steer,
+            client_message_id: None,
         })
         .unwrap();
     h.worker.inner.run_once();

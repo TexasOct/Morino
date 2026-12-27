@@ -88,6 +88,9 @@ enum Command {
     RemoveAttachment(RemoveAttachment),
     ImportAttachments(ImportAttachments),
     Send(u64, SendIntent),
+    RetryLocalMessage(u64, SessionKey, String),
+    EditLocalMessage(SessionKey, String),
+    DismissLocalMessage(SessionKey, String),
     QueueMode(u64, SessionKey, DraftMode),
     Decide(u64, DecisionIntent),
     RespondExtension(u64, ExtensionIntent),
@@ -111,6 +114,9 @@ impl Command {
             Command::RemoveAttachment(intent) => &intent.key,
             Command::ImportAttachments(intent) => &intent.key,
             Command::Send(_, intent) => &intent.key,
+            Command::RetryLocalMessage(_, key, _)
+            | Command::EditLocalMessage(key, _)
+            | Command::DismissLocalMessage(key, _) => key,
             Command::QueueMode(_, key, _) => key,
             Command::Decide(_, intent) => &intent.target.session,
             Command::RespondExtension(_, intent) => &intent.target.session,
@@ -375,6 +381,42 @@ impl SessionMailbox {
         self.commands
             .try_send(Command::InspectChild(request, intent))
             .map_err(|_| "Inspection mailbox is full or closed; no request queued.".into())
+    }
+
+    /// Manually retry a failed or unknown-outcome local user message.
+    pub fn retry_local_message(
+        &self,
+        request: u64,
+        key: SessionKey,
+        client_message_id: String,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::RetryLocalMessage(request, key, client_message_id))
+            .map_err(|_| "Retry was not queued; try again".into())
+    }
+
+    /// Move a failed or unknown-outcome local user message back into the editor.
+    pub fn edit_local_message(
+        &self,
+        _request: u64,
+        key: SessionKey,
+        client_message_id: String,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::EditLocalMessage(key, client_message_id))
+            .map_err(|_| "Edit action was not queued; try again".into())
+    }
+
+    /// Dismiss a failed or unknown-outcome local user message from the transcript.
+    pub fn dismiss_local_message(
+        &self,
+        _request: u64,
+        key: SessionKey,
+        client_message_id: String,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::DismissLocalMessage(key, client_message_id))
+            .map_err(|_| "Dismiss action was not queued; try again".into())
     }
 
     /// Created-session receipts, independent of model publication.
@@ -926,11 +968,28 @@ impl SessionInbox {
                 }
                 continue;
             }
+            if let Command::EditLocalMessage(key, local_id) = command {
+                self.apply_into(session, &mut outcome);
+                if let Err(error) = session.edit_local_message(&key, &local_id) {
+                    outcome.fail(error);
+                }
+                self.dirty.insert(key);
+                continue;
+            }
+            if let Command::DismissLocalMessage(key, local_id) = command {
+                self.apply_into(session, &mut outcome);
+                if let Err(error) = session.dismiss_local_message(&key, &local_id) {
+                    outcome.fail(error);
+                }
+                self.dirty.insert(key);
+                continue;
+            }
             let request = match &command {
                 Command::SessionSettings(request, _)
                 | Command::NewAgentSession(request, _)
                 | Command::Focus(request, _)
                 | Command::Send(request, _)
+                | Command::RetryLocalMessage(request, _, _)
                 | Command::QueueMode(request, _, _)
                 | Command::Decide(request, _)
                 | Command::RespondExtension(request, _)
@@ -942,7 +1001,10 @@ impl SessionInbox {
                 | Command::NavigateMessages(request, _, _)
                 | Command::DiscoverCommands(request, _)
                 | Command::Bound(request, _, _, _) => *request,
-                Command::RemoveAttachment(_) | Command::ImportAttachments(_) => {
+                Command::RemoveAttachment(_)
+                | Command::ImportAttachments(_)
+                | Command::EditLocalMessage(..)
+                | Command::DismissLocalMessage(..) => {
                     unreachable!("handled local mutation")
                 }
             };
@@ -1081,6 +1143,21 @@ impl SessionInbox {
                         session.feedback(&key, error);
                     }
                 }
+                Command::RetryLocalMessage(_, key, local_id) => {
+                    let result = snapshots
+                        .get(&key)
+                        .ok_or_else(|| "Session is no longer observed".into())
+                        .and_then(|snapshot| {
+                            session.retry_local_message(backend, snapshot, &key, &local_id)
+                        });
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                    self.dirty.insert(key);
+                }
+                Command::EditLocalMessage(..) | Command::DismissLocalMessage(..) => {
+                    unreachable!("handled local mutation")
+                }
                 Command::ChangeQueueItem(_, intent) => {
                     if self.pinned(&intent.target.lease.session) {
                         outcome.fail(
@@ -1204,6 +1281,16 @@ impl SessionInbox {
                     {
                         self.history.bind_excerpt_source(&key, detail, source);
                     }
+                }
+            }
+        }
+        if admission.request == admission.published
+            && let Some(backend) = admission.backend
+        {
+            for snapshot in admission.snapshots.values() {
+                if session.advance_queued_outbox(backend, snapshot) {
+                    self.dirty.insert(snapshot.key.clone());
+                    outcome.changed = true;
                 }
             }
         }
@@ -1489,12 +1576,23 @@ impl SessionInbox {
             }
             self.history.fence_source(snapshot);
             let reading = self.reading_details.get(&row.key);
+            let local_messages = session.local_messages(&row.key);
             let (transcript, namespace) = if let (Some(service), Some(snapshot)) =
                 (service, reading)
             {
-                self.history
-                    .project(&row.key, service, snapshot)
-                    .unwrap_or_else(|| self.history.parked(&row.key, service).unwrap_or_default())
+                if let Some((rows, namespace, confirmed_ids)) = self
+                    .history
+                    .project_with_local(&row.key, service, snapshot, &local_messages)
+                {
+                    if !confirmed_ids.is_empty() {
+                        session.confirm_local_messages(&row.key, &confirmed_ids);
+                    }
+                    (rows, namespace)
+                } else {
+                    self.history.parked(&row.key, service).unwrap_or_default()
+                }
+            } else if !local_messages.is_empty() {
+                self.history.project_local_only(&row.key, &local_messages)
             } else {
                 service
                     .and_then(|service| self.history.parked(&row.key, service))
@@ -1504,7 +1602,7 @@ impl SessionInbox {
             // the last rendered rows until a real reading or a new row replaces
             // them; otherwise a link or detail-lane close blanks the transcript
             // before the workspace owner can mark the observation stale.
-            if !transcript.is_empty() || row.transcript.is_empty() {
+            if reading.is_some() || !transcript.is_empty() || row.transcript.is_empty() {
                 row.transcript = transcript;
                 row.reading_namespace = namespace;
             }
@@ -1893,7 +1991,7 @@ mod tests {
             let view = f
                 .handle
                 .composer_view(f.snapshots.get(&key).unwrap(), Some(&f.backend.service));
-            if view.sendable {
+            if view.sendable && view.durable_revision.is_some() {
                 break view;
             }
             assert!(std::time::Instant::now() < deadline, "{:?}", view.status);
@@ -1928,6 +2026,7 @@ mod tests {
                     binding: view.binding,
                     restoration: view.restoration,
                     durable_revision: view.durable_revision.unwrap(),
+                    client_message_id: None,
                 },
             )
             .unwrap();
@@ -2200,6 +2299,7 @@ mod tests {
                         binding: view.binding,
                         restoration: view.restoration,
                         durable_revision: view.durable_revision.unwrap(),
+                        client_message_id: None,
                     },
                 )
                 .unwrap();
@@ -2355,6 +2455,7 @@ mod tests {
                         binding,
                         restoration: view.restoration,
                         durable_revision: view.durable_revision.unwrap(),
+                        client_message_id: None,
                     },
                 )
                 .unwrap();
@@ -2627,10 +2728,11 @@ mod tests {
             )
         };
         assert_eq!(project_dirty(&mut f), vec![key.clone()]);
-        assert!(!f.rows[0].composer.sendable);
+        assert!(f.rows[0].composer.sendable);
+        assert!(f.rows[0].composer.durable_revision.is_none());
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut saw_receipt = false;
-        while !f.rows[0].composer.sendable {
+        while f.rows[0].composer.durable_revision.is_none() {
             let result = f.owner.poll();
             saw_receipt |= !result.dirty_sessions.is_empty();
             for changed in result.dirty_sessions {

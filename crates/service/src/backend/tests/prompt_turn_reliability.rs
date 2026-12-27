@@ -77,6 +77,7 @@ fn p3_unsent_prompt_survives_g1_crash_and_dispatches_once_on_g2_recovery() {
             text: "  preserved payload  ".into(),
             images: vec![img.clone()],
             mode: PromptMode::Prompt,
+            client_message_id: None,
         })
         .unwrap();
     h.worker.inner.run_once();

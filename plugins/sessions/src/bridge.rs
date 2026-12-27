@@ -41,6 +41,7 @@ pub(crate) struct BridgeRuntime {
     pub(crate) binding: SessionBindingHandle,
     pub(crate) demands: DemandLedger,
     pub(crate) services: ServiceContainer,
+    pub(crate) owner: Owner,
     reading_handles: RefCell<HashMap<String, (DemandHandle, Signal<bool>)>>,
     engine: Option<EngineId>,
 }
@@ -86,7 +87,15 @@ fn active_session_keys() -> HashSet<SessionKey> {
     keys
 }
 
+fn ensure_active_composers(rt: &BridgeRuntime) {
+    let keys = active_session_keys();
+    for key in &keys {
+        commands::ensure_composer_for_session(rt, key);
+    }
+}
+
 fn refresh_cache(rt: &BridgeRuntime) {
+    ensure_active_composers(rt);
     let keys = active_session_keys();
     let prev_sessions = BRIDGE_CACHE.with(|slot| std::mem::take(&mut slot.borrow_mut().sessions));
     let next = cache::refresh_cache(rt, keys, prev_sessions);
@@ -112,6 +121,7 @@ pub(crate) fn install_runtime(
             binding: binding.clone(),
             demands,
             services,
+            owner: Owner::current(),
             reading_handles: RefCell::new(HashMap::new()),
             engine: engine_id(),
         });
@@ -169,6 +179,11 @@ fn wire_subscriber(rev: Signal<u64>, binding: SessionBindingHandle) {
         effect(move || {
             let _ = scope.get();
             store.with(|_| {});
+            if in_matching_engine() {
+                untracked(|| {
+                    with_runtime(ensure_active_composers);
+                });
+            }
             hosts.with(|all| {
                 for host in all {
                     if host.live() {

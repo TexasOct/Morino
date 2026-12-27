@@ -103,6 +103,7 @@ pub enum Command {
         text: String,
         images: Vec<PromptImage>,
         mode: PromptMode,
+        client_message_id: Option<String>,
     },
     /// Persistent rename with one retained original outcome. Backend validates
     /// before startup, waits for opening reads and exact runtime attachment under

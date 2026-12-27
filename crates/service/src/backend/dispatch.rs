@@ -151,7 +151,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             mode,
         } = payload
         {
-            self.admit_prompt(session, text, Vec::new(), mode, completion);
+            self.admit_prompt(session, text, Vec::new(), mode, None, completion);
             return;
         }
         if let Command::PromptWithImages {
@@ -159,9 +159,10 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             text,
             images,
             mode,
+            client_message_id,
         } = payload
         {
-            self.admit_prompt(session, text, images, mode, completion);
+            self.admit_prompt(session, text, images, mode, client_message_id, completion);
             return;
         }
         let result = if matches!(

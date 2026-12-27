@@ -334,3 +334,55 @@ fn parent_same_revision_tool_timing_output_and_outcome_match_full_reference() {
     );
     assert!(!before.iter().any(|row| row.same_record(tool)));
 }
+
+#[test]
+fn local_user_row_transfers_exact_rowid_to_confirmed_message() {
+    let (service, mut snapshot) = fixture(0);
+    let mut owner = Transcripts::default();
+    let local = crate::controller::LocalMessageView {
+        id: "local-1".into(),
+        wire_client_message_id: "local-1".into(),
+        key: snapshot.key.clone(),
+        service: service.clone(),
+        text: "hello optimistic".into(),
+        images: vec![],
+        files: vec![],
+        created_at_ms: 1000,
+        state: crate::controller::LocalDeliveryState::Sending,
+        baseline_user_count: 0,
+    };
+
+    let (sending_rows, _, confirmed) =
+        owner.project_committed_with_local(&service, &snapshot, &[], (0, 0), 1, &[local.clone()]);
+    assert!(confirmed.is_empty());
+    assert_eq!(sending_rows.len(), 1);
+    let local_id = sending_rows[0].id;
+    assert_eq!(
+        sending_rows[0].delivery_state,
+        Some(rows::RowDeliveryState::Sending)
+    );
+    assert_eq!(sending_rows[0].client_message_id.as_deref(), Some("local-1"));
+
+    // Now the confirmed user message arrives with matching client_message_id.
+    let mut confirmed_msg = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("hello optimistic".into())],
+        json!({}),
+    );
+    confirmed_msg.source_entry_id = Some("entry-u1".into());
+    confirmed_msg.client_message_id = Some("local-1".into());
+    let mut next_state = ConversationState::default();
+    next_state
+        .timeline
+        .push(TimelineItem::HistoryMessage(confirmed_msg));
+    next_state.timeline_sequences.push(Some(1));
+    snapshot.conversation = ConversationSnapshot::from(&next_state);
+    snapshot.transcript.sources = 2;
+
+    let (confirmed_rows, _, confirmed) =
+        owner.project_committed_with_local(&service, &snapshot, &[], (0, 0), 1, &[local]);
+    assert_eq!(confirmed, vec!["local-1".to_owned()]);
+    assert_eq!(confirmed_rows.len(), 1);
+    assert_eq!(confirmed_rows[0].id, local_id, "RowId must stay identical across confirmation");
+    assert_eq!(confirmed_rows[0].delivery_state, None);
+}

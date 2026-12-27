@@ -1770,6 +1770,19 @@ impl HistoryPager {
         service: &ServiceId,
         snapshot: &SessionSnapshot,
     ) -> Option<(Arc<Vec<TranscriptRow>>, u64)> {
+        self.project_with_local(key, service, snapshot, &[])
+            .map(|(rows, ns, _)| (rows, ns))
+    }
+
+    /// Project the bounded saved-history prefix, live snapshot, and optimistic
+    /// local user messages, returning any confirmed local IDs ready to retire.
+    pub(super) fn project_with_local(
+        &mut self,
+        key: &SessionKey,
+        service: &ServiceId,
+        snapshot: &SessionSnapshot,
+        local_messages: &[crate::controller::LocalMessageView],
+    ) -> Option<(Arc<Vec<TranscriptRow>>, u64, Vec<String>)> {
         self.fence_source(snapshot);
         let incarnation = opening_incarnation(snapshot);
         if let Some(previous) = self.sessions.get(key)
@@ -1876,13 +1889,16 @@ impl HistoryPager {
         };
         session.sync_display();
         let committed = session.committed_slice();
-        let (candidate, join) = self.transcripts.project_committed(
-            service,
-            snapshot,
-            committed,
-            (session.revision, reader),
-            session.identity,
-        );
+        let (candidate, join, confirmed_local_ids) = self
+            .transcripts
+            .project_committed_with_local(
+                service,
+                snapshot,
+                committed,
+                (session.revision, reader),
+                session.identity,
+                local_messages,
+            );
         let join = match absorption {
             window::Absorption::Detached => HistoryJoin::Invalid,
             window::Absorption::NoEvidence if previous_join == HistoryJoin::Invalid => {
@@ -1951,7 +1967,15 @@ impl HistoryPager {
             );
         }
         session.summary = Some(summary);
-        Some((rows, namespace))
+        Some((rows, namespace, confirmed_local_ids))
+    }
+
+    pub(super) fn project_local_only(
+        &mut self,
+        key: &SessionKey,
+        local_messages: &[crate::controller::LocalMessageView],
+    ) -> (Arc<Vec<TranscriptRow>>, u64) {
+        self.transcripts.project_local_only(key, local_messages)
     }
 }
 

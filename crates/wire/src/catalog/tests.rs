@@ -554,6 +554,7 @@ fn deep_wire_commands() -> Vec<WireCommand> {
             text: "Look".into(),
             images: vec![image.clone()],
             mode: crate::session::WirePromptMode::Steer,
+            client_message_id: Some("local-test-1".into()),
         },
         WireCommand::Settings {
             session: session.clone(),
@@ -1408,4 +1409,36 @@ fn borrowed_history_serializers_match_owned_wire_bytes_across_every_entry_varian
         serde_json::to_vec(&borrowed_batch).unwrap(),
         serde_json::to_vec(&owned_batch).unwrap()
     );
+}
+
+#[test]
+fn prompt_with_images_deserializes_with_and_without_client_message_id() {
+    let session = WireSessionKey {
+        workspace: WireWorkspaceKey {
+            backend: "local".into(),
+            workspace: "ws".into(),
+        },
+        session: "s-1".into(),
+    };
+    let with_id = WireCommand::PromptWithImages {
+        session,
+        text: "hi".into(),
+        images: vec![],
+        mode: crate::session::WirePromptMode::Prompt,
+        client_message_id: Some("local-abc-1".into()),
+    };
+    let json = serde_json::to_value(&with_id).unwrap();
+    assert_eq!(json["client_message_id"], "local-abc-1");
+    let roundtrip: WireCommand = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(roundtrip, with_id);
+
+    let mut legacy = json;
+    legacy.as_object_mut().unwrap().remove("client_message_id");
+    let parsed: WireCommand = serde_json::from_value(legacy).unwrap();
+    match parsed {
+        WireCommand::PromptWithImages {
+            client_message_id, ..
+        } => assert_eq!(client_message_id, None),
+        other => panic!("unexpected command: {other:?}"),
+    }
 }

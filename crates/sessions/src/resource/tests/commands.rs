@@ -286,6 +286,60 @@ fn live_command_inventory_replaces_atomically_and_cannot_cross_a_generation() {
     assert!(resource.command_inventory().is_none());
 }
 
+#[test]
+fn client_message_id_tags_user_messages_without_double_pop_and_withdraws() {
+    use morino_domain::session::{event::SessionEvent, history::SessionEntry};
+
+    let mut resource = attached("client-id-tagging");
+    resource.note_client_message_id(1, "local-1".into());
+    resource.note_client_message_id(2, "local-2".into());
+    resource.withdraw_client_message_id(2);
+    resource.note_client_message_id(3, "local-3".into());
+
+    // Live MessageEnd pops local-1.
+    resource.route_runtime_event(pi_event("client-id-tagging", 1, user_end("first")).into());
+    // Follow-up EntryAppended with same content inherits local-1 instead of popping local-3!
+    resource.route_runtime_event(AgentEnvelope {
+        session_id: SessionId::new("client-id-tagging"),
+        generation: 1,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::Session(SessionEvent::EntryAppended {
+            entry: SessionEntry {
+                meta: EntryMeta::new(
+                    Some("entry-1".into()),
+                    None,
+                    None,
+                    json!({"type":"message","id":"entry-1"}),
+                ),
+                kind: SessionEntryKind::Message(NormalizedMessage::new(
+                    MessageRole::User,
+                    vec![ContentBlock::Text("first".to_owned())],
+                    json!({"role":"user","content":"first"}),
+                )),
+            },
+        }),
+    });
+    // Next user message pops local-3.
+    resource.route_runtime_event(pi_event("client-id-tagging", 1, user_end("second")).into());
+
+    let tagged: Vec<_> = resource
+        .conversation()
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            TimelineItem::Message(m) | TimelineItem::HistoryMessage(m)
+                if m.role == MessageRole::User =>
+            {
+                Some(m.client_message_id.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tagged.first().cloned().flatten().as_deref(), Some("local-1"));
+    assert!(tagged.iter().any(|id| id.as_deref() == Some("local-3")));
+    assert!(!tagged.iter().any(|id| id.as_deref() == Some("local-2")));
+}
+
 impl SessionResource {
     /// Fixture-only prompt inventory uses the same canonical owner as discovery.
     fn cache_prompt_commands(&mut self, names: impl IntoIterator<Item = String>) {

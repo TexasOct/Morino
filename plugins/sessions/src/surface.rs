@@ -41,8 +41,8 @@ use morino_api::{SessionKey, WorkspaceKey};
 use morino_domain::workspace::SessionTabLabel;
 use morino_plugin_sdk::i18n::message::UiText;
 use nsh_core::prelude::*;
-pub(crate) use worker::SessionBindingHandle;
-use worker::{SessionBinding, SharedState, shared_state};
+pub(crate) use worker::{SessionBinding, SessionBindingHandle};
+use worker::{SharedState, shared_state};
 
 /// The drawer id and panel kind.
 pub const SUBAGENTS_DRAWER_KIND: &str = "morino.subagents";

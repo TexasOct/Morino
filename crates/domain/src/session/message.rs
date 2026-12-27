@@ -411,6 +411,9 @@ pub struct MessageData {
     /// Presentation keeps it as ordinary message text; provider content and
     /// `raw` never include it.
     pub command: Option<String>,
+    /// Client-assigned correlation identifier for optimistic local messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_message_id: Option<String>,
     /// Source-adapter proof; opaque JSON is never reinterpreted by consumers.
     pub coverage: PayloadCoverage,
     pub detached_tool: Option<ToolActivityProjection>,
@@ -502,6 +505,7 @@ impl NormalizedMessage {
             details: None,
             raw: raw.into(),
             command: None,
+            client_message_id: None,
             coverage: PayloadCoverage::default(),
             detached_tool: None,
             detached_custom: None,

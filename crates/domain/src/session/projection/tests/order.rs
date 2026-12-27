@@ -296,3 +296,41 @@ fn reapplying_history_with_a_retained_snapshot_copies_no_message_body() {
         "order bookkeeping copied a message body that a snapshot also holds"
     );
 }
+
+#[test]
+fn client_message_id_serde_optional_and_inherited_on_history_reconcile() {
+    let original = message(MessageRole::User, "legacy-user", "hello");
+    assert_eq!(original.client_message_id, None);
+    let mut encoded = serde_json::to_value(&original).unwrap();
+    assert!(
+        encoded.get("client_message_id").is_none(),
+        "None client_message_id must be omitted from serialized JSON"
+    );
+    encoded
+        .as_object_mut()
+        .unwrap()
+        .remove("client_message_id");
+    let decoded: NormalizedMessage = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.client_message_id, None);
+
+    let mut live = message(MessageRole::User, "live-user", "hello im");
+    live.client_message_id = Some("local-42".into());
+    let mut state = ConversationState::default();
+    state.apply(SessionEvent::MessageEnd {
+        message: live.clone(),
+    });
+
+    let mut saved = message(MessageRole::User, "live-user", "hello im");
+    saved.client_message_id = None;
+    state.apply_history_batch(
+        batch(vec![entry("entry-42", None, saved)]),
+        HistoryApplyMode::Incremental,
+    );
+    assert_eq!(state.timeline.len(), 1);
+    match &state.timeline[0] {
+        TimelineItem::HistoryMessage(msg) => {
+            assert_eq!(msg.client_message_id.as_deref(), Some("local-42"));
+        }
+        other => panic!("expected history message, got {other:?}"),
+    }
+}

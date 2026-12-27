@@ -78,7 +78,7 @@ pub(crate) struct SessionBinding {
 }
 
 impl SessionBinding {
-    pub(super) fn new(handle: Option<SessionsHandle>) -> Rc<Self> {
+    pub(crate) fn new(handle: Option<SessionsHandle>) -> Rc<Self> {
         let window = SessionsWindowState::new(handle.as_ref());
         let binding = Rc::new(Self {
             drafts: Drafts::new(),

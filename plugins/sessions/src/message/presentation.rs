@@ -399,6 +399,9 @@ pub struct Presentation {
     represented_tools: HashMap<String, HashSet<String>>,
     committed_ids: HashSet<String>,
     stream_source_revision: Option<StoredRevision>,
+    /// Stable `(SourceKey, DisplayKey)` identities reserved for optimistic local
+    /// user messages so confirmation transfers the exact same `RowId` in place.
+    reserved_client_keys: HashMap<String, (SourceKey, DisplayKey)>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) committed_visits: usize,
     #[cfg(any(test, feature = "test-support"))]
@@ -620,6 +623,28 @@ impl Presentation {
             input.execution_duration = output.execution_duration;
             input.timing = output.timing.or(input.timing);
         }
+    }
+
+    /// Reserve or fetch the stable `(SourceKey, DisplayKey)` for a local user message.
+    pub(crate) fn reserve_client_key(&mut self, local_id: &str) -> (SourceKey, DisplayKey) {
+        if let Some(existing) = self.reserved_client_keys.get(local_id) {
+            return *existing;
+        }
+        let allocated = self.allocate();
+        self.reserved_client_keys
+            .insert(local_id.to_owned(), allocated);
+        allocated
+    }
+
+    /// Bind a rotated wire correlation ID (e.g. after `UnknownOutcome` resend)
+    /// to the same stable `(SourceKey, DisplayKey)` as the original bubble.
+    pub(crate) fn bind_wire_client_key(&mut self, wire_id: &str, key: (SourceKey, DisplayKey)) {
+        self.reserved_client_keys.insert(wire_id.to_owned(), key);
+    }
+
+    /// Release a reserved client key once its local message is confirmed or discarded.
+    pub(crate) fn release_client_key(&mut self, id: &str) {
+        self.reserved_client_keys.remove(id);
     }
 
     fn allocate(&mut self) -> (SourceKey, DisplayKey) {
@@ -1555,6 +1580,23 @@ impl Presentation {
             } else {
                 self.item(item, index)
             };
+            if matching.is_none()
+                && let Some(current) = message(item)
+                && current.role == MessageRole::User
+                && let Some(cid) = current.client_message_id.as_deref()
+                && let Some(&(src_key, disp_key)) = self.reserved_client_keys.get(cid)
+                && !atoms.is_empty()
+            {
+                let target_idx = atoms
+                    .iter()
+                    .position(|a| matches!(a.row.body, DisplayBody::Prose { .. }))
+                    .unwrap_or(0);
+                let atom = &mut atoms[target_idx];
+                atom.row.key = disp_key;
+                for source in &mut atom.row.sources {
+                    source.key = src_key;
+                }
+            }
             if matching.is_none()
                 && let Some(current) =
                     message(item).filter(|message| message.producer_message_id.is_some())

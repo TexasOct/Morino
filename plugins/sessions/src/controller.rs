@@ -45,9 +45,10 @@ pub use input::{
     AgentIntent, AgentTarget, AgentView, AttachmentContent, AttachmentSource, AttachmentView,
     ClearIntent, CommandInventory, CompletionView, ComposerView, ConfirmedSend, CreatedSession,
     DiscoveryIntent, DiscoveryState, DiscoveryTarget, DraftFactory, ImportAttachments,
-    MAX_COMPOSER_ATTACHMENTS, QueueCard, QueueIntent, QueueView, RemoveAttachment, SendIntent,
-    SessionDraftStore, SettingsInput, SettingsSlot, SettingsSubmission, SettingsView, StopIntent,
-    StopTarget, StopView, advertised, load_workspace_attachment,
+    LocalDeliveryState, LocalMessageView, MAX_COMPOSER_ATTACHMENTS, QueueCard, QueueIntent,
+    QueueView, RemoveAttachment, SendIntent, SessionDraftStore, SettingsInput, SettingsSlot,
+    SettingsSubmission, SettingsView, StopIntent, StopTarget, StopView, advertised,
+    load_workspace_attachment, next_client_message_id,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use input::test_snapshot;

@@ -42,6 +42,8 @@ impl SessionResource {
             command_inventory_version: 0,
             pending_commands: Default::default(),
             command_labels: Default::default(),
+            pending_client_message_ids: Default::default(),
+            client_message_ids_by_entry: Default::default(),
             tool_clocks: Default::default(),
             transcript_revision: TranscriptRevision::default(),
             prompt_history_revision: 0,

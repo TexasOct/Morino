@@ -16,8 +16,74 @@ use crate::{
     controller::{DecisionIntent, SettingsInput, SettingsSlot, SettingsSubmission},
     message::navigation::Navigation,
     reading::history::{HistoryDemand, HistoryTrigger},
-    window::{ComposerHostContext, HOST_SOFT_LIMIT, HostModel},
+    window::{ComposerHostContext, HostModel},
 };
+
+pub(crate) fn ensure_composer_for_session(rt: &BridgeRuntime, key: &SessionKey) {
+    let incarnation = rt
+        .binding
+        .window
+        .store
+        .with_untracked(|store| store.row(key).map(|row| row.incarnation));
+    if incarnation.is_none() || rt.binding.window.has_composer(key, incarnation) {
+        return;
+    }
+    let store = rt.binding.window.store;
+    let scope_sig = rt.binding.scope;
+    let published_key = key.clone();
+    let copy = *rt.binding.locale.borrow();
+    let required_key = key.clone();
+    let required_window = rt.binding.window.clone();
+    let collect_window = rt.binding.window.clone();
+    let owner = rt.owner;
+    owner.run(|| {
+        let published = computed(move || {
+            let scope = scope_sig.get();
+            store.with(|store| HostModel {
+                request: scope.request,
+                connected: scope.service.is_some(),
+                workspace: scope.workspace,
+                service: scope.service,
+                permission_submission: store.watermarks.permission,
+                error: None,
+                sessions: store.row(&published_key).cloned().into_iter().collect(),
+            })
+        });
+        rt.binding.window.ensure_composer(
+            key,
+            incarnation,
+            || {
+                store.with_untracked(|s| collect_window.collect_retired_composers(&s.rows));
+            },
+            move |id| id.key == required_key || required_window.is_session_visible(&id.key),
+            || ComposerHostContext {
+                owner,
+                published,
+                project: Rc::new(|model, id, retired| {
+                    HostModel::project(
+                        model.request,
+                        model.connected,
+                        model.workspace.as_ref(),
+                        model.service.as_ref(),
+                        model.permission_submission,
+                        model.error.as_deref(),
+                        &model.sessions,
+                        id,
+                        retired,
+                    )
+                }),
+                publish_error: Rc::new(|_| {}),
+                composition_ended: Rc::new(|_| {}),
+                render: copy.map(|c| {
+                    Rc::new(move |text: &morino_plugin_sdk::i18n::message::UiText| {
+                        c.with(|i| i.borrow_mut().render(text))
+                    })
+                        as Rc<dyn Fn(&morino_plugin_sdk::i18n::message::UiText) -> String>
+                }),
+            },
+        );
+    });
+}
 
 pub(crate) fn apply_reading_visibility(
     rt: &BridgeRuntime,
@@ -29,65 +95,7 @@ pub(crate) fn apply_reading_visibility(
         rt.binding.window.mark_session_visible(key);
         rt.binding.set_reading(key, focused);
         let scope = rt.binding.scope.get_untracked();
-        let incarnation = rt
-            .binding
-            .window
-            .store
-            .with_untracked(|store| store.row(key).map(|row| row.incarnation));
-        if incarnation.is_some()
-            && !rt.binding.window.has_composer(key, incarnation)
-            && rt.binding.window.composer_count() < HOST_SOFT_LIMIT
-        {
-            let store = rt.binding.window.store;
-            let scope_sig = rt.binding.scope;
-            let published_key = key.clone();
-            let published = computed(move || {
-                let scope = scope_sig.get();
-                store.with(|store| HostModel {
-                    request: scope.request,
-                    connected: scope.service.is_some(),
-                    workspace: scope.workspace,
-                    service: scope.service,
-                    permission_submission: store.watermarks.permission,
-                    error: None,
-                    sessions: store.row(&published_key).cloned().into_iter().collect(),
-                })
-            });
-            let copy = *rt.binding.locale.borrow();
-            let required_key = key.clone();
-            let required_window = rt.binding.window.clone();
-            rt.binding.window.ensure_composer(
-                key,
-                incarnation,
-                || {},
-                move |id| id.key == required_key || required_window.is_session_visible(&id.key),
-                || ComposerHostContext {
-                    owner: Owner::current(),
-                    published,
-                    project: Rc::new(|model, id, retired| {
-                        HostModel::project(
-                            model.request,
-                            model.connected,
-                            model.workspace.as_ref(),
-                            model.service.as_ref(),
-                            model.permission_submission,
-                            model.error.as_deref(),
-                            &model.sessions,
-                            id,
-                            retired,
-                        )
-                    }),
-                    publish_error: Rc::new(|_| {}),
-                    composition_ended: Rc::new(|_| {}),
-                    render: copy.map(|c| {
-                        Rc::new(move |text: &morino_plugin_sdk::i18n::message::UiText| {
-                            c.with(|i| i.borrow_mut().render(text))
-                        })
-                            as Rc<dyn Fn(&morino_plugin_sdk::i18n::message::UiText) -> String>
-                    }),
-                },
-            );
-        }
+        ensure_composer_for_session(rt, key);
         if let Some(handle) = &rt.binding.handle
             && scope.service.is_some()
             && scope.workspace.as_ref() == Some(&key.workspace)
@@ -102,6 +110,7 @@ pub(crate) fn apply_reading_visibility(
 }
 
 fn find_composer(rt: &BridgeRuntime, key: &SessionKey) -> Option<crate::composer::state::Composer> {
+    ensure_composer_for_session(rt, key);
     let incarnation = rt
         .binding
         .window
@@ -223,6 +232,7 @@ pub(crate) fn dispatch(rt: &BridgeRuntime, raw: &str) -> ActionResultDto {
                 "send" => match serde_json::from_value::<EditorEvent>(value) {
                     Ok(ev) => {
                         composer.editor_event(&ev);
+                        composer.submit_pending();
                         composer.send();
                         Ok(())
                     }
@@ -276,6 +286,51 @@ pub(crate) fn dispatch(rt: &BridgeRuntime, raw: &str) -> ActionResultDto {
             };
             composer.send();
             Ok(())
+        }
+        SessionBridgeCommand::RetryLocalMessage {
+            session_key_json,
+            client_message_id,
+        } => {
+            let Some(key) = parse_session_key(&session_key_json) else {
+                return ActionResultDto::err("Invalid session key");
+            };
+            let Some(handle) = &rt.binding.handle else {
+                return ActionResultDto::err("Sessions worker unavailable");
+            };
+            let scope = rt.binding.scope.get_untracked();
+            handle
+                .mailbox()
+                .retry_local_message(scope.request, key, client_message_id)
+        }
+        SessionBridgeCommand::EditLocalMessage {
+            session_key_json,
+            client_message_id,
+        } => {
+            let Some(key) = parse_session_key(&session_key_json) else {
+                return ActionResultDto::err("Invalid session key");
+            };
+            let Some(handle) = &rt.binding.handle else {
+                return ActionResultDto::err("Sessions worker unavailable");
+            };
+            let scope = rt.binding.scope.get_untracked();
+            handle
+                .mailbox()
+                .edit_local_message(scope.request, key, client_message_id)
+        }
+        SessionBridgeCommand::DismissLocalMessage {
+            session_key_json,
+            client_message_id,
+        } => {
+            let Some(key) = parse_session_key(&session_key_json) else {
+                return ActionResultDto::err("Invalid session key");
+            };
+            let Some(handle) = &rt.binding.handle else {
+                return ActionResultDto::err("Sessions worker unavailable");
+            };
+            let scope = rt.binding.scope.get_untracked();
+            handle
+                .mailbox()
+                .dismiss_local_message(scope.request, key, client_message_id)
         }
         SessionBridgeCommand::ComposerStop { session_key_json } => {
             let Some(key) = parse_session_key(&session_key_json) else {

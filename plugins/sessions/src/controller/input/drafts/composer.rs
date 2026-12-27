@@ -23,9 +23,12 @@ use morino_domain::{
 };
 use morino_plugin_sdk::i18n::message::{UiText, UiValue};
 
-use super::attachment_draft::{
-    self, AttachmentContent, AttachmentView, Attachments, ImportAttachments, ImportJob,
-    RemoveAttachment, delivery_text,
+use super::{
+    attachment_draft::{
+        self, AttachmentContent, AttachmentView, Attachments, ImportAttachments, ImportJob,
+        RemoveAttachment, delivery_text,
+    },
+    outbox::{LocalDeliveryState, LocalMessageView, OutboxEntry, next_client_message_id, now_unix_ms},
 };
 use crate::reading::context_usage::ContextUsage;
 
@@ -116,6 +119,7 @@ pub struct SendIntent {
     pub binding: u64,
     pub restoration: u64,
     pub durable_revision: u64,
+    pub client_message_id: Option<String>,
 }
 impl SendIntent {
     fn validate(
@@ -134,7 +138,6 @@ impl SendIntent {
             || view.text != self.text
             || view.binding != self.binding
             || view.restoration != self.restoration
-            || view.durable_revision != Some(self.durable_revision)
             || view
                 .attachments
                 .iter()
@@ -192,6 +195,7 @@ impl SendIntent {
             text: delivery_text(&self.text, &self.files),
             images: self.images.clone(),
             mode: self.mode,
+            client_message_id: self.client_message_id.clone(),
         }
     }
 }
@@ -263,6 +267,7 @@ struct DraftState {
     failures: u32,
     fatal: bool,
     send: Option<PendingSend>,
+    outbox: Vec<OutboxEntry>,
     opening: Vec<(ServiceId, RequestHandle<CommandResult>)>,
     focus_service: Option<ServiceId>,
     opened: Option<ServiceId>,
@@ -277,6 +282,7 @@ type PersistenceFactory =
 pub(crate) struct Composers {
     open_persistence: Box<PersistenceFactory>,
     states: HashMap<SessionKey, DraftState>,
+    seed_outbox: HashMap<SessionKey, Vec<OutboxEntry>>,
 }
 
 impl Composers {
@@ -288,6 +294,7 @@ impl Composers {
         Self {
             open_persistence: Box::new(open_persistence),
             states: HashMap::new(),
+            seed_outbox: HashMap::new(),
         }
     }
 
@@ -296,6 +303,7 @@ impl Composers {
             return Ok(());
         }
         let port = (self.open_persistence)(key)?;
+        let seeded = self.seed_outbox.remove(key).unwrap_or_default();
         self.states.insert(
             key.clone(),
             DraftState {
@@ -327,6 +335,7 @@ impl Composers {
                 failures: 0,
                 fatal: false,
                 send: None,
+                outbox: seeded,
                 opening: Vec::new(),
                 focus_service: None,
                 opened: None,
@@ -780,7 +789,6 @@ impl Composers {
             send_context_ready,
             defer_until_idle: context_ready && delivery.defer_until_idle(),
             sendable: send_context_ready
-                && !dirty
                 && (!state.drafts.draft(slot).trim().is_empty()
                     || !images.is_empty()
                     || !state.drafts.draft_files(slot).is_empty()),
@@ -914,26 +922,28 @@ impl Composers {
         &mut self,
         backend: &BackendHandle,
         snapshot: &SessionSnapshot,
-        intent: SendIntent,
+        mut intent: SendIntent,
     ) -> Result<(), String> {
         self.acknowledge_submission(&intent.key, intent.submission);
         let service = backend.identity();
         let view = self.view(snapshot, Some(&service));
         intent.validate(snapshot, &service, &view)?;
-        let state = self.states.get_mut(&intent.key).expect("validated draft");
-        let command = if let Some(instructions) = crate::compact_instructions(&intent.text) {
+        let compact_instructions = crate::compact_instructions(&intent.text);
+        let compact_command = if let Some(instructions) = compact_instructions {
             match intent.compact_command(snapshot, instructions) {
-                Ok(command) => command,
+                Ok(command) => Some(command),
                 Err(message) => {
-                    state.feedback = Some(message);
+                    if let Some(state) = self.states.get_mut(&intent.key) {
+                        state.feedback = Some(message);
+                    }
                     return Ok(());
                 }
             }
         } else {
-            intent.prompt_command()
+            None
         };
-        let compact = matches!(command, Command::CompactSession { .. });
-        if !compact
+        let is_compact = compact_command.is_some();
+        if !is_compact
             && let Some(policy) = snapshot
                 .settings
                 .confirmed_lease
@@ -950,20 +960,435 @@ impl Composers {
                 .validate(&delivery_text(&intent.text, &intent.files), &intent.images)
                 .map_err(|error| format!("Input refused: {error:?}"))?;
         }
-        let handle = backend
-            .command(command)
-            .map_err(|error| error.to_string())?;
-        let foreign = handle.id().service != intent.service;
-        state.uncertain |= foreign;
-        state.feedback =
-            foreign.then(|| UiText::from_ref(crate::i18n::SessionsMessage::ComposerForeignRequest));
-        state.send = Some(PendingSend {
+        let state = self.states.get_mut(&intent.key).expect("validated draft");
+        if is_compact || intent.mode != PromptMode::Prompt {
+            let command = compact_command.unwrap_or_else(|| intent.prompt_command());
+            let handle = backend
+                .command(command)
+                .map_err(|error| error.to_string())?;
+            let foreign = handle.id().service != intent.service;
+            state.uncertain |= foreign;
+            state.feedback = foreign
+                .then(|| UiText::from_ref(crate::i18n::SessionsMessage::ComposerForeignRequest));
+            state.send = Some(PendingSend {
+                handle,
+                intent,
+                compact: is_compact,
+                terminal: false,
+            });
+            return Ok(());
+        }
+
+        // Direct PromptMode::Prompt: optimistic IM-style outbox lifecycle.
+        let id = intent
+            .client_message_id
+            .take()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(next_client_message_id);
+        let baseline_user_count = count_visible_user_messages(snapshot);
+        let has_active_outbox = state.outbox.iter().any(|entry| entry.state.is_active());
+
+        // Clear the composer slot immediately so the user can keep typing.
+        // Do not bump `confirmed_sends` until `DeliveryReceipt` arrives.
+        state.clear_sent_draft(&intent);
+        state.feedback = None;
+
+        let created_at_ms = now_unix_ms();
+        let (delivery_state, handle) = if has_active_outbox {
+            (LocalDeliveryState::QueuedBehindActive, None)
+        } else {
+            let command = Command::PromptWithImages {
+                session: intent.key.clone(),
+                text: delivery_text(&intent.text, &intent.files),
+                images: intent.images.clone(),
+                mode: PromptMode::Prompt,
+                client_message_id: Some(id.clone()),
+            };
+            match backend.command(command) {
+                Ok(handle) => {
+                    if handle.id().service != intent.service {
+                        (
+                            LocalDeliveryState::UnknownOutcome(UiText::from_ref(
+                                crate::i18n::SessionsMessage::ComposerForeignRequest,
+                            )),
+                            None,
+                        )
+                    } else {
+                        (LocalDeliveryState::Sending, Some(handle))
+                    }
+                }
+                Err(error) => (
+                    LocalDeliveryState::Failed(UiText::verbatim(
+                        crate::controller::error_copy::user_facing_error_summary(&error),
+                    )),
+                    None,
+                ),
+            }
+        };
+
+        state.outbox.push(OutboxEntry {
+            id: id.clone(),
+            wire_client_message_id: id,
+            key: intent.key,
+            service: intent.service,
+            generation: intent.generation,
+            text: intent.text,
+            images: intent.images,
+            files: intent.files,
+            created_at_ms,
+            state: delivery_state,
+            baseline_user_count,
             handle,
-            intent,
-            compact,
-            terminal: false,
+            first_prompt_receipt: None,
         });
         Ok(())
+    }
+
+    pub(crate) fn local_messages(&self, key: &SessionKey) -> Vec<LocalMessageView> {
+        if let Some(state) = self.states.get(key) {
+            state.outbox.iter().map(OutboxEntry::view).collect()
+        } else if let Some(seeded) = self.seed_outbox.get(key) {
+            seeded.iter().map(OutboxEntry::view).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(crate) fn confirm_local_messages(
+        &mut self,
+        key: &SessionKey,
+        confirmed_ids: &[String],
+    ) -> bool {
+        if confirmed_ids.is_empty() {
+            return false;
+        }
+        let retain = |outbox: &mut Vec<OutboxEntry>| {
+            let before = outbox.len();
+            outbox.retain(|entry| {
+                !(confirmed_ids.contains(&entry.id) && entry.state.is_sending_like())
+            });
+            outbox.len() != before
+        };
+        if let Some(state) = self.states.get_mut(key) {
+            retain(&mut state.outbox)
+        } else if let Some(seeded) = self.seed_outbox.get_mut(key) {
+            let changed = retain(seeded);
+            if seeded.is_empty() {
+                self.seed_outbox.remove(key);
+            }
+            changed
+        } else {
+            false
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn seed_local_message(
+        &mut self,
+        key: &SessionKey,
+        service: ServiceId,
+        client_message_id: String,
+        text: String,
+        images: Vec<PromptImage>,
+        handle: RequestHandle<CommandResult>,
+        receipt: crate::controller::lifecycle::creation::FirstPromptReceipt,
+    ) -> Result<(), String> {
+        let entry = OutboxEntry {
+            id: client_message_id.clone(),
+            wire_client_message_id: client_message_id,
+            key: key.clone(),
+            service,
+            generation: None,
+            text,
+            images,
+            files: Vec::new(),
+            created_at_ms: now_unix_ms(),
+            state: LocalDeliveryState::Sending,
+            baseline_user_count: 0,
+            handle: Some(handle),
+            first_prompt_receipt: Some(receipt),
+        };
+        if let Some(state) = self.states.get_mut(key) {
+            state.outbox.push(entry);
+        } else {
+            self.seed_outbox.entry(key.clone()).or_default().push(entry);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn retry_local_message(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        key: &SessionKey,
+        local_id: &str,
+    ) -> Result<(), String> {
+        let service = backend.identity();
+        if snapshot.key != *key {
+            return Err("Session changed before retry".into());
+        }
+        let state = self
+            .states
+            .get_mut(key)
+            .ok_or("Local draft is not loaded")?;
+        let has_active_other = state
+            .outbox
+            .iter()
+            .any(|e| e.id != local_id && e.state.is_active());
+        let entry = state
+            .outbox
+            .iter_mut()
+            .find(|e| e.id == local_id)
+            .ok_or("Local message is no longer present")?;
+        if !entry.state.is_error_terminal() {
+            return Err("Message is not in a retryable state".into());
+        }
+        let was_unknown = matches!(entry.state, LocalDeliveryState::UnknownOutcome(_));
+        if let Some(policy) = snapshot
+            .settings
+            .confirmed_lease
+            .as_ref()
+            .filter(|lease| {
+                lease.service == service
+                    && lease.session == *key
+                    && Some(lease.generation) == snapshot.generation
+            })
+            .and(snapshot.settings.session_settings.as_ref())
+            .and_then(|facts| facts.input)
+        {
+            policy
+                .validate(&delivery_text(&entry.text, &entry.files), &entry.images)
+                .map_err(|error| format!("Input refused: {error:?}"))?;
+        }
+        if was_unknown {
+            // Rotate wire correlation ID so a late echo from the ambiguous first
+            // attempt cannot falsely confirm this new manual resend, while keeping
+            // `entry.id` unchanged so the bubble `RowId` stays stable.
+            entry.wire_client_message_id = next_client_message_id();
+        }
+        entry.service = service.clone();
+        entry.generation = snapshot.generation;
+        entry.created_at_ms = now_unix_ms();
+        entry.baseline_user_count = count_visible_user_messages(snapshot);
+        if has_active_other {
+            entry.handle = None;
+            entry.state = LocalDeliveryState::QueuedBehindActive;
+            return Ok(());
+        }
+        let command = Command::PromptWithImages {
+            session: key.clone(),
+            text: delivery_text(&entry.text, &entry.files),
+            images: entry.images.clone(),
+            mode: PromptMode::Prompt,
+            client_message_id: Some(entry.wire_client_message_id.clone()),
+        };
+        match backend.command(command) {
+            Ok(handle) => {
+                if handle.id().service != service {
+                    entry.handle = None;
+                    entry.state = LocalDeliveryState::UnknownOutcome(UiText::from_ref(
+                        crate::i18n::SessionsMessage::ComposerForeignRequest,
+                    ));
+                } else {
+                    entry.handle = Some(handle);
+                    entry.state = LocalDeliveryState::Sending;
+                }
+            }
+            Err(error) => {
+                entry.handle = None;
+                entry.state = LocalDeliveryState::Failed(UiText::verbatim(
+                    crate::controller::error_copy::user_facing_error_summary(&error),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn edit_local_message(
+        &mut self,
+        key: &SessionKey,
+        local_id: &str,
+    ) -> Result<(), String> {
+        let state = self
+            .states
+            .get_mut(key)
+            .ok_or("Local draft is not loaded")?;
+        let index = state
+            .outbox
+            .iter()
+            .position(|e| e.id == local_id && e.state.is_error_terminal())
+            .ok_or("Message cannot be moved back to the editor")?;
+        let entry = state.outbox.remove(index);
+        let slot = state.bound.unwrap_or(DraftMode::Prompt);
+        let current = state.drafts.draft(slot).to_owned();
+        let next_text = join_return(&entry.text, &current);
+        state.drafts.set_draft(slot, next_text);
+        for image in entry.images {
+            let id = state.attachments.allocate();
+            state
+                .attachments
+                .add(&mut state.drafts, slot, id, AttachmentContent::Image(image));
+        }
+        for file in entry.files {
+            let id = state.attachments.allocate();
+            state
+                .attachments
+                .add(&mut state.drafts, slot, id, AttachmentContent::Text(file));
+        }
+        state.binding = state
+            .binding
+            .checked_add(1)
+            .expect("draft binding exhausted");
+        state.restoration = state
+            .restoration
+            .checked_add(1)
+            .expect("draft restoration exhausted");
+        state.acknowledged_restoration = state.restoration;
+        state.settlement = None;
+        state.appends.clear();
+        state.feedback = None;
+        Ok(())
+    }
+
+    pub(crate) fn dismiss_local_message(
+        &mut self,
+        key: &SessionKey,
+        local_id: &str,
+    ) -> Result<(), String> {
+        let remove_from = |outbox: &mut Vec<OutboxEntry>| -> Result<(), String> {
+            let index = outbox
+                .iter()
+                .position(|e| e.id == local_id && e.state.is_error_terminal())
+                .ok_or("Message cannot be dismissed while sending")?;
+            outbox.remove(index);
+            Ok(())
+        };
+        if let Some(state) = self.states.get_mut(key) {
+            remove_from(&mut state.outbox)
+        } else if let Some(seeded) = self.seed_outbox.get_mut(key) {
+            let res = remove_from(seeded);
+            if seeded.is_empty() {
+                self.seed_outbox.remove(key);
+            }
+            res
+        } else {
+            Err("Local message is no longer present".into())
+        }
+    }
+
+    pub(crate) fn advance_queued_outbox(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+    ) -> bool {
+        let key = &snapshot.key;
+        let Some(state) = self.states.get_mut(key) else {
+            return false;
+        };
+        if state
+            .outbox
+            .iter()
+            .any(|e| matches!(e.state, LocalDeliveryState::Sending))
+        {
+            return false;
+        }
+        let Some(index) = state
+            .outbox
+            .iter()
+            .position(|e| matches!(e.state, LocalDeliveryState::QueuedBehindActive))
+        else {
+            return false;
+        };
+        let service = backend.identity();
+        let active_turn = !matches!(
+            snapshot.runtime,
+            morino_domain::RuntimeState::Idle
+                | morino_domain::RuntimeState::Dormant
+                | morino_domain::RuntimeState::Crashed { .. }
+        );
+        let supports_follow_up = snapshot
+            .input_capabilities
+            .is_some_and(|caps| caps.queue_follow_up);
+        if active_turn {
+            if !supports_follow_up || state.send.is_some() {
+                return false;
+            }
+            let entry = state.outbox.remove(index);
+            let command = Command::PromptWithImages {
+                session: key.clone(),
+                text: delivery_text(&entry.text, &entry.files),
+                images: entry.images.clone(),
+                mode: PromptMode::FollowUp,
+                client_message_id: None,
+            };
+            match backend.command(command) {
+                Ok(handle) => {
+                    let intent = SendIntent {
+                        submission: state.submission,
+                        key: entry.key,
+                        service,
+                        generation: snapshot.generation,
+                        incarnation: snapshot.opening.as_ref().map(|o| o.incarnation),
+                        slot: DraftMode::FollowUp,
+                        mode: PromptMode::FollowUp,
+                        text: entry.text,
+                        images: entry.images,
+                        files: entry.files,
+                        occurrences: Vec::new(),
+                        binding: state.binding,
+                        restoration: state.restoration,
+                        durable_revision: 0,
+                        client_message_id: None,
+                    };
+                    state.send = Some(PendingSend {
+                        handle,
+                        intent,
+                        compact: false,
+                        terminal: false,
+                    });
+                }
+                Err(error) => {
+                    let mut failed = entry;
+                    failed.state = LocalDeliveryState::Failed(UiText::verbatim(
+                        crate::controller::error_copy::user_facing_error_summary(&error),
+                    ));
+                    state.outbox.insert(index, failed);
+                }
+            }
+            return true;
+        }
+        let entry = &mut state.outbox[index];
+        entry.service = service.clone();
+        entry.generation = snapshot.generation;
+        entry.created_at_ms = now_unix_ms();
+        entry.baseline_user_count = count_visible_user_messages(snapshot);
+        let command = Command::PromptWithImages {
+            session: key.clone(),
+            text: delivery_text(&entry.text, &entry.files),
+            images: entry.images.clone(),
+            mode: PromptMode::Prompt,
+            client_message_id: Some(entry.wire_client_message_id.clone()),
+        };
+        match backend.command(command) {
+            Ok(handle) => {
+                if handle.id().service != service {
+                    entry.state = LocalDeliveryState::UnknownOutcome(UiText::from_ref(
+                        crate::i18n::SessionsMessage::ComposerForeignRequest,
+                    ));
+                    entry.handle = None;
+                } else {
+                    entry.handle = Some(handle);
+                    entry.state = LocalDeliveryState::Sending;
+                }
+            }
+            Err(error) => {
+                entry.handle = None;
+                entry.state = LocalDeliveryState::Failed(UiText::verbatim(
+                    crate::controller::error_copy::user_facing_error_summary(&error),
+                ));
+            }
+        }
+        true
     }
 
     /// Poll all retained originals even after navigation or disconnect. No replay.
@@ -974,8 +1399,18 @@ impl Composers {
             let mut dirty = state.poll_imports();
             dirty |= state.poll_open(key);
             dirty |= state.poll_send();
+            dirty |= state.poll_outbox();
             dirty |= state.poll_disk(key, now);
             if dirty {
+                changed.push(key.clone());
+            }
+        }
+        for (key, entries) in &mut self.seed_outbox {
+            let mut dirty = false;
+            for entry in entries.iter_mut() {
+                dirty |= poll_outbox_entry(entry, &mut 0, &mut None);
+            }
+            if dirty && !changed.contains(key) {
                 changed.push(key.clone());
             }
         }
@@ -983,12 +1418,16 @@ impl Composers {
     }
 
     pub(crate) fn is_settled(&self) -> bool {
-        self.states.values().all(|state| {
-            state.settled()
-                && state.imports.is_empty()
-                && state.send.is_none()
-                && state.opening.is_empty()
-        })
+        self.seed_outbox
+            .values()
+            .all(|entries| entries.iter().all(|e| !e.state.is_active()))
+            && self.states.values().all(|state| {
+                state.settled()
+                    && state.imports.is_empty()
+                    && state.send.is_none()
+                    && state.outbox.iter().all(|e| !e.state.is_active())
+                    && state.opening.is_empty()
+            })
     }
 
     pub(crate) fn acknowledge_submission(&mut self, key: &SessionKey, submission: u64) {
@@ -1319,8 +1758,7 @@ impl DraftState {
             })
     }
 
-    fn accept_sent(&mut self, intent: &SendIntent) {
-        self.confirmed_sends = self.confirmed_sends.wrapping_add(1);
+    fn clear_sent_draft(&mut self, intent: &SendIntent) {
         // Caption and occurrence custody settle independently: later text and
         // newly appended equal images are not the accepted submission.
         if self.drafts.draft(intent.slot) == intent.text {
@@ -1332,6 +1770,11 @@ impl DraftState {
         }
     }
 
+    fn accept_sent(&mut self, intent: &SendIntent) {
+        self.confirmed_sends = self.confirmed_sends.wrapping_add(1);
+        self.clear_sent_draft(intent);
+    }
+
     fn record_confirmed_send(&mut self, intent: &SendIntent) {
         self.last_confirmed_send = Some(ConfirmedSend {
             sequence: self.confirmed_sends,
@@ -1339,6 +1782,18 @@ impl DraftState {
             image_count: intent.images.len() + intent.files.len(),
             mode: intent.mode,
         });
+    }
+
+    fn poll_outbox(&mut self) -> bool {
+        let mut changed = false;
+        for entry in &mut self.outbox {
+            changed |= poll_outbox_entry(
+                entry,
+                &mut self.confirmed_sends,
+                &mut self.last_confirmed_send,
+            );
+        }
+        changed
     }
 
     fn poll_send(&mut self) -> bool {
@@ -1601,6 +2056,118 @@ impl DraftState {
         );
         // Keep the exact immutable transaction across an uncertain write error.
     }
+}
+
+fn count_visible_user_messages(snapshot: &SessionSnapshot) -> usize {
+    use morino_domain::{
+        TimelineItem,
+        session::message::{MessageRole, MessageVisibility},
+    };
+    snapshot
+        .conversation
+        .timeline
+        .iter()
+        .filter(|item| match item {
+            TimelineItem::Message(m) | TimelineItem::HistoryMessage(m) => {
+                m.role == MessageRole::User && m.visibility == MessageVisibility::Visible
+            }
+            _ => false,
+        })
+        .count()
+}
+
+fn poll_outbox_entry(
+    entry: &mut OutboxEntry,
+    confirmed_sends: &mut u64,
+    last_confirmed_send: &mut Option<ConfirmedSend>,
+) -> bool {
+    if !matches!(entry.state, LocalDeliveryState::Sending) {
+        return false;
+    }
+    let Some(handle) = &entry.handle else {
+        return false;
+    };
+    let result = match handle.try_poll() {
+        Ok(RequestPoll::Pending) => return false,
+        Err(error) if error.code == ErrorCode::Busy => return false,
+        Ok(RequestPoll::Ready(result)) => result,
+        Err(error) => {
+            entry.handle = None;
+            entry.state = LocalDeliveryState::UnknownOutcome(
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerReceiptUnreadable).with_arg(
+                    "reason",
+                    UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                        &error,
+                    )),
+                ),
+            );
+            if let Some(receipt) = entry.first_prompt_receipt.take() {
+                *receipt.lock().unwrap_or_else(|e| e.into_inner()) = Some(false);
+            }
+            return true;
+        }
+    };
+    let handle = entry.handle.take().expect("polled outbox handle");
+    match result {
+        Ok(CommandResult::Delivered(receipt))
+            if receipt.request == *handle.id()
+                && handle.id().service == entry.service
+                && receipt.lease.service == entry.service
+                && receipt.lease.session == entry.key
+                && receipt.lease.generation != 0
+                && entry
+                    .generation
+                    .is_none_or(|generation| generation == receipt.lease.generation) =>
+        {
+            entry.state = LocalDeliveryState::DeliveredAwaitingEcho;
+            *confirmed_sends = confirmed_sends.wrapping_add(1);
+            *last_confirmed_send = Some(ConfirmedSend {
+                sequence: *confirmed_sends,
+                text: entry.text.clone(),
+                image_count: entry.images.len() + entry.files.len(),
+                mode: PromptMode::Prompt,
+            });
+            if let Some(first_receipt) = entry.first_prompt_receipt.take() {
+                *first_receipt.lock().unwrap_or_else(|e| e.into_inner()) = Some(true);
+            }
+        }
+        Ok(_) => {
+            entry.state = LocalDeliveryState::UnknownOutcome(UiText::from_ref(
+                crate::i18n::SessionsMessage::ComposerReceiptUnexpected,
+            ));
+            if let Some(first_receipt) = entry.first_prompt_receipt.take() {
+                *first_receipt.lock().unwrap_or_else(|e| e.into_inner()) = Some(false);
+            }
+        }
+        Err(error) => {
+            let unknown = matches!(
+                error.code,
+                ErrorCode::UnknownOutcome
+                    | ErrorCode::InvalidInput
+                    | ErrorCode::Closed
+                    | ErrorCode::SynchronizationFailed
+                    | ErrorCode::WorkerFailed
+            );
+            let reason = UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                &error,
+            ));
+            entry.state = if unknown {
+                LocalDeliveryState::UnknownOutcome(
+                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerDeliveryUnknown)
+                        .with_arg("reason", reason),
+                )
+            } else {
+                LocalDeliveryState::Failed(
+                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerDeliveryRefused)
+                        .with_arg("reason", reason),
+                )
+            };
+            if let Some(first_receipt) = entry.first_prompt_receipt.take() {
+                *first_receipt.lock().unwrap_or_else(|e| e.into_inner()) = Some(false);
+            }
+        }
+    }
+    true
 }
 
 fn join_return(current: &str, returned: &str) -> String {
@@ -1989,6 +2556,7 @@ mod tests {
             failures: 0,
             fatal: false,
             send: None,
+            outbox: Vec::new(),
             opening: Vec::new(),
             focus_service: None,
             opened: None,
@@ -2636,6 +3204,7 @@ mod tests {
                 binding: state.binding,
                 restoration: state.restoration,
                 durable_revision: 0,
+                client_message_id: None,
             }
         }
         fn proof_service(key: &SessionKey) -> ServiceId {
@@ -3156,5 +3725,399 @@ mod tests {
         snapshot.editor_text = Some(make_editor(&service, 1, 2, "reapplied"));
         assert!(composers.reconcile(&snapshot, Some(&service), false));
         assert_eq!(composers.view(&snapshot, Some(&service)).text, "reapplied");
+    }
+
+    #[test]
+    fn direct_prompt_clears_draft_immediately_and_unknown_does_not_lock_composer() {
+        use morino_api::requests::RequestQueue;
+        use std::num::NonZeroUsize;
+
+        let (key, mut state, _rx) = local_state();
+        let service = ServiceId {
+            backend: key.workspace.backend.clone(),
+            epoch: 1,
+        };
+        state.opened = Some(service.clone());
+        state.drafts.prompt = "hello im".into();
+        state.bound = Some(DraftMode::Prompt);
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let snapshot = test_snapshot(&key);
+        let (queue, receiver) =
+            RequestQueue::<(), CommandResult>::bounded(service.clone(), NonZeroUsize::new(2).unwrap());
+        let handle = queue.submit(()).unwrap();
+        let request = receiver.try_recv().unwrap();
+        request.completion.begin_execution().unwrap();
+        request
+            .completion
+            .complete(Err(BackendError::new(
+                ErrorCode::UnknownOutcome,
+                "network dropped",
+            )))
+            .unwrap();
+
+        composers
+            .states
+            .get_mut(&key)
+            .unwrap()
+            .outbox
+            .push(OutboxEntry {
+                id: "local-u1".into(),
+                wire_client_message_id: "local-u1".into(),
+                key: key.clone(),
+                service: service.clone(),
+                generation: Some(1),
+                text: "ambiguous".into(),
+                images: vec![],
+                files: vec![],
+                created_at_ms: 10,
+                state: LocalDeliveryState::Sending,
+                baseline_user_count: 0,
+                handle: Some(handle),
+                first_prompt_receipt: None,
+            });
+        let changed = composers.tick();
+        assert!(changed.contains(&key));
+        let st = &composers.states[&key];
+        assert!(
+            !st.uncertain,
+            "UnknownOutcome on a local message must not permanently lock the composer"
+        );
+        assert!(matches!(
+            st.outbox[0].state,
+            LocalDeliveryState::UnknownOutcome(_)
+        ));
+        let view = composers.view(&snapshot, Some(&service));
+        assert!(view.sendable, "user can still send new messages");
+
+        // Edit moves the failed/unknown entry back to the draft.
+        composers.edit_local_message(&key, "local-u1").unwrap();
+        assert!(composers.local_messages(&key).is_empty());
+        assert!(
+            composers.states[&key]
+                .drafts
+                .draft(DraftMode::Prompt)
+                .contains("ambiguous")
+        );
+    }
+
+    #[test]
+    fn failed_local_message_can_be_dismissed_and_never_auto_retries() {
+        use morino_api::requests::RequestQueue;
+        use std::num::NonZeroUsize;
+
+        let (key, mut state, _rx) = local_state();
+        let service = ServiceId {
+            backend: key.workspace.backend.clone(),
+            epoch: 1,
+        };
+        state.opened = Some(service.clone());
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let (queue, receiver) =
+            RequestQueue::<(), CommandResult>::bounded(service.clone(), NonZeroUsize::new(1).unwrap());
+        let handle = queue.submit(()).unwrap();
+        let req = receiver.try_recv().unwrap();
+        req.completion.begin_execution().unwrap();
+        req.completion
+            .complete(Err(BackendError::new(ErrorCode::Rejected, "refused")))
+            .unwrap();
+        composers
+            .states
+            .get_mut(&key)
+            .unwrap()
+            .outbox
+            .push(OutboxEntry {
+                id: "local-f1".into(),
+                wire_client_message_id: "local-f1".into(),
+                key: key.clone(),
+                service,
+                generation: Some(1),
+                text: "retry me".into(),
+                images: vec![],
+                files: vec![],
+                created_at_ms: 10,
+                state: LocalDeliveryState::Sending,
+                baseline_user_count: 0,
+                handle: Some(handle),
+                first_prompt_receipt: None,
+            });
+        composers.tick();
+        assert!(matches!(
+            composers.local_messages(&key)[0].state,
+            LocalDeliveryState::Failed(_)
+        ));
+        assert!(composers.tick().is_empty(), "failed message never auto-retries");
+        composers.dismiss_local_message(&key, "local-f1").unwrap();
+        assert!(composers.local_messages(&key).is_empty());
+    }
+
+    struct PromptTransport {
+        service: ServiceId,
+        queue: morino_api::requests::RequestQueue<Command, CommandResult>,
+        receiver: std::sync::Mutex<morino_api::requests::RequestReceiver<Command, CommandResult>>,
+        commands: std::sync::Mutex<Vec<Command>>,
+    }
+
+    impl PromptTransport {
+        fn new(key: &SessionKey, epoch: u128) -> std::sync::Arc<Self> {
+            let service = ServiceId {
+                backend: key.workspace.backend.clone(),
+                epoch,
+            };
+            let (queue, receiver) =
+                morino_api::requests::RequestQueue::bounded(service.clone(), 16.try_into().unwrap());
+            std::sync::Arc::new(Self {
+                service,
+                queue,
+                receiver: std::sync::Mutex::new(receiver),
+                commands: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn next(&self) -> morino_api::requests::Completion<CommandResult> {
+            self.receiver.lock().unwrap().try_recv().unwrap().completion
+        }
+    }
+
+    impl morino_api::Backend for PromptTransport {
+        fn identity(&self) -> ServiceId {
+            self.service.clone()
+        }
+
+        fn capabilities(&self) -> morino_api::Capabilities {
+            panic!("no capability lookup needed")
+        }
+
+        fn command(
+            &self,
+            command: Command,
+        ) -> Result<RequestHandle<CommandResult>, BackendError> {
+            self.commands.lock().unwrap().push(command.clone());
+            self.queue.submit(command)
+        }
+
+        fn query(&self, _: morino_api::Query) -> Result<RequestHandle<morino_api::QueryResult>, BackendError> {
+            panic!("no query needed")
+        }
+
+        fn snapshot_subscribe(
+            &self,
+            _: Vec<morino_api::identity::ResourceKey>,
+            _: Option<morino_api::Wake>,
+        ) -> Result<morino_api::SnapshotSubscription, BackendError> {
+            panic!("no snapshot subscribe needed")
+        }
+
+        fn cancel(&self, _: &morino_api::RequestId) -> Result<morino_api::Cancellation, BackendError> {
+            panic!("no cancel needed")
+        }
+    }
+
+    #[test]
+    fn retry_local_message_rotates_wire_id_on_unknown_outcome_and_keeps_bubble_id() {
+        use morino_api::Backend as _;
+
+        let (key, mut state, _rx) = local_state();
+        let transport = PromptTransport::new(&key, 1);
+        let backend: BackendHandle = transport.clone();
+        let service = transport.identity();
+        state.opened = Some(service.clone());
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let snapshot = test_snapshot(&key);
+
+        // Failed retry reuses wire_client_message_id.
+        let initial_handle = transport
+            .command(Command::PromptWithImages {
+                session: key.clone(),
+                text: "retry failed".into(),
+                images: vec![],
+                mode: PromptMode::Prompt,
+                client_message_id: Some("local-failed".into()),
+            })
+            .unwrap();
+        let req = transport.next();
+        req.begin_execution().unwrap();
+        req.complete(Err(BackendError::new(ErrorCode::Rejected, "refused")))
+            .unwrap();
+        composers
+            .states
+            .get_mut(&key)
+            .unwrap()
+            .outbox
+            .push(OutboxEntry {
+                id: "local-failed".into(),
+                wire_client_message_id: "local-failed".into(),
+                key: key.clone(),
+                service: service.clone(),
+                generation: snapshot.generation,
+                text: "retry failed".into(),
+                images: vec![],
+                files: vec![],
+                created_at_ms: 1,
+                state: LocalDeliveryState::Sending,
+                baseline_user_count: 0,
+                handle: Some(initial_handle),
+                first_prompt_receipt: None,
+            });
+        composers.tick();
+        transport.commands.lock().unwrap().clear();
+
+        composers
+            .retry_local_message(&backend, &snapshot, &key, "local-failed")
+            .unwrap();
+        let entry = &composers.states[&key].outbox[0];
+        assert_eq!(entry.id, "local-failed");
+        assert_eq!(entry.wire_client_message_id, "local-failed");
+        assert!(matches!(entry.state, LocalDeliveryState::Sending));
+        match &transport.commands.lock().unwrap()[0] {
+            Command::PromptWithImages {
+                client_message_id, ..
+            } => assert_eq!(client_message_id.as_deref(), Some("local-failed")),
+            other => panic!("expected PromptWithImages, got {other:?}"),
+        }
+
+        // Complete the retried request as UnknownOutcome, then resend: bubble id stays,
+        // wire correlation id rotates.
+        let req = transport.next();
+        req.begin_execution().unwrap();
+        req.complete(Err(BackendError::new(
+            ErrorCode::UnknownOutcome,
+            "dropped",
+        )))
+        .unwrap();
+        composers.tick();
+        assert!(matches!(
+            composers.states[&key].outbox[0].state,
+            LocalDeliveryState::UnknownOutcome(_)
+        ));
+        transport.commands.lock().unwrap().clear();
+
+        composers
+            .retry_local_message(&backend, &snapshot, &key, "local-failed")
+            .unwrap();
+        let entry = &composers.states[&key].outbox[0];
+        assert_eq!(entry.id, "local-failed");
+        assert_ne!(entry.wire_client_message_id, "local-failed");
+        let rotated = entry.wire_client_message_id.clone();
+        assert!(matches!(entry.state, LocalDeliveryState::Sending));
+        match &transport.commands.lock().unwrap()[0] {
+            Command::PromptWithImages {
+                client_message_id, ..
+            } => assert_eq!(client_message_id.as_deref(), Some(rotated.as_str())),
+            other => panic!("expected PromptWithImages, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn second_direct_send_queues_behind_active_and_advances_after_delivery() {
+        use morino_api::Backend as _;
+
+        let (key, mut state, _rx) = local_state();
+        let transport = PromptTransport::new(&key, 1);
+        let backend: BackendHandle = transport.clone();
+        let service = transport.identity();
+        state.opened = Some(service.clone());
+        state.bound = Some(DraftMode::Prompt);
+        state.drafts.prompt = "first".into();
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let snapshot = test_snapshot(&key);
+
+        let first_intent = SendIntent {
+            submission: 1,
+            key: key.clone(),
+            service: service.clone(),
+            generation: snapshot.generation,
+            incarnation: snapshot.opening.as_ref().map(|o| o.incarnation),
+            slot: DraftMode::Prompt,
+            mode: PromptMode::Prompt,
+            text: "first".into(),
+            images: vec![],
+            files: vec![],
+            occurrences: vec![],
+            binding: composers.states[&key].binding,
+            restoration: composers.states[&key].restoration,
+            durable_revision: 0,
+            client_message_id: Some("local-1".into()),
+        };
+        composers.send(&backend, &snapshot, first_intent).unwrap();
+        assert_eq!(transport.commands.lock().unwrap().len(), 1);
+        assert!(matches!(
+            composers.states[&key].outbox[0].state,
+            LocalDeliveryState::Sending
+        ));
+
+        let second_intent = SendIntent {
+            submission: 2,
+            key: key.clone(),
+            service: service.clone(),
+            generation: snapshot.generation,
+            incarnation: snapshot.opening.as_ref().map(|o| o.incarnation),
+            slot: DraftMode::Prompt,
+            mode: PromptMode::Prompt,
+            text: "second".into(),
+            images: vec![],
+            files: vec![],
+            occurrences: vec![],
+            binding: composers.states[&key].binding,
+            restoration: composers.states[&key].restoration,
+            durable_revision: 0,
+            client_message_id: Some("local-2".into()),
+        };
+        composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
+        composers.send(&backend, &snapshot, second_intent).unwrap();
+        assert_eq!(transport.commands.lock().unwrap().len(), 1);
+        assert_eq!(composers.states[&key].outbox.len(), 2);
+        assert!(matches!(
+            composers.states[&key].outbox[1].state,
+            LocalDeliveryState::QueuedBehindActive
+        ));
+
+        let first_req = transport.next();
+        let req_id = first_req.id().clone();
+        first_req.begin_execution().unwrap();
+        first_req
+            .complete(Ok(CommandResult::Delivered(
+                morino_api::commands::DeliveryReceipt {
+                    request: req_id,
+                    lease: RuntimeLease {
+                        service: service.clone(),
+                        session: key.clone(),
+                        generation: snapshot.generation.unwrap(),
+                    },
+                    prompt_version: None,
+                },
+            )))
+            .unwrap();
+        composers.tick();
+        assert!(composers.advance_queued_outbox(&backend, &snapshot));
+        assert_eq!(transport.commands.lock().unwrap().len(), 2);
+        let second_entry = composers.states[&key]
+            .outbox
+            .iter()
+            .find(|e| e.id == "local-2")
+            .unwrap();
+        assert!(matches!(second_entry.state, LocalDeliveryState::Sending));
+        match &transport.commands.lock().unwrap()[1] {
+            Command::PromptWithImages {
+                text,
+                client_message_id,
+                ..
+            } => {
+                assert_eq!(text, "second");
+                assert_eq!(client_message_id.as_deref(), Some("local-2"));
+            }
+            other => panic!("expected PromptWithImages, got {other:?}"),
+        }
     }
 }

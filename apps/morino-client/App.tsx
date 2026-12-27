@@ -13,6 +13,7 @@ import { colorScheme, ErrorBoundary, effect, keyboardFrame, mount, platform, saf
 import { Application, Window } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { dispatch } from "@/host/actions";
+import { renderPluginShellOverlays } from "@/plugins/registry";
 import {
   applyWindowMaterial,
   bindMainWindow,
@@ -39,6 +40,7 @@ import { getTabDragState } from "@/surface/drag/coordinator";
 import { Titlebar } from "@/shell/Titlebar";
 import {
   applyPreferencesSnapshot,
+  bindHostViewSync,
   bindLocaleState,
   bindPreferencesState,
   finishSidebarOverlayCloseImmediately,
@@ -61,6 +63,7 @@ import {
   sidebarDisplayWidth,
   t,
 } from "@/state";
+import { bindCloseCustodySync } from "@/surface/close/custody";
 import { bindPanelLifecycle } from "@/surface/lifecycle";
 import { bindWorkspaceLayout } from "@/surface/layoutPersistence";
 import { bindCommands, runCommand } from "@/host/commands";
@@ -128,6 +131,8 @@ function ShellBackground() {
 
 function ShellRoot() {
   bindCommands();
+  bindHostViewSync();
+  bindCloseCustodySync();
   bindPanelLifecycle();
   bindWorkspaceLayout();
   effect(() => {
@@ -240,6 +245,7 @@ function ShellRoot() {
         <FrameworkFeedback />
         <ShellModals />
         <CoreShellOverlays />
+        <>{renderPluginShellOverlays(getHostContext())}</>
         <HostManager />
         <CloseChoiceDialog />
         <QuitFailureDialog />

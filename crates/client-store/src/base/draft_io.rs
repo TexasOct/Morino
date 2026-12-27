@@ -43,9 +43,9 @@ pub fn private_directory_with_sync(
     path: &Path,
     sync: &mut impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     let sandbox_root = morino_paths::private::ios_sandbox_root(path);
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let sandbox_root: Option<std::path::PathBuf> = None;
     private_directory_with_sandbox_and_sync(path, sandbox_root.as_deref(), sync)
 }

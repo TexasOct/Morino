@@ -168,7 +168,7 @@ export function DrawerLog(props: DrawerLogProps) {
       </If>
       <If when={loading() && commits().length > 0}>
         <View class="flex-row items-center justify-center gap-1.5 py-1.5 border-t border-border/45">
-          <Icon name="loader-circle" size={ICON_SIZE.xs()} tintColor={token("muted-foreground")} class="animate-spin" />
+          <Icon name="loader-circle" size={ICON_SIZE.xs()} tintColor={token("icon")} class="animate-spin" />
           <Text class={`${isTouchCompact() ? TYPE.secondary : TYPE.caption} text-muted-foreground`}>
             {tr(props.host, "git-loading")}
           </Text>

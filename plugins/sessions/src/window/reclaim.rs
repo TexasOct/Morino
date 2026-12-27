@@ -1,5 +1,4 @@
 //! Reclaim composers after exact retirement or under the window's soft limit.
-use morino_api::SessionKey;
 use nsh_core::prelude::untracked;
 
 use super::{HostId, SessionComposerHost, SessionsWindowState};
@@ -41,14 +40,6 @@ impl ComposerReclaim<'_> {
 }
 
 impl SessionsWindowState {
-    pub fn retire_composer(&self, key: &SessionKey, incarnation: Option<u64>) {
-        for host in self.hosts.get_untracked() {
-            if &host.id.key == key && host.id.incarnation == incarnation {
-                host.retired.set(true);
-            }
-        }
-    }
-
     pub fn collect_retired_composers(&self, published: &[SessionRow]) {
         self.hosts.with_untracked(|hosts| {
             for host in hosts {

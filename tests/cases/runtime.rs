@@ -49,10 +49,10 @@ use morino_ui_git::{
 use morino_ui_sessions::{
     controller::{
         SessionController,
-        details::{Details, WarmReadings},
+        sync::details::{Details, WarmReadings},
     },
+    plugin::{SessionsHandle, SessionsPublication, SessionsWorkspaceOwner as _},
     reading::viewport_cache::Cache,
-    runtime::{SessionsHandle, SessionsPublication, SessionsWorkspaceOwner as _},
 };
 use morino_ui_workspace::snapshot::{RemoveProject, Snapshot, Status};
 

@@ -3,7 +3,6 @@ use std::{cell::Cell, rc::Rc};
 
 use morino_api::SessionKey;
 use morino_plugin_sdk::i18n::message::UiText;
-use morino_ui_surface::frame::LeafId;
 use nsh_core::{element::reactive::create_root, prelude::*};
 
 use super::{HOST_SOFT_LIMIT, HostId, HostModel, SessionComposerHost, SessionsWindowState};
@@ -28,25 +27,6 @@ pub struct ComposerHostContext {
 }
 
 impl SessionsWindowState {
-    pub fn selected_composer(
-        &self,
-        key: &SessionKey,
-        incarnation: Option<u64>,
-        placed_here: impl Fn(&HostId) -> bool,
-    ) -> Option<SessionComposerHost> {
-        self.hosts.with(|hosts| {
-            hosts
-                .iter()
-                .find(|h| {
-                    h.id.key == *key
-                        && h.id.incarnation == incarnation
-                        && !h.retired.get()
-                        && placed_here(&h.id)
-                })
-                .cloned()
-        })
-    }
-
     pub fn composer_needs_placement(&self, id: &HostId, published: impl FnOnce() -> bool) -> bool {
         self.hosts.with(|hs| {
             hs.iter().find(|h| &h.id == id).is_some_and(|h| {
@@ -213,17 +193,6 @@ impl SessionsWindowState {
                 host.dispose();
             }
         }
-    }
-
-    pub fn composer_leaf(
-        &self,
-        id: &HostId,
-        published: impl FnOnce() -> bool,
-        place: impl FnOnce() -> Option<LeafId>,
-    ) -> Option<LeafId> {
-        self.composer_needs_placement(id, published)
-            .then(place)
-            .flatten()
     }
 }
 

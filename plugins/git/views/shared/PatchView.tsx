@@ -211,7 +211,7 @@ export function PatchView(props: PatchViewProps) {
                 tintColor={token(
                   props.content()?.kind === "conflict"
                     ? "git-conflict"
-                    : "muted-foreground",
+                    : "icon",
                 )}
               />
               <Text class={`${TYPE.secondary} text-muted-foreground text-center`}>

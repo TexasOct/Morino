@@ -1,10 +1,21 @@
 //! Published demand and status for the saved-history paging owner.
 
-use morino_api::ErrorCode;
+use morino_api::{ErrorCode, SessionKey};
 
 use crate::controller::mailbox::PagingView;
 
 pub mod projection;
+
+/// Exact reading identity: session, history generation and row scope.
+pub type ReadingSource = (SessionKey, Option<u64>, Option<u64>);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HistoryTrigger {
+    /// Layout is filling space, not changing the reader's follow intent.
+    ViewportFill,
+    /// Explicit reader intent pauses following.
+    Reader,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryDemand {

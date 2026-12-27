@@ -1,6 +1,6 @@
 import { LAYOUT } from "@morino/kit";
 import type { AppAction, SettingsCategory } from "@morino/sdk";
-import { windowSize } from "nsh";
+import { effect, windowSize } from "nsh";
 import {
   MorinoCore,
   MorinoHost,
@@ -8,6 +8,7 @@ import {
   MorinoNotifications,
   MorinoPreferences,
   MorinoRuntime,
+  MorinoSurface,
   MorinoUpdates,
 } from "morino-client/native";
 import { dispatch } from "@/host/actions";
@@ -74,8 +75,7 @@ import {
   workspaceOverride,
   workspaceReady,
 } from "@/state/workspace";
-import { syncCloseCustody } from "@/surface/close/custody";
-import { setFrameViewportMetrics, syncSurfaceFromCore } from "@/surface/store";
+import { attachLiveSurface, setFrameViewportMetrics } from "@/surface/store";
 
 export * from "@/state/layout";
 export * from "@/state/preferences";
@@ -151,6 +151,27 @@ defineFrontendSlice("projection", {
 
 let pluginsInstalled = false;
 let workspaceBootStarted = false;
+let hostCommandsStop: (() => void) | null = null;
+
+/** Reactively pushes window geometry and focus facts to the Rust core without polling. */
+export function bindHostViewSync() {
+  let lastKey = "";
+  effect(() => {
+    const size = windowSize();
+    const compact = isCompactLayout();
+    const singlePane = isSinglePaneLayout();
+    const kb = isKeyboardVisible();
+    const fg = isWindowForeground();
+    const key = `${size.width}:${size.height}:${compact ? 1 : 0}:${singlePane ? 1 : 0}:${kb ? 1 : 0}:${fg ? 1 : 0}`;
+    if (key === lastKey) return;
+    lastKey = key;
+    try {
+      MorinoCore.syncHostView(size.width, size.height, compact, singlePane, kb, fg);
+    } catch {
+      // Isolated previews may omit the native core.
+    }
+  });
+}
 
 export function initAppStore(autoConnect = true) {
   applyRustTheme(preferences());
@@ -173,8 +194,8 @@ export function initAppStore(autoConnect = true) {
   if (workspaceBootStarted) return;
   workspaceBootStarted = true;
   queueMicrotask(() => {
-    const drainCoreCommands = () => {
-      for (const command of MorinoCore.takeHostCommands()) {
+    const dispatchHostCommands = (commands: ReturnType<typeof MorinoCore.takeHostCommands>) => {
+      for (const command of commands) {
         try {
           const payload = JSON.parse(command.payloadJson) as Record<string, unknown>;
           void dispatch({ ...payload, type: command.action } as AppAction);
@@ -183,22 +204,18 @@ export function initAppStore(autoConnect = true) {
         }
       }
     };
-    setInterval(drainCoreCommands, 60);
-    setInterval(() => {
-      syncSurfaceFromCore();
-      syncCloseCustody();
-    }, 80);
-    setInterval(() => {
-      const size = windowSize();
-      MorinoCore.syncHostView(
-        size.width,
-        size.height,
-        isCompactLayout(),
-        isSinglePaneLayout(),
-        isKeyboardVisible(),
-        isWindowForeground(),
-      );
-    }, 120);
+    if (!hostCommandsStop) {
+      try {
+        hostCommandsStop = MorinoCore.onHostCommands(dispatchHostCommands);
+      } catch {
+        // Isolated tests may omit the live native host command bridge.
+      }
+    }
+    MorinoSurface.subscribe()
+      .then((accessor) => {
+        attachLiveSurface(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => attachLiveSurface(null));
     runtimeInfo.set(MorinoRuntime.info());
     locales.set(MorinoI18n.supportedLocales());
     MorinoPreferences.state()

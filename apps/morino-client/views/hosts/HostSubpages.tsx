@@ -77,7 +77,7 @@ export function ProjectsSubpage(props: {
           class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${!props.showArchived() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: !props.showArchived() ? glassLiftedShadow() : undefined }}
         >
-          <Icon name="folder" size={12} tintColor={token(!props.showArchived() ? "foreground" : "muted-foreground")} />
+          <Icon name="folder" size={12} tintColor={token(!props.showArchived() ? "icon-active" : "icon")} />
           <Text class={`${TYPE.secondary} ${!props.showArchived() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
             {`${t("navigator-projects")} ${activeProjects().length}`}
           </Text>
@@ -89,7 +89,7 @@ export function ProjectsSubpage(props: {
           class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${props.showArchived() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: props.showArchived() ? glassLiftedShadow() : undefined }}
         >
-          <Icon name="archive" size={12} tintColor={token(props.showArchived() ? "foreground" : "muted-foreground")} />
+          <Icon name="archive" size={12} tintColor={token(props.showArchived() ? "icon-active" : "icon")} />
           <Text class={`${TYPE.secondary} ${props.showArchived() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
             {`${t("navigator-host-archived-projects")} ${archivedProjects().length}`}
           </Text>
@@ -125,7 +125,7 @@ export function ProjectsSubpage(props: {
                   <Icon
                     name={project().archived ? "archive" : "folder"}
                     size={14}
-                    tintColor={token("muted-foreground")}
+                    tintColor={token("icon")}
                   />
                   <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
                     {project().title}
@@ -139,7 +139,7 @@ export function ProjectsSubpage(props: {
                         onPress={() => props.onRenameProject(props.target(), project())}
                         class={`items-center justify-center rounded-full hover:bg-foreground/10 ${isCompactLayout() ? "h-10 w-10" : "h-7 w-7"} ${MOTION_CLASS.iconButton}`}
                       >
-                        <Icon name="pencil" size={isCompactLayout() ? 15 : 12} tintColor={token("muted-foreground")} />
+                        <Icon name="pencil" size={isCompactLayout() ? 15 : 12} tintColor={token("icon")} />
                       </BaseButton>
                       <BaseButton
                         testID="host-project-archive"
@@ -155,7 +155,7 @@ export function ProjectsSubpage(props: {
                         <Icon
                           name={project().archived ? "undo-2" : "archive"}
                           size={isCompactLayout() ? 15 : 12}
-                          tintColor={token("muted-foreground")}
+                          tintColor={token("icon")}
                         />
                       </BaseButton>
                     </View>
@@ -234,7 +234,7 @@ export function DevicesSubpage(props: {
                   </If>
                   <View class="flex-row w-full min-h-[48px] items-center justify-between gap-2.5 px-4 py-3">
                     <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                      <Icon name="link" size={15} tintColor={token(device().connected ? "status-done" : "muted-foreground")} />
+                      <Icon name="link" size={15} tintColor={token(device().connected ? "status-done" : "icon")} />
                       <View class="flex-col flex-1 min-w-0 gap-0.5">
                         <View class="flex-row items-center gap-1.5 min-w-0">
                           <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
@@ -437,7 +437,7 @@ export function TransportSubpage(props: {
           class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${draftMode() === "direct" ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: draftMode() === "direct" ? glassLiftedShadow() : undefined }}
         >
-          <Icon name="globe" size={12} tintColor={token(draftMode() === "direct" ? "foreground" : "muted-foreground")} />
+          <Icon name="globe" size={12} tintColor={token(draftMode() === "direct" ? "icon-active" : "icon")} />
           <Text class={`${TYPE.secondary} ${draftMode() === "direct" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
             {t("navigator-transport-mode-direct")}
           </Text>
@@ -450,7 +450,7 @@ export function TransportSubpage(props: {
           class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${draftMode() === "relay" ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: draftMode() === "relay" ? glassLiftedShadow() : undefined }}
         >
-          <Icon name="cloud" size={12} tintColor={token(draftMode() === "relay" ? "foreground" : "muted-foreground")} />
+          <Icon name="cloud" size={12} tintColor={token(draftMode() === "relay" ? "icon-active" : "icon")} />
           <Text class={`${TYPE.secondary} ${draftMode() === "relay" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
             {t("navigator-transport-mode-relay")}
           </Text>
@@ -513,7 +513,7 @@ export function TransportSubpage(props: {
                 <Icon
                   name={draftProvider() === "cloudflare_worker" ? "check" : "cloud"}
                   size={14}
-                  tintColor={token(draftProvider() === "cloudflare_worker" ? "primary" : "muted-foreground")}
+                  tintColor={token(draftProvider() === "cloudflare_worker" ? "icon-active" : "icon")}
                 />
                 <View class="flex-col flex-1 min-w-0 gap-0.5">
                   <Text class={`${TYPE.workspace} font-medium text-foreground`}>
@@ -529,7 +529,7 @@ export function TransportSubpage(props: {
                 testID="host-transport-provider-tailscale"
                 class="flex-row w-full items-center gap-3 px-4 py-3 opacity-60"
               >
-                <Icon name="globe" size={14} tintColor={token("muted-foreground")} />
+                <Icon name="globe" size={14} tintColor={token("icon")} />
                 <View class="flex-col flex-1 min-w-0 gap-0.5">
                   <View class="flex-row items-center gap-2">
                     <Text class={`${TYPE.workspace} font-medium text-foreground`}>

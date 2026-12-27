@@ -16,7 +16,51 @@ use super::{
 };
 
 impl SurfaceCore {
-    pub(super) fn sync_panel_presentations(&self) {
+    /// Subscribes the caller's reactive `effect` owner to every frame signal
+    /// that can affect projected titles, dirty flags, statuses, inline editors,
+    /// tab menus, add menus, primary hydration, or workspace resources.
+    pub(crate) fn track_reactive_surface(&self) {
+        let Ok(frame) = self.frame.try_borrow() else {
+            return;
+        };
+        let state = frame.state();
+        let snap = state.snapshot();
+        snap.locale.with(|_| {});
+        let _ = snap.connected.get();
+        let _ = snap.workspace_id.get();
+
+        let empty = state
+            .stages()
+            .iter()
+            .all(|stage| stage.panes.values().all(|pane| pane.items.is_empty()));
+        for provider in state.registry().providers() {
+            let _ = provider.workspace_resources();
+            if empty && provider.descriptor().slot == SurfaceSlot::Tiling && provider.descriptor().primary_candidate {
+                let _ = provider.initial_workspace_resources();
+            }
+        }
+        let _ = state.add_menu_entries();
+        for instance in state
+            .instances()
+            .filter(|instance| !self.is_headless_kind(instance.kind))
+        {
+            if let Some(presentation) = instance.instance.tab_presentation() {
+                let _ = presentation.title.get();
+                let _ = presentation.dirty.get();
+            }
+            if let Some(status) = instance.instance.tab_status() {
+                let _ = status.get();
+            }
+            if let Some(editor) = instance.instance.tab_inline_editor() {
+                let _ = editor.active.get();
+            }
+            for entry in instance.instance.tab_menu_entries() {
+                let _ = (entry.disabled)();
+            }
+        }
+    }
+
+    pub(crate) fn sync_panel_presentations(&self) {
         let updates = {
             let frame = self.frame.borrow();
             let state = frame.state();
@@ -444,7 +488,7 @@ impl SurfaceCore {
         let display_key = key.unwrap_or_else(|| format!("{kind}:{seq}"));
         let id = format!("{kind}-{seq}");
         let resource = ResourceKey::new(
-            Box::leak(kind.clone().into_boxed_str()),
+            super::intern_panel_kind(state, &kind),
             display_key
                 .split_once(':')
                 .map(|(_, key)| key.to_owned())

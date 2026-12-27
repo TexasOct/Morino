@@ -359,20 +359,6 @@ impl Binding {
         }
     }
 
-    pub(super) fn matches_send(&self, gesture: &EditorEvent) -> bool {
-        !gesture.marked
-            && !self.marked
-            && self.quarantine.is_none()
-            && self.adopted.as_ref().is_some_and(|(proposal, snapshot)| {
-                gesture.request_id == Some(proposal.request.request_id)
-                    && gesture.source.as_ref() == Some(&proposal.source)
-                    && gesture.authority_request == Some(proposal.authority_request)
-                    && gesture.current.editable
-                    && snapshot.editable
-                    && gesture.current.text == snapshot.text
-            })
-    }
-
     /// A pending props update does not revoke an already observed editable owner.
     pub fn owns_editable_source(&self, source: &Source, authority: u64) -> bool {
         self.quarantine.is_none()

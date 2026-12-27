@@ -56,6 +56,14 @@ impl RowId {
     pub fn namespace(self) -> u64 {
         self.0
     }
+
+    pub fn display_key(self) -> u64 {
+        self.1.0
+    }
+
+    pub fn key_string(self) -> String {
+        format!("{}:{}", self.0, self.1.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +93,6 @@ pub struct Section {
 }
 
 impl Section {
-    pub(crate) fn is_attachment(&self) -> bool {
-        self.image.is_some() || self.file.is_some()
-    }
-
     pub fn formatted_display(&self) -> Option<Cow<'_, str>> {
         if let Some(formatted) = &self.formatted {
             return Some(Cow::Borrowed(formatted.as_ref()));
@@ -175,6 +179,13 @@ impl TranscriptRow {
 
 // Test fixtures may edit a private copy. Production consumers only borrow the
 // immutable record, so a shared row cannot silently mutate behind an item signal.
+#[cfg(test)]
+impl TranscriptRow {
+    pub(crate) fn from_test_record(record: RowRecord) -> Self {
+        Self(Arc::new(record))
+    }
+}
+
 #[cfg(test)]
 impl std::ops::DerefMut for TranscriptRow {
     fn deref_mut(&mut self) -> &mut Self::Target {

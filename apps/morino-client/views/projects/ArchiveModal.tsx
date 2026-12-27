@@ -90,7 +90,7 @@ export function ArchiveModal() {
         {/* Header: inbox marker + title + localized subtitle + top-right close button */}
         <View class={`flex-row flex-none items-center gap-3 ${compact() ? "px-4" : "px-5"} py-4 border-b border-border/40`}>
           <View class="h-9 w-9 flex-none items-center justify-center rounded-[10px] bg-inset">
-            <Icon name="inbox" size={16} tintColor={token("muted-foreground")} />
+            <Icon name="inbox" size={16} tintColor={token("icon")} />
           </View>
           <View class="flex-col flex-1 min-w-0 gap-0.5">
             <Text class={`${TYPE.heading} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
@@ -107,14 +107,14 @@ export function ArchiveModal() {
             onPress={dismiss}
             class={`flex-none items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${platform.desktop ? "h-7 w-7" : "h-10 w-10"}`}
           >
-            <Icon name="close" size={platform.desktop ? 13 : 16} tintColor={token("muted-foreground")} />
+            <Icon name="close" size={platform.desktop ? 13 : 16} tintColor={token("icon")} />
           </BaseButton>
         </View>
 
         {/* Controls: search input with leading search icon + scrollable host filter pills */}
         <View class={`flex-col flex-none gap-2.5 ${compact() ? "px-4" : "px-5"} py-3`}>
           <View class={`flex-row items-center gap-2 rounded-full border border-input bg-composer px-3.5 ${platform.desktop ? "h-9" : "h-11"}`}>
-            <Icon name="search" size={14} tintColor={token("muted-foreground")} />
+            <Icon name="search" size={14} tintColor={token("icon")} />
             <Input
               testID="archive-dialog-search"
               value={archiveQuery()}
@@ -195,7 +195,7 @@ export function ArchiveModal() {
                         <Icon
                           name={archiveQuery().trim() || archiveHostFilter() !== null ? "search" : "inbox"}
                           size={18}
-                          tintColor={token("muted-foreground")}
+                          tintColor={token("icon")}
                         />
                         <Text class={`${TYPE.mobileMeta} text-muted-foreground`}>
                           {archiveQuery().trim() || archiveHostFilter() !== null
@@ -231,7 +231,7 @@ export function ArchiveModal() {
                           class={`${compact() ? "h-9 px-3.5" : "h-7 px-3"} flex-none flex-row items-center gap-1.5 ${GLASS_CLASS.pill} ${!entry().online || archiveRestoringKey() !== null ? "opacity-45" : ""}`}
                           style={{ boxShadow: glassShadow() }}
                         >
-                          <Icon name="undo-2" size={ICON_SIZE.xs()} tintColor={token("foreground")} />
+                          <Icon name="undo-2" size={ICON_SIZE.xs()} tintColor={token("icon-active")} />
                           <Text class={`${TYPE.secondary} font-medium text-foreground`}>
                             {entry().online ? t("navigator-restore-workspace") : t("navigator-host-offline")}
                           </Text>
@@ -243,7 +243,7 @@ export function ArchiveModal() {
               }
             >
               <View testID="archive-dialog-loading" class="flex-col items-center justify-center gap-2 py-10">
-                <Spinner size={18} tintColor={token("muted-foreground")} />
+                <Spinner size={18} tintColor={token("icon")} />
                 <Text class={`${TYPE.mobileMeta} text-muted-foreground`}>
                   {t("navigator-archive-loading")}
                 </Text>

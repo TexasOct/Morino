@@ -198,7 +198,7 @@ function BrowserHeaderLeading(props: { ctx: PanelRenderContext }) {
         onPress={() => ctrl.back()}
         class={headerButtonClass(canBack())}
       >
-        <Icon name="arrow-left" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="arrow-left" size={14} tintColor={token("icon")} />
       </BaseButton>
       <BaseButton
         testID="browser-forward"
@@ -208,7 +208,7 @@ function BrowserHeaderLeading(props: { ctx: PanelRenderContext }) {
         onPress={() => ctrl.forward()}
         class={headerButtonClass(canForward())}
       >
-        <Icon name="arrow-right" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="arrow-right" size={14} tintColor={token("icon")} />
       </BaseButton>
       <BaseButton
         testID="browser-reload"
@@ -221,7 +221,7 @@ function BrowserHeaderLeading(props: { ctx: PanelRenderContext }) {
         <Icon
           name={ctrl.loading() ? "circle-x" : "refresh-cw"}
           size={13}
-          tintColor={token("muted-foreground")}
+          tintColor={token("icon")}
         />
       </BaseButton>
       <View
@@ -277,7 +277,7 @@ function BrowserHeaderActions(props: { ctx: PanelRenderContext }) {
         <Icon
           name={ctrl.copied() ? "check" : "copy"}
           size={14}
-          tintColor={token(ctrl.copied() ? "status-done" : "muted-foreground")}
+          tintColor={token(ctrl.copied() ? "status-done" : "icon")}
         />
       </BaseButton>
       <If when={showClearData()}>
@@ -289,7 +289,7 @@ function BrowserHeaderActions(props: { ctx: PanelRenderContext }) {
           onPress={() => ctrl.clearSiteData()}
           class={headerButtonClass(webviewReady())}
         >
-          <Icon name="trash" size={14} tintColor={token("muted-foreground")} />
+          <Icon name="trash" size={14} tintColor={token("icon")} />
         </BaseButton>
       </If>
       <BaseButton
@@ -300,7 +300,7 @@ function BrowserHeaderActions(props: { ctx: PanelRenderContext }) {
         onPress={() => ctrl.openDevTools()}
         class={headerButtonClass(webviewReady())}
       >
-        <Icon name="code" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="code" size={14} tintColor={token("icon")} />
       </BaseButton>
     </View>
   );
@@ -330,7 +330,7 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
               onPress={() => ctrl.navError.set(null)}
               class="h-6 w-6 flex-none items-center justify-center rounded-full hover:bg-foreground/7 focus-visible:outline-2 focus-visible:outline-ring"
             >
-              <Icon name="close" size={12} tintColor={token("muted-foreground")} />
+              <Icon name="close" size={12} tintColor={token("icon")} />
             </BaseButton>
           </View>
         )}
@@ -345,7 +345,7 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
           else={
             <View class="flex-1 items-center justify-center p-6 gap-2.5 bg-pane">
               <View class="h-10 w-10 items-center justify-center rounded-[12px] bg-inset border border-border/45">
-                <Icon name="browser" size={20} tintColor={token("muted-foreground")} />
+                <Icon name="browser" size={20} tintColor={token("icon")} />
               </View>
               <Text class="text-[12.5px] text-muted-foreground">
                 {tr("browser-unavailable")}
@@ -361,7 +361,7 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
                 class="flex-1 items-center justify-center p-6 gap-3 bg-pane"
               >
                 <View class="h-10 w-10 items-center justify-center rounded-[12px] bg-inset border border-border/45">
-                  <Icon name="browser" size={20} tintColor={token("muted-foreground")} />
+                  <Icon name="browser" size={20} tintColor={token("icon")} />
                 </View>
                 <Text class="text-[12.5px] text-muted-foreground">
                   {tr("browser-address")}

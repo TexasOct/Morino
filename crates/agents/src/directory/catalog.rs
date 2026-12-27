@@ -40,15 +40,13 @@ impl AgentDirectory {
             .as_ref()
             .map(|(registry, _)| {
                 registry
-                    .capture_current_authority()
-                    .map(|authority| {
-                        (
-                            id.clone(),
-                            authority.session_epochs.get(id).copied().unwrap_or(0),
-                        )
-                    })
-                    .map_err(|error| AgentCatalogError::Denied {
-                        detail: error.to_string(),
+                    .committed_session_epoch(id)
+                    .map(|epoch| (id.clone(), epoch.unwrap_or(0)))
+                    .map_err(|error| match error.code {
+                        ErrorCode::Busy => AgentCatalogError::RegistryBusy,
+                        _ => AgentCatalogError::Denied {
+                            detail: error.to_string(),
+                        },
                     })
             })
             .transpose()?;

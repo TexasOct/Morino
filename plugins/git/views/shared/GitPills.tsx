@@ -85,6 +85,12 @@ export function BranchChip(props: {
       : props.fullRef
         ? branchLaneToken(props.fullRef)
         : "foreground";
+  const iconColorTok = (): GitUiColorToken =>
+    props.muted
+      ? "icon"
+      : props.fullRef
+        ? branchLaneToken(props.fullRef)
+        : "icon-active";
   return (
     <View
       testID={props.testID}
@@ -99,7 +105,7 @@ export function BranchChip(props: {
       <Icon
         name={props.icon ?? "git-branch"}
         size={ICON_SIZE.xs()}
-        tintColor={colorToken(colorTok())}
+        tintColor={colorToken(iconColorTok())}
       />
       <Text
         class={`${isTouchCompact() ? TYPE.secondary : TYPE.caption} font-medium truncate`}

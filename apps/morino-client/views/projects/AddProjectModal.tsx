@@ -303,7 +303,7 @@ function Keycap(props: { label?: string; icon?: "corner-down-left" }) {
           </Text>
         }
       >
-        <Icon name={asIconName(props.icon)} size={10} tintColor={token("muted-foreground")} />
+        <Icon name={asIconName(props.icon)} size={10} tintColor={token("icon")} />
       </If>
     </View>
   );
@@ -380,10 +380,10 @@ function AddProjectHostPicker() {
               >
                 {activeLabel()}
               </Text>
-              <Icon name="chevron-down" size={11} tintColor={token("muted-foreground")} />
+              <Icon name="chevron-down" size={11} tintColor={token("icon")} />
             </View>
           }
-          popupClass={`min-w-[220px] max-w-[290px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+          popupClass={`min-w-[220px] max-w-[290px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
           popupStartingClass={MOTION_CLASS.menuStartingDown}
           popupEndingClass={MOTION_CLASS.menuEndingDown}
         >
@@ -476,7 +476,7 @@ function AddProjectModalBody() {
         <Icon
           name={icon}
           size={13}
-          tintColor={token(active() ? "foreground" : "muted-foreground")}
+          tintColor={token(active() ? "icon-active" : "icon")}
         />
         <Text
           class={`${TYPE.secondary} ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}
@@ -522,7 +522,7 @@ function AddProjectModalBody() {
         <View class="gap-2.5">
           <View class="flex-row items-center gap-2">
             <View class={`flex-1 min-w-0 ${isTouchCompact() ? "h-11" : "h-9"} flex-row items-center gap-2 rounded-full border border-input bg-composer px-3 focus-within:border-foreground/30`}>
-              <Icon name="search" size={14} tintColor={token("muted-foreground")} />
+              <Icon name="search" size={14} tintColor={token("icon")} />
               <Input
                 testID="add-project-path"
                 value={addPath()}
@@ -550,7 +550,7 @@ function AddProjectModalBody() {
                   }}
                   class="h-5 w-5 items-center justify-center rounded-full hover:bg-foreground/10 flex-none"
                 >
-                  <Icon name="close" size={11} tintColor={token("muted-foreground")} />
+                  <Icon name="close" size={11} tintColor={token("icon")} />
                 </BaseButton>
               </If>
             </View>
@@ -561,7 +561,7 @@ function AddProjectModalBody() {
                 onPress={pickProjectFolder}
                 class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/60 bg-secondary px-3.5 hover:bg-hover ${MOTION_CLASS.button}`}
               >
-                <Icon name="folder-open" size={14} tintColor={token("foreground")} />
+                <Icon name="folder-open" size={14} tintColor={token("icon-active")} />
                 <Text class={`${TYPE.small} font-medium text-foreground`} style={uiTypeStyle("small", { fontWeight: 500 })}>
                   {t("add-project-browse")}
                 </Text>
@@ -586,7 +586,7 @@ function AddProjectModalBody() {
                           <Icon
                             name={browseUnsupported() ? "alert-circle" : "folder"}
                             size={18}
-                            tintColor={token("muted-foreground")}
+                            tintColor={token("icon")}
                           />
                           <Text
                             class={`${TYPE.small} text-muted-foreground text-center`}
@@ -622,7 +622,7 @@ function AddProjectModalBody() {
                                     <Icon
                                       name={entry().isGitRepo ? "git-branch" : "folder"}
                                       size={ICON_SIZE.md()}
-                                      tintColor={token(entry().isGitRepo ? "primary" : "muted-foreground")}
+                                      tintColor={token(entry().isGitRepo ? "icon-active" : "icon")}
                                     />
                                   </View>
                                   <View class="flex-1 min-w-0 flex-col gap-[1px]">
@@ -650,7 +650,7 @@ function AddProjectModalBody() {
                                   onPress={() => drillIntoEntry(entry())}
                                   class="h-7 w-7 mr-1 flex-none items-center justify-center rounded-full hover:bg-foreground/10"
                                 >
-                                  <Icon name="chevron-right" size={13} tintColor={token("muted-foreground")} />
+                                  <Icon name="chevron-right" size={13} tintColor={token("icon")} />
                                 </BaseButton>
                               </View>
                             );
@@ -661,7 +661,7 @@ function AddProjectModalBody() {
                   }
                 >
                   <View class="flex-1 items-center justify-center gap-2 px-6">
-                    <Icon name="alert-circle" size={18} tintColor={token("muted-foreground")} />
+                    <Icon name="alert-circle" size={18} tintColor={token("icon")} />
                     <Text class={`${TYPE.small} text-muted-foreground text-center`} style={uiTypeStyle("small")}>
                       {browseError() ?? ""}
                     </Text>
@@ -670,7 +670,7 @@ function AddProjectModalBody() {
               }
             >
               <View class="flex-1 items-center justify-center gap-2 px-6">
-                <Spinner size={18} tintColor={token("muted-foreground")} />
+                <Spinner size={18} tintColor={token("icon")} />
                 <Text class={`${TYPE.small} text-muted-foreground`} style={uiTypeStyle("small")}>
                   {t("add-project-loading-folders")}
                 </Text>
@@ -717,7 +717,7 @@ function AddProjectModalBody() {
                   onPress={pickParentFolder}
                   class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/60 bg-secondary px-3 hover:bg-hover ${MOTION_CLASS.button}`}
                 >
-                  <Icon name="folder-open" size={14} tintColor={token("foreground")} />
+                  <Icon name="folder-open" size={14} tintColor={token("icon-active")} />
                   <Text class={`${TYPE.small} font-medium text-foreground`} style={uiTypeStyle("small", { fontWeight: 500 })}>
                     {t("add-project-browse")}
                   </Text>
@@ -765,7 +765,7 @@ function AddProjectModalBody() {
                   onPress={pickParentFolder}
                   class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/60 bg-secondary px-3 hover:bg-hover ${MOTION_CLASS.button}`}
                 >
-                  <Icon name="folder-open" size={14} tintColor={token("foreground")} />
+                  <Icon name="folder-open" size={14} tintColor={token("icon-active")} />
                   <Text class={`${TYPE.small} font-medium text-foreground`} style={uiTypeStyle("small", { fontWeight: 500 })}>
                     {t("add-project-browse")}
                   </Text>
@@ -792,7 +792,7 @@ function AddProjectModalBody() {
 
       <If when={(addMode() === "clone" || addMode() === "new-folder") && preview().length > 0}>
         <View class="flex-row items-center gap-2 rounded-[10px] border border-border/40 bg-inset/60 px-3 py-2">
-          <Icon name="folder" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="folder" size={13} tintColor={token("icon")} />
           <Text class={`flex-1 min-w-0 truncate ${TYPE.workspaceMetadata} text-muted-foreground`} style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}>
             {preview()}
           </Text>
@@ -801,7 +801,7 @@ function AddProjectModalBody() {
 
       <If when={addBusy()}>
         <View class="flex-row items-center gap-2">
-          <Spinner size={13} tintColor={token("muted-foreground")} />
+          <Spinner size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.secondary} text-muted-foreground`} style={uiTypeStyle("secondary")}>
             {addMode() === "clone" ? t("add-project-cloning") : t("add-project-creating-folder")}
           </Text>
@@ -849,7 +849,7 @@ export function AddProjectModal() {
       description={t("navigator-add-project-folder")}
       icon={
         <View class="h-9 w-9 items-center justify-center rounded-[10px] bg-inset border border-border/50">
-          <Icon name="folder-plus" size={16} tintColor={token("muted-foreground")} />
+          <Icon name="folder-plus" size={16} tintColor={token("icon")} />
         </View>
       }
       headerExtra={<AddProjectHostPicker />}

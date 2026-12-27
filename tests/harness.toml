@@ -1549,7 +1549,7 @@ globs = [
     "apps/morino-client/views/state/registry.ts",
     "apps/morino-client/views/state/index.ts",
     "apps/morino-client/views/surface/store.ts",
-    "plugins/sessions/tsx/index.tsx",
+    "plugins/sessions/views/index.tsx",
 ]
 name = "client-tsx-contract-bridge"
 surfaces = ["client-tsx"]

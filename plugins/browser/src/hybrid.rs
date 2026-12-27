@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashSet},
 };
 
 use morino_domain::workspace::BrowserUrl;
@@ -113,33 +113,47 @@ impl BrowserBackend {
     }
 }
 
-/// Per-panel lifecycle transition counters.
+/// Aggregate lifecycle transition counters with live instance tracking.
 #[derive(Default)]
 struct LifecycleStats {
-    /// Number of `shown` transitions recorded.
+    /// Total `shown` transitions recorded.
     shown: u64,
-    /// Number of `hidden` transitions recorded.
+    /// Total `hidden` transitions recorded.
     hidden: u64,
-    /// Number of `disposed` transitions recorded.
+    /// Total `disposed` transitions recorded.
     disposed: u64,
+    /// Currently non-disposed panel resource ids.
+    active_instances: HashSet<String>,
 }
 
 impl LifecycleStats {
-    /// Records one lifecycle transition event.
-    fn record(&mut self, event: &str) {
+    /// Records one lifecycle transition event; returns `true` when disposed.
+    fn record(&mut self, resource_id: &str, event: &str) -> bool {
         match event {
-            "shown" => self.shown = self.shown.saturating_add(1),
-            "hidden" => self.hidden = self.hidden.saturating_add(1),
-            "disposed" => self.disposed = self.disposed.saturating_add(1),
-            _ => {}
+            "shown" => {
+                self.shown = self.shown.saturating_add(1);
+                self.active_instances.insert(resource_id.to_owned());
+                false
+            }
+            "hidden" => {
+                self.hidden = self.hidden.saturating_add(1);
+                self.active_instances.insert(resource_id.to_owned());
+                false
+            }
+            "disposed" => {
+                self.disposed = self.disposed.saturating_add(1);
+                self.active_instances.remove(resource_id);
+                true
+            }
+            _ => false,
         }
     }
 }
 
 /// Hybrid plugin descriptor for the Browser feature crate.
 struct BrowserHybridPlugin {
-    /// Lifecycle counters keyed by panel resource id.
-    lifecycle: RefCell<HashMap<String, LifecycleStats>>,
+    /// Aggregate lifecycle counters and active instance set.
+    lifecycle: RefCell<LifecycleStats>,
     /// Last normalized destination URL keyed by panel resource id.
     browser_urls: RefCell<BTreeMap<String, String>>,
 }
@@ -149,7 +163,7 @@ impl BrowserHybridPlugin {
     fn new() -> Self {
         crate::i18n::register();
         Self {
-            lifecycle: RefCell::new(HashMap::new()),
+            lifecycle: RefCell::new(LifecycleStats::default()),
             browser_urls: RefCell::new(BTreeMap::new()),
         }
     }
@@ -181,19 +195,16 @@ impl MorinoRustPlugin for BrowserHybridPlugin {
         match action {
             "status" | "ping" | "capabilities" => {
                 let stats = self.lifecycle.borrow();
-                let total_shown: u64 = stats.values().map(|s| s.shown).sum();
-                let total_hidden: u64 = stats.values().map(|s| s.hidden).sum();
-                let total_disposed: u64 = stats.values().map(|s| s.disposed).sum();
                 let urls = self.browser_urls.borrow().clone();
                 let value = json!({
                     "pluginId": self.id(),
                     "rustRequirements": self.capabilities(),
                     "workspaceKey": workspace_key,
                     "lifecycle": {
-                        "shown": total_shown,
-                        "hidden": total_hidden,
-                        "disposed": total_disposed,
-                        "instances": stats.len(),
+                        "shown": stats.shown,
+                        "hidden": stats.hidden,
+                        "disposed": stats.disposed,
+                        "instances": stats.active_instances.len(),
                     },
                     "urls": urls,
                 });
@@ -235,11 +246,10 @@ impl MorinoRustPlugin for BrowserHybridPlugin {
     }
 
     fn on_lifecycle(&self, resource_id: &str, event: &str) {
-        self.lifecycle
-            .borrow_mut()
-            .entry(resource_id.to_owned())
-            .or_default()
-            .record(event);
+        let disposed = self.lifecycle.borrow_mut().record(resource_id, event);
+        if disposed {
+            self.browser_urls.borrow_mut().remove(resource_id);
+        }
     }
 }
 

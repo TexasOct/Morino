@@ -230,7 +230,7 @@ fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
     assert!(adapter.snapshot().workspaces.contains(&definition));
 }
 
-fn open(root: &Path, generation: &str) -> (WorkspaceRegistryAdapter, SplitStorePaths) {
+pub(super) fn open(root: &Path, generation: &str) -> (WorkspaceRegistryAdapter, SplitStorePaths) {
     let paths = SplitStorePaths::new(root);
     let adapter =
         WorkspaceRegistryAdapter::open_or_init(paths.clone(), generation, backend_id()).unwrap();
@@ -239,7 +239,7 @@ fn open(root: &Path, generation: &str) -> (WorkspaceRegistryAdapter, SplitStoreP
 
 /// Registers a project and its first workspace: the two registry commands the
 /// guided creation page issues once its first prompt names the workspace.
-fn register_project_with_workspace(
+pub(super) fn register_project_with_workspace(
     adapter: &WorkspaceRegistryAdapter,
     root: PathBuf,
     display_name: &str,

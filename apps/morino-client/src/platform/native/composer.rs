@@ -17,7 +17,7 @@ use morino_ui_sessions::{
             EditorMeasure, EditorSnapshot, EventKind, PasteFailure, Selection,
         },
     },
-    style::{
+    composer::metrics::{
         dimension::{COMPOSER_INSET_BOTTOM, COMPOSER_INSET_X},
         typography::COMPOSER,
     },

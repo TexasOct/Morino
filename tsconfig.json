@@ -13,6 +13,8 @@
     "ui/kit/tsx/**/*.tsx",
     "plugins/*/tsx/**/*.ts",
     "plugins/*/tsx/**/*.tsx",
+    "plugins/sessions/views/**/*.ts",
+    "plugins/sessions/views/**/*.tsx",
     "ui/surface/tsx/**/*.ts",
     "ui/surface/tsx/**/*.tsx"
   ],

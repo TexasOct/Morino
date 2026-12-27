@@ -43,9 +43,9 @@ export function LiftedCardHeader(props: { panel: PanelInstance }) {
       </If>
       <View class="flex-row items-center gap-1 min-w-0 flex-1 h-full">
         <View class="flex-none" style={{ opacity: 0.45 }}>
-          <Icon name={asIconName("grip-vertical")} size={12} tintColor={token("muted-foreground")} />
+          <Icon name={asIconName("grip-vertical")} size={12} tintColor={token("icon")} />
         </View>
-        <Icon name={icon()} size={14} tintColor={token("foreground")} />
+        <Icon name={icon()} size={14} tintColor={token("icon-active")} />
         <If when={props.panel.status !== "idle"}>
           <StatusDot tone={panelStatusTone(props.panel.status)} size={6} />
         </If>
@@ -58,10 +58,10 @@ export function LiftedCardHeader(props: { panel: PanelInstance }) {
       </View>
       <View class="flex-row items-center gap-1 flex-none" style={{ opacity: 0.5 }}>
         <View class="h-[28px] w-[28px] items-center justify-center">
-          <Icon name="columns-2" size={14} tintColor={token("muted-foreground")} />
+          <Icon name="columns-2" size={14} tintColor={token("icon")} />
         </View>
         <View class="h-[28px] w-[28px] items-center justify-center">
-          <Icon name="close" size={14} tintColor={token("muted-foreground")} />
+          <Icon name="close" size={14} tintColor={token("icon")} />
         </View>
       </View>
     </View>

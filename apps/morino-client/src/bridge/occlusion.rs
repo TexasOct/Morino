@@ -45,12 +45,23 @@ impl MorinoOcclusion {
     /// Updates whether a TSX modal overlay currently covers native views.
     pub fn set_modal_active(active: bool, _cx: &mut ModuleCx) {
         MODAL_ACTIVE.store(active, Ordering::Release);
+        if let Some(core) = crate::core::client::ClientCore::current() {
+            core.sync_modal_occlusion();
+        }
+    }
+
+    /// Pushes pending TSX reason-lease changes into the Rust `Occlusion` owner
+    /// on the current engine commit.
+    pub fn sync(_cx: &mut ModuleCx) {
+        if let Some(core) = crate::core::client::ClientCore::current() {
+            core.sync_modal_occlusion();
+        }
     }
 
     /// Acquires one ref-counted overlay reason lease (`modal:*`, `settings`, `sidebar-overlay`, ...).
     ///
-    /// Syncs into the Rust `Occlusion` owner on the next `CoreSurfacePump` tick
-    /// because module calls execute outside the reactive runtime.
+    /// Call [`MorinoOcclusion::sync`] to flush into the Rust `Occlusion` owner
+    /// on the current engine commit.
     pub fn acquire(reason: String) {
         let Ok(mut map) = REASONS.lock() else {
             return;

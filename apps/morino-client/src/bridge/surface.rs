@@ -11,6 +11,27 @@ pub struct MorinoSurface;
 
 #[module]
 impl MorinoSurface {
+    /// Subscribes to the live projected surface layout, panels, focus, and drawer state.
+    pub fn subscribe(_cx: &mut ModuleCx) -> Signal<CoreSurfaceSnapshot> {
+        let state = global::<CoreSurfaceSnapshot>();
+        if let Some(core) = ClientCore::current() {
+            let snap = core.surface.snapshot();
+            LAST_PUBLISHED_REV.with(|cell| cell.set(Some(snap.revision)));
+            state.set(snap);
+        }
+        state
+    }
+
+    /// Flushes queued surface actions, close commands, and snapshots immediately
+    /// on the current engine commit.
+    pub fn flush(_cx: &mut ModuleCx) {
+        if let Some(core) = ClientCore::current()
+            && !core.headless
+        {
+            flush_surface_core(&core);
+        }
+    }
+
     /// Returns the current projected layout, panels, focus and drawer state.
     pub fn snapshot() -> CoreSurfaceSnapshot {
         let core = ClientCore::ensure_surface();
@@ -46,29 +67,62 @@ impl MorinoSurface {
         }
     }
 
-    /// Runs one Rust-owned tab context-menu entry.
-    pub fn invoke_tab_menu_entry(panel_id: String, entry_id: String) {
+    /// Runs one Rust-owned tab context-menu entry on the current engine commit.
+    pub fn invoke_tab_menu_entry(panel_id: String, entry_id: String, _cx: &mut ModuleCx) {
         let core = ClientCore::ensure_surface();
         if core.headless {
-            with_headless_runtime(|| invoke_tab_menu_entry(panel_id, entry_id));
-        } else {
-            invoke_tab_menu_entry(panel_id, entry_id);
+            with_headless_runtime(|| {
+                let trigger = FALLBACK_TRIGGER.with(|slot| *slot.borrow());
+                invoke_tab_menu_entry_for(&core.surface, &panel_id, &entry_id, trigger);
+            });
+            return;
         }
+        with_pump_owner(|| {
+            core.surface.refresh(&core.host_ui);
+            let trigger = FALLBACK_TRIGGER.with(|slot| *slot.borrow());
+            invoke_tab_menu_entry_for(&core.surface, &panel_id, &entry_id, trigger);
+            flush_surface_core(&core);
+        });
     }
 
-    /// Invokes one Rust-owned `+` add-menu entry on the surface pump owner.
-    pub fn invoke_add_menu(kind: String, id: String, placement: String) {
-        PENDING_ADD_MENU_INVOKES.with(|queue| {
-            queue.borrow_mut().push((kind, id, placement));
+    /// Invokes one Rust-owned `+` add-menu entry on the current engine commit.
+    pub fn invoke_add_menu(kind: String, id: String, placement: String, _cx: &mut ModuleCx) {
+        let core = ClientCore::ensure_surface();
+        if core.headless {
+            with_headless_runtime(|| {
+                core.surface
+                    .invoke_add_menu(&kind, &id, parse_placement(&placement));
+            });
+            return;
+        }
+        with_pump_owner(|| {
+            core.surface.refresh(&core.host_ui);
+            core.surface
+                .invoke_add_menu(&kind, &id, parse_placement(&placement));
+            flush_surface_core(&core);
         });
     }
 
     /// Forwards a panel action (such as `save`) to a Rust panel instance on
-    /// the surface pump owner.
-    pub fn send_to_panel(panel_id: String, action: String, payload_json: String) {
+    /// the current engine commit.
+    pub fn send_to_panel(
+        panel_id: String,
+        action: String,
+        payload_json: String,
+        _cx: &mut ModuleCx,
+    ) {
         let payload = serde_json::from_str(&payload_json).unwrap_or(serde_json::Value::Null);
-        PENDING_PANEL_ACTIONS.with(|queue| {
-            queue.borrow_mut().push((panel_id, action, payload));
+        let core = ClientCore::ensure_surface();
+        if core.headless {
+            with_headless_runtime(|| {
+                core.surface.send_to_panel(&panel_id, &action, &payload);
+            });
+            return;
+        }
+        with_pump_owner(|| {
+            core.surface.refresh(&core.host_ui);
+            core.surface.send_to_panel(&panel_id, &action, &payload);
+            flush_surface_core(&core);
         });
     }
 
@@ -143,12 +197,67 @@ fn tab_menu_entries_for(
 thread_local! {
     static FALLBACK_TRIGGER: std::cell::RefCell<Option<nsh_core::element::ElementRef>> =
         const { std::cell::RefCell::new(None) };
-    static PENDING_MENU_INVOKES: std::cell::RefCell<Vec<(String, String)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    static PENDING_ADD_MENU_INVOKES: std::cell::RefCell<Vec<(String, String, String)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    static PENDING_PANEL_ACTIONS: std::cell::RefCell<Vec<(String, String, serde_json::Value)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    static LAST_PUBLISHED_REV: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static CLOSE_POLL_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PUMP_OWNER: std::cell::RefCell<Option<Owner>> = const { std::cell::RefCell::new(None) };
+}
+
+fn with_pump_owner<R>(f: impl FnOnce() -> R) -> R {
+    let owner = PUMP_OWNER.with(|slot| *slot.borrow());
+    if let Some(owner) = owner {
+        owner.run(f)
+    } else {
+        f()
+    }
+}
+
+fn publish_surface_snapshot(surface: &crate::core::surface::SurfaceCore) {
+    let rev = surface.revision();
+    if LAST_PUBLISHED_REV.with(|cell| cell.get()) == Some(rev) {
+        return;
+    }
+    LAST_PUBLISHED_REV.with(|cell| cell.set(Some(rev)));
+    let snap = surface.snapshot();
+    untracked(|| {
+        let _ = global::<CoreSurfaceSnapshot>().try_set(snap);
+    });
+}
+
+fn ensure_close_job_poller(core: &std::rc::Rc<ClientCore>) {
+    if !core.surface.has_pending_close_jobs() {
+        return;
+    }
+    if CLOSE_POLL_ACTIVE.with(|cell| cell.replace(true)) {
+        return;
+    }
+    let core = core.clone();
+    spawn(async move {
+        loop {
+            nsh_core::element::timer(std::time::Duration::from_millis(16)).await;
+            with_pump_owner(|| {
+                core.surface.poll_close_jobs();
+                core.surface.sync_panel_presentations();
+                core.surface.notify_mutation();
+                publish_surface_snapshot(&core.surface);
+                super::core::flush_host_commands_for_core(Some(&core));
+            });
+            if !core.surface.has_pending_close_jobs() {
+                break;
+            }
+        }
+        CLOSE_POLL_ACTIVE.with(|cell| cell.set(false));
+    });
+}
+
+fn flush_surface_core(core: &std::rc::Rc<ClientCore>) {
+    with_pump_owner(|| {
+        core.sync_modal_occlusion();
+        core.surface.refresh(&core.host_ui);
+        core.surface.notify_mutation();
+        publish_surface_snapshot(&core.surface);
+        super::core::flush_host_commands_for_core(Some(core));
+        ensure_close_job_poller(core);
+    });
 }
 
 fn parse_placement(raw: &str) -> morino_ui_surface::plugin::PlacementHint {
@@ -164,11 +273,15 @@ fn parse_placement(raw: &str) -> morino_ui_surface::plugin::PlacementHint {
     }
 }
 
-/// Invokes one Rust-owned panel tab menu entry by id on the surface pump
-/// owner so `ambient::executor()` is always installed (e.g. for clipboard,
-/// async tasks, and inline-rename state updates).
+/// Invokes one Rust-owned panel tab menu entry by id when called from Rust.
+#[allow(dead_code)]
 pub fn invoke_tab_menu_entry(panel_id: String, entry_id: String) {
-    PENDING_MENU_INVOKES.with(|queue| queue.borrow_mut().push((panel_id, entry_id)));
+    let Some(core) = ClientCore::current() else {
+        return;
+    };
+    let trigger = FALLBACK_TRIGGER.with(|slot| *slot.borrow());
+    invoke_tab_menu_entry_for(&core.surface, &panel_id, &entry_id, trigger);
+    flush_surface_core(&core);
 }
 
 fn invoke_tab_menu_entry_for(
@@ -421,54 +534,67 @@ mod tests {
     }
 }
 
-/// Hosts the Rust surface pump inside the TSX tree so queued surface actions
-/// and core publications are applied while the engine's reactive runtime is active.
+/// Hosts the Rust surface pump inside the TSX tree, reactively publishing
+/// surface snapshots, workspace status rollups, and host commands without
+/// standing polling intervals.
 #[component]
 pub fn CoreSurfacePump() -> impl IntoElement {
     let anchor = nsh_core::element::element_ref();
     FALLBACK_TRIGGER.with(|slot| *slot.borrow_mut() = Some(anchor));
-    nsh_core::prelude::cleanup(|| {
+    LAST_PUBLISHED_REV.with(|cell| cell.set(None));
+    PUMP_OWNER.with(|slot| *slot.borrow_mut() = Some(Owner::current()));
+    let installed_core = ClientCore::current().filter(|core| !core.headless);
+    let cleanup_core = installed_core.clone();
+    nsh_core::prelude::cleanup(move || {
         FALLBACK_TRIGGER.with(|slot| {
             *slot.borrow_mut() = None;
         });
-    });
-    nsh_core::prelude::set_interval(std::time::Duration::from_millis(16), || {
-        if let Some(core) = ClientCore::current() {
-            core.sync_modal_occlusion();
-            // Drain queued surface actions (e.g. FocusPanel dispatched right
-            // before a tab-menu `rename`) BEFORE invoking the menu entry so the
-            // target panel is already active when rename opens.
-            core.surface.refresh(&core.host_ui);
-            let pending_menus =
-                PENDING_MENU_INVOKES.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
-            let pending_adds =
-                PENDING_ADD_MENU_INVOKES.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
-            let pending_actions =
-                PENDING_PANEL_ACTIONS.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
-            let ran_any = !pending_menus.is_empty()
-                || !pending_adds.is_empty()
-                || !pending_actions.is_empty();
-            if !pending_menus.is_empty() {
-                let trigger = FALLBACK_TRIGGER.with(|slot| *slot.borrow());
-                for (panel_id, entry_id) in pending_menus {
-                    invoke_tab_menu_entry_for(&core.surface, &panel_id, &entry_id, trigger);
-                }
-            }
-            for (kind, id, placement) in pending_adds {
-                core.surface
-                    .invoke_add_menu(&kind, &id, parse_placement(&placement));
-            }
-            for (panel_id, action, payload) in pending_actions {
-                core.surface.send_to_panel(&panel_id, &action, &payload);
-            }
-            if ran_any {
-                // Publish resulting state changes (e.g. inline_editor_active)
-                // on the same tick.
-                core.surface.refresh(&core.host_ui);
-            }
-            super::runtime::sync_workspace_snapshot_for_core(&core);
+        PUMP_OWNER.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+        LAST_PUBLISHED_REV.with(|cell| cell.set(None));
+        CLOSE_POLL_ACTIVE.with(|cell| cell.set(false));
+        if let Some(core) = &cleanup_core {
+            core.surface.install_mutation_signal(None);
         }
     });
+    if let Some(core) = installed_core {
+        let mutation_sig = signal(0u64);
+        core.surface.install_mutation_signal(Some(mutation_sig));
+
+        let core_surface = core.clone();
+        effect(move || {
+            let _ = mutation_sig.get();
+            core_surface.link.model.with(|_| {});
+            with_pump_owner(|| {
+                untracked(|| {
+                    core_surface.sync_modal_occlusion();
+                    core_surface.surface.refresh_reactive(&core_surface.host_ui);
+                    publish_surface_snapshot(&core_surface.surface);
+                    super::core::flush_host_commands_for_core(Some(&core_surface));
+                    ensure_close_job_poller(&core_surface);
+                });
+            });
+            core_surface.surface.track_reactive_surface();
+        });
+
+        let core_status = core.clone();
+        effect(move || {
+            let _ = mutation_sig.get();
+            core_status.link.model.with(|_| {});
+            let statuses = core_status.surface.workspace_statuses_tracked();
+            untracked(|| {
+                super::runtime::sync_workspace_snapshot_for_statuses(&core_status, statuses)
+            });
+        });
+
+        let core_cmds = core.clone();
+        let wake = core.host_ui.wake;
+        effect(move || {
+            let _ = wake.get();
+            untracked(|| super::core::flush_host_commands_for_core(Some(&core_cmds)));
+        });
+    }
     nsh_core::prelude::view()
         .element_ref(&anchor)
         .into_element()

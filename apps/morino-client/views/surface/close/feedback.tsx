@@ -278,7 +278,7 @@ function ToastRow(props: { toast: () => PendingToast }) {
       <Text class={`flex-1 ${TYPE.mobileMeta} text-popover-foreground`}>
         {toast().message}
       </Text>
-      <Icon name="close" size={12} tintColor={token("muted-foreground")} />
+      <Icon name="close" size={12} tintColor={token("icon")} />
     </View>
   );
 }
@@ -316,7 +316,7 @@ export function FrameworkFeedback() {
               <Icon
                 name="chevron-right"
                 size={12}
-                tintColor={token("muted-foreground")}
+                tintColor={token("icon")}
               />
             </View>
           </View>

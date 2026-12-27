@@ -550,6 +550,13 @@ impl WorkspaceRegistryAdapter {
         }))
     }
 
+    /// Lock-free read of a session's committed membership epoch from the
+    /// latest durable snapshot (never contends with concurrent disk mutations).
+    pub fn committed_session_epoch(&self, id: &SessionId) -> Result<Option<u64>, BackendError> {
+        let state = self.committed_state()?;
+        Ok(state.session_epochs.get(id).copied())
+    }
+
     pub fn session_binding(&self, id: &SessionId) -> Option<SessionBinding> {
         self.committed_state()
             .ok()?
@@ -837,5 +844,43 @@ impl WorkspaceRegistryAdapter {
             })
         })?;
         Ok(locals)
+    }
+}
+
+#[cfg(test)]
+mod committed_epoch_tests {
+    use std::fs;
+
+    use morino_domain::SessionId;
+    use tempfile::tempdir;
+
+    use super::super::tests::{open, register_project_with_workspace};
+
+    #[test]
+    fn committed_session_epoch_reads_without_waiting_on_state_mutex() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir_all(&root).unwrap();
+        let (adapter, _paths) = open(dir.path(), "gen-committed-epoch");
+        let workspace =
+            register_project_with_workspace(&adapter, root, "Committed epoch project", None);
+        let session = SessionId::new("codex-session");
+        let (_, epoch) = adapter
+            .bind_session_launch(&workspace.id, session.clone(), Some("codex"), "codex")
+            .unwrap();
+
+        // Hold the writer mutex directly: capture_current_authority would fail
+        // with Busy, while committed_session_epoch stays lock-free.
+        let _guard = adapter.state.lock().unwrap();
+        assert_eq!(
+            adapter.committed_session_epoch(&session).unwrap(),
+            Some(epoch)
+        );
+        assert_eq!(
+            adapter
+                .committed_session_epoch(&SessionId::new("missing"))
+                .unwrap(),
+            None
+        );
     }
 }

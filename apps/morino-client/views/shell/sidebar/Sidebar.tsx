@@ -1,7 +1,7 @@
 import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, LAYOUT, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { colorScheme, computed, safeArea, Scroll, signal, Text, token, View, windowSize } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { CoreMainPageNavigation, CoreSidebarSections, MorinoCore, type ProjectSummary } from "morino-client/native";
+import { CoreMainPageNavigation, type ProjectSummary } from "morino-client/native";
 import { dispatch } from "@/host/actions";
 import { runCommand } from "@/host/commands";
 import { getHostContext } from "@/host/context";
@@ -192,7 +192,7 @@ export function Sidebar() {
           class={`w-full flex-row items-center gap-2 ${isSidebarFullscreen() ? "h-10" : "h-8"} ${GLASS_CLASS.track} px-3 transition-colors duration-[130ms] ease-out focus-within:border-glass-edge focus-within:bg-glass-fill-hover`}
           style={{ boxShadow: glassShadow() }}
         >
-          <Icon name="search" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="search" size={13} tintColor={token("icon")} />
           <Input
             testID="sidebar-search"
             value={getSidebarSearch()}
@@ -220,7 +220,7 @@ export function Sidebar() {
               onPress={() => void dispatch({ type: "SetSidebarSearch", query: "" })}
               class="h-[22px] w-[22px] items-center justify-center rounded-full hover:bg-foreground/6"
             >
-              <Icon name="close" size={12} tintColor={token("muted-foreground")} />
+              <Icon name="close" size={12} tintColor={token("icon")} />
             </BaseButton>
           </If>
         </View>
@@ -240,7 +240,7 @@ export function Sidebar() {
           onMouseEnter={() => addHovered.set(true)}
           onMouseLeave={() => addHovered.set(false)}
         >
-          <Icon name="folder-plus" size={13} tintColor={token(addHovered() ? "foreground" : "muted-foreground")} />
+          <Icon name="folder-plus" size={13} tintColor={token(addHovered() ? "icon-active" : "icon")} />
           <Text class={`${TYPE.workspace} ${addHovered() ? "text-foreground" : "text-muted-foreground"}`} style={uiTypeStyle("workspace", { fontWeight: 500 })}>{t("navigator-add-project")}</Text>
         </BaseButton>
       </View>
@@ -259,9 +259,9 @@ export function Sidebar() {
                 <View class="items-center justify-center gap-2 px-3 py-10">
                   <If
                     when={emptyStateMeta().spinning}
-                    else={<Icon name={emptyStateMeta().icon} size={24} tintColor={token("muted-foreground")} />}
+                    else={<Icon name={emptyStateMeta().icon} size={24} tintColor={token("icon")} />}
                   >
-                    <Spinner name={emptyStateMeta().icon} size={24} tintColor={token("muted-foreground")} />
+                    <Spinner name={emptyStateMeta().icon} size={24} tintColor={token("icon")} />
                   </If>
                   <Text class={`${TYPE.workspace} text-muted-foreground text-center`} style={uiTypeStyle("workspace", { fontWeight: 500 })}>
                     {emptyStateMeta().heading}
@@ -297,7 +297,7 @@ export function Sidebar() {
                                 ? "status-running"
                                 : group().activity === "done"
                                   ? "status-done"
-                                  : "muted-foreground",
+                                  : "icon",
                           )}
                         />
                         <Text class={`${TYPE.secondary} text-muted-foreground`} style={uiTypeStyle("secondary")}>
@@ -320,9 +320,9 @@ export function Sidebar() {
               <View class="items-center justify-center gap-2 px-3 py-10">
                 <If
                   when={emptyStateMeta().spinning}
-                  else={<Icon name={emptyStateMeta().icon} size={24} tintColor={token("muted-foreground")} />}
+                  else={<Icon name={emptyStateMeta().icon} size={24} tintColor={token("icon")} />}
                 >
-                  <Spinner name={emptyStateMeta().icon} size={24} tintColor={token("muted-foreground")} />
+                  <Spinner name={emptyStateMeta().icon} size={24} tintColor={token("icon")} />
                 </If>
                 <Text class={`${TYPE.workspace} text-muted-foreground text-center`} style={uiTypeStyle("workspace", { fontWeight: 500 })}>
                   {emptyStateMeta().heading}
@@ -347,7 +347,7 @@ export function Sidebar() {
           <View testID="sidebar-search-results" class="flex-col gap-2">
             <If when={flatSearch().length === 0}>
               <View class="items-center justify-center gap-2 px-3 py-10">
-                <Icon name="search" size={24} tintColor={token("muted-foreground")} />
+                <Icon name="search" size={24} tintColor={token("icon")} />
                 <Text class={`${TYPE.workspace} text-muted-foreground text-center`} style={uiTypeStyle("workspace", { fontWeight: 500 })}>
                   {t("navigator-search-empty")}
                 </Text>
@@ -374,7 +374,7 @@ export function Sidebar() {
                       }`}
                     >
                       <View class="flex-row items-center gap-1 min-w-0">
-                        <Icon name="stack" size={12} tintColor={token("muted-foreground")} />
+                        <Icon name="stack" size={12} tintColor={token("icon")} />
                         <Text class={`flex-1 min-w-0 ${TYPE.workspace} text-foreground`} style={uiTypeStyle("workspace", { numberOfLines: 1 })}>
                           {ws().title}
                         </Text>
@@ -447,9 +447,7 @@ export function Sidebar() {
         </If>
         <View class="h-px bg-border/45" />
         <Scroll class="flex-1 min-w-0 min-h-0" contentClass="gap-1 px-[10px] pb-2.5" scrollbar={false}>
-          <If when={workspace().selectedWorkspaceKey !== null || MorinoCore.hasWorkspace()} else={<WorkspaceOpenPanels />}>
-            <CoreSidebarSections />
-          </If>
+          <WorkspaceOpenPanels />
         </Scroll>
         <SidebarDragLayer />
       </View>
@@ -500,7 +498,7 @@ export function Sidebar() {
               <Icon
                 name="settings"
                 size={isSidebarFullscreen() ? 18 : 16}
-                tintColor={token(isSettingsOpen() || footerHover() === "settings" ? "foreground" : "muted-foreground")}
+                tintColor={token(isSettingsOpen() || footerHover() === "settings" ? "icon-active" : "icon")}
               />
             </BaseButton>
             <BaseButton
@@ -523,7 +521,7 @@ export function Sidebar() {
                 boxShadow: archivesDialogOpen() ? glassLiftedShadow() : undefined,
               }}
             >
-              <Icon name="inbox" size={isSidebarFullscreen() ? 18 : 16} tintColor={token(archivesDialogOpen() || footerHover() === "archive" ? "foreground" : "muted-foreground")} />
+              <Icon name="inbox" size={isSidebarFullscreen() ? 18 : 16} tintColor={token(archivesDialogOpen() || footerHover() === "archive" ? "icon-active" : "icon")} />
             </BaseButton>
             <BaseButton
               testID="sidebar-theme-toggle"
@@ -544,7 +542,7 @@ export function Sidebar() {
               <Icon
                 name={colorScheme() === "dark" ? "moon" : "sun"}
                 size={isSidebarFullscreen() ? 18 : 16}
-                tintColor={token(footerHover() === "theme" ? "foreground" : "muted-foreground")}
+                tintColor={token(footerHover() === "theme" ? "icon-active" : "icon")}
               />
             </BaseButton>
             <View class="flex-1 min-w-0 flex-row items-center justify-end overflow-hidden pl-1">

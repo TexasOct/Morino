@@ -21,7 +21,7 @@ function bumpOcclusionVersion() {
 export function acquireOcclusion(reason: string) {
   reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
   bumpOcclusionVersion();
-  try { MorinoOcclusion.acquire(reason); } catch { /* isolated tests */ }
+  try { MorinoOcclusion.acquire(reason); MorinoOcclusion.sync(); } catch { /* isolated tests */ }
 }
 
 /** Releases one occlusion lease. */
@@ -31,7 +31,7 @@ export function releaseOcclusion(reason: string) {
   if (current <= 1) reasons.delete(reason);
   else reasons.set(reason, current - 1);
   bumpOcclusionVersion();
-  try { MorinoOcclusion.release(reason); } catch { /* isolated tests */ }
+  try { MorinoOcclusion.release(reason); MorinoOcclusion.sync(); } catch { /* isolated tests */ }
 }
 
 export function occlusionCount(reason?: string): number {
@@ -79,5 +79,5 @@ export function useOcclusion(reason: string, active: () => boolean) {
 export function resetOcclusionForTest() {
   reasons.clear();
   bumpOcclusionVersion();
-  try { MorinoOcclusion.clearReasons(); } catch { /* isolated tests */ }
+  try { MorinoOcclusion.clearReasons(); MorinoOcclusion.sync(); } catch { /* isolated tests */ }
 }

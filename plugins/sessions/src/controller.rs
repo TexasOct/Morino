@@ -24,50 +24,41 @@ pub struct DrainResult {
 }
 
 pub struct SessionController {
-    client: workspace::client::WorkspaceClient,
-    workspace_state: workspace::WorkspaceState,
-    permission_decisions: permissions::PermissionDecisions,
-    extension_responses: extensions::ExtensionResponses,
+    client: sync::workspace::client::WorkspaceClient,
+    workspace_state: sync::workspace::WorkspaceState,
+    permission_decisions: interactions::permissions::PermissionDecisions,
+    extension_responses: interactions::extensions::ExtensionResponses,
     custody: Option<Arc<Mutex<custody::Custody>>>,
 }
 
-mod actions;
-pub use actions::{
-    AgentIntent, AgentTarget, AgentView, CommandInventory, CompletionView, CreatedSession,
-    DiscoveryIntent, DiscoveryState, DiscoveryTarget, SettingsInput, SettingsSlot,
-    SettingsSubmission, SettingsView, advertised,
-};
 mod custody;
-pub use custody::SessionHandle;
-mod drafts;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use drafts::composer::test_snapshot;
-mod history;
-// Client-owned IM window; projection reads it together with the stream.
-mod window;
-pub use drafts::{
-    AttachmentContent, AttachmentSource, AttachmentView, ComposerView, ConfirmedSend, DraftFactory,
-    ImportAttachments, MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, SendIntent, SessionDraftStore,
-    load_workspace_attachment,
-};
-pub mod closing;
-pub mod creation;
-pub mod details;
 pub(crate) mod error_copy;
-mod extensions;
-mod inspections;
+pub mod history;
+pub mod input;
+pub mod interactions;
+pub mod lifecycle;
 pub mod mailbox;
-pub mod naming;
-pub use extensions::{ExtensionIntent, ExtensionTarget, ExtensionView};
-mod permissions;
-pub use permissions::{DecisionIntent, PermissionTarget, PermissionView};
-mod queue;
-pub use queue::{ClearIntent, QueueCard, QueueIntent, QueueView, StopIntent, StopTarget, StopView};
-pub mod transport;
-pub(crate) mod workspace;
-pub use workspace::WorkspaceObservation;
+pub mod sync;
+
+pub use custody::SessionHandle;
+pub use input::{
+    AgentIntent, AgentTarget, AgentView, AttachmentContent, AttachmentSource, AttachmentView,
+    ClearIntent, CommandInventory, CompletionView, ComposerView, ConfirmedSend, CreatedSession,
+    DiscoveryIntent, DiscoveryState, DiscoveryTarget, DraftFactory, ImportAttachments,
+    MAX_COMPOSER_ATTACHMENTS, QueueCard, QueueIntent, QueueView, RemoveAttachment, SendIntent,
+    SessionDraftStore, SettingsInput, SettingsSlot, SettingsSubmission, SettingsView, StopIntent,
+    StopTarget, StopView, advertised, load_workspace_attachment,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use input::test_snapshot;
+pub use interactions::{
+    DecisionIntent, ExtensionIntent, ExtensionTarget, ExtensionView, PermissionTarget,
+    PermissionView,
+};
+pub use lifecycle::{closing, creation, naming};
+pub use sync::{WorkspaceObservation, details, transport};
 
 /// Readable authoritative cards before custody/connection projection grants actions.
 pub(crate) fn queue_view_from_snapshot(snapshot: &SessionSnapshot) -> QueueView {
-    queue::items::Items::default().view(snapshot, None)
+    input::queue::items::Items::default().view(snapshot, None)
 }

@@ -10,12 +10,10 @@ use morino_plugin_sdk::i18n::{
     message::{MessageId, UiText, UiValue},
 };
 mod activity;
-mod drag;
 
 use std::{cell::RefCell, rc::Rc};
 
 pub use activity::{SessionActivityTracker, SessionTabSnapshot};
-pub use drag::source_selection_after_drag;
 use morino_domain::{RuntimeState, workspace::TerminalAgentKind};
 use morino_ui_kit::{
     brand::{self, AgentMark},

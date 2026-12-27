@@ -22,6 +22,8 @@ export type GitUiColorToken =
   | GitColorToken
   | "foreground"
   | "muted-foreground"
+  | "icon"
+  | "icon-active"
   | "primary"
   | "pane"
   | "selected-row"

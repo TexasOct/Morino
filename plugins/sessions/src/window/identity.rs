@@ -3,7 +3,7 @@
 use morino_api::{ServiceId, SessionKey};
 use morino_ui_surface::plugin::ResourceKey;
 
-use crate::panel_kind::SESSION_KIND;
+use crate::surface::SESSION_KIND;
 
 /// The exact observation a session resource was admitted from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,19 +14,6 @@ pub struct SessionIdentity {
     pub incarnation: Option<u64>,
     pub generation: Option<u64>,
     pub revision: u64,
-}
-
-impl SessionIdentity {
-    /// Two identities share a close owner when everything but the transcript
-    /// revision matches: a revision is an observation receipt, not a native
-    /// host identity.
-    pub fn same_close_owner(&self, other: &Self) -> bool {
-        self.key == other.key
-            && self.authority_request == other.authority_request
-            && self.service == other.service
-            && self.incarnation == other.incarnation
-            && self.generation == other.generation
-    }
 }
 
 /// The canonical tab key text for one session.
@@ -83,9 +70,6 @@ mod tests {
     fn a_resource_ignores_revision_for_close_ownership() {
         let first = identity("one", 3);
         let later = identity("one", 4);
-        let other = identity("two", 3);
         assert_eq!(resource(&first.key), resource(&later.key));
-        assert!(first.same_close_owner(&later));
-        assert!(!first.same_close_owner(&other));
     }
 }

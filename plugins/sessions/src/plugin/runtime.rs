@@ -34,8 +34,10 @@ use morino_ui_core::{
 use tokio::runtime::Handle;
 
 use super::{
+    SessionsWorkspaceOwner,
     handle::{ReadingSessionsSlot, SessionCommand},
     prewarm::{PrewarmEvent, SessionsPrewarms},
+    projection::{merge_sessions_with, removed_session_keys},
     publication::{SessionsPublication, SessionsSlot},
 };
 use crate::{
@@ -48,10 +50,6 @@ use crate::{
         naming::{self, SessionCapture, SessionTicket},
     },
     reading::{history::projection::HistoryProjection, row::SessionRow, viewport_cache},
-    runtime::{
-        SessionsWorkspaceOwner,
-        projection::{merge_sessions_with, removed_session_keys},
-    },
     window::tab::SessionTabSnapshot,
 };
 

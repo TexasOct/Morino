@@ -180,6 +180,9 @@ export interface MorinoPlugin {
   actions?: ActionHandlers;
   statusBar?: StatusBarContribution[];
   i18n?: PluginI18nDefinition;
+  renderEmpty?(host: HostContext): JSX.Element;
+  renderSidebarSection?(host: HostContext): JSX.Element;
+  renderShellOverlay?(host: HostContext): JSX.Element;
   onActivate?(host: HostContext): void;
   onDeactivate?(): void;
 }

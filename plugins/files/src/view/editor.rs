@@ -63,22 +63,36 @@ fn follow_syntax(syntax: Option<SyntaxService>) -> Signal<Option<CatalogSnapshot
         return catalog;
     };
     let registered = Rc::new(Cell::new(None));
-    let poll = move || {
+    let poll_registered = registered.clone();
+    let poll = Rc::new(move || {
         let CatalogRead::Ready(next) = syntax.catalog_state() else {
             return;
         };
-        if registered.get() == Some(next.generation()) {
+        if poll_registered.get() == Some(next.generation()) {
             return;
         }
-        registered.set(Some(morino_ui_syntax::editor::register(
+        poll_registered.set(Some(morino_ui_syntax::editor::register(
             &syntax,
             &next,
-            registered.get(),
+            poll_registered.get(),
         )));
         catalog.set(Some(next));
-    };
+    });
     poll();
-    set_interval(Duration::from_millis(16), poll);
+    let task_poll = poll.clone();
+    let task_registered = registered;
+    let task = spawn(async move {
+        loop {
+            let delay = if task_registered.get().is_none() {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_millis(2000)
+            };
+            nsh_core::element::timer(delay).await;
+            task_poll();
+        }
+    });
+    cleanup(move || task.cancel());
     catalog
 }
 

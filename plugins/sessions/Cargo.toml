@@ -21,7 +21,6 @@ morino-ui-kit.workspace     = true
 morino-ui-surface.workspace = true
 morino-ui-text.workspace    = true
 morino-wire.workspace       = true
-nsh-base                    = { workspace = true, features = ["highlight"] }
 nsh-core.workspace          = true
 serde.workspace             = true
 serde_json.workspace        = true
@@ -42,4 +41,5 @@ morino-sessions.workspace       = true
 morino-store.workspace          = true
 morino-test-support.workspace   = true
 morino-transport.workspace      = true
+nsh-base.workspace              = true
 tempfile.workspace              = true

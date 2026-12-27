@@ -208,7 +208,7 @@ export function LogView(props: LogViewProps) {
             style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
           />
           <View class="absolute left-2.5 top-0 bottom-0 justify-center" style={{ pointerEvents: "none" }}>
-            <Icon name="search" size={12} tintColor={token("muted-foreground")} />
+            <Icon name="search" size={12} tintColor={token("icon")} />
           </View>
           <If when={Boolean(filter().search)}>
             <View class="absolute right-1 top-0 bottom-0 justify-center">
@@ -260,8 +260,8 @@ export function LogView(props: LogViewProps) {
                   size={12}
                   tintColor={token(
                     filter().since !== null || filter().until !== null
-                      ? "foreground"
-                      : "muted-foreground",
+                      ? "icon-active"
+                      : "icon",
                   )}
                 />
                 <Text
@@ -420,7 +420,7 @@ export function LogView(props: LogViewProps) {
                 <Icon
                   name="file"
                   size={12}
-                  tintColor={token(filter().path ? "foreground" : "muted-foreground")}
+                  tintColor={token(filter().path ? "icon-active" : "icon")}
                 />
                 <Text
                   class={`${TYPE.secondary} truncate ${
@@ -464,7 +464,7 @@ export function LogView(props: LogViewProps) {
                 class="absolute left-2.5 top-0 bottom-0 justify-center"
                 style={{ pointerEvents: "none" }}
               >
-                <Icon name="file" size={12} tintColor={token("muted-foreground")} />
+                <Icon name="file" size={12} tintColor={token("icon")} />
               </View>
             </View>
           </Popover>
@@ -486,7 +486,7 @@ export function LogView(props: LogViewProps) {
             class={`h-[28px] px-2.5 rounded-full flex-row items-center gap-1 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
             style={{ boxShadow: glassShadow() }}
           >
-            <Icon name="close" size={11} tintColor={token("foreground")} />
+            <Icon name="close" size={11} tintColor={token("icon-active")} />
             <Text class={`${TYPE.caption} text-foreground font-medium`}>
               {tr(props.host, "git-clear-filters")}
             </Text>

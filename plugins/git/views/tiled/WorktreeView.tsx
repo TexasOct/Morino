@@ -467,7 +467,7 @@ export function WorktreeFilesRail(props: WorktreeViewProps) {
               class="absolute left-2 top-0 bottom-0 justify-center"
               style={{ pointerEvents: "none" }}
             >
-              <Icon name="search" size={11} tintColor={token("muted-foreground")} />
+              <Icon name="search" size={11} tintColor={token("icon")} />
             </View>
             <If when={Boolean(fileQuery())}>
               <View class="absolute right-0.5 top-0 bottom-0 justify-center">
@@ -544,7 +544,7 @@ export function WorktreeFilesRail(props: WorktreeViewProps) {
                         <Icon
                           name={expanded() ? "chevron-down" : "chevron-right"}
                           size={11}
-                          tintColor={token("muted-foreground")}
+                          tintColor={token("icon")}
                         />
                         <Text class={`${TYPE.caption} font-semibold text-muted-foreground`}>
                           {trCount(props.host, group().titleKey, group().count)}

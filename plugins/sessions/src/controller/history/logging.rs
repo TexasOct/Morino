@@ -1886,7 +1886,7 @@ mod tests {
         assert_eq!(pager.view(&key).unwrap().error, None);
 
         wait(&mut pager, 2);
-        let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+        let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
         snapshot.opening.as_mut().unwrap().incarnation = 2;
         let wrong_incarnation = HashMap::from([(key.clone(), Arc::new(snapshot))]);
         assert_eq!(
@@ -2101,7 +2101,7 @@ mod tests {
         )))));
         assert!(pager.poll(&key));
 
-        let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+        let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
         snapshot.reading_window = Some(ReadingWindow {
             timeline_start: 0,
             omitted_entries: 3,
@@ -2281,7 +2281,7 @@ mod tests {
         )))));
         assert!(pager.poll(key));
 
-        let mut snapshot = crate::controller::drafts::composer::test_snapshot(key);
+        let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(key);
         snapshot.reading_window = Some(ReadingWindow {
             timeline_start: 0,
             omitted_entries: 3,

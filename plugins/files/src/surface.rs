@@ -529,6 +529,14 @@ impl PanelProvider for FileProvider {
             }
         });
 
+        let inline_editor = match (&workspace, &file) {
+            (Some(workspace), Some(file)) => Some(state.tab_inline_rename(
+                workspace.clone(),
+                file.clone(),
+                host.snapshot.locale,
+            )),
+            _ => None,
+        };
         let header = FileHeaderState::new(composing, host.snapshot.locale);
         Box::new(FileInstance {
             state,
@@ -540,6 +548,7 @@ impl PanelProvider for FileProvider {
             header,
             title,
             dirty,
+            inline_editor,
             _guard: lease,
         })
     }
@@ -555,6 +564,7 @@ struct FileInstance {
     header: FileHeaderState,
     title: Memo<String>,
     dirty: Memo<bool>,
+    inline_editor: Option<TabInlineEditor>,
     _guard: Rc<RefCell<Option<GuardLease>>>,
 }
 
@@ -763,13 +773,12 @@ impl PanelInstance for FileInstance {
     }
 
     fn tab_inline_editor(&self) -> Option<TabInlineEditor> {
-        let (Some(workspace), Some(file)) = (self.workspace.clone(), self.file.clone()) else {
-            return None;
-        };
-        Some(
-            self.state
-                .tab_inline_rename(workspace, file, self.host.snapshot.locale),
-        )
+        self.inline_editor
+            .as_ref()
+            .map(|editor| TabInlineEditor {
+                active: editor.active,
+                mount: Rc::clone(&editor.mount),
+            })
     }
 
     fn close_kind(&self) -> CloseKind {

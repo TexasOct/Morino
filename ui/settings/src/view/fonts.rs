@@ -215,16 +215,13 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                             )
                                         })
                                         .disabled(move || blocked.get())
-                                        .search_style(|s| {
-                                            s.modern_search_field()
-                                                .rounded_full()
-                                                .bg(style::color(ColorRole::Inset))
-                                        })
-                                        .search_class("border-0 focus:!bg-[var(--secondary)]")
                                         .empty(
                                             text(move || copy.text(crate::i18n::SettingsMessage::SettingsSearchEmpty))
-                                                .p(px(space::SM))
-                                                .text_color(style::color(ColorRole::Muted)),
+                                                .px(px(space::MD))
+                                                .py(px(space::MD))
+                                                .modern_type(style::typography::SECONDARY)
+                                                .text_color(style::color(ColorRole::Muted))
+                                                .text_center(),
                                         )
                                         .on_change(move |value: &Option<SharedString>| {
                                             if blocked.get() {

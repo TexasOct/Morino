@@ -1,22 +1,23 @@
-//! Sessions runtime and window plugin installation, handle, and lifecycle callbacks.
+//! Sessions runtime and window plugin installation, workspace owner contract,
+//! handle, publication slot, and merge projection.
 
 use std::sync::{Arc, atomic::Ordering, mpsc};
 #[cfg(feature = "test-support")]
 use std::sync::{Mutex, atomic::AtomicUsize};
 
-use morino_api::DraftScope;
+use morino_api::{BackendHandle, DraftScope, WorkspaceKey};
 use morino_logging::Logger;
-use morino_ui_core::runtime::worker::RuntimeEnv;
+use morino_ui_core::runtime::{scope::WorkspaceAccess, worker::RuntimeEnv};
 use tokio::runtime::Handle;
 
 use crate::{
     controller::{DraftFactory, SessionDraftStore, details::DemandSlot, mailbox},
     reading::viewport_cache,
-    runtime::SessionsWorkspaceOwner,
 };
 
 mod handle;
 mod prewarm;
+pub(crate) mod projection;
 mod publication;
 mod runtime;
 
@@ -28,6 +29,37 @@ pub use self::{
     publication::{SessionsPublication, SessionsSlot},
     runtime::SessionsFeature,
 };
+
+/// Host-injected workspace lease capabilities needed by the Sessions runtime plugin.
+pub trait SessionsWorkspaceOwner: Send + Sync + 'static {
+    fn key(&self) -> &WorkspaceKey;
+    fn backend(&self) -> BackendHandle;
+    fn detail_workspace(&self) -> crate::controller::sync::details::DetailWorkspace<'_>;
+    fn is_invalidated(&self) -> bool;
+}
+
+impl<W: WorkspaceAccess> SessionsWorkspaceOwner for W {
+    fn key(&self) -> &WorkspaceKey {
+        WorkspaceAccess::key(self)
+    }
+
+    fn backend(&self) -> BackendHandle {
+        WorkspaceAccess::backend(self)
+    }
+
+    fn detail_workspace(&self) -> crate::controller::sync::details::DetailWorkspace<'_> {
+        crate::controller::sync::details::DetailWorkspace {
+            requests: self.requests(),
+            key: self.key(),
+            service: self.service_id(),
+            retired: self.retired(),
+        }
+    }
+
+    fn is_invalidated(&self) -> bool {
+        WorkspaceAccess::is_invalidated(self)
+    }
+}
 
 /// Build the Sessions worker and the UI handle that shares its mailbox.
 ///

@@ -748,7 +748,7 @@ export function HostManager() {
                     }}
                     class={`h-11 w-11 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                   >
-                    <Icon name="chevron-left" size={18} tintColor={token("foreground")} />
+                    <Icon name="chevron-left" size={18} tintColor={token("icon-active")} />
                   </BaseButton>
                 </If>
                 <Text class={`${TYPE.workspace} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
@@ -766,7 +766,7 @@ export function HostManager() {
                     onPress={startClientPairing}
                     class={`h-11 w-11 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                   >
-                    <Icon name="plus" size={18} tintColor={token("foreground")} />
+                    <Icon name="plus" size={18} tintColor={token("icon-active")} />
                   </BaseButton>
                 </If>
                 <BaseButton
@@ -776,7 +776,7 @@ export function HostManager() {
                   onPress={closeAll}
                   class={`h-11 w-11 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                 >
-                  <Icon name="close" size={18} tintColor={token("muted-foreground")} />
+                  <Icon name="close" size={18} tintColor={token("icon")} />
                 </BaseButton>
               </View>
               <Scroll class="flex-1 min-h-0" contentClass="flex-col p-4 gap-3">
@@ -882,7 +882,7 @@ export function HostManager() {
             {/* Left host rail (224px) */}
             <View class="flex-col flex-none w-[224px] h-full min-h-0 bg-shell border-r border-border/35">
               <View class="flex-row flex-none items-center gap-2 px-4 pt-3.5 pb-2.5">
-                <Icon name="server" size={13.5} tintColor={token("muted-foreground")} />
+                <Icon name="server" size={13.5} tintColor={token("icon")} />
                 <Text class={`${TYPE.workspace} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
                   {t("navigator-host-manage")}
                 </Text>
@@ -893,7 +893,7 @@ export function HostManager() {
                   onPress={startClientPairing}
                   class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
                 >
-                  <Icon name="plus" size={13} tintColor={token("foreground")} />
+                  <Icon name="plus" size={13} tintColor={token("icon-active")} />
                 </BaseButton>
               </View>
               <Scroll class="flex-1 min-h-0" contentClass="flex-col pb-3">
@@ -932,7 +932,7 @@ export function HostManager() {
                     onPress={() => page.set({ kind: "details", target: subpageTarget() })}
                     class={`h-7 -ml-1.5 px-2.5 flex-row items-center gap-1 rounded-full hover:bg-foreground/6 ${MOTION_CLASS.button}`}
                   >
-                    <Icon name="chevron-left" size={13} tintColor={token("muted-foreground")} />
+                    <Icon name="chevron-left" size={13} tintColor={token("icon")} />
                     <Text class={`${TYPE.secondary} font-medium text-muted-foreground`} style={{ numberOfLines: 1 }}>
                       {hostDisplayName(subpageTarget())}
                     </Text>
@@ -945,14 +945,14 @@ export function HostManager() {
                   onPress={closeAll}
                   class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
                 >
-                  <Icon name="close" size={13} tintColor={token("muted-foreground")} />
+                  <Icon name="close" size={13} tintColor={token("icon")} />
                 </BaseButton>
               </View>
 
               <Scroll class="flex-1 min-h-0" contentClass="flex-col px-5 py-4 gap-4">
                 <If when={busy()}>
                   <View class="flex-row items-center gap-2 rounded-[10px] bg-inset/60 px-3 py-2">
-                    <Spinner size={13} tintColor={token("muted-foreground")} />
+                    <Spinner size={13} tintColor={token("icon")} />
                     <Text class={`${TYPE.secondary} text-muted-foreground`}>
                       {t("navigator-host-profiles-pending")}
                     </Text>
@@ -1055,7 +1055,7 @@ export function HostManager() {
                     onPress={dismissSubdialog}
                     class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
                   >
-                    <Icon name="close" size={13} tintColor={token("muted-foreground")} />
+                    <Icon name="close" size={13} tintColor={token("icon")} />
                   </BaseButton>
                 </View>
                 {renderSubdialogContent(page())}

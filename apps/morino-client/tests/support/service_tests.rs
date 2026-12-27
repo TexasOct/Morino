@@ -322,7 +322,7 @@ impl RemoteWorkspace {
         key: &SessionKey,
         source: &ViewportSource,
     ) -> Result<bool, RemoteError> {
-        use morino_ui_sessions::runtime::SessionsWorkspaceOwner as _;
+        use morino_ui_sessions::plugin::SessionsWorkspaceOwner as _;
         let Some(receipt) = self
             .detail_workspace()
             .start_viewport_verification(key, source)?
@@ -363,7 +363,7 @@ impl RemoteWorkspace {
     }
 }
 
-pub struct SessionDetail(morino_ui_sessions::controller::transport::detail::SessionDetail);
+pub struct SessionDetail(morino_ui_sessions::controller::sync::transport::detail::SessionDetail);
 
 impl SessionDetail {
     pub fn id(&self) -> &StreamId {
@@ -426,7 +426,7 @@ impl RemoteClient {
         key: SessionKey,
         timeline_limit: NonZeroU64,
     ) -> Result<SessionDetail, RemoteError> {
-        morino_ui_sessions::controller::transport::detail::SessionDetail::open(
+        morino_ui_sessions::controller::sync::transport::detail::SessionDetail::open(
             self.requests().clone(),
             service,
             key,

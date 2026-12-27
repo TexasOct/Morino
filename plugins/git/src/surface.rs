@@ -95,10 +95,14 @@ impl PanelProvider for GitDrawerProvider {
             DemandKey::new("git_overview", resource.key.clone()),
             computed(|| true),
         );
+        let title: Memo<String> = computed(|| "Git".to_owned());
+        let dirty: Memo<bool> = computed(|| false);
         Box::new(GitInstance {
             state,
             workspace: None,
             host,
+            title,
+            dirty,
             _demand: demand,
         })
     }
@@ -198,10 +202,14 @@ impl PanelProvider for GitTilingProvider {
             DemandKey::new("git_overview", resource.key.clone()),
             computed(|| true),
         );
+        let title: Memo<String> = computed(|| "Git".to_owned());
+        let dirty: Memo<bool> = computed(|| false);
         Box::new(GitInstance {
             state,
             workspace: Some(workspace),
             host,
+            title,
+            dirty,
             _demand: demand,
         })
     }
@@ -224,6 +232,8 @@ struct GitInstance {
     state: Rc<GitState>,
     workspace: Option<WorkspaceKey>,
     host: HostBridge,
+    title: Memo<String>,
+    dirty: Memo<bool>,
     _demand: DemandHandle,
 }
 
@@ -245,12 +255,11 @@ impl PanelInstance for GitInstance {
 
     fn tab_presentation(&self) -> Option<TabPresentation> {
         let _ = self.workspace.as_ref()?;
-        let title: Memo<String> = computed(|| "Git".to_owned());
         Some(TabPresentation {
-            title,
-            close_title: title,
-            accessibility: title,
-            dirty: computed(|| false),
+            title: self.title,
+            close_title: self.title,
+            accessibility: self.title,
+            dirty: self.dirty,
             decoration: Rc::new(|| morino_ui_kit::style::icon("git").into_element()),
         })
     }

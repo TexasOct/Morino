@@ -19,9 +19,9 @@ fn menu_item_shell() -> MenuItemElement {
             .w_full()
             .min_w(px(0.0))
             .gap(px(dimension::PICKER_OPTION_GAP))
-            .px(px(dimension::PICKER_OPTION_INSET_X))
-            .py(px(dimension::PICKER_OPTION_INSET_Y))
-            .adaptive_rounded(shape::PICKER_OPTION, shape::MOBILE_ROW)
+            .px(px(10.0))
+            .py(px(6.0))
+            .adaptive_rounded(7.0, shape::MOBILE_ROW)
             .modern_type(typography::PICKER_OPTION)
             .style_when(touch_item, |s| {
                 s.min_h(px(dimension::MOBILE_ROW_HEIGHT))
@@ -33,8 +33,8 @@ fn menu_item_shell() -> MenuItemElement {
             .outline(px(0.0))
             .indicator_style(|s| {
                 s.flex_none()
-                    .w(px(dimension::PICKER_OPTION_MARK))
-                    .h(px(dimension::PICKER_OPTION_MARK))
+                    .w(px(dimension::MENU_ICON))
+                    .h(px(dimension::MENU_ICON))
                     .style_when(touch_item, |s| {
                         s.w(px(dimension::MOBILE_ICON_SM))
                             .h(px(dimension::MOBILE_ICON_SM))
@@ -47,7 +47,7 @@ fn menu_item_shell() -> MenuItemElement {
                     .text_color(style::color(ColorRole::Text))
             })
             .checked_style(|s| {
-                s.bg(style::wash_surface())
+                s.bg(style::color(ColorRole::SelectedRow))
                     .text_color(style::color(ColorRole::Text))
                     .font_weight(weight::STRONG)
             })
@@ -239,6 +239,9 @@ pub fn fit_menu_popup_style(
     let chrome = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
     style
         .modern_menu_card()
+        .border(px(0.5))
+        .border_color(style::surface_border())
+        .p(px(5.0))
         .min_w(move || px(popup_width(min_width)))
         .max_w(move || px(popup_width(max_width)))
         .min_h(move || {

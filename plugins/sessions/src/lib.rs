@@ -1,31 +1,37 @@
-//! The Sessions feature: one [`controller::SessionController`] per workspace,
-//! the retained transcript scroll/paging/follow view in [`reading::transcript`],
-//! and the composer's UI-thread protocol in [`composer`].
+//! The Sessions feature crate, organized by domain and layer:
 //!
-//! The controller owns the workspace observation, permission responding
-//! interest and the single draft/queue/action/inspection custody for its
-//! retained sessions, and hands views a weak [`controller::SessionHandle`].
-//! Backend owns execution; there is no renderer host generic and no second
-//! session owner.
-//!
-//! The Apple-only NSH views provide the call sites for desktop presentation
-//! helpers; non-Apple architecture builds compile the headless subset.
+//! - [`message`]: pure transcript normalization, grouping, presentation, and row DTOs
+//! - [`subagents`]: observed child inventory, stream replay, reading, and evidence
+//! - [`reading`]: session read model (`SessionRow`), history paging view, viewport cache
+//! - [`composer`]: UI-thread composer protocol, completion, edits, and shared metrics
+//! - [`controller`]: worker-side `SessionController` split into `lifecycle`, `sync`,
+//!   `history`, `input`, and `interactions`
+//! - [`plugin`]: runtime plugin installation, handle, publication slot, and merge projection
+//! - [`window`]: window-scoped session store, tabs, composer host custody, and first-prompt flow
+//! - [`surface`]: host Surface plugin provider, panel kinds, and workspace binding
+//! - [`bridge`]: typed `morino-ui-sessions/native` module consumed by TSX views under `views/`
+//! - [`i18n`]: Fluent `.ftl` localization catalog
+//! - [`hybrid`]: `MorinoRustPlugin` backend descriptor
+
+pub(crate) mod bridge;
 pub mod composer;
 pub mod controller;
 pub mod hybrid;
 pub mod i18n;
 pub mod message;
-mod panel_kind;
 pub mod plugin;
 pub mod reading;
-pub mod runtime;
-pub mod store;
-pub mod style;
 pub mod subagents;
 pub mod surface;
 pub mod window;
 
 pub use hybrid::rust_plugin;
+
+/// Typed Sessions native bridge exported as `morino-ui-sessions/native`.
+#[nsh_core::prelude::native_module("morino-ui-sessions/native")]
+pub fn native(registry: &mut nsh_core::element::Registry) {
+    bridge::register(registry);
+}
 
 pub(crate) const COMPACT_COMMAND: &str = "compact";
 
@@ -39,6 +45,3 @@ pub fn compact_instructions(text: &str) -> Option<Option<&str>> {
     let instructions = input[end..].trim();
     Some((!instructions.is_empty()).then_some(instructions))
 }
-
-#[cfg(test)]
-mod test_transcript;

@@ -3351,8 +3351,11 @@ mod tests {
             field_style.background_color, sidebar_style.background_color,
             "the popup search must read as an inset editable field, not menu chrome"
         );
-        assert_eq!(field_style.border_radius, sidebar_style.border_radius);
-        assert!(!field_style.borders.is_visible());
+        assert_eq!(
+            field_style.border_radius,
+            Points(morino_ui_kit::style::shape::MOBILE_INPUT)
+        );
+        assert!(field_style.borders.is_visible());
         assert!(ui.core.component_event(
             search,
             EventKind::ChangeText,

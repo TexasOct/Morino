@@ -50,17 +50,17 @@ fn tool() -> nsh_core::element::View {
         .outline(px(0.0))
         .hover(|s| {
             s.bg(style::wash_surface())
-                .text_color(style::color(ColorRole::Text))
+                .text_color(style::color(ColorRole::IconActive))
         })
         .active(|s| {
             s.bg(style::raised_surface())
-                .text_color(style::color(ColorRole::Text))
+                .text_color(style::color(ColorRole::IconActive))
         })
         .selected(|s| {
             s.bg(style::selection_surface())
-                .text_color(style::color(ColorRole::Link))
+                .text_color(style::color(ColorRole::IconActive))
         })
-        .text_color(style::color(ColorRole::Muted))
+        .text_color(style::color(ColorRole::Icon))
 }
 fn small(name: &str) -> impl IntoElement {
     style::adaptive_icon(name, FILE_TREE_ICON, MOBILE_ICON_MD)
@@ -199,7 +199,10 @@ pub(super) fn toolbar(
                                         })
                                     })
                                     .disabled(move || !available.get())
-                                    .child(text(move || label(copy, field_id(preferences().field))))
+                                    .child(
+                                        text(move || label(copy, field_id(preferences().field)))
+                                            .text_color(style::color(ColorRole::Text)),
+                                    )
                                     .gap(px(space::XS))
                                     .child(dynamic(move || {
                                         sort_arrow(match preferences().direction {

@@ -1,0 +1,356 @@
+import type { HostContext, PanelRenderContext } from "@morino/sdk";
+import { signal } from "nsh";
+import {
+  emptyDraftSnapshot,
+  emptySessionSnapshot,
+  emptyWorkspaceSessionsSnapshot,
+  type DraftEmptySnapshotDto,
+  type SessionBridgeCommand,
+  type SessionConversationSnapshotDto,
+  type SessionReaderHandle,
+  type SessionsBridgeAdapter,
+  type SessionTranscriptDeltaDto,
+  type TranscriptRowDto,
+  type VcsSummaryDto,
+  type WorkspaceSessionsSnapshotDto,
+} from "../../views/state/types";
+
+export const TEST_WS_KEY = JSON.stringify({
+  backend: "local",
+  workspace: "00000000-0000-0000-0000-000000000001",
+});
+
+export const TEST_SESSION_KEY = JSON.stringify({
+  workspace: {
+    backend: "local",
+    workspace: "00000000-0000-0000-0000-000000000001",
+  },
+  session: "session-1",
+});
+
+export interface MockSessionsController {
+  adapter: SessionsBridgeAdapter;
+  commands: SessionBridgeCommand[];
+  copied: string[];
+  hostActions: unknown[];
+  setWorkspace(next: WorkspaceSessionsSnapshotDto): void;
+  setSession(next: SessionConversationSnapshotDto): void;
+  setHeader(next: VcsSummaryDto | null): void;
+  setDraft(next: DraftEmptySnapshotDto): void;
+  setImage(sectionKey: string, uri: string): void;
+  createHost(): HostContext;
+  createPanelContext(): PanelRenderContext;
+}
+
+export function createMockSessions(): MockSessionsController {
+  const rev = signal(1);
+  let ws = emptyWorkspaceSessionsSnapshot();
+  let session = emptySessionSnapshot(TEST_SESSION_KEY);
+  let header: VcsSummaryDto | null = {
+    branch: "main",
+    worktree: "feature-tsx",
+    linkedWorktree: true,
+  };
+  let draft = emptyDraftSnapshot(TEST_WS_KEY);
+  const images = new Map<string, string>();
+  const commands: SessionBridgeCommand[] = [];
+  const copied: string[] = [];
+  const hostActions: unknown[] = [];
+  const activePanelId = signal<string>(TEST_SESSION_KEY);
+
+  const bump = () => rev.update((n) => n + 1);
+
+  const buildDelta = (
+    prev: TranscriptRowDto[] | null,
+    next: TranscriptRowDto[],
+    revNum: number,
+  ): SessionTranscriptDeltaDto => {
+    if (!prev) {
+      return {
+        unchanged: false,
+        reset: true,
+        rev: revNum,
+        total: next.length,
+        patchStart: 0,
+        tailRows: next.slice(),
+        patches: [],
+      };
+    }
+    if (prev.length === next.length && prev.every((r, i) => r.id === next[i]!.id)) {
+      const patches = [];
+      for (let i = 0; i < prev.length; i += 1) {
+        if (prev[i] !== next[i]) patches.push({ index: i, row: next[i]! });
+      }
+      return {
+        unchanged: patches.length === 0,
+        reset: false,
+        rev: revNum,
+        total: next.length,
+        patchStart: next.length,
+        tailRows: [],
+        patches,
+      };
+    }
+    if (next.length > prev.length && prev.every((r, i) => r.id === next[i]!.id)) {
+      const patches = [];
+      for (let i = 0; i < prev.length; i += 1) {
+        if (prev[i] !== next[i]) patches.push({ index: i, row: next[i]! });
+      }
+      return {
+        unchanged: false,
+        reset: false,
+        rev: revNum,
+        total: next.length,
+        patchStart: prev.length,
+        tailRows: next.slice(prev.length),
+        patches,
+      };
+    }
+    return {
+      unchanged: false,
+      reset: true,
+      rev: revNum,
+      total: next.length,
+      patchStart: 0,
+      tailRows: next.slice(),
+      patches: [],
+    };
+  };
+
+  let transcriptRev = 1;
+
+  const adapter: SessionsBridgeAdapter = {
+    subscribe: () => rev(),
+    acquireReadingDemand: () => true,
+    releaseReadingDemand: () => true,
+    setReadingVisible: () => true,
+    workspaceSnapshot: () => ws,
+    sessionHeader: () => header,
+    openSession: (): SessionReaderHandle => {
+      let lastRows: TranscriptRowDto[] | null = null;
+      let lastRev = 0;
+      return {
+        meta: () => ({
+          status: session.status,
+          statusMessage: session.statusMessage,
+          sessionKeyJson: session.sessionKeyJson,
+          title: session.title,
+          runtimeState: session.runtimeState,
+          agentMarkKey: session.agentMarkKey,
+          readingNamespace: session.readingNamespace,
+          incarnation: session.incarnation,
+          publication: session.publication,
+          transcriptRev,
+          rowCount: session.rows.length,
+          vcs: session.vcs,
+          history: session.history,
+          navigation: session.navigation,
+          composer: session.composer,
+        }),
+        pullTranscriptDelta: () => {
+          if (lastRows && lastRev === transcriptRev) {
+            return {
+              unchanged: true,
+              reset: false,
+              rev: lastRev,
+              total: lastRows.length,
+              patchStart: lastRows.length,
+              tailRows: [],
+              patches: [],
+            };
+          }
+          const delta = buildDelta(lastRows, session.rows, transcriptRev);
+          lastRows = session.rows.slice();
+          lastRev = transcriptRev;
+          return delta;
+        },
+        rowCount: () => session.rows.length,
+        rowAt: (index) => session.rows[index] ?? null,
+        dispose: () => {
+          lastRows = null;
+        },
+      };
+    },
+    draftSnapshot: () => draft,
+    imageDataUri: (_key, sectionKey) => images.get(sectionKey) ?? null,
+    composerAttachmentDataUri: () => null,
+    dispatch: (raw) => {
+      const cmd = JSON.parse(raw) as SessionBridgeCommand;
+      commands.push(cmd);
+      if (cmd.type === "draftSubmit") {
+        draft = {
+          ...draft,
+          resetSeq: draft.resetSeq + 1,
+          resetWorkspaceKey: cmd.workspaceKeyJson,
+        };
+        bump();
+      } else if (cmd.type === "renameSession") {
+        ws = {
+          ...ws,
+          sessions: ws.sessions.map((s) =>
+            s.sessionKeyJson === cmd.sessionKeyJson ? { ...s, title: cmd.name } : s,
+          ),
+          renameStatus: {
+            sessionKeyJson: cmd.sessionKeyJson,
+            pending: false,
+            completed: true,
+            error: null,
+          },
+        };
+        bump();
+      } else if (cmd.type === "clearRenameStatus") {
+        ws = { ...ws, renameStatus: null };
+        bump();
+      }
+      return { ok: true, error: null };
+    },
+  };
+
+  const createHost = (): HostContext => ({
+    workspace: {
+      snapshot: () => ({
+        connected: true,
+        linkPhase: "connected",
+        status: "observing",
+        serverHostname: "test",
+        selectedWorkspaceKey: TEST_WS_KEY,
+        error: null,
+        hosts: [],
+        projects: [],
+        workspaces: [],
+      }),
+      active: () => ({
+        key: TEST_WS_KEY,
+        hostKey: ":primary",
+        projectId: "proj-1",
+        title: "Alpha",
+        projectTitle: "Alpha",
+        rootPath: "/repo",
+        activity: "active",
+        statusLight: "running",
+        selected: true,
+        hostLabel: "Local",
+        waiting: false,
+        unread: false,
+        attention: false,
+        archived: false,
+        branch: "main",
+        worktree: null,
+        linkedWorktree: false,
+      }),
+      select: async () => true,
+      refresh: async () => true,
+    },
+    daemon: {
+      connected: () => true,
+      linkPhase: () => "connected",
+      copyText: (text) => {
+        copied.push(text);
+        return true;
+      },
+    },
+    surface: {
+      snapshot: () => ({
+        panels: [],
+        activePanelId: activePanelId(),
+        activeStageId: "stage-1",
+        focusedLeafId: "leaf-1",
+        stages: [],
+        maximizedLeafId: null,
+        mainPageId: null,
+        drawerId: null,
+      }),
+      openPanel: () => {},
+      openOrFocusPanel: () => {},
+      activatePanel: (id) => activePanelId.set(id),
+      closePanel: () => {},
+      openDrawer: () => {},
+    },
+    commands: {
+      execute: async () => {},
+      intercept: () => () => {},
+      list: () => [],
+    },
+    actions: {
+      dispatch: async (action) => {
+        hostActions.push(action);
+        return true;
+      },
+      register: () => () => {},
+    },
+    storage: {
+      get: () => null,
+      set: () => {},
+      remove: () => {},
+    },
+    i18n: {
+      locale: () => "en-US",
+      tr: (key) => key,
+    },
+    events: {
+      on: () => () => {},
+      emit: () => {},
+    },
+    dialog: {
+      confirm: async () => true,
+    },
+    settings: {
+      category: () => "appearance",
+      setCategory: () => {},
+    },
+  });
+
+  const createPanelContext = (): PanelRenderContext => ({
+    host: createHost(),
+    instance: () => ({
+      id: `session:${TEST_SESSION_KEY}`,
+      resourceKey: `session:${TEST_SESSION_KEY}`,
+      kind: "session",
+      pluginId: "sessions",
+      title: "Hello",
+      workspaceKey: TEST_WS_KEY,
+      mountMode: "retained",
+      dirty: false,
+      status: "running",
+    }),
+    dispatch: async (action) => {
+      hostActions.push(action);
+      return true;
+    },
+    active: () => true,
+    workspace: () => createHost().workspace.active(),
+    invoke: () => ({ ok: true, dataJson: "null", error: null }),
+    setTitle: () => {},
+    setDirty: () => {},
+  });
+
+  return {
+    adapter,
+    commands,
+    copied,
+    hostActions,
+    setWorkspace: (next) => {
+      ws = next;
+      bump();
+    },
+    setSession: (next) => {
+      session = next;
+      transcriptRev += 1;
+      bump();
+    },
+    setHeader: (next) => {
+      header = next;
+      bump();
+    },
+    setDraft: (next) => {
+      draft = next;
+      bump();
+    },
+    setImage: (sectionKey, uri) => {
+      images.set(sectionKey, uri);
+      bump();
+    },
+    createHost,
+    createPanelContext,
+  };
+}

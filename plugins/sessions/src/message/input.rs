@@ -2,7 +2,7 @@
 use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
 use morino_api::{
-    RequestId, SessionHistoryPreview, SessionHistoryPreviewSource, snapshots::SessionSnapshot,
+    RequestId, SessionHistoryPreviewSource, snapshots::SessionSnapshot,
 };
 use morino_domain::{
     ActivityItem, ConversationPhase, TimelineItem,
@@ -228,31 +228,6 @@ impl<'a> TranscriptRead<'a> {
             retained: revision.retained.as_ref(),
             completed: &revision.completed,
             work_started_at: conversation.work_started_at,
-        }
-    }
-
-    pub fn from_preview(request: &'a RequestId, preview: &'a SessionHistoryPreview) -> Self {
-        let conversation = &preview.conversation;
-        Self {
-            timeline: &conversation.timeline,
-            history_entries: &conversation.history_entries,
-            timeline_sequences: &[],
-            suspended_streams: &[],
-            live_messages: &[],
-            streaming: None,
-            streaming_hidden: false,
-            phase: &conversation.phase,
-            activities: &conversation.activities,
-            tool_timings: None,
-            sources: TranscriptRevision::Saved {
-                request,
-                source: &preview.source,
-            },
-            stream: TranscriptRevision::NoStream,
-            active: None,
-            retained: None,
-            completed: &[],
-            work_started_at: None,
         }
     }
 }

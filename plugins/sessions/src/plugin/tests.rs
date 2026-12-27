@@ -28,7 +28,7 @@ use tokio::{runtime::Builder, sync::Notify};
 
 use super::*;
 use crate::{
-    controller::details::DetailWorkspace, runtime::SessionsWorkspaceOwner,
+    controller::details::DetailWorkspace, plugin::SessionsWorkspaceOwner,
     window::SessionsWindowState,
 };
 
@@ -273,7 +273,7 @@ fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
 
     use crate::controller::{
         naming::{RenamePhase, SessionCapture},
-        workspace::client::tests::CommandBackend,
+        sync::workspace::client::tests::CommandBackend,
     };
 
     let rt = Builder::new_current_thread().enable_time().build().unwrap();
@@ -405,7 +405,7 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
 
     use crate::controller::{
         naming::{RenamePhase, SessionCapture},
-        workspace::client::tests::CommandBackend,
+        sync::workspace::client::tests::CommandBackend,
     };
 
     let rt = Builder::new_current_thread().enable_time().build().unwrap();
@@ -518,7 +518,7 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
 fn set_reading_sessions_dispatches_mark_read_once_per_service_and_latest() {
     use morino_api::{Backend, Command, CommandResult, MessageKey, SessionReadState, UnreadCount};
 
-    use crate::controller::workspace::client::tests::CommandBackend;
+    use crate::controller::sync::workspace::client::tests::CommandBackend;
 
     let rt = Builder::new_current_thread().enable_time().build().unwrap();
     let temp = tempfile::tempdir().unwrap();

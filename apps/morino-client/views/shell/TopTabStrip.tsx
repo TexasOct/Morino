@@ -91,7 +91,7 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
     <ContextMenu
       disabled={isSurfaceBlocked() || inlineEditorActive()}
       trigger={props.children}
-      popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+      popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
       popupStartingClass={MOTION_CLASS.menuStartingDown}
       popupEndingClass={MOTION_CLASS.menuEndingDown}
     >
@@ -99,9 +99,9 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
         testID={`top-tab-menu-close-${props.panelId}`}
         disabled={isSurfaceBlocked()}
         onSelect={close}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="close" size={13} tintColor={token("muted-foreground")} />
+        <Icon name="close" size={13} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-close-tab")}</Text>
       </MenuItem>
       <Each of={readRustTabMenuEntries(props.panelId)} key={(entry) => entry.id}>
@@ -115,12 +115,12 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
               }
               invokeRustTabMenuEntry(props.panelId, entry().id);
             }}
-            class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+            class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
           >
             <Icon
               name={asIconName(entry().icon)}
               size={13}
-              tintColor={token("muted-foreground")}
+              tintColor={token("icon")}
             />
             <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{entry().label}</Text>
           </MenuItem>
@@ -135,12 +135,12 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
               const renderCtx = ctx();
               if (renderCtx) entry().onSelect(renderCtx);
             }}
-            class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+            class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
           >
             <Icon
               name={asIconName(entry().icon)}
               size={13}
-              tintColor={token("muted-foreground")}
+              tintColor={token("icon")}
             />
             <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{entry().label}</Text>
           </MenuItem>
@@ -155,18 +155,18 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
               testID="top-tab-menu-split-horizontal"
               disabled={isSurfaceBlocked()}
               onSelect={() => { const leaf = getLeafForPanelId(props.panelId); if (leaf) void dispatch({ type: "SplitLeaf", leaf, axis: "horizontal" }); }}
-              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
             >
-              <Icon name="columns-2" size={13} tintColor={token("muted-foreground")} />
+              <Icon name="columns-2" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-split-horizontal")}</Text>
             </MenuItem>
             <MenuItem
               testID="top-tab-menu-split-vertical"
               disabled={isSurfaceBlocked()}
               onSelect={() => { const leaf = getLeafForPanelId(props.panelId); if (leaf) void dispatch({ type: "SplitLeaf", leaf, axis: "vertical" }); }}
-              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
             >
-              <Icon name="rows-2" size={13} tintColor={token("muted-foreground")} />
+              <Icon name="rows-2" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-split-vertical")}</Text>
             </MenuItem>
           </>
@@ -179,9 +179,9 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
             const leaf = getLeafForPanelId(props.panelId);
             if (leaf) void dispatch({ type: "DetachLeafToStage", leaf });
           }}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="external-link" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="external-link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-detach-pane")}</Text>
         </MenuItem>
       </If>
@@ -258,14 +258,14 @@ function StandaloneStageTab(props: { spec: () => TopStageSpec }) {
               <Icon
                 name={panelIcon(panel())}
                 size={15}
-                tintColor={token(isActive() || hovered() ? "foreground" : "muted-foreground")}
+                tintColor={token(isActive() || hovered() ? "icon-active" : "icon")}
               />
               {statusDot(panel())}
             </>
           }
         >
           <View
-            class={`flex-row items-center ${isActive() || hovered() ? "text-foreground" : "text-muted-foreground"}`}
+            class={`flex-row items-center ${isActive() || hovered() ? "text-icon-active" : "text-icon"}`}
           >
             <CorePanelLeading panelId={panel().id} />
           </View>
@@ -295,7 +295,7 @@ function StandaloneStageTab(props: { spec: () => TopStageSpec }) {
           pointerEvents: closeVisible() ? "auto" : "none",
         }}
       >
-        <Icon name="close" size={11.25} tintColor={token("muted-foreground")} />
+        <Icon name="close" size={11.25} tintColor={token("icon")} />
       </BaseButton>
     </View>
     </TabContextMenu>
@@ -363,14 +363,14 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
                       <Icon
                         name={panelIcon(leaf().panel)}
                         size={12}
-                        tintColor={token(isFocused() ? "foreground" : "muted-foreground")}
+                        tintColor={token(isFocused() ? "icon-active" : "icon")}
                       />
                       {statusDot(leaf().panel)}
                     </>
                   }
                 >
                   <View
-                    class={`flex-row items-center ${isFocused() ? "text-foreground" : "text-muted-foreground"}`}
+                    class={`flex-row items-center ${isFocused() ? "text-icon-active" : "text-icon"}`}
                   >
                     <CorePanelLeading panelId={leaf().panel.id} />
                   </View>
@@ -400,11 +400,11 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
             <Icon
               name="columns-2"
               size={14}
-              tintColor={token(isActiveStage() ? "primary" : "muted-foreground")}
+              tintColor={token(isActiveStage() ? "icon-active" : "icon")}
             />
           </View>
         }
-        popupClass={`min-w-[172px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+        popupClass={`min-w-[172px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
@@ -417,9 +417,9 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
               await dispatch({ type: "FlipSplitAxis", index: 0 });
             })();
           }}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="columns-2" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="columns-2" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-flip-split")}</Text>
         </MenuItem>
         <MenuItem
@@ -435,9 +435,9 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
               });
             }
           }}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="replace" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="replace" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-swap-panes")}</Text>
         </MenuItem>
         <MenuItem
@@ -448,9 +448,9 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
               await dispatch({ type: "EqualizeSplits" });
             })();
           }}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="layout-dashboard" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="layout-dashboard" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-equalize-splits")}</Text>
         </MenuItem>
         <MenuItem
@@ -461,9 +461,9 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
               void dispatch({ type: "DetachLeafToStage", leaf: activeLeaf() });
             }
           }}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="external-link" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="external-link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-detach-pane")}</Text>
         </MenuItem>
         <If when={tuckedPanels().length > 0}>
@@ -472,9 +472,9 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
             {(panel) => (
               <MenuItem
                 onSelect={() => void dispatch({ type: "RestoreTucked", resource: panel().id })}
-                class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
               >
-                <Icon name="panel-right-open" size={13} tintColor={token("muted-foreground")} />
+                <Icon name="panel-right-open" size={13} tintColor={token("icon")} />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{panel().title}</Text>
               </MenuItem>
             )}
@@ -503,7 +503,7 @@ function TuckedStrip(props: { tabs: () => PanelInstance[] }) {
             <Icon
               name={panelIcon(panel())}
               size={14}
-              tintColor={token("muted-foreground")}
+              tintColor={token("icon")}
             />
             <Text class={`${TYPE.secondary} text-foreground`} style={{ numberOfLines: 1 }}>
               {panel().title}
@@ -523,7 +523,7 @@ function TuckedStrip(props: { tabs: () => PanelInstance[] }) {
               <Text class={`${TYPE.secondary} text-foreground`}>{`+${overflow().length}`}</Text>
             </View>
           }
-          popupClass={`min-w-[168px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+          popupClass={`min-w-[168px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
           popupStartingClass={MOTION_CLASS.menuStartingDown}
           popupEndingClass={MOTION_CLASS.menuEndingDown}
         >
@@ -531,12 +531,12 @@ function TuckedStrip(props: { tabs: () => PanelInstance[] }) {
             {(panel) => (
               <MenuItem
                 onSelect={() => void dispatch({ type: "RestoreTucked", resource: panel().id })}
-                class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
               >
                 <Icon
                   name={panelIcon(panel())}
                   size={13}
-                  tintColor={token("muted-foreground")}
+                  tintColor={token("icon")}
                 />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{panel().title}</Text>
               </MenuItem>
@@ -577,7 +577,7 @@ export function TopTabStrip() {
             opacity: isSurfaceBlocked() || addEntries().length === 0 ? 0.45 : 1,
           }}
         >
-          <Icon name="plus" size={15} tintColor={token("muted-foreground")} />
+          <Icon name="plus" size={15} tintColor={token("icon")} />
         </View>
       }
       popupClass={ADD_MENU_POPUP_CLASS}

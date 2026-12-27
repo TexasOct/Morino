@@ -32,7 +32,8 @@
     "../../ui/kit",
     "../../plugins/plugin-sdk",
     "../../plugins/browser",
-    "../../plugins/git"
+    "../../plugins/git",
+    "../../plugins/sessions"
   ],
   "resolve": {
     "alias": {
@@ -41,7 +42,7 @@
       "@morino/plugin-browser": "../../plugins/browser/tsx/index.tsx",
       "@morino/plugin-files": "../../plugins/files/tsx/index.tsx",
       "@morino/plugin-git": "../../plugins/git/views/index.tsx",
-      "@morino/plugin-sessions": "../../plugins/sessions/tsx/index.tsx",
+      "@morino/plugin-sessions": "../../plugins/sessions/views/index.tsx",
       "@morino/plugin-terminal": "../../plugins/terminal/tsx/index.tsx",
       "@morino/sdk": "../../plugins/plugin-sdk/tsx/index.ts",
       "@morino/plugin-pure-tsx": "../../plugins/pure-tsx/tsx/index.tsx"

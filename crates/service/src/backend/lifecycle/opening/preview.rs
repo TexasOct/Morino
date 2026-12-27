@@ -87,7 +87,17 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .session_catalog(&key.session)
-            .map_err(|error| session_error(&key, ErrorCode::Unsupported, error.to_string()))?;
+            .map_err(|error| {
+                let code = if matches!(
+                    error,
+                    morino_agent_protocol::AgentCatalogError::RegistryBusy
+                ) {
+                    ErrorCode::Busy
+                } else {
+                    ErrorCode::Unsupported
+                };
+                session_error(&key, code, error.to_string())
+            })?;
         let mut producer = self.state.sessions.opening.producer()?;
         let token = producer.id;
         producer.preview_failure = Some(self.state.sessions.opening.tx.clone());

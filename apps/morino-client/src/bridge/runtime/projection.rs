@@ -57,7 +57,8 @@ fn vcs_summary_for(
         None
     };
     VCS_CACHE.with(|cache| {
-        cache.borrow_mut().entries.insert(
+        let mut cache = cache.borrow_mut();
+        cache.entries.insert(
             key_json.to_owned(),
             VcsCacheEntry {
                 root: root_string,
@@ -65,6 +66,22 @@ fn vcs_summary_for(
                 summary: summary.clone(),
             },
         );
+        if cache.entries.len() > 64 {
+            cache
+                .entries
+                .retain(|_, entry| now.duration_since(entry.checked_at) < Duration::from_secs(300));
+        }
+        while cache.entries.len() > 64 {
+            let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.checked_at)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            cache.entries.remove(&oldest);
+        }
     });
     summary
 }

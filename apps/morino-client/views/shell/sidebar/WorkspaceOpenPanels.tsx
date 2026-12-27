@@ -1,14 +1,15 @@
 import { asIconName, glassLiftedShadow, glassShadow, Icon, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
-import { Button as BaseButton, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
-import { CorePanelSidebarLeading, CorePanelSidebarStatus } from "morino-client/native";
+import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
+import { CorePanelSidebarLeading, CorePanelSidebarStatus, MorinoCore } from "morino-client/native";
 import { dispatch } from "@/host/actions";
-import { getPanelContribution, getPanelSpec } from "@/plugins/registry";
+import { getAddMenuEntries, getPanelContribution, getPanelSpec } from "@/plugins/registry";
 import { selectedWorkspaceKey, workspaceContentGroups, type WorkspaceContentItem } from "@/shell/workspaceContent";
 import { t, uiTypeStyle } from "@/state";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
 import { collectLeaves, findLeaf } from "@/surface/model";
-import { createPanelRenderContext, getOpenPanels, getStages, getTilingRoot, invokeRustTabMenuEntry, readRustTabMenuEntries } from "@/surface/store";
+import { createPanelRenderContext, getMergedAddMenuEntries, getOpenPanels, getStages, getTilingRoot, invokeRustTabMenuEntry, readRustTabMenuEntries } from "@/surface/store";
+import { ADD_MENU_POPUP_CLASS, AddMenuContent } from "@/surface/views/AddMenuContent";
 import { getSidebarDragVisual, sidebarGroupTarget, sidebarRowDrag, sidebarRowTarget } from "./drag";
 
 function AnimatedSidebarStatusSlot(props: { status: () => string }) {
@@ -52,7 +53,7 @@ function AnimatedSidebarStatusSlot(props: { status: () => string }) {
             ],
         transitionProperty: reduceMotion() ? "none" : "opacity, transform",
         transitionDuration: `${visible() ? MOTION.fastMs : MOTION.feedbackMs}ms`,
-        transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+        transitionTimingFunction: visible() ? "cubic-bezier(0.22, 1, 0.36, 1)" : "ease-out",
       }}
     >
       <StatusDot tone={tone()} size={6} pulse={visible() && props.status() === "running"} />
@@ -107,7 +108,12 @@ function WorkspacePanelRow(props: {
       <BaseButton
         testID={`sidebar-panel-${panel().id}`}
         selected={selected()}
-        onPress={() => void dispatch({ type: "FocusPanel", resource: panel().id })}
+        onPress={() =>
+          void dispatch({
+            type: props.item().tucked ? "RestoreTucked" : "FocusPanel",
+            resource: panel().id,
+          })
+        }
         class={`w-full flex-row items-center min-h-[34px] border-[0.5px] py-1 ${
           props.grouped() ? "rounded-[9px] px-[8px]" : "rounded-[10px] px-[11.5px]"
         } ${MOTION_CLASS.row} ${
@@ -141,7 +147,7 @@ function WorkspacePanelRow(props: {
                   <Icon
                     name={icon()}
                     size={16}
-                    tintColor={token(selected() || hovered() ? "foreground" : "muted-foreground")}
+                    tintColor={token(selected() || hovered() ? "icon-active" : "icon")}
                   />
                 </View>
               </>
@@ -167,7 +173,7 @@ function WorkspacePanelRow(props: {
         </Text>
       </BaseButton>
         }
-        popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+        popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
@@ -175,18 +181,18 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-close"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "ClosePanel", resource: panel().id })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="close" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="close" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-close-tab")}</Text>
         </MenuItem>
         <MenuItem
           testID="sidebar-panel-menu-close-others"
           disabled={isSurfaceBlocked() || leafTabs().length <= 1}
           onSelect={() => void dispatch({ type: "CloseOtherPanels", resource: panel().id })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="circle-x" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="circle-x" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-close-other-tabs")}</Text>
         </MenuItem>
         <Each of={readRustTabMenuEntries(panel().id)} key={(entry) => entry.id}>
@@ -200,9 +206,9 @@ function WorkspacePanelRow(props: {
                 }
                 invokeRustTabMenuEntry(panel().id, entry().id);
               }}
-              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
             >
-              <Icon name={asIconName(entry().icon)} size={13} tintColor={token("muted-foreground")} />
+              <Icon name={asIconName(entry().icon)} size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{entry().label}</Text>
             </MenuItem>
           )}
@@ -213,9 +219,9 @@ function WorkspacePanelRow(props: {
               testID={`sidebar-panel-menu-${entry().id}`}
               disabled={isSurfaceBlocked() || (entry().disabled?.() ?? false)}
               onSelect={() => entry().onSelect(renderCtx())}
-              class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
             >
-              <Icon name={asIconName(entry().icon)} size={13} tintColor={token("muted-foreground")} />
+              <Icon name={asIconName(entry().icon)} size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{entry().label}</Text>
             </MenuItem>
           )}
@@ -225,27 +231,27 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-split-horizontal"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.item().leafId, axis: "horizontal" })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="columns-2" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="columns-2" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-split-horizontal")}</Text>
         </MenuItem>
         <MenuItem
           testID="sidebar-panel-menu-split-vertical"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.item().leafId, axis: "vertical" })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="rows-2" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="rows-2" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-split-vertical")}</Text>
         </MenuItem>
         <MenuItem
           testID="sidebar-panel-menu-detach"
           disabled={isSurfaceBlocked() || paneCount() <= 1}
           onSelect={() => void dispatch({ type: "DetachLeafToStage", leaf: props.item().leafId })}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="external-link" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="external-link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-detach-pane")}</Text>
         </MenuItem>
       </ContextMenu>
@@ -255,44 +261,102 @@ function WorkspacePanelRow(props: {
 
 export function WorkspaceOpenPanels() {
   const groups = computed(() => workspaceContentGroups());
+  const hasWorkspace = () =>
+    selectedWorkspaceKey() !== null || MorinoCore.hasWorkspace() || groups().length > 0;
+  const addEntries = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
+
   return (
-    <Each of={groups()} key={(group) => group.stageId}>
-      {(group) => {
-        const groupMeta = () => ({
-          stageId: group().stageId,
-          stageIndex: group().stageIndex,
-          firstResource: group().items[0]?.panel.id ?? null,
-        });
-        const groupRef = sidebarGroupTarget(groupMeta);
-        const highlighted = () =>
-          getSidebarDragVisual()?.preview?.highlightGroup === group().stageId;
-        return (
-          <View
-            ref={(node) => {
-              if (group().split) groupRef(node);
-            }}
-            testID={group().split ? "sidebar-split-group" : undefined}
-            class={group().split
-              ? `flex-col gap-[2px] rounded-[12px] border-[0.5px] border-glass-edge p-[3px] ${
-                  highlighted() ? "bg-primary/10" : "bg-glass-fill"
-                }`
-              : `flex-col gap-1 ${highlighted() ? "rounded-[10px] bg-primary/10" : ""}`}
-            style={group().split ? { boxShadow: glassShadow() } : undefined}
+    <View class="flex-col w-full min-w-0 gap-1">
+      <If when={hasWorkspace()}>
+        <View
+          testID="sidebar-workspace-sessions"
+          class="flex-row items-center justify-between gap-1 pt-[10px] pb-[4px] pl-[12px] pr-[4px]"
+        >
+          <Text
+            class={`flex-1 min-w-0 truncate ${TYPE.workspaceMetadata} text-muted-foreground`}
+            style={uiTypeStyle("workspaceMetadata", { fontWeight: 500, numberOfLines: 1 })}
           >
-            <Each of={group().items} key={(item) => item.panel.id}>
-              {(item) => (
-                <WorkspacePanelRow
-                  item={item}
-                  stageId={() => group().stageId}
-                  stageIndex={() => group().stageIndex}
-                  grouped={() => group().split}
-                />
-              )}
-            </Each>
-          </View>
-        );
-      }}
-    </Each>
+            {t("navigator-current-workspace-sessions")}
+          </Text>
+          <Menu
+            open={isSurfaceBlocked() || addEntries().length === 0 ? false : null}
+            placement="bottom"
+            align="end"
+            offset={4}
+            trigger={
+              <View
+                testID="sidebar-create-session"
+                accessibilityLabel={t("workspace-new-pane")}
+                class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`}
+                style={{
+                  pointerEvents: isSurfaceBlocked() || addEntries().length === 0 ? "none" : "auto",
+                  opacity: isSurfaceBlocked() || addEntries().length === 0 ? 0.45 : 1,
+                }}
+              >
+                <Icon name="plus" size={14} tintColor={token("icon")} />
+              </View>
+            }
+            popupClass={ADD_MENU_POPUP_CLASS}
+            popupStartingClass={MOTION_CLASS.menuStartingDown}
+            popupEndingClass={MOTION_CLASS.menuEndingDown}
+          >
+            <AddMenuContent
+              entries={addEntries}
+              placement="newStage"
+              testIdPrefix="sidebar-add"
+              disabled={isSurfaceBlocked}
+            />
+          </Menu>
+        </View>
+      </If>
+
+      <If when={hasWorkspace() && groups().length === 0}>
+        <Text
+          class={`px-3 py-1 ${TYPE.secondary} text-muted-foreground`}
+          style={uiTypeStyle("secondary")}
+        >
+          {t("shell-no-sessions-detail")}
+        </Text>
+      </If>
+
+      <Each of={groups()} key={(group) => group.stageId}>
+        {(group) => {
+          const groupMeta = () => ({
+            stageId: group().stageId,
+            stageIndex: group().stageIndex,
+            firstResource: group().items[0]?.panel.id ?? null,
+          });
+          const groupRef = sidebarGroupTarget(groupMeta);
+          const highlighted = () =>
+            getSidebarDragVisual()?.preview?.highlightGroup === group().stageId;
+          return (
+            <View
+              ref={(node) => {
+                if (group().split) groupRef(node);
+              }}
+              testID={group().split ? "sidebar-split-group" : undefined}
+              class={group().split
+                ? `flex-col gap-[2px] rounded-[12px] border-[0.5px] border-glass-edge p-[3px] ${
+                    highlighted() ? "bg-primary/10" : "bg-glass-fill"
+                  }`
+                : `flex-col gap-1 ${highlighted() ? "rounded-[10px] bg-primary/10" : ""}`}
+              style={group().split ? { boxShadow: glassShadow() } : undefined}
+            >
+              <Each of={group().items} key={(item) => item.panel.id}>
+                {(item) => (
+                  <WorkspacePanelRow
+                    item={item}
+                    stageId={() => group().stageId}
+                    stageIndex={() => group().stageIndex}
+                    grouped={() => group().split}
+                  />
+                )}
+              </Each>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
   );
 }
 

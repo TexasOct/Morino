@@ -104,7 +104,7 @@ pub(crate) struct CoreSurfaceStage {
 }
 
 /// Complete layout/focus projection for the TSX frontend.
-#[derive(Clone, Debug, PartialEq, JsObject)]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub(crate) struct CoreSurfaceSnapshot {
     pub revision: u64,
     pub ok: bool,
@@ -146,7 +146,7 @@ pub(crate) struct CoreCloseEntry {
 }
 
 /// Complete close-custody projection for the TSX frontend.
-#[derive(Clone, Debug, PartialEq, JsObject)]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub(crate) struct CoreCloseSnapshot {
     pub pending: bool,
     pub awaiting: bool,

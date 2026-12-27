@@ -217,6 +217,16 @@ fn exported_icons_resolve_current_color_in_light_and_dark_modes() {
                 spinning: Prop::from(false),
                 tone: Prop::from(IconButtonTone::Muted),
             }))
+            .child(IconButton::element(IconButtonProps {
+                icon: Prop::from(IconName::Sun),
+                label: Prop::from(SharedString::from("Active Theme")),
+                size: Prop::from(IconButtonSize::Md),
+                icon_size: Prop::from(None),
+                selected: Prop::from(true),
+                disabled: Prop::from(false),
+                spinning: Prop::from(false),
+                tone: Prop::from(IconButtonTone::Default),
+            }))
     }
 
     let collect_canvas_colors =
@@ -240,12 +250,12 @@ fn exported_icons_resolve_current_color_in_light_and_dark_modes() {
             colors
         };
 
-    let text_pair = design::color(ColorRole::Text);
-    let muted_pair = design::color(ColorRole::Muted);
-    let text_light: Color = rgb(text_pair.light).into();
-    let text_dark: Color = rgb(text_pair.dark).into();
-    let muted_light: Color = rgb(muted_pair.light).into();
-    let muted_dark: Color = rgb(muted_pair.dark).into();
+    let icon_pair = design::color(ColorRole::Icon);
+    let icon_active_pair = design::color(ColorRole::IconActive);
+    let icon_light: Color = rgb(icon_pair.light).into();
+    let icon_dark: Color = rgb(icon_pair.dark).into();
+    let icon_active_light: Color = rgb(icon_active_pair.light).into();
+    let icon_active_dark: Color = rgb(icon_active_pair.dark).into();
 
     let mut core = Core::new(
         ApproxTextEngine,
@@ -257,12 +267,12 @@ fn exported_icons_resolve_current_color_in_light_and_dark_modes() {
     let mut current = collect_canvas_colors(core.commit());
     let light_colors: Vec<Color> = current.values().copied().collect();
     assert!(
-        light_colors.contains(&text_light),
-        "light default Icon color missing: {light_colors:?}"
+        light_colors.contains(&icon_light),
+        "light default Icon / muted IconButton color missing: {light_colors:?}"
     );
     assert!(
-        light_colors.contains(&muted_light),
-        "light muted IconButton color missing: {light_colors:?}"
+        light_colors.contains(&icon_active_light),
+        "light active IconButton color missing: {light_colors:?}"
     );
     assert!(
         light_colors.contains(&EXPLICIT),
@@ -274,12 +284,12 @@ fn exported_icons_resolve_current_color_in_light_and_dark_modes() {
     current.extend(collect_canvas_colors(core.commit()));
     let dark_colors: Vec<Color> = current.values().copied().collect();
     assert!(
-        dark_colors.contains(&text_dark),
-        "dark default Icon color missing after live switch: {dark_colors:?}"
+        dark_colors.contains(&icon_dark),
+        "dark default Icon / muted IconButton color missing after live switch: {dark_colors:?}"
     );
     assert!(
-        dark_colors.contains(&muted_dark),
-        "dark muted IconButton color missing after live switch: {dark_colors:?}"
+        dark_colors.contains(&icon_active_dark),
+        "dark active IconButton color missing after live switch: {dark_colors:?}"
     );
     assert!(
         dark_colors.contains(&EXPLICIT),
@@ -295,11 +305,11 @@ fn exported_icons_resolve_current_color_in_light_and_dark_modes() {
     current.extend(collect_canvas_colors(core.commit()));
     let switched_back: Vec<Color> = current.values().copied().collect();
     assert!(
-        switched_back.contains(&text_light),
-        "light default Icon color missing after switching back: {switched_back:?}"
+        switched_back.contains(&icon_light),
+        "light default Icon / muted IconButton color missing after switching back: {switched_back:?}"
     );
     assert!(
-        switched_back.contains(&muted_light),
-        "light muted IconButton color missing after switching back: {switched_back:?}"
+        switched_back.contains(&icon_active_light),
+        "light active IconButton color missing after switching back: {switched_back:?}"
     );
 }

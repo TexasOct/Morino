@@ -35,12 +35,12 @@ function NavRow(props: {
       onPress={props.onPress}
       class={`flex-row w-full items-center gap-2.5 px-4 py-3 hover:bg-foreground/5 active:bg-foreground/8 ${isCompactLayout() ? "min-h-[48px]" : "min-h-[44px]"} ${MOTION_CLASS.row}`}
     >
-      <Icon name={props.icon} size={14} tintColor={token("muted-foreground")} />
+      <Icon name={props.icon} size={14} tintColor={token("icon")} />
       <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
       <Text class={`${TYPE.secondary} text-muted-foreground`}>{props.meta}</Text>
-      <Icon name="chevron-right" size={12} tintColor={token("muted-foreground")} />
+      <Icon name="chevron-right" size={12} tintColor={token("icon")} />
     </BaseButton>
   );
 }
@@ -74,14 +74,14 @@ function ActionPill(props: {
           <Icon
             name={props.icon}
             size={12}
-            tintColor={token(isPrimary() ? "primary-foreground" : "foreground")}
+            tintColor={token(isPrimary() ? "primary-foreground" : "icon-active")}
           />
         }
       >
         <Spinner
           name={props.icon}
           size={12}
-          tintColor={token(isPrimary() ? "primary-foreground" : "foreground")}
+          tintColor={token(isPrimary() ? "primary-foreground" : "icon-active")}
         />
       </If>
       <Text class={`${TYPE.secondary} font-medium ${isPrimary() ? "text-primary-foreground" : "text-foreground"}`}>
@@ -183,7 +183,7 @@ export function HostDetails(props: {
               testID="host-detail-relay-badge"
               class="flex-row items-center gap-1 rounded-full border border-border/55 bg-inset px-2 py-0.5 flex-none"
             >
-              <Icon name="cloud" size={11} tintColor={token("muted-foreground")} />
+              <Icon name="cloud" size={11} tintColor={token("icon")} />
               <Text class={`${TYPE.secondary} font-medium text-muted-foreground`}>
                 {t("navigator-transport-mode-relay")}
               </Text>
@@ -272,18 +272,18 @@ export function HostDetails(props: {
                     class={`items-center justify-center ${isCompactLayout() ? "h-11 w-11" : "h-8 w-8"} ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
                     style={{ boxShadow: glassShadow() }}
                   >
-                    <Icon name="ellipsis" size={14} tintColor={token("foreground")} />
+                    <Icon name="ellipsis" size={14} tintColor={token("icon-active")} />
                   </View>
                 }
-                popupClass="min-w-[168px] rounded-[12px] bg-popover p-[5.25px] shadow-md"
+                popupClass="min-w-[168px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg"
               >
                 <If when={canRename()}>
                   <MenuItem
                     disabled={props.blocked()}
                     onSelect={() => props.onRenameHost(props.target(), name())}
-                    class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+                    class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
                   >
-                    <Icon name="pencil" size={13} tintColor={token("muted-foreground")} />
+                    <Icon name="pencil" size={13} tintColor={token("icon")} />
                     <Text class={`${TYPE.menu} text-popover-foreground`}>
                       {t("navigator-host-rename-advertised")}
                     </Text>
@@ -296,7 +296,7 @@ export function HostDetails(props: {
                     const prof = profile();
                     if (prof) props.onRemoveProfile(prof);
                   }}
-                  class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+                  class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
                 >
                   <Icon name="trash" size={13} tintColor={token("destructive")} />
                   <Text class={`${TYPE.menu} text-destructive`}>{t("navigator-host-delete")}</Text>
@@ -321,7 +321,7 @@ export function HostDetails(props: {
       <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
         <If when={showAddressRow()}>
           <View class="flex-row min-h-[44px] items-center gap-2.5 px-4 py-3">
-            <Icon name={isRelay() ? "cloud" : "server"} size={14} tintColor={token("muted-foreground")} />
+            <Icon name={isRelay() ? "cloud" : "server"} size={14} tintColor={token("icon")} />
             <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
               {t("navigator-host-address")}
             </Text>
@@ -335,7 +335,7 @@ export function HostDetails(props: {
           testID="host-detail-latency"
           class="flex-row min-h-[44px] items-center gap-2.5 px-4 py-3"
         >
-          <Icon name="circle-gauge" size={14} tintColor={token("muted-foreground")} />
+          <Icon name="circle-gauge" size={14} tintColor={token("icon")} />
           <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
             {t("navigator-host-latency")}
           </Text>
@@ -368,9 +368,9 @@ export function HostDetails(props: {
             >
               <If
                 when={props.probingLatency()}
-                else={<Icon name="refresh-cw" size={12} tintColor={token("muted-foreground")} />}
+                else={<Icon name="refresh-cw" size={12} tintColor={token("icon")} />}
               >
-                <Spinner name="refresh-cw" size={12} tintColor={token("muted-foreground")} />
+                <Spinner name="refresh-cw" size={12} tintColor={token("icon")} />
               </If>
             </BaseButton>
           </If>

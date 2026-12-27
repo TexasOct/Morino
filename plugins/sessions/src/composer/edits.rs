@@ -137,10 +137,6 @@ pub fn admit_binding_acks(
     Ok(())
 }
 
-pub fn send_gate(handoff: bool, composing: bool, awaiting: bool, sendable: bool) -> bool {
-    handoff || composing || awaiting || !sendable
-}
-
 pub fn coordination_pending(
     completion: &Completion,
     edits: &[LocalEdit],

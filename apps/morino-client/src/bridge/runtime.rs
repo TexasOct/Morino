@@ -681,12 +681,11 @@ impl MorinoRuntime {
     }
 }
 
-/// Refreshes `WorkspaceBridgeSnapshot` on the live surface pump whenever the
-/// shared `FrameState::workspace_statuses()` rollup changes (for example after
-/// tab read decay or background plugin ledger updates) even without a new daemon
-/// snapshot.
-pub(in crate::bridge) fn sync_workspace_snapshot_for_core(core: &crate::core::client::ClientCore) {
-    let statuses = core.surface.workspace_statuses();
+pub(in crate::bridge) fn sync_workspace_snapshot_for_statuses(
+    core: &crate::core::client::ClientCore,
+    statuses: WorkspaceStatusRollup,
+) {
+    let _ = core;
     let changed = LAST_WORKSPACE_STATUSES.with(|slot| {
         let prev = slot.borrow();
         prev.as_ref() != Some(&statuses)
@@ -702,8 +701,18 @@ pub(in crate::bridge) fn sync_workspace_snapshot_for_core(core: &crate::core::cl
     let state = global::<WorkspaceBridgeSnapshot>();
     let differs = state.with_untracked(|current| current != &next);
     if differs {
-        state.set(next);
+        let _ = state.try_set(next);
     }
+}
+
+/// Refreshes `WorkspaceBridgeSnapshot` on the live surface pump whenever the
+/// shared `FrameState::workspace_statuses()` rollup changes (for example after
+/// tab read decay or background plugin ledger updates) even without a new daemon
+/// snapshot.
+#[allow(dead_code)]
+pub(in crate::bridge) fn sync_workspace_snapshot_for_core(core: &crate::core::client::ClientCore) {
+    let statuses = core.surface.workspace_statuses();
+    sync_workspace_snapshot_for_statuses(core, statuses);
 }
 
 /// Resolves the live acquired `RemoteWorkspace` for `workspace_key` (or the

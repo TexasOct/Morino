@@ -21,6 +21,52 @@ pub struct CoreHostCommand {
 thread_local! {
     static PENDING_HOST_ACTIONS: std::cell::RefCell<Vec<CoreHostCommand>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    static HOST_COMMAND_LISTENERS: std::cell::RefCell<Vec<(u64, Callback<Vec<CoreHostCommand>>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static NEXT_LISTENER_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+pub(super) fn flush_host_commands_for_core(core: Option<&ClientCore>) {
+    let has_listeners = HOST_COMMAND_LISTENERS.with(|list| !list.borrow().is_empty());
+    if !has_listeners {
+        return;
+    }
+    let mut out = PENDING_HOST_ACTIONS.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
+    if let Some(core) = core
+        && let Ok(mut frame) = core.surface.frame.try_borrow_mut()
+    {
+        let commands = frame.state_mut().drain_host_commands();
+        if !commands.is_empty() {
+            let mut copy = core.locale_cell.borrow_mut();
+            out.extend(commands.into_iter().map(|command| {
+                let (action, payload) = action_payload(&mut copy, command);
+                CoreHostCommand {
+                    action,
+                    payload_json: payload.to_string(),
+                }
+            }));
+        }
+    }
+    if out.is_empty() {
+        return;
+    }
+    let listeners: Vec<Callback<Vec<CoreHostCommand>>> =
+        HOST_COMMAND_LISTENERS.with(|list| list.borrow().iter().map(|(_, cb)| cb.clone()).collect());
+    let last_index = listeners.len().saturating_sub(1);
+    let mut commands = Some(out);
+    for (idx, listener) in listeners.into_iter().enumerate() {
+        let batch = if idx == last_index {
+            commands.take().unwrap_or_default()
+        } else {
+            commands.as_ref().cloned().unwrap_or_default()
+        };
+        listener.post(batch);
+    }
+}
+
+fn flush_host_commands() {
+    let core = ClientCore::current();
+    flush_host_commands_for_core(core.as_deref());
 }
 
 pub(super) fn enqueue_host_action(action: ActionKind, payload: Value) {
@@ -30,6 +76,7 @@ pub(super) fn enqueue_host_action(action: ActionKind, payload: Value) {
             payload_json: payload.to_string(),
         });
     });
+    flush_host_commands();
 }
 
 /// Unified client core queries and shared definitions for TSX plugins.
@@ -146,7 +193,7 @@ impl MorinoCore {
         }
     }
 
-    /// Pushes the TSX window geometry/focus facts into the shared core.
+    /// Pushes the TSX window geometry/focus facts into the shared core immediately.
     pub fn sync_host_view(
         width: f32,
         height: f32,
@@ -154,9 +201,10 @@ impl MorinoCore {
         single_pane: bool,
         keyboard_visible: bool,
         window_foreground: bool,
-    ) -> bool {
+        _cx: &mut ModuleCx,
+    ) {
         let Some(core) = ClientCore::current() else {
-            return false;
+            return;
         };
         core.queue_host_view(HostViewUpdate {
             width,
@@ -166,16 +214,33 @@ impl MorinoCore {
             keyboard_visible,
             window_foreground,
         });
-        true
+        core.surface.apply_pending_geometry(&core.host_ui);
     }
 
-    /// Pushes the TSX frame lane size into the shared surface core viewport.
-    pub fn sync_frame_size(width: f32, height: f32) -> bool {
+    /// Pushes the TSX frame lane size into the shared surface core viewport immediately.
+    pub fn sync_frame_size(width: f32, height: f32, _cx: &mut ModuleCx) {
         let Some(core) = ClientCore::current() else {
-            return false;
+            return;
         };
         core.queue_frame_size(width, height);
-        true
+        core.surface.apply_pending_geometry(&core.host_ui);
+    }
+
+    /// Subscribes to host commands emitted by Rust plugins and surface handlers,
+    /// delivering queued and future commands without polling.
+    pub fn on_host_commands(
+        #[args(commands)] listener: Callback<Vec<CoreHostCommand>>,
+    ) -> Stop {
+        let id = NEXT_LISTENER_ID.with(|cell| {
+            let id = cell.get();
+            cell.set(id.wrapping_add(1).max(1));
+            id
+        });
+        HOST_COMMAND_LISTENERS.with(|list| list.borrow_mut().push((id, listener)));
+        flush_host_commands();
+        Stop::new(move || {
+            HOST_COMMAND_LISTENERS.with(|list| list.borrow_mut().retain(|(entry, _)| *entry != id));
+        })
     }
 
     /// Drains commands queued by Rust plugins/surface handlers for the TSX host.

@@ -52,7 +52,7 @@ export function PairHostDialogBody(props: {
             <Icon
               name={props.transport?.()?.mode === "relay" ? "cloud" : "globe"}
               size={13}
-              tintColor={token("muted-foreground")}
+              tintColor={token("icon")}
             />
             <Text class={`${TYPE.caption} text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
               {props.transport?.()?.mode === "relay"
@@ -127,7 +127,7 @@ export function PairHostDialogBody(props: {
         else={
           <If when={props.busy()}>
             <View class="flex-row items-center justify-center gap-2 py-4">
-              <Spinner size={15} tintColor={token("muted-foreground")} />
+              <Spinner size={15} tintColor={token("icon")} />
               <Text class={`${TYPE.secondary} text-muted-foreground`}>
                 {t("navigator-pair-starting")}
               </Text>
@@ -174,7 +174,7 @@ export function PairHostDialogBody(props: {
               class={`flex-row items-center gap-1.5 ${isCompactLayout() ? "h-11 px-4" : "h-8 px-3.5"} ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
               style={{ boxShadow: glassShadow() }}
             >
-              <Icon name="refresh-cw" size={12} tintColor={token("foreground")} />
+              <Icon name="refresh-cw" size={12} tintColor={token("icon-active")} />
               <Text class={`${TYPE.secondary} font-medium text-foreground`}>
                 {t("navigator-pair-new-code")}
               </Text>
@@ -229,7 +229,7 @@ export function PairClientDialogBody(props: {
 
       <If when={waiting()}>
         <View class="flex-row items-center gap-2 rounded-[10px] border border-primary/40 bg-primary/10 px-3 py-2">
-          <Spinner size={14} tintColor={token("primary")} />
+          <Spinner size={14} tintColor={token("icon-active")} />
           <Text class={`${TYPE.workspaceMetadata} text-foreground flex-1`}>
             {t("navigator-pair-waiting-approval", { host: props.state().waitingHost ?? "" })}
           </Text>
@@ -281,9 +281,9 @@ export function PairClientDialogBody(props: {
                 >
                   <If
                     when={props.state().discovering}
-                    else={<Icon name="refresh-cw" size={11} tintColor={token("foreground")} />}
+                    else={<Icon name="refresh-cw" size={11} tintColor={token("icon-active")} />}
                   >
-                    <Spinner name="refresh-cw" size={11} tintColor={token("foreground")} />
+                    <Spinner name="refresh-cw" size={11} tintColor={token("icon-active")} />
                   </If>
                   <Text class={`${TYPE.caption} text-foreground`}>{t("navigator-pair-refresh")}</Text>
                 </BaseButton>
@@ -322,7 +322,7 @@ export function PairClientDialogBody(props: {
                               {`${host().endpoints[0] ?? ""}:${host().port}`}
                             </Text>
                           </View>
-                          <Icon name="chevron-right" size={12} tintColor={token("muted-foreground")} />
+                          <Icon name="chevron-right" size={12} tintColor={token("icon")} />
                         </BaseButton>
                       </View>
                     )}
@@ -334,7 +334,7 @@ export function PairClientDialogBody(props: {
         >
           <View class="flex-col gap-2.5">
             <View class="flex-row items-center gap-2 rounded-[10px] bg-inset/60 border border-border/35 px-3 py-2">
-              <Icon name="server" size={14} tintColor={token("primary")} />
+              <Icon name="server" size={14} tintColor={token("icon-active")} />
               <Text class={`${TYPE.workspace} font-medium text-foreground flex-1`} style={{ numberOfLines: 1 }}>
                 {activeHost()?.hostName ?? ""}
               </Text>
@@ -504,7 +504,7 @@ export function RemoveProfileDialogBody(props: {
         </View>
       </If>
       <View class="flex-row items-center gap-2 rounded-[12px] bg-card border border-border/50 px-3 py-2.5">
-        <Icon name="server" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="server" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.workspace} font-medium text-foreground flex-1`} style={{ numberOfLines: 1 }}>
           {props.profile.label}
         </Text>

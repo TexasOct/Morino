@@ -1,0 +1,18 @@
+{
+  "extends": "../../apps/morino-client/.nsh/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "nsh": [
+        "../../apps/morino-client/.nsh/types/nsh/index.d.ts"
+      ],
+      "nsh/*": [
+        "../../apps/morino-client/.nsh/types/nsh/*.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "tsx/**/*.ts",
+    "tsx/**/*.tsx",
+    "types/**/*.d.ts"
+  ]
+}

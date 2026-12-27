@@ -139,6 +139,10 @@ declare module "morino-ui-kit/native" {
     sidebarFooterInsetY: number;
     /** Sidebar footer icon button extent. */
     sidebarFooterButton: number;
+    /** Top scrolling fade distance for borderless reading streams under a pane header. */
+    readingFadeTop: number;
+    /** Bottom scrolling fade distance for reading streams above a floating composer. */
+    readingFadeBottom: number;
   }
 
   /** Constants driving native material opacity and sky gradient stops. */
@@ -453,6 +457,16 @@ declare module "morino-ui-kit/native" {
   /** Reusable mobile bottom-to-top action sheet matching the native Model Sheet geometry. */
   export const ActionSheet: ((props: ActionSheetProps) => JSX.Element);
 
+  export interface AgentIconProps extends ComponentHostProps {
+    /** Agent registry key or alias (for example `"claude-code"`, `"codex"`, `"pi"`). */
+    name: string;
+    /** Square icon size in logical points. */
+    size?: number;
+  }
+
+  /** Official multi-color agent brand SVG mark, falling back to the `bot` icon. */
+  export const AgentIcon: ((props: AgentIconProps) => JSX.Element);
+
   export interface BadgeProps extends ComponentHostProps {
     /** Badge text label. */
     label: string;
@@ -607,6 +621,18 @@ declare module "morino-ui-kit/native" {
   /** Unified responsive selectable row for action sheets, popovers, and lists. */
   export const ListRow: ((props: ListRowProps) => JSX.Element);
 
+  export interface ProgressRingProps extends ComponentHostProps {
+    /** Fill fraction in `0.0..=1.0`, or `None` for an empty/indeterminate ring. */
+    ratio?: number | null;
+    /** Square ring diameter in logical points. */
+    size?: number;
+    /** Semantic color tone (`idle`/`running` -> Accent, `warning` -> Warning, `error` -> Danger). */
+    tone?: StatusTone;
+  }
+
+  /** Shared circular progress ring rendered natively from `morino-ui-kit`. */
+  export const ProgressRing: ((props: ProgressRingProps) => JSX.Element);
+
   export interface SpinnerProps extends ComponentHostProps {
     /** Icon glyph rotated as a loading spinner. */
     name?: IconName;
@@ -631,12 +657,26 @@ declare module "morino-ui-kit/native" {
   /** Small semantic status dot with subtle breathing pulse while running. */
   export const StatusDot: ((props: StatusDotProps) => JSX.Element);
 
+  export interface WaveDotsProps extends ComponentHostProps {
+    /** Diameter of each wave dot in logical points. */
+    dotSize?: number;
+    /** Total vertical bounce track height in logical points. */
+    trackHeight?: number;
+    /** Whether the wave animation is active. */
+    active?: boolean;
+  }
+
+  /** Shared three-dot wave activity indicator rendered natively from `morino-ui-kit`. */
+  export const WaveDots: ((props: WaveDotsProps) => JSX.Element);
+
   /** Product SVG icon registry exported from `morino-ui-kit`. */
   export interface KitIconsModule {
     /** Returns the Morino brand mark SVG adapted for light or dark appearance. */
     brandMark(dark: boolean): string;
     /** Returns the SVG markup for a semantic icon name or alias. */
     markup(name: string): string | null;
+    /** Returns the official multi-color brand SVG markup for an agent key or alias. */
+    agentMark(key: string): string | null;
     /** Returns the Catppuccin SVG markup for a file name in light or dark flavor. */
     fileIcon(name: string, dark: boolean): string;
     /** Returns the Catppuccin SVG markup for a folder name and expansion state. */

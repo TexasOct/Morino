@@ -29,9 +29,9 @@ use morino_domain::{
 use morino_logging::Logger;
 
 mod admission;
-use super::window;
 mod logging;
 mod recovery;
+mod window;
 use admission::{AdmissionError, MAX_WINDOW_ENTRIES, checked_entries};
 use recovery::{Attempt, Recovery};
 #[cfg(test)]
@@ -2038,7 +2038,7 @@ fn oldest_native_boundary(snapshot: &SessionSnapshot) -> Option<&EntryMeta> {
 
 #[cfg(test)]
 pub(super) fn paging_snapshot(key: &SessionKey) -> SessionSnapshot {
-    let mut snapshot = crate::controller::drafts::composer::test_snapshot(key);
+    let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(key);
     snapshot.reading_window = Some(morino_api::snapshots::ReadingWindow {
         timeline_start: 5,
         omitted_entries: 5,

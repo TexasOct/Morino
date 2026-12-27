@@ -19,7 +19,7 @@ use morino_client::{
 use morino_protocol::ClientIdentity;
 use morino_service_tests::process::SpawnedDaemon;
 use morino_ui_core::ipc::async_runtime;
-use morino_ui_sessions::runtime::SessionsHandle;
+use morino_ui_sessions::plugin::SessionsHandle;
 use morino_wire::{
     catalog::WireWorkspaceDefinition,
     ids::{WirePath, WireWorkspaceKey},

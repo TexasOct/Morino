@@ -654,7 +654,7 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
           when={view() === "worktree"}
           else={
             <View class="flex-row items-center gap-2 min-w-0">
-              <Icon name="git-branch" size={12} tintColor={token("muted-foreground")} />
+              <Icon name="git-branch" size={12} tintColor={token("icon")} />
               <Text class={`${TYPE.caption} text-muted-foreground truncate`} style={{ numberOfLines: 1 }}>
                 {headTitle(props.ctx.host, snapshot().head) || "Git"}
               </Text>

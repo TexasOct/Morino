@@ -258,6 +258,7 @@ fn contents(
                         .child(
                             view()
                                 .flex_col()
+                                .min_w(relative(1.0))
                                 .style_when(style::is_mobile_layout, |s| {
                                     s.pb(move || px(safe_area().bottom.0 + space::MOBILE_GROUP_GAP))
                                 })

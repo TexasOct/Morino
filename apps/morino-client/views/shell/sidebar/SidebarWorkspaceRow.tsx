@@ -86,7 +86,7 @@ function WorkspaceContextMetaRow(props: { icon: IconName; label: string; value: 
       class="flex-row items-center gap-2 min-w-0"
       accessibilityLabel={`${props.label}: ${props.value}`}
     >
-      <Icon name={props.icon} size={12} tintColor={token("muted-foreground")} />
+      <Icon name={props.icon} size={12} tintColor={token("icon")} />
       <Text
         class={`flex-1 min-w-0 truncate ${TYPE.workspaceMetadata} text-popover-foreground`}
         style={uiTypeStyle("workspaceMetadata", { fontFamily: monoFontStack(), numberOfLines: 1 })}
@@ -141,9 +141,9 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
         testID="sidebar-workspace-rename"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "rename-workspace", workspaceKey: ws().key, title: ws().title })}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="pencil" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="pencil" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-rename-workspace")}</Text>
       </MenuItem>
       <MenuItem
@@ -154,9 +154,9 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
             if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });
           });
         }}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="inbox" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="inbox" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-archive-workspace")}</Text>
       </MenuItem>
       <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
@@ -164,9 +164,9 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
         testID="sidebar-workspace-copy-path"
         disabled={isSurfaceBlocked()}
         onSelect={() => MorinoRuntime.copyText(ws().rootPath)}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="copy" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="copy" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("common-copy-path")}</Text>
       </MenuItem>
       <If when={localHost()}>
@@ -174,9 +174,9 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
           testID="sidebar-workspace-reveal"
           disabled={isSurfaceBlocked()}
           onSelect={() => MorinoRuntime.revealInFinder(ws().rootPath)}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="folder-open" size={14} tintColor={token("muted-foreground")} />
+          <Icon name="folder-open" size={14} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-open-project-folder")}</Text>
         </MenuItem>
       </If>
@@ -287,7 +287,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
           <Each of={metadataParts()} key={(fact) => `${fact.icon}:${fact.text}`}>
             {(fact) => (
               <View class="flex-row items-center gap-1 min-w-0">
-                <Icon name={fact().icon} size={12} tintColor={token("muted-foreground")} />
+                <Icon name={fact().icon} size={12} tintColor={token("icon")} />
                 <Text
                   class={`${TYPE.workspaceMetadata} text-muted-foreground`}
                   style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
@@ -318,7 +318,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
             <ContextMenu
               disabled={isSurfaceBlocked()}
               trigger={renderWorkspaceButton()}
-              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
@@ -343,7 +343,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                 onPress={() => optionsOpen.set(true)}
                 class={`h-[32px] w-[32px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
               >
-                <Icon name="dots" size={ICON_SIZE.sm()} tintColor={token("muted-foreground")} />
+                <Icon name="dots" size={ICON_SIZE.sm()} tintColor={token("icon")} />
               </BaseButton>
             }
           >
@@ -361,10 +361,10 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                   class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
                   style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
                 >
-                  <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
+                  <Icon name="dots" size={12} tintColor={token("icon")} />
                 </View>
               }
-              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
@@ -405,7 +405,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
           <ListRow
             testID="sidebar-workspace-rename"
             title={t("navigator-rename-workspace")}
-            leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
               closeOptions();
@@ -415,7 +415,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
           <ListRow
             testID="sidebar-workspace-archive"
             title={t("navigator-archive-workspace")}
-            leading={<Icon name="inbox" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            leading={<Icon name="inbox" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
               closeOptions();
@@ -428,7 +428,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
           <ListRow
             testID="sidebar-workspace-copy-path"
             title={t("common-copy-path")}
-            leading={<Icon name="copy" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            leading={<Icon name="copy" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked()}
             onPress={() => {
               closeOptions();
@@ -439,7 +439,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
             <ListRow
               testID="sidebar-workspace-reveal"
               title={t("navigator-open-project-folder")}
-              leading={<Icon name="folder-open" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+              leading={<Icon name="folder-open" size={ICON_SIZE.md()} tintColor={token("icon")} />}
               disabled={isSurfaceBlocked()}
               onPress={() => {
                 closeOptions();

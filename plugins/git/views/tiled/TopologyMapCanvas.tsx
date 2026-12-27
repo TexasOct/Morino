@@ -167,7 +167,7 @@ export function TopologyMapCanvas(props: {
                   <Icon
                     name={node().branch.remote ? "cloud" : "git-branch"}
                     size={12}
-                    tintColor={token(selected() ? "foreground" : "muted-foreground")}
+                    tintColor={token(selected() ? "icon-active" : "icon")}
                   />
                   <Text
                     class={`flex-1 min-w-0 truncate ${TYPE.secondary} ${

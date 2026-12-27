@@ -354,7 +354,7 @@ pub fn tokens() -> Tokens {
 }
 
 /// Semantic color role bindings exposed as NSH theme tokens.
-const THEME_COLOR_TOKENS: [(&str, ColorRole); 42] = [
+const THEME_COLOR_TOKENS: [(&str, ColorRole); 44] = [
     ("background", ColorRole::Shell),
     ("foreground", ColorRole::Text),
     ("card", ColorRole::Pane),
@@ -367,6 +367,8 @@ const THEME_COLOR_TOKENS: [(&str, ColorRole); 42] = [
     ("secondary-foreground", ColorRole::Text),
     ("muted", ColorRole::Inset),
     ("muted-foreground", ColorRole::Muted),
+    ("icon", ColorRole::Icon),
+    ("icon-active", ColorRole::IconActive),
     ("accent", ColorRole::Selection),
     ("accent-foreground", ColorRole::Text),
     ("destructive", ColorRole::Danger),
@@ -826,7 +828,7 @@ pub fn mobile_close_button(test_id: &'static str) -> ButtonElement {
             .bg(AdaptiveColor::TRANSPARENT)
             .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
             .active(|s| s.bg(AdaptiveColor::TRANSPARENT))
-            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::Text)))
+            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::IconActive)))
             .child(
                 view()
                     .flex_none()
@@ -835,8 +837,11 @@ pub fn mobile_close_button(test_id: &'static str) -> ButtonElement {
                     .bg(wash_surface())
                     .items_center()
                     .justify_center()
-                    .text_color(color(ColorRole::Muted))
-                    .hover(|s| s.bg(raised_surface()).text_color(color(ColorRole::Text)))
+                    .text_color(color(ColorRole::Icon))
+                    .hover(|s| {
+                        s.bg(raised_surface())
+                            .text_color(color(ColorRole::IconActive))
+                    })
                     .child(
                         icon("close")
                             .size(px(dimension::MOBILE_ICON_MD))
@@ -1050,25 +1055,55 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
                     .gap(px(space::MOBILE_LIST_GAP));
             }
             s.modern_menu_card()
+                .border(px(0.5))
+                .border_color(surface_border())
                 .w(px(popup_width))
                 .max_w(percentage(0.9))
-                .p(px(space::SM))
-                .gap(px(space::SM))
+                .p(px(5.0))
+                .gap(px(2.0))
         })
         .list_style(move |s| {
             if is_sheet_menu() {
-                return s.max_h(move || {
+                return s.gap(px(space::MOBILE_LIST_GAP)).max_h(move || {
                     px((crate::viewport::size().height.0 * 0.55).clamp(240.0, 440.0))
                 });
             }
-            s.max_h(px(dimension::SELECT_LIST_MAX))
+            s.gap(px(2.0)).max_h(px(dimension::SELECT_LIST_MAX))
         })
+        .search_style(move |s| {
+            let base = s
+                .min_w(px(0.0))
+                .min_h(px(30.0))
+                .px(px(10.0))
+                .py(px(5.0))
+                .mb(px(3.0))
+                .rounded(px(7.0))
+                .border(px(0.5))
+                .border_color(surface_border())
+                .bg(color(ColorRole::Inset))
+                .modern_type(typography::PICKER_SEARCH)
+                .text_color(color(ColorRole::Body));
+            if is_sheet_menu() {
+                return base
+                    .min_h(|| px(mobile_touch_target()))
+                    .px(px(space::MD))
+                    .py(px(space::SM))
+                    .mb(px(space::XS))
+                    .rounded(px(shape::MOBILE_INPUT))
+                    .border_curve(mobile_border_curve())
+                    .modern_type(typography::MOBILE_UI);
+            }
+            base
+        })
+        .search_class(
+            "outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:!border-ring/60 focus:!bg-composer",
+        )
         .item_style(move |s| {
             let base = s
-                .px(px(space::MD))
-                .py(px(space::SM))
-                .rounded(px(shape::PICKER_OPTION))
-                .modern_type(typography::VALUE_FIELD)
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(7.0))
+                .modern_type(typography::PICKER_OPTION)
                 .text_color(color(ColorRole::Body));
             if is_sheet_menu() {
                 return base
@@ -1082,7 +1117,7 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
             base
         })
         .item_class(
-            "group focus:bg-[var(--secondary)] selected:bg-[var(--accent)] selected:font-medium",
+            "group transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:!text-foreground selected:font-medium",
         )
         .render_item(|entry: &SelectEntry| {
             view()
@@ -1096,7 +1131,7 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
                         .flex_none()
                         .app_class(Some("opacity-0 group-selected:opacity-100".into()))
                         .child(
-                            adaptive_icon("check", dimension::ICON, dimension::MOBILE_ICON_SM)
+                            adaptive_icon("check", dimension::MENU_ICON, dimension::MOBILE_ICON_SM)
                                 .text_color(color(ColorRole::Accent)),
                         ),
                 )
@@ -1151,11 +1186,15 @@ pub fn toolbar_icon_action(
                 .rounded(px(shape::MOBILE_CONTROL))
         })
         .accessibility_label(move || Some(label().into()))
-        .hover(|style| style.bg(wash_surface()).text_color(color(ColorRole::Text)))
+        .hover(|style| {
+            style
+                .bg(wash_surface())
+                .text_color(color(ColorRole::IconActive))
+        })
         .selected_style(|style| {
             style
                 .bg(selection_surface())
-                .text_color(color(ColorRole::Link))
+                .text_color(color(ColorRole::IconActive))
         })
         .child(
             view()
@@ -1214,13 +1253,17 @@ fn icon_action_base() -> ButtonElement {
         .w(px(dimension::CONTROL_HEIGHT))
         .h(px(dimension::CONTROL_HEIGHT))
         .rounded(px(shape::CONTROL))
-        .text_color(color(ColorRole::Muted))
-        .hover(|style| style.bg(hover_surface()).text_color(color(ColorRole::Text)))
+        .text_color(color(ColorRole::Icon))
+        .hover(|style| {
+            style
+                .bg(hover_surface())
+                .text_color(color(ColorRole::IconActive))
+        })
         .active(|style| style.bg(raised_surface()))
         .selected_style(|style| {
             style
                 .bg(raised_surface())
-                .text_color(color(ColorRole::Text))
+                .text_color(color(ColorRole::IconActive))
         })
         .disabled_style(|style| style.opacity(disabled_opacity()))
 }

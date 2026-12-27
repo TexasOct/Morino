@@ -71,13 +71,6 @@ pub struct NavigationIntent {
     pub action: Navigation,
 }
 
-/// Timeouts preserve a valid bookmark; reopening the reading can try again.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BookmarkFailure {
-    Unresolved,
-    TimedOut,
-}
-
 /// Published navigation state for one reading.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NavigationView {

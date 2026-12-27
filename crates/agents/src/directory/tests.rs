@@ -112,3 +112,17 @@ fn duplicate_discovery_is_atomic_and_cannot_rebind_implicit_legacy_ownership() {
         "second"
     );
 }
+
+#[test]
+fn bound_catalog_reads_committed_epoch_for_scoped_session() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let session = SessionId::new("codex-bound");
+    f.registry
+        .assign_session(&f.workspace.workspace, session.clone())
+        .unwrap();
+    let directory = AgentDirectory::new(registry(&trace, [&[], &[]]), AgentKey::new("first"))
+        .unwrap()
+        .scoped(f.registry.clone(), f.workspace.clone());
+    assert!(directory.bound_catalog(&session).is_ok());
+}

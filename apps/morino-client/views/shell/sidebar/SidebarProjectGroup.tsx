@@ -37,27 +37,27 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-new-workspace"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "create-workspace", projectId: project().id, title: "" })}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="plus" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="plus" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-new-workspace")}</Text>
       </MenuItem>
       <MenuItem
         testID="sidebar-project-rename"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "rename-project", projectId: project().id, title: project().title })}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="pencil" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="pencil" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-rename-project")}</Text>
       </MenuItem>
       <MenuItem
         testID="sidebar-project-remove"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "remove-project", projectId: project().id, title: project().title })}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="trash" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="trash" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-remove-project")}</Text>
       </MenuItem>
       <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
@@ -65,9 +65,9 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-copy-path"
         disabled={isSurfaceBlocked()}
         onSelect={() => MorinoRuntime.copyText(projectPath(project()))}
-        class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="copy" size={14} tintColor={token("muted-foreground")} />
+        <Icon name="copy" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("common-copy-path")}</Text>
       </MenuItem>
       <If when={localHost()}>
@@ -75,9 +75,9 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
           testID="sidebar-project-reveal"
           disabled={isSurfaceBlocked()}
           onSelect={() => MorinoRuntime.revealInFinder(projectPath(project()))}
-          class="flex-row items-center gap-[8.25px] rounded-[8px] px-[9.75px] py-[8.25px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="folder-open" size={14} tintColor={token("muted-foreground")} />
+          <Icon name="folder-open" size={14} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-open-project-folder")}</Text>
         </MenuItem>
       </If>
@@ -148,7 +148,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
         <Icon
           name="chevron-right"
           size={13.5}
-          tintColor={token(hovered() ? "foreground" : "muted-foreground")}
+          tintColor={token(hovered() ? "icon-active" : "icon")}
         />
       </View>
       <View
@@ -181,7 +181,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             <ContextMenu
               disabled={isSurfaceBlocked()}
               trigger={renderHeaderButton()}
-              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
@@ -205,7 +205,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             onPress={createDefaultWorkspace}
             class={`${compact() ? "h-[32px] w-[32px]" : "h-[24px] w-[24px]"} items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
           >
-            <Icon name="plus" size={compact() ? ICON_SIZE.sm() : 12} tintColor={token("muted-foreground")} />
+            <Icon name="plus" size={compact() ? ICON_SIZE.sm() : 12} tintColor={token("icon")} />
           </BaseButton>
           <If
             when={!compact()}
@@ -218,7 +218,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                 onPress={() => optionsOpen.set(true)}
                 class={`h-[32px] w-[32px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
               >
-                <Icon name="dots" size={ICON_SIZE.sm()} tintColor={token("muted-foreground")} />
+                <Icon name="dots" size={ICON_SIZE.sm()} tintColor={token("icon")} />
               </BaseButton>
             }
           >
@@ -236,10 +236,10 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                   class={`h-[24px] w-[24px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
                   style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
                 >
-                  <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
+                  <Icon name="dots" size={12} tintColor={token("icon")} />
                 </View>
               }
-              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
@@ -259,7 +259,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
           <ListRow
             testID="sidebar-project-new-workspace"
             title={t("navigator-new-workspace")}
-            leading={<Icon name="plus" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            leading={<Icon name="plus" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
               closeOptions();
@@ -269,7 +269,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
           <ListRow
             testID="sidebar-project-rename"
             title={t("navigator-rename-project")}
-            leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
               closeOptions();
@@ -279,7 +279,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
           <ListRow
             testID="sidebar-project-remove"
             title={t("navigator-remove-project")}
-            leading={<Icon name="trash" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            leading={<Icon name="trash" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
               closeOptions();
@@ -290,7 +290,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
           <ListRow
             testID="sidebar-project-copy-path"
             title={t("common-copy-path")}
-            leading={<Icon name="copy" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            leading={<Icon name="copy" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked()}
             onPress={() => {
               closeOptions();
@@ -301,7 +301,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             <ListRow
               testID="sidebar-project-reveal"
               title={t("navigator-open-project-folder")}
-              leading={<Icon name="folder-open" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+              leading={<Icon name="folder-open" size={ICON_SIZE.md()} tintColor={token("icon")} />}
               disabled={isSurfaceBlocked()}
               onPress={() => {
                 closeOptions();

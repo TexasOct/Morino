@@ -92,7 +92,7 @@ export function DrawerChanges(props: DrawerChangesProps) {
                   <Icon
                     name={expanded() ? "chevron-down" : "chevron-right"}
                     size={ICON_SIZE.xs()}
-                    tintColor={token("muted-foreground")}
+                    tintColor={token("icon")}
                   />
                   <Text
                     class={`${

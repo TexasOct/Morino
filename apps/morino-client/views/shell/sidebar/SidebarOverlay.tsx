@@ -143,7 +143,7 @@ export function SidebarOverlay(props: { fullscreen?: boolean }) {
                 class="h-10 w-10 items-center justify-center rounded-full hover:bg-glass-fill-hover"
                 onPress={() => dismissSidebarOverlay()}
               >
-                <Icon name="close" size={16} tintColor={token("muted-foreground")} />
+                <Icon name="close" size={16} tintColor={token("icon")} />
               </View>
             </View>
             <Sidebar />

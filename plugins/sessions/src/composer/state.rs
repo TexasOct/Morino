@@ -539,13 +539,6 @@ impl Composer {
 
     /// Frame step 5: take exact EditAcks and retire their edits once the
     /// published row caught up. Runs even when the app rejected a model.
-    pub fn retire_applied(&self) {
-        let Some(port) = &self.port else {
-            return;
-        };
-        self.retire_applied_edits(port.take_applied_edits());
-    }
-
     /// The app drains its shared port once and broadcasts exact acknowledgments.
     /// Nonmatching session/binding/restoration/version tuples cannot retire edits.
     pub fn retire_applied_edits(&self, acknowledged: Vec<EditAck>) {
@@ -772,49 +765,6 @@ impl Composer {
 
     /// Presentation-only: ordinary edits (with or without IME) keep the
     /// paperclip visually active until exact ACK/model settlement.
-    pub fn ordinary_edit_transient_for_add(&self) -> bool {
-        if self.awaiting_submission.with(Option::is_some)
-            || self
-                .completion
-                .with(|completion| completion.insertion.is_some())
-            || !self.binding_acks.with(Vec::is_empty)
-        {
-            return false;
-        }
-        let ordinary_pending = self
-            .adopted_source_ignoring_marked()
-            .is_some_and(|proposal| {
-                proposal.request.editable
-                    && self
-                        .edits
-                        .with(|edits| super::edits::ordinary_edits_pending(edits, &proposal.source))
-            });
-        ordinary_pending
-            && self.current.with(|current| {
-                current
-                    .as_ref()
-                    .is_some_and(|row| row.composer.editable && row.composer.removable)
-            })
-    }
-
-    /// Presentation-only: the user's own ordinary edits are the only reason the
-    /// published row still looks unready. A keystroke that has not received its
-    /// exact ACK yet never withdraws a visible capability, so the actions keep
-    /// their ready skin; the command gates (`send_disabled`,
-    /// `attachment_remove_disabled`) still wait for the exact ACK. Never use
-    /// this predicate as command authority.
-    pub fn ordinary_edit_transient(&self) -> bool {
-        self.ordinary_edit_sync()
-            && self.current.with(|current| {
-                current.as_ref().is_some_and(|row| {
-                    // Editability and removable-custody come from worker
-                    // authority, not from local dirtiness; a revocation must
-                    // dim immediately even mid-typing.
-                    row.composer.editable && row.composer.removable
-                })
-            })
-    }
-
     fn adopted_source(&self) -> Option<Proposal> {
         self.adopted_source_inner(true)
     }
@@ -1125,21 +1075,8 @@ impl Composer {
         })
     }
 
-    pub fn completion_reveal_policy(&self, intent: &Intent) -> Option<CompletionPolicy> {
-        let scope = self.completion_scope()?;
-        let inventory = self.current.get()?.completion.inventory.clone();
-        self.binding.with(|binding| {
-            self.completion
-                .with(|completion| completion.reveal_policy(binding, &scope, &inventory, intent))
-        })
-    }
-
     pub fn completion_rows(&self) -> Vec<Intent> {
         self.completion.with(Completion::rows)
-    }
-
-    pub fn completion_selected_intent(&self) -> Option<Intent> {
-        self.completion.with(Completion::selected_intent)
     }
 
     pub fn completion_selected(&self, intent: &Intent) -> bool {
@@ -1458,12 +1395,6 @@ impl Composer {
         }
     }
 
-    pub fn attachment_remove_unavailable(&self, source: &Option<Proposal>, request: u64) -> bool {
-        self.attachment_add_disabled()
-            || self.attachment_add_source() != *source
-            || self.model.with(|model| model.request() != request)
-    }
-
     pub fn attachment_remove_disabled(&self) -> bool {
         self.permission_source()
             .is_none_or(|proposal| !proposal.request.editable)
@@ -1637,15 +1568,6 @@ impl Composer {
                         })
                 })
             })
-    }
-
-    pub(super) fn send_from_editor(&self, gesture: &EditorEvent) {
-        if self
-            .binding
-            .with_untracked(|binding| binding.matches_send(gesture))
-        {
-            self.send();
-        }
     }
 
     pub fn send(&self) {
@@ -1828,13 +1750,9 @@ mod tests {
 
     use morino_api::BackendId;
     use morino_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
-    use morino_plugin_sdk::i18n::I18n;
     use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root};
 
-    use super::{
-        super::{NATIVE_COMPONENT, view::ComposerOptions},
-        *,
-    };
+    use super::*;
     use crate::reading::row::RowRecord;
 
     mod narrow_reads {
@@ -2838,129 +2756,6 @@ mod tests {
             });
             assert_eq!(c.native_measure().unwrap().height, 80.0);
         });
-    }
-
-    thread_local! {
-        static LAYOUT: std::cell::RefCell<Option<Composer>> = const { std::cell::RefCell::new(None) };
-    }
-    #[component]
-    fn LayoutFixture() -> impl IntoElement {
-        let c = make_composer();
-        LAYOUT.with(|slot| *slot.borrow_mut() = Some(c.clone()));
-        let copy = signal_with(
-            Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
-            SignalEquals::Never,
-        );
-        view()
-            .flex_col()
-            .w_full()
-            .h_full()
-            .justify_end()
-            .child(super::super::view::panel(
-                c,
-                view().test_id("jump-action").child(
-                    nsh_base::button()
-                        .w(px(90.0))
-                        .h(px(30.0))
-                        .child(text("Latest")),
-                ),
-                signal(900.0),
-                computed(|| false),
-                copy.read_only(),
-                ComposerOptions {
-                    ui_font_family: computed(|| None),
-                    focus: None,
-                },
-            ))
-    }
-
-    #[test]
-    fn mounted_measurements_resize_one_native_identity_and_center_jump() {
-        use std::collections::HashMap;
-
-        use nsh_core::{Bounds, MountItem, NodeId};
-        let mut core = Core::new(ApproxTextEngine, Size::new(Points(1000.0), Points(900.0)));
-        core.set_components(nsh_base::registry());
-        core.mount_root(&Root::new::<LayoutFixture>(|| ()));
-        let mut frames: HashMap<NodeId, Bounds<Points>> = HashMap::new();
-        let mut parents = HashMap::new();
-        let mut ids = HashMap::new();
-        let mut native = None;
-        let mut creations = 0;
-        let mut heights = Vec::new();
-        for (index, width, content) in [
-            (0, 1000.0, 40.0),
-            (1, 640.0, 140.0),
-            (2, 320.0, 800.0),
-            (3, 1000.0, 40.0),
-        ] {
-            core.set_viewport(Size::new(Points(width), Points(900.0)));
-            if let Some(id) = native {
-                assert!(core.component_event(
-                id,
-                nsh_core::EventKind::NativeEvent,
-                &nsh_core::EventPayload::Native {
-                    name: "measure".into(),
-                    data: serde_json::json!({"width": width, "height": content, "minimum_height": 31.0}),
-                }
-            ));
-            }
-            // Layout callbacks publish measured shelf heights in subsequent commits.
-            for _ in 0..5 {
-                if let Some(batch) = core.commit() {
-                    for item in batch.items {
-                        match item {
-                            MountItem::Frame { id, frame } => {
-                                frames.insert(id, frame);
-                            }
-                            MountItem::Insert { parent, child, .. } => {
-                                parents.insert(child, parent);
-                            }
-                            MountItem::ViewProps { id, props } => {
-                                if let Some(test) = props.test_id {
-                                    ids.insert(test.to_string(), id);
-                                }
-                            }
-                            MountItem::Component { id, name }
-                                if name.as_ref() == NATIVE_COMPONENT =>
-                            {
-                                assert!(native.is_none(), "must never replace the retained editor");
-                                native = Some(id);
-                                creations += 1;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            let origin = |mut id: NodeId| {
-                let mut x = 0.0;
-                while let Some(frame) = frames.get(&id) {
-                    x += frame.origin.x.0;
-                    let Some(parent) = parents.get(&id) else {
-                        break;
-                    };
-                    id = *parent;
-                }
-                x
-            };
-            let jump = ids["jump-action"];
-            let center = origin(jump) + frames[&jump].size.width.0 / 2.0;
-            assert!(
-                (center - width / 2.0).abs() < 0.2,
-                "step={index}: jump={center} width={width}"
-            );
-            heights.push(frames[&native.unwrap()].size.height.0);
-        }
-        assert_eq!(creations, 1);
-        assert!(
-            heights[0] < heights[1] && heights[1] < heights[2],
-            "{heights:?}"
-        );
-        assert_eq!(
-            40.0, heights[3],
-            "native content deletion shrinks the same node"
-        );
     }
 
     #[test]

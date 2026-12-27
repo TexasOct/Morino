@@ -150,7 +150,7 @@ export function ViewSwitcher() {
         <Icon
           name="folder"
           size={isSidebarFullscreen() ? 17 : 15}
-          tintColor={token(mode() === "projects" || hovered() === "projects" ? "foreground" : "muted-foreground")}
+          tintColor={token(hovered() === "projects" ? "icon-active" : "icon")}
         />
       </BaseButton>
       <BaseButton
@@ -169,7 +169,7 @@ export function ViewSwitcher() {
         <Icon
           name="list"
           size={isSidebarFullscreen() ? 17 : 15}
-          tintColor={token(mode() === "activity" || hovered() === "activity" ? "foreground" : "muted-foreground")}
+          tintColor={token(hovered() === "activity" ? "icon-active" : "icon")}
         />
       </BaseButton>
     </View>

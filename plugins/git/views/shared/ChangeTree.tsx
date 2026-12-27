@@ -165,7 +165,7 @@ export function ChangeTree(props: ChangeTreeProps) {
                     <Icon
                       name={row().expanded ? "chevron-down" : "chevron-right"}
                       size={12}
-                      tintColor={token("muted-foreground")}
+                      tintColor={token("icon")}
                     />
                   </View>
                   <FolderIcon

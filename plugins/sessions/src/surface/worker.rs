@@ -32,7 +32,7 @@ use super::{
 use crate::{
     controller::mailbox::SessionMailbox,
     reading::row::SessionRow,
-    runtime::{SessionsHandle, SessionsWorkspaceOwner},
+    plugin::{SessionsHandle, SessionsWorkspaceOwner},
     window::{
         SessionsWindowState, identity,
         tab::{SessionActivityTracker, SessionTab},
@@ -40,6 +40,7 @@ use crate::{
 };
 
 pub(super) type SharedState = Rc<OnceCell<Rc<SessionBinding>>>;
+pub(crate) type SessionBindingHandle = Rc<SessionBinding>;
 type SessionLedger = Ledger<SessionKey, (ServiceId, Option<u64>)>;
 
 struct PendingInitialSession {
@@ -55,7 +56,7 @@ pub(super) struct CachedSessionSummary {
     pub status: StatusLight,
 }
 
-pub(super) struct SessionBinding {
+pub(crate) struct SessionBinding {
     pub drafts: Drafts,
     pub window: SessionsWindowState,
     pub handle: Option<SessionsHandle>,
@@ -176,7 +177,7 @@ impl SessionBinding {
         }
     }
 
-    pub(super) fn set_reading(&self, key: &SessionKey, reading: bool) {
+    pub(crate) fn set_reading(&self, key: &SessionKey, reading: bool) {
         {
             let mut set = self.reading_sessions.borrow_mut();
             if reading {
@@ -209,26 +210,6 @@ impl SessionBinding {
     pub(super) fn awaiting_permission(row: &SessionRow) -> bool {
         !row.permissions.is_empty()
             || matches!(row.state, morino_domain::RuntimeState::WaitingForInput)
-    }
-
-    pub(super) fn has_unsent_draft(&self, row: &SessionRow) -> bool {
-        let server_or_synced = (row.composer.durable_revision.is_some()
-            && !row.composer.all_drafts_empty)
-            || !row.composer.text.trim().is_empty()
-            || !row.composer.attachments.is_empty()
-            || !row.composer.images.is_empty()
-            || !row.composer.files.is_empty();
-        if server_or_synced {
-            return true;
-        }
-        self.window.hosts.with(|hosts| {
-            hosts.iter().any(|host| {
-                host.live()
-                    && !host.retired.get()
-                    && host.id.key == row.key
-                    && !host.composer.editor_value().get().trim().is_empty()
-            })
-        })
     }
 
     pub(super) fn set_locale(&self, locale: nsh_core::prelude::ReadSignal<Rc<RefCell<I18n>>>) {
@@ -390,21 +371,6 @@ impl SessionBinding {
         self.creating_initial.set(None);
     }
 
-    pub(super) fn queue_initial_first_prompt(
-        &self,
-        workspace: WorkspaceKey,
-        select_request: u64,
-        leaf: u64,
-        first: crate::controller::creation::FirstSession,
-    ) {
-        *self.pending_initial.borrow_mut() = Some(PendingInitialSession {
-            workspace,
-            select_request,
-            first: Some((leaf, first)),
-        });
-        self.creating_initial.set(None);
-    }
-
     fn poll_initial_session(&self, scope: &ScopeStamp, mailbox: &SessionMailbox) {
         let action = {
             let pending = self.pending_initial.borrow();
@@ -472,6 +438,7 @@ impl SessionBinding {
     }
 
     fn poll(&self, scope: &ScopeStamp) {
+        crate::bridge::sync_engine_tick();
         let Some(handle) = &self.handle else { return };
         let changed = self.scope.with_untracked(|old| !old.matches(scope));
         let publication = handle
@@ -511,8 +478,8 @@ impl SessionBinding {
             self.drafts.poll(scope, self.window.store);
             self.poll_initial_session(scope, handle.mailbox());
             let next_agents = scope.workspace.as_ref().and_then(|workspace| {
-                let rows = crate::store::rows(self.window.store);
-                let tabs = crate::store::session_tabs(self.window.store);
+                let rows = crate::window::store::rows(self.window.store);
+                let tabs = crate::window::store::session_tabs(self.window.store);
                 let mut marks: Vec<&'static AgentMark> = Vec::new();
                 for row in &rows {
                     if row.key.workspace == *workspace
@@ -537,6 +504,7 @@ impl SessionBinding {
             let _ = self.naming.poll();
             self.record_visited_sessions(scope);
         });
+        crate::bridge::refresh_cache_from_engine();
     }
 }
 
@@ -591,6 +559,10 @@ impl<O: SessionsWorkspaceOwner> Worker for SessionsWorker<O> {
             self.state.set(state.clone()).is_ok(),
             "start workers before restoring panels"
         );
+        crate::bridge::install_runtime(state.clone(), self.demands.clone(), cx.services.clone());
+        cleanup(|| {
+            crate::bridge::clear_runtime();
+        });
         let scope = state.scope;
         let reading = state.drafts.reading;
         let demand = self.demands.snapshot();
@@ -666,8 +638,10 @@ mod tests {
         use tokio::{runtime::Builder, sync::Notify};
 
         use crate::{
-            controller::{details::DetailWorkspace, workspace::client::tests::CommandBackend},
-            runtime::SessionsWorkspaceOwner,
+            controller::{
+                details::DetailWorkspace, sync::workspace::client::tests::CommandBackend,
+            },
+            plugin::SessionsWorkspaceOwner,
         };
 
         struct Owner {

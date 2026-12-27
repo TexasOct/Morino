@@ -17,7 +17,7 @@ use crate::{
         SessionController,
         details::{Details, PrewarmDetails, WarmReadings},
     },
-    runtime::SessionsWorkspaceOwner,
+    plugin::SessionsWorkspaceOwner,
 };
 
 /// The prewarm lifecycle, as the worker sees it.

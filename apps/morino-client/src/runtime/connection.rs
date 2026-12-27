@@ -11,7 +11,7 @@ use morino_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
 use morino_ui_core::{runtime::worker::RuntimeEnv, store::ClientStore};
 use morino_ui_files::runtime::FilesHandle;
 use morino_ui_git::plugin::GitHandle;
-use morino_ui_sessions::runtime::SessionsHandle;
+use morino_ui_sessions::plugin::SessionsHandle;
 use morino_ui_terminal::binding::TerminalHandle;
 use morino_ui_workspace::{WorkspaceOwner, snapshot::Latest, workers::WorkspaceWorkers};
 use morino_wire::surface::WireSurfaceMutation;

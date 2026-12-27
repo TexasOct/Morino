@@ -82,7 +82,7 @@ pub struct IconProps {
     /// Square icon size in logical points.
     #[prop(default = 16.0)]
     pub size: Prop<f32>,
-    /// Optional tint color override (defaults to foreground text color).
+    /// Optional tint color override (defaults to the unified icon color).
     pub tint_color: Prop<Option<Color>>,
 }
 
@@ -99,7 +99,7 @@ pub fn Icon(props: IconProps) -> impl IntoElement {
                 .tint_color
                 .get()
                 .map(AdaptiveColor::from)
-                .unwrap_or_else(|| style::color(ColorRole::Text).into())
+                .unwrap_or_else(|| style::color(ColorRole::Icon).into())
         })
         .accessibility_elements_hidden(true)
 }
@@ -121,6 +121,36 @@ pub fn BrandLogo(props: BrandLogoProps) -> impl IntoElement {
         .h(move || px(props.size.get()))
         .overflow_hidden()
         .accessibility_elements_hidden(true)
+}
+
+/// Props for [`AgentIcon`].
+#[derive(Clone, PartialEq, Props)]
+pub struct AgentIconProps {
+    /// Agent registry key or alias (for example `"claude-code"`, `"codex"`, `"pi"`).
+    pub name: Prop<SharedString>,
+    /// Square icon size in logical points.
+    #[prop(default = 16.0)]
+    pub size: Prop<f32>,
+}
+
+/// Official multi-color agent brand SVG mark, falling back to the `bot` icon.
+#[component]
+pub fn AgentIcon(props: AgentIconProps) -> impl IntoElement {
+    dynamic(move || {
+        let name = props.name.get();
+        let size = props.size.get();
+        if let Some(mark) = crate::brand::agent_mark(name.as_str()) {
+            image(ImageSrc::svg_markup(mark.markup))
+                .flex_none()
+                .w(px(size))
+                .h(px(size))
+                .overflow_hidden()
+                .accessibility_elements_hidden(true)
+                .into_element()
+        } else {
+            icon_svg(IconName::Bot, size, style::color(ColorRole::Icon).into()).into_element()
+        }
+    })
 }
 
 /// Props for [`FileIcon`].
@@ -176,7 +206,7 @@ pub struct SpinnerProps {
     /// Square spinner size in logical points.
     #[prop(default = 16.0)]
     pub size: Prop<f32>,
-    /// Optional tint color override (defaults to muted ink).
+    /// Optional tint color override (defaults to the unified icon color).
     pub tint_color: Prop<Option<Color>>,
 }
 
@@ -201,7 +231,7 @@ pub fn Spinner(props: SpinnerProps) -> impl IntoElement {
                         .tint_color
                         .get()
                         .map(AdaptiveColor::from)
-                        .unwrap_or_else(|| style::color(ColorRole::Muted).into())
+                        .unwrap_or_else(|| style::color(ColorRole::Icon).into())
                 })
                 .accessibility_elements_hidden(true),
         )
@@ -615,9 +645,9 @@ pub fn IconButton(props: IconButtonProps, cx: Scope<IconButtonEvent>) -> impl In
                 .overflow_hidden()
                 .text_color(move || match tone.get() {
                     IconButtonTone::Danger => style::color(ColorRole::Danger),
-                    IconButtonTone::Default => style::color(ColorRole::Text),
-                    IconButtonTone::Muted if selected.get() => style::color(ColorRole::Text),
-                    IconButtonTone::Muted => style::color(ColorRole::Muted),
+                    IconButtonTone::Default => style::color(ColorRole::IconActive),
+                    IconButtonTone::Muted if selected.get() => style::color(ColorRole::IconActive),
+                    IconButtonTone::Muted => style::color(ColorRole::Icon),
                 })
                 .style_when(
                     move || spinning.get() && style::animations_active(),
@@ -1050,12 +1080,72 @@ pub fn Field(props: FieldProps, cx: Scope<FieldEvent>) -> impl IntoElement {
         }))
 }
 
+/// Props for [`ProgressRing`].
+#[derive(Clone, Copy, PartialEq, Props)]
+pub struct ProgressRingProps {
+    /// Fill fraction in `0.0..=1.0`, or `None` for an empty/indeterminate ring.
+    pub ratio: Prop<Option<f64>>,
+    /// Square ring diameter in logical points.
+    #[prop(default = 17.0)]
+    pub size: Prop<f32>,
+    /// Semantic color tone (`idle`/`running` -> Accent, `warning` -> Warning, `error` -> Danger).
+    #[prop(default = StatusTone::Running)]
+    pub tone: Prop<StatusTone>,
+}
+
+/// Shared circular progress ring rendered natively from `morino-ui-kit`.
+#[component]
+pub fn ProgressRing(props: ProgressRingProps) -> impl IntoElement {
+    let ratio = props.ratio;
+    let size = props.size;
+    let tone = props.tone;
+    crate::style::progress_ring(
+        move || ratio.get(),
+        size.get_untracked(),
+        move || match tone.get() {
+            StatusTone::Error => ColorRole::Danger,
+            StatusTone::Warning => ColorRole::Warning,
+            _ => ColorRole::Accent,
+        },
+    )
+    .w(move || px(size.get()))
+    .h(move || px(size.get()))
+}
+
+/// Props for [`WaveDots`].
+#[derive(Clone, Copy, PartialEq, Props)]
+pub struct WaveDotsProps {
+    /// Diameter of each wave dot in logical points.
+    #[prop(default = 4.0)]
+    pub dot_size: Prop<f32>,
+    /// Total vertical bounce track height in logical points.
+    #[prop(default = 14.0)]
+    pub track_height: Prop<f32>,
+    /// Whether the wave animation is active.
+    #[prop(default = true)]
+    pub active: Prop<bool>,
+}
+
+/// Shared three-dot wave activity indicator rendered natively from `morino-ui-kit`.
+#[component]
+pub fn WaveDots(props: WaveDotsProps) -> impl IntoElement {
+    let active = props.active;
+    crate::style::wave_dots(
+        props.dot_size.get_untracked(),
+        props.track_height.get_untracked(),
+        move || active.get(),
+    )
+    .accessibility_elements_hidden(true)
+}
+
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .register::<Icon>()
+        .register::<AgentIcon>()
         .register::<BrandLogo>()
         .register::<FileIcon>()
         .register::<FolderIcon>()
+        .register::<ProgressRing>()
         .register::<Spinner>()
         .register::<StatusDot>()
         .register::<Badge>()
@@ -1064,5 +1154,6 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<IconButton>()
         .register::<ListRow>()
         .register::<ActionSheet>()
-        .register::<Field>();
+        .register::<Field>()
+        .register::<WaveDots>();
 }

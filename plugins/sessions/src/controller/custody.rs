@@ -15,22 +15,24 @@ use morino_api::{BackendError, ErrorCode, SessionKey, snapshots::SessionSnapshot
 
 use super::{
     SessionController,
-    actions::Actions,
-    drafts::{DraftFactory, composer::Composers},
-    inspections::Inspections,
-    queue::{control::Stops, items::Items, recovery::Recoveries},
+    input::{
+        actions::Actions,
+        drafts::{DraftFactory, composer::Composers},
+        queue::{control::Stops, items::Items, recovery::Recoveries},
+    },
+    interactions::inspections::Inspections,
 };
 
 /// Original observers, local persistence transactions, recovery proofs and
 /// observed source facts for every retained session of one workspace.
-pub(super) struct Custody {
-    pub(super) composers: Composers,
-    pub(super) actions: Actions,
-    pub(super) inspections: Inspections,
-    pub(super) stops: Stops,
-    pub(super) items: Items,
-    pub(super) recoveries: Recoveries,
-    pub(super) retained_snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
+pub(crate) struct Custody {
+    pub(crate) composers: Composers,
+    pub(crate) actions: Actions,
+    pub(crate) inspections: Inspections,
+    pub(crate) stops: Stops,
+    pub(crate) items: Items,
+    pub(crate) recoveries: Recoveries,
+    pub(crate) retained_snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
 }
 
 impl Custody {

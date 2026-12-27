@@ -17,30 +17,23 @@ use crate::{
         port::SessionPort,
         state::{Composer, ComposerModel, ComposerSequencer},
     },
+    plugin::SessionsHandle,
     reading::row::SessionRow,
-    runtime::SessionsHandle,
-    store::SessionsStore,
 };
 
 mod actions;
-pub mod agent_selection;
-mod dock;
 pub mod draft;
 pub mod first_prompt;
 mod hosts;
 pub mod identity;
 mod reclaim;
+pub mod store;
 pub mod tab;
 
-use crate::message::view::SendFlightHost;
-pub use actions::{
-    CreationStatus, create_session, dispatch_created_sessions, navigate_messages,
-    reconcile_selection, request_history,
-};
-pub use dock::retained_composers;
+pub use actions::{create_session, navigate_messages, request_history};
 pub use hosts::ComposerHostContext;
-use morino_domain::workspace::SessionTabLabels;
 pub use reclaim::ComposerReclaim;
+pub use store::{SessionsStore, rows, session_tabs};
 
 pub const HOST_SOFT_LIMIT: usize = 8;
 
@@ -57,11 +50,6 @@ pub struct SessionsWindowState {
     pub hosts: Signal<Vec<SessionComposerHost>>,
     // Cleanup must not read signals: NSH may dispose their owner first.
     pub host_custody: Rc<RefCell<Vec<SessionComposerHost>>>,
-    /// Last observed display-only labels for the active workspace's layout.
-    pub saved_session_tab_labels: Signal<Option<(WorkspaceKey, Rc<SessionTabLabels>)>>,
-    /// Composer-to-transcript send feedback. Window-owned so every retained
-    /// reading row observes the same signal across commits.
-    pub send_flight: SendFlightHost,
     pub sequencer: ComposerSequencer,
     visible_sessions: Rc<RefCell<HashMap<SessionKey, usize>>>,
 }
@@ -87,10 +75,6 @@ impl SessionsWindowState {
             port: Rc::new(RefCell::new(port)),
             hosts: signal(Vec::new()),
             host_custody: Rc::default(),
-            saved_session_tab_labels: signal(None),
-            send_flight: SendFlightHost {
-                expecting_fresh_user: Rc::new(Cell::new(false)),
-            },
             sequencer: ComposerSequencer::default(),
             visible_sessions: Rc::default(),
         }
@@ -139,42 +123,6 @@ impl SessionsWindowState {
 
     pub fn port(&self) -> Option<Rc<dyn SessionPort>> {
         self.port.borrow().clone()
-    }
-
-    pub fn set_port(&self, port: Option<Rc<dyn SessionPort>>) {
-        *self.port.borrow_mut() = port;
-    }
-
-    /// Whether an active session composer IME composition blocks window navigation.
-    pub fn blocks_navigation(&self) -> bool {
-        self.hosts.with(|hosts| {
-            hosts
-                .iter()
-                .any(|host| host.live() && host.composer.composing().get())
-        })
-    }
-
-    /// Retain the latest label map across row-less publications before the checkpoint writes to disk.
-    pub fn remember_tab_labels(&self, workspace: &WorkspaceKey, labels: &SessionTabLabels) {
-        let unchanged = self.saved_session_tab_labels.with_untracked(|saved| {
-            saved
-                .as_ref()
-                .is_some_and(|(scope, previous)| scope == workspace && previous.as_ref() == labels)
-        });
-        if !unchanged {
-            self.saved_session_tab_labels
-                .set(Some((workspace.clone(), Rc::new(labels.clone()))));
-        }
-    }
-
-    /// The retained saved labels for `workspace`, when the window still holds them.
-    pub fn saved_tab_labels(&self, workspace: &WorkspaceKey) -> Option<Rc<SessionTabLabels>> {
-        self.saved_session_tab_labels.with_untracked(|saved| {
-            saved
-                .as_ref()
-                .filter(|(scope, _)| scope == workspace)
-                .map(|(_, labels)| labels.clone())
-        })
     }
 }
 

@@ -131,7 +131,7 @@ fn add_menu_entry_icon(panel_kind: &str, entry_id: &str) -> AnyElement {
                 style::icon(name)
                     .size(px(style::dimension::ICON))
                     .flex_none()
-                    .text_color(style::color(ColorRole::Muted))
+                    .text_color(style::color(ColorRole::Icon))
                     .into_element(),
             ),
         }
@@ -140,7 +140,7 @@ fn add_menu_entry_icon(panel_kind: &str, entry_id: &str) -> AnyElement {
         style::icon("bot")
             .size(px(style::dimension::ICON))
             .flex_none()
-            .text_color(style::color(ColorRole::Muted))
+            .text_color(style::color(ColorRole::Icon))
             .into_element()
     })
 }

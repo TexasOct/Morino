@@ -1,0 +1,269 @@
+import { mount, signal, Text, View } from "nsh";
+import { Window } from "nsh/desktop";
+import { ComposerPanel } from "../../views/composer/ComposerPanel";
+import { setSessionsBridgeAdapter } from "../../views/state/store";
+import type { ComposerSnapshotDto } from "../../views/state/types";
+import { createMockSessions, TEST_SESSION_KEY } from "./harness";
+
+const lastCommand = signal("none");
+const commandCount = signal(0);
+const lastEditorEvent = signal("none");
+const lastSendEvent = signal("none");
+
+const mock = createMockSessions();
+const baseDispatch = mock.adapter.dispatch;
+mock.adapter.dispatch = (raw) => {
+  const cmd = JSON.parse(raw) as Record<string, unknown>;
+  if (cmd.type === "composerEditorEvent" && typeof cmd.dataJson === "string") {
+    const ev = JSON.parse(cmd.dataJson) as {
+      kind?: string;
+      request_id?: number;
+      authority_request?: number;
+      current?: { text?: string };
+    };
+    const summary = `${String(cmd.eventName)}:${String(ev.kind)}:req=${String(ev.request_id)}:auth=${String(ev.authority_request)}:text=${String(ev.current?.text ?? "")}`;
+    if (cmd.eventName === "send") {
+      lastSendEvent.set(summary);
+      lastCommand.set("cmd:composerSend:");
+    } else {
+      lastEditorEvent.set(summary);
+    }
+    commandCount.update((n) => n + 1);
+    return baseDispatch(raw);
+  }
+  let detail =
+    cmd.action ?? cmd.optionId ?? cmd.answerKind ?? cmd.choiceId ?? cmd.index ?? "";
+  if (cmd.type === "composerImportFiles" && Array.isArray(cmd.files)) {
+    const names = (cmd.files as Array<{ name?: string }>).map((f) => String(f.name ?? ""));
+    detail = `${names.length}:${names.join(",")}`;
+  }
+  lastCommand.set(`cmd:${String(cmd.type)}:${String(detail)}`);
+  commandCount.update((n) => n + 1);
+  return baseDispatch(raw);
+};
+setSessionsBridgeAdapter(mock.adapter);
+
+const composer: ComposerSnapshotDto = {
+  incarnation: 1,
+  proposalJson: JSON.stringify({
+    source: {
+      key: JSON.parse(TEST_SESSION_KEY),
+      slot: "prompt",
+      binding: 1,
+      restoration: 1,
+    },
+    authority_request: 7,
+    predecessor: null,
+    request: {
+      request_id: 1,
+      text: "",
+      selection: { anchor: 0, head: 0 },
+      completion_precondition: null,
+      editable: true,
+      status: "",
+      accessibility_label: "Ask anything…",
+    },
+  }),
+  completionPolicyJson: null,
+  sendShortcut: null,
+  placeholder: "Ask anything…",
+  sendDisabled: false,
+  sendPending: false,
+  queueMode: "prompt",
+  stopVisible: true,
+  stopDisabled: false,
+  stopUnavailable: false,
+  stopClearsQueue: true,
+  composing: false,
+  submissionSequence: 1,
+  deliveryHint: null,
+  deferredHint: false,
+  attachments: [],
+  completion: {
+    items: [
+      {
+        index: 0,
+        id: "slash:compact",
+        trigger: "/",
+        primaryLabel: "/compact",
+        previewLabel: "/compact",
+        description: "Summarize conversation context",
+        isDirectory: false,
+        selected: true,
+      },
+      {
+        index: 1,
+        id: "slash:clear",
+        trigger: "/",
+        primaryLabel: "/clear",
+        previewLabel: "/clear",
+        description: "Clear transcript",
+        isDirectory: false,
+        selected: false,
+      },
+    ],
+    warning: null,
+    acceptDisabled: false,
+  },
+  permissions: [
+    {
+      requestId: "perm-1",
+      tool: "bash",
+      title: "Run cargo test -p morino-ui-sessions",
+      enabled: true,
+      status: "Awaiting confirmation",
+      options: [
+        { id: "allow-once", label: "Allow once", kind: "allowOnce" },
+        { id: "reject-once", label: "Reject", kind: "rejectOnce" },
+      ],
+    },
+  ],
+  extension: {
+    requestId: "ext-1",
+    version: 7,
+    method: "input",
+    title: "Provide target branch",
+    message: "Enter the branch to compare against.",
+    placeholder: "main",
+    prefill: "main",
+    options: [],
+    deadlineRemainingMs: 15000,
+    enabled: true,
+    status: "",
+  },
+  queue: {
+    paused: true,
+    pauseReason: "turnFailed",
+    resumable: true,
+    clearable: true,
+    busy: false,
+    steering: true,
+    statusText: "",
+    statusLevel: "warning",
+    cards: [
+      {
+        id: "1",
+        mode: "steer",
+        text: "Follow up with tests after fixing the cache",
+        imageCount: 0,
+        mutable: true,
+        resume: true,
+        priority: false,
+        sendNow: true,
+        canMoveUp: false,
+        canMoveDown: true,
+        mutating: false,
+      },
+      {
+        id: "2",
+        mode: "followUp",
+        text: "Summarize the diff",
+        imageCount: 1,
+        mutable: true,
+        resume: false,
+        priority: false,
+        sendNow: false,
+        canMoveUp: true,
+        canMoveDown: false,
+        mutating: false,
+      },
+    ],
+  },
+  selectors: {
+    agent: {
+      value: "claude-code",
+      description: null,
+      enabled: true,
+      loading: false,
+      error: null,
+      choices: [
+        {
+          id: "claude-code",
+          label: "Claude Code",
+          description: "Anthropic CLI",
+          tooltip: null,
+          group: null,
+          selected: true,
+          enabled: true,
+        },
+        {
+          id: "codex",
+          label: "Codex",
+          description: "OpenAI CLI",
+          tooltip: null,
+          group: null,
+          selected: false,
+          enabled: true,
+        },
+      ],
+    },
+    model: {
+      value: "sonnet-4",
+      description: null,
+      enabled: true,
+      loading: false,
+      error: null,
+      choices: [
+        { id: "m1", label: "Sonnet 4", description: null, tooltip: null, group: null, selected: true, enabled: true },
+        { id: "m2", label: "Opus 4", description: null, tooltip: null, group: null, selected: false, enabled: true },
+        { id: "m3", label: "Haiku 4", description: null, tooltip: null, group: null, selected: false, enabled: true },
+        { id: "m4", label: "GPT-5", description: null, tooltip: null, group: null, selected: false, enabled: true },
+        { id: "m5", label: "Gemini Pro", description: null, tooltip: null, group: null, selected: false, enabled: true },
+        { id: "m6", label: "Gemini Flash", description: "Fast model", tooltip: null, group: null, selected: false, enabled: true },
+      ],
+    },
+    thinking: {
+      value: "high",
+      description: null,
+      enabled: true,
+      loading: false,
+      error: null,
+      choices: [
+        { id: "off", label: "Off", description: null, tooltip: null, group: null, selected: false, enabled: true },
+        { id: "low", label: "Low", description: null, tooltip: null, group: null, selected: false, enabled: true },
+        { id: "high", label: "High", description: null, tooltip: null, group: null, selected: true, enabled: true },
+        { id: "max", label: "Max", description: null, tooltip: null, group: null, selected: false, enabled: true },
+      ],
+    },
+    options: null,
+    connect: null,
+    enabled: true,
+    agentSwitchPending: false,
+    status: "",
+  },
+  contextUsage: {
+    used: 48000,
+    window: 200000,
+    percent: 24,
+    tone: "idle",
+    label: "48000 / 200000",
+  },
+  notices: [],
+};
+
+const host = mock.createHost();
+
+function ComposerFixture() {
+  return (
+    <View class="flex-1 flex-col justify-end bg-pane">
+      <View class="p-2 border-b border-border/40 bg-inset">
+        <Text testID="last-command-text">{lastCommand()}</Text>
+        <Text testID="last-editor-event">{lastEditorEvent()}</Text>
+        <Text testID="last-send-event">{lastSendEvent()}</Text>
+        <Text testID="command-count-text">{String(commandCount())}</Text>
+      </View>
+      <ComposerPanel
+        sessionKeyJson={() => TEST_SESSION_KEY}
+        composer={() => composer}
+        agentMarkKey={() => "pi"}
+        host={host}
+      />
+    </View>
+  );
+}
+
+mount(() => (
+  <Window id="sessions-composer-fixture" title="Sessions Composer Fixture" defaultSize={{ width: 920, height: 820 }}>
+    <ComposerFixture />
+  </Window>
+));

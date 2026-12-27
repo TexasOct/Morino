@@ -106,7 +106,7 @@ export function BranchRail(props: BranchRailProps) {
           onPress={() => props.onSelectBranch(null)}
           class="h-[28px] flex-row items-center gap-2 px-2 rounded-[6px] transition-colors duration-100 ease-out hover:bg-foreground/6 active:bg-foreground/10 selected:bg-selected-row"
         >
-          <Icon name="git-all" size={13} tintColor={token(isAllSelected() ? "foreground" : "muted-foreground")} />
+          <Icon name="git-all" size={13} tintColor={token(isAllSelected() ? "icon-active" : "icon")} />
           <Text
             class={`${TYPE.secondary} flex-1 truncate ${
               isAllSelected() ? "font-medium text-foreground" : "text-muted-foreground"
@@ -126,7 +126,7 @@ export function BranchRail(props: BranchRailProps) {
             <Icon
               name={collapsed().local ? "chevron-right" : "chevron-down"}
               size={11}
-              tintColor={token("muted-foreground")}
+              tintColor={token("icon")}
             />
             <Text class={`${TYPE.caption} font-semibold text-muted-foreground`}>
               {tr(props.host, "git-local-branches")}
@@ -159,7 +159,7 @@ export function BranchRail(props: BranchRailProps) {
                       {branch().name}
                     </Text>
                     <If when={branch().current}>
-                      <Icon name="check" size={12} tintColor={token("primary")} />
+                      <Icon name="check" size={12} tintColor={token("icon-active")} />
                     </If>
                   </BaseButton>
                 );
@@ -183,7 +183,7 @@ export function BranchRail(props: BranchRailProps) {
                   <Icon
                     name={collapsed()[key()] ? "chevron-right" : "chevron-down"}
                     size={11}
-                    tintColor={token("muted-foreground")}
+                    tintColor={token("icon")}
                   />
                   <Text class={`${TYPE.caption} font-semibold text-muted-foreground truncate`}>
                     {trArgs(props.host, "git-remote-group", { remote: remoteName() })}
@@ -199,7 +199,7 @@ export function BranchRail(props: BranchRailProps) {
                           onPress={() => props.onSelectBranch(branch().reference)}
                           class="h-[26px] flex-row items-center gap-1.5 pl-4 pr-2 rounded-[6px] transition-colors duration-100 ease-out hover:bg-foreground/6 active:bg-foreground/10 selected:bg-selected-row"
                         >
-                          <Icon name="cloud" size={11} tintColor={token("muted-foreground")} />
+                          <Icon name="cloud" size={11} tintColor={token("icon")} />
                           <Text
                             class={`${TYPE.secondary} flex-1 truncate ${
                               selected() ? "font-medium text-foreground" : "text-muted-foreground"
@@ -227,7 +227,7 @@ export function BranchRail(props: BranchRailProps) {
             <Icon
               name={collapsed().tags ? "chevron-right" : "chevron-down"}
               size={11}
-              tintColor={token("muted-foreground")}
+              tintColor={token("icon")}
             />
             <Text class={`${TYPE.caption} font-semibold text-muted-foreground`}>
               {tr(props.host, "git-tags")}

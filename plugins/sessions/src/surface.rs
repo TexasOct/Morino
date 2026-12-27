@@ -2,32 +2,29 @@
 use morino_ui_kit::{
     brand::AgentMark,
     design::FeedbackLevel,
-    style::{ColorRole, StatusLight, space},
+    style::StatusLight,
 };
 use morino_ui_surface::{
-    frame::close::{CloseJob, CloseKind, ClosePromptItem},
+    frame::{
+        close::{CloseJob, CloseKind, ClosePromptItem},
+        navigation_blocked,
+    },
     plugin::{
-        AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, DemandHandle,
-        DemandKey, FailureDisposition, GuardKind, GuardLease, HostBridge, HostCommand,
-        LifecycleEvent, MorinoPlugin, MountMode, PaneHeaderDivider, PanelDescriptor, PanelInstance,
-        PanelProvider, PlacementHint, PluginRegistry, RequestKind, ResourceKey, SearchEntry,
-        SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
-        WorkspaceVcsService,
+        AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, FailureDisposition,
+        GuardKind, GuardLease, HostBridge, HostCommand, LifecycleEvent, MorinoPlugin, MountMode,
+        PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, RequestKind, ResourceKey, SearchEntry, SurfaceSlot, TabInlineEditor,
+        TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
     },
 };
 
 use crate::{
-    composer::view::{ComposerFont, ComposerShortcuts},
     reading::row::SessionRow,
-    store::SessionsStore,
-    window::{identity, tab::SessionTab},
+    window::{SessionsStore, identity, tab::SessionTab},
 };
 mod closing;
-mod conversation;
 mod draft;
-mod launcher;
 mod naming;
-mod sidebar;
 mod worker;
 
 use std::{
@@ -42,11 +39,16 @@ pub use draft::{
 };
 use morino_api::{SessionKey, WorkspaceKey};
 use morino_domain::workspace::SessionTabLabel;
-use morino_plugin_sdk::i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 use nsh_core::prelude::*;
+pub(crate) use worker::SessionBindingHandle;
 use worker::{SessionBinding, SharedState, shared_state};
 
-pub use crate::panel_kind::{SESSION_KIND, SUBAGENTS_DRAWER_KIND};
+/// The drawer id and panel kind.
+pub const SUBAGENTS_DRAWER_KIND: &str = "morino.subagents";
+
+/// The kind of the main Session panel.
+pub const SESSION_KIND: &str = "session";
 
 const MAX_INITIAL_HYDRATED_SESSIONS: usize = 4;
 
@@ -178,11 +180,70 @@ impl MorinoPlugin for SessionsPlugin {
     }
 }
 
-fn provide_composer_preferences(host: &HostBridge) {
-    if let Some(prefs) = host.service::<ClientPreferencesService>() {
-        nsh_core::prelude::provide_context(ComposerFont(prefs.resolved_ui_font_family));
-        nsh_core::prelude::provide_context(ComposerShortcuts(prefs.shortcuts));
-    }
+/// Observes `awaiting_create` + `awaiting_placement` so newly created sessions
+/// open into the requested placement (`NewStage` or `AppendToStage`) exactly once.
+fn install_create_follower(state: Rc<SessionBinding>, host: HostBridge) {
+    let scope = state.scope;
+    let store = state.window.store;
+    let awaiting = state.awaiting_create;
+    let awaiting_placement = state.awaiting_placement;
+    let guards = host.guards().clone();
+    let changes = guards.snapshot();
+    let blocked = computed(move || {
+        changes.get();
+        navigation_blocked(&guards)
+    });
+    let dispatch = host.clone();
+    let open = Rc::new(
+        move |key: &SessionKey, target_placement: Option<PlacementHint>| {
+            if blocked.get_untracked()
+                || scope.get_untracked().workspace.as_ref() != Some(&key.workspace)
+                || !store.with_untracked(|s| s.row(key).is_some())
+            {
+                return;
+            }
+            let placement = target_placement.unwrap_or(PlacementHint::NewStage);
+            dispatch.dispatch(HostCommand::OpenPanel {
+                slot: SurfaceSlot::Tiling,
+                resource: identity::resource(key),
+                placement,
+            });
+        },
+    );
+    let follow = open;
+    effect(move || {
+        let Some(sequence) = awaiting.get() else {
+            return;
+        };
+        if blocked.get() {
+            return;
+        }
+        let (created, settled) = store.with(|s| (s.created.clone(), s.creation_settled));
+        if let Some((id, key)) = created
+            && id == sequence
+        {
+            if !store.with(|s| s.row(&key).is_some()) {
+                return;
+            }
+            if awaiting.get_untracked() != Some(sequence) {
+                return;
+            }
+            let target_placement = awaiting_placement.get_untracked();
+            untracked(|| {
+                awaiting.set(None);
+                awaiting_placement.set(None);
+            });
+            follow(&key, target_placement);
+        } else if settled >= sequence {
+            if awaiting.get_untracked() != Some(sequence) {
+                return;
+            }
+            untracked(|| {
+                awaiting.set(None);
+                awaiting_placement.set(None);
+            });
+        }
+    });
 }
 
 struct SessionProvider {
@@ -200,16 +261,13 @@ impl PanelProvider for SessionProvider {
             .with_icon("message")
     }
 
-    fn mount_launcher(&self, host: HostBridge) -> Option<AnyElement> {
-        let state = shared_state(&self.state);
-        state.set_locale(host.snapshot.locale);
-        Some(launcher::controls(state, host))
+    fn mount_launcher(&self, _host: HostBridge) -> Option<AnyElement> {
+        None
     }
 
     fn mount_sidebar_section(&self, host: HostBridge) -> Option<AnyElement> {
-        let state = shared_state(&self.state);
-        state.set_locale(host.snapshot.locale);
-        Some(sidebar::section(state, host))
+        shared_state(&self.state).set_locale(host.snapshot.locale);
+        None
     }
 
     fn search_entries(&self, query: &str) -> Vec<SearchEntry> {
@@ -225,15 +283,15 @@ impl PanelProvider for SessionProvider {
         (!trimmed.is_empty() && trimmed != "Untitled session").then_some(label.title)
     }
 
-    fn mount_empty(&self, host: HostBridge, leaf: u64) -> Option<AnyElement> {
-        provide_composer_preferences(&host);
-        Some(draft::page(shared_state(&self.state), host, leaf))
+    fn mount_empty(&self, _host: HostBridge, _leaf: u64) -> Option<AnyElement> {
+        None
     }
 
     fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {
         let state = shared_state(&self.state);
-        launcher::install_create_follower(state.clone(), host.clone());
-        Some(naming::guard_overlay(state, host))
+        state.set_locale(host.snapshot.locale);
+        install_create_follower(state, host);
+        None
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
@@ -438,6 +496,7 @@ impl PanelProvider for SessionProvider {
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         let state = shared_state(&self.state);
+        state.set_locale(host.snapshot.locale);
         let key = identity::session(&resource);
         let visible = host.snapshot.visible;
         let demand = host.declare_demand(
@@ -544,7 +603,7 @@ impl PanelProvider for SessionProvider {
             })
         });
         let lease = Rc::new(RefCell::new(None::<GuardLease>));
-        let guard_owner = host.clone();
+        let guard_owner = host;
         let guard_slot = Rc::downgrade(&lease);
         effect(move || {
             let Some(guard_slot) = guard_slot.upgrade() else {
@@ -561,7 +620,6 @@ impl PanelProvider for SessionProvider {
         });
 
         Box::new(SessionInstance {
-            host,
             title,
             dirty,
             status,
@@ -577,7 +635,6 @@ impl PanelProvider for SessionProvider {
 }
 
 struct SessionInstance {
-    host: HostBridge,
     title: Memo<String>,
     dirty: Memo<bool>,
     status: Memo<StatusLight>,
@@ -607,19 +664,7 @@ impl PanelInstance for SessionInstance {
     }
 
     fn mount(&self) -> AnyElement {
-        provide_composer_preferences(&self.host);
-        let Some(key) = self.key.clone() else {
-            let copy = self.host.snapshot.locale;
-            return morino_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
-                copy.with(|i| i.borrow_mut().tr(MessageId::ShellWorkspaceUnavailable, &[]))
-            })
-            .into_element();
-        };
-        conversation::conversation(conversation::ConversationContext {
-            key,
-            binding: self.state.clone(),
-            host: self.host.clone(),
-        })
+        view().flex_1().into_element()
     }
 
     fn tab_presentation(&self) -> Option<TabPresentation> {
@@ -644,57 +689,7 @@ impl PanelInstance for SessionInstance {
     }
 
     fn header_badge(&self) -> Option<AnyElement> {
-        let vcs = self.host.service::<WorkspaceVcsService>()?;
-        let state = self.state.clone();
-        let session_ws = self.key.as_ref().map(|key| key.workspace.clone());
-        let facts = computed(move || {
-            let ws = session_ws.clone().or_else(|| state.scope.get().workspace)?;
-            vcs.0.summary_for(&ws)
-        });
-        let branch = move || facts.get().and_then(|summary| summary.branch);
-        let worktree = move || {
-            facts.get().and_then(|summary| {
-                summary.linked_worktree.then(|| {
-                    summary
-                        .worktree
-                        .file_name()
-                        .unwrap_or(summary.worktree.as_os_str())
-                        .to_string_lossy()
-                        .into_owned()
-                })
-            })
-        };
-        Some(
-            view()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(px(space::XS))
-                .pr(px(space::XXS))
-                .child(when(
-                    move || branch().is_some(),
-                    move || {
-                        morino_ui_kit::badge::context_chip(
-                            "git-branch",
-                            "pane-header-branch-chip",
-                            move || branch().unwrap_or_default(),
-                            move || branch().unwrap_or_default(),
-                        )
-                    },
-                ))
-                .child(when(
-                    move || worktree().is_some(),
-                    move || {
-                        morino_ui_kit::badge::context_chip_accent(
-                            "worktree",
-                            "pane-header-worktree-chip",
-                            move || worktree().unwrap_or_default(),
-                            move || worktree().unwrap_or_default(),
-                        )
-                    },
-                ))
-                .into_element(),
-        )
+        None
     }
 
     fn persisted_label(&self) -> Option<String> {
@@ -705,32 +700,11 @@ impl PanelInstance for SessionInstance {
     }
 
     fn tab_menu_entries(&self) -> Vec<TabMenuEntry> {
-        let Some(key) = self.key.clone() else {
-            return Vec::new();
-        };
-        let disabled_state = self.state.clone();
-        let disabled_key = key.clone();
-        let disabled_host = self.host.clone();
-        let guards = self.host.guards().snapshot();
-        let select_state = self.state.clone();
-        let select_host = self.host.clone();
-        vec![TabMenuEntry {
-            id: "rename",
-            icon: "pencil",
-            label: UiText::message(MessageId::NavigatorRenameOpen),
-            disabled: Rc::new(move || {
-                !naming::can_rename(&disabled_state, &disabled_key, &disabled_host, guards)
-            }),
-            on_select: Rc::new(move |trigger| {
-                naming::open(&select_state, &key, trigger, &select_host);
-            }),
-        }]
+        Vec::new()
     }
 
     fn tab_inline_editor(&self) -> Option<TabInlineEditor> {
-        self.key
-            .clone()
-            .map(|key| naming::tab_editor(self.state.clone(), key, self.host.clone()))
+        None
     }
 
     fn tab_status(&self) -> Option<Memo<StatusLight>> {

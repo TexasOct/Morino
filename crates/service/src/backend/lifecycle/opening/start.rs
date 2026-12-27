@@ -506,14 +506,17 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .fresh_start_pending(&key.session);
+        let catalog_result = (!fresh).then(|| self.state.services.runtime.session_catalog(&key.session));
+        let catalog_busy = matches!(
+            &catalog_result,
+            Some(Err(morino_agent_protocol::AgentCatalogError::RegistryBusy))
+        );
         let native = if fresh {
             None
         } else {
-            self.state
-                .services
-                .runtime
-                .session_catalog(&key.session)
-                .ok()
+            catalog_result
+                .as_ref()
+                .and_then(|res| res.as_ref().ok())
                 .and_then(|catalog| catalog.confirmed_identity(&key.session))
                 .map(|identity| identity.locator)
                 .or_else(|| {
@@ -526,11 +529,9 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 })
                 .or_else(|| {
                     resource.summary().session_file.as_ref().and_then(|path| {
-                        self.state
-                            .services
-                            .runtime
-                            .session_catalog(&key.session)
-                            .ok()?
+                        catalog_result
+                            .as_ref()
+                            .and_then(|res| res.as_ref().ok())?
                             .native_ref(&resource.summary().workspace_root, path)
                     })
                 })
@@ -568,20 +569,34 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 deferred_catalog_diagnostics: Vec::new(),
             },
         );
-        let runtime_history = self
-            .state
-            .services
-            .runtime
-            .session_catalog(&key.session)
-            .is_ok_and(|catalog| catalog.requires_runtime_history(&key.session));
+        if catalog_busy {
+            self.opening_history_refused(
+                key,
+                session_error(
+                    key,
+                    ErrorCode::Busy,
+                    "Registry is busy; retry loading session history",
+                ),
+            );
+            return;
+        }
+        let runtime_history = catalog_result
+            .as_ref()
+            .and_then(|res| res.as_ref().ok())
+            .is_some_and(|catalog| catalog.requires_runtime_history(&key.session));
         if !runtime_history && let Some(native) = native {
             let catalog = match self.state.services.runtime.session_catalog(&key.session) {
                 Ok(catalog) => catalog,
                 Err(error) => {
-                    self.opening_history_refused(
-                        key,
-                        session_error(key, ErrorCode::Unsupported, error.to_string()),
-                    );
+                    let code = if matches!(
+                        error,
+                        morino_agent_protocol::AgentCatalogError::RegistryBusy
+                    ) {
+                        ErrorCode::Busy
+                    } else {
+                        ErrorCode::Unsupported
+                    };
+                    self.opening_history_refused(key, session_error(key, code, error.to_string()));
                     return;
                 }
             };

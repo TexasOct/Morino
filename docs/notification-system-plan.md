@@ -33,7 +33,7 @@
 - 业务事件已经在 daemon 侧提交：会话状态、权限请求、运行时失败由
   `morino-service` / `morino-sessions` 拥有；绘画任务若接入，也应遵循同一模式。
 - 权限审批有显式的连接级响应消费者与 `RuntimeLease` 约束，见
-  [`plugins/sessions/src/controller/permissions.rs`](../plugins/sessions/src/controller/permissions.rs)
+  [`plugins/sessions/src/controller/interactions/permissions.rs`](../plugins/sessions/src/controller/interactions/permissions.rs)
   与[会话业务合同](business/sessions.md#权限)。任何通知入口都不能绕过这套约束。
 - 客户端已有窗口前后台事实：`ClientActivityMode`、`ShellState::window_foreground`，
   以及跨主机切换能力（`WorkspaceKey` 携带 `BackendId`，由工作区选择流程切换主机）。

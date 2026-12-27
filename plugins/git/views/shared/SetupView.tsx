@@ -489,7 +489,7 @@ export function SetupView(props: SetupViewProps) {
               submitGitAction(props.workspaceKey(), { type: "probe" }, props.host)
             }
           >
-            <Icon name="refresh-cw" size={ICON_SIZE.sm()} tintColor={token("muted-foreground")} />
+            <Icon name="refresh-cw" size={ICON_SIZE.sm()} tintColor={token("icon")} />
             <Text class={`${TYPE.secondary} text-foreground`}>
               {tr(props.host, "git-setup-retry")}
             </Text>

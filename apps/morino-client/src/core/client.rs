@@ -536,9 +536,12 @@ impl ClientCore {
         let reader = connection.clone();
         let wake = connection.model_wake();
         let poll_updates = updates.clone();
+        let last_activity = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
+        let poll_activity = last_activity.clone();
         let poll = Rc::new(move || {
             batch(|| {
                 if let Some(next) = reader.take() {
+                    poll_activity.set(std::time::Instant::now());
                     model.set(next);
                 }
                 let scope = model.with_untracked(|m| ScopeStamp {
@@ -550,18 +553,34 @@ impl ClientCore {
             });
         });
         let notified = poll.clone();
+        let wake_activity = last_activity.clone();
         let task = spawn(async move {
             loop {
                 wake.notified().await;
+                wake_activity.set(std::time::Instant::now());
                 notified();
             }
         });
         // A native edit and a contended mailbox need a retry even without a
-        // new daemon snapshot. Keep those retries in the same batch as wakes.
-        nsh_core::prelude::set_interval(Duration::from_millis(16), move || poll());
+        // new daemon snapshot. Poll quickly right after activity, then back
+        // off past NSH's 1s idle-GC/raster-pool quiet window when idle.
+        let retry_poll = poll.clone();
+        let retry_activity = last_activity;
+        let retry_task = spawn(async move {
+            loop {
+                let delay = if retry_activity.get().elapsed() < Duration::from_millis(400) {
+                    Duration::from_millis(32)
+                } else {
+                    Duration::from_millis(1500)
+                };
+                nsh_core::element::timer(delay).await;
+                retry_poll();
+            }
+        });
         let stopping = connection.clone();
         cleanup(move || {
             task.cancel();
+            retry_task.cancel();
             stopping.stop();
         });
 

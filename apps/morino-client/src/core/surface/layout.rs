@@ -456,7 +456,7 @@ impl SurfaceCore {
                 label: None,
             };
             panel_res.insert(id.to_owned(), resource.clone());
-            let rust_kind: &'static str = Box::leak(kind.to_owned().into_boxed_str());
+            let rust_kind: &'static str = super::intern_kind_str(kind);
             let resource_handle = ResourceKey::new(rust_kind, resource.key.clone());
             let title = panel
                 .get("title")

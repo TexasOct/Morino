@@ -118,8 +118,12 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 "native prompt naming custody is full",
             ));
         }
-        let authority = self.state.services.registry.capture_current_authority()?;
-        let Some(epoch) = authority.session_epochs.get(&key.session).copied() else {
+        let Some(epoch) = self
+            .state
+            .services
+            .registry
+            .committed_session_epoch(&key.session)?
+        else {
             return Ok(None);
         };
         let Some(resource) = self.state.sessions.get(&key.session) else {

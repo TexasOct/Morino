@@ -218,7 +218,7 @@ fn a_page_from_another_reader_never_replaces_the_prefix() {
 #[test]
 fn projection_joins_the_paged_prefix_to_the_snapshot() {
     let (service, key) = identity();
-    let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+    let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
     snapshot.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 2,
@@ -258,7 +258,7 @@ fn retain_discards_removed_sessions() {
 #[test]
 fn live_projection_creates_a_lane_before_any_page() {
     let (service, key) = identity();
-    let snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+    let snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
     let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
 
     let (rows, namespace) = pager.project(&key, &service, &snapshot).unwrap();
@@ -391,7 +391,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
     let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
 
     // Case 1: Brand-new session on first live message before canonical commit.
-    let mut live_only = crate::controller::drafts::composer::test_snapshot(&key);
+    let mut live_only = crate::controller::input::drafts::composer::test_snapshot(&key);
     live_only.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 2,
@@ -405,7 +405,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
     assert!(!pager.view(&key).unwrap().has_older);
 
     // Case 2: First committed message chained back to model_change (root) via metadata.
-    let mut rooted = crate::controller::drafts::composer::test_snapshot(&key);
+    let mut rooted = crate::controller::input::drafts::composer::test_snapshot(&key);
     rooted.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 1,
@@ -430,7 +430,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
 
     // Case 3: First committed message after a leading live message or marker
     // when non-timeline entries sit in omitted_entries.
-    let mut live_head = crate::controller::drafts::composer::test_snapshot(&key);
+    let mut live_head = crate::controller::input::drafts::composer::test_snapshot(&key);
     live_head.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 2,
@@ -454,7 +454,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
 
     // Case 4: Leading root model marker followed by a live message and a
     // committed reply whose intermediate parent is live.
-    let mut marker_head = crate::controller::drafts::composer::test_snapshot(&key);
+    let mut marker_head = crate::controller::input::drafts::composer::test_snapshot(&key);
     marker_head.reading_window = Some(ReadingWindow {
         timeline_start: 0,
         omitted_entries: 1,
@@ -494,7 +494,7 @@ fn unclipped_snapshot_with_unlinked_parent_reports_no_earlier_history() {
     let (service, key) = identity();
     for omitted_entries in [0, 1] {
         let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
-        let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+        let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
         snapshot.reading_window = Some(ReadingWindow {
             timeline_start: 0,
             omitted_entries,
@@ -770,7 +770,7 @@ fn durable_view_epoch_change_rearms_cold_eof_on_same_incarnation() {
 #[test]
 fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
     let (service, key) = identity();
-    let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+    let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
 
     let msg = |id: &str, role: MessageRole, text: &str, blocks: Vec<ContentBlock>| {
         let mut message = NormalizedMessage::new(role, blocks, json!({"id": id}));
@@ -918,7 +918,7 @@ fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
 #[test]
 fn committed_projection_does_not_misalign_work_duration_sequence_ahead_of_operations() {
     let (service, key) = identity();
-    let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+    let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
 
     let msg = |id: &str, role: MessageRole, blocks: Vec<ContentBlock>| {
         let mut message = NormalizedMessage::new(role, blocks, json!({"id": id}));
@@ -1113,7 +1113,7 @@ fn history_pager_retain_two_tier_mru_eviction_sheds_projector_then_evicts_coldes
             session: SessionId(name.into()),
             ..base_key.clone()
         };
-        let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+        let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
         let mut state = ConversationState::default();
         let mut msg = NormalizedMessage::new(
             MessageRole::Assistant,

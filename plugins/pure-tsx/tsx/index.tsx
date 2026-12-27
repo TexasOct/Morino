@@ -21,7 +21,7 @@ function SampleNotesPanel(props: { ctx: PanelRenderContext }) {
       <Card surface="inset" class="p-4 gap-3 border-border/50">
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
-            <Icon name="info-circle" size={16} tintColor={token("foreground")} />
+            <Icon name="info-circle" size={16} tintColor={token("icon-active")} />
             <Text class="text-[14px] font-semibold text-foreground">Pure TSX (Zero Rust)</Text>
           </View>
           <Badge tone="done" label="Tier 1" />

@@ -38,11 +38,17 @@ import {
 } from "@/surface/stages";
 
 const surfaceSnapshot = signal<CoreSurfaceSnapshot | null>(null);
+const liveSurface = signal<Accessor<CoreSurfaceSnapshot> | null>(null);
 const modalCloseActive = signal(false);
 const frameLaneSize = signal<{ width: number; height: number }>({ width: 0, height: 0 });
 let initialSnapshot: CoreSurfaceSnapshot | null = null;
 let committedSnapshot: CoreSurfaceSnapshot | null = null;
 let viewportMetricsProvider: (() => { width: number; height: number; compact?: boolean }) | null = null;
+
+/** Attaches the live Rust `Signal<CoreSurfaceSnapshot>` accessor from `MorinoSurface.subscribe()`. */
+export function attachLiveSurface(accessor: Accessor<CoreSurfaceSnapshot> | null) {
+  liveSurface.set(accessor);
+}
 
 defineFrontendSlice("surface", {
   surfaceSnapshot,
@@ -83,20 +89,82 @@ const EMPTY_SURFACE_SNAPSHOT: CoreSurfaceSnapshot = {
   addMenuEntries: [],
 };
 
+function flushSurfaceCore() {
+  try { MorinoSurface.flush(); } catch { /* isolated previews */ }
+}
+
 function readSnapshot(): CoreSurfaceSnapshot {
+  const live = liveSurface()?.() ?? null;
   const current = surfaceSignal()();
+  if (live && live.revision > 0 && (!committedSnapshot || live.revision >= committedSnapshot.revision)) {
+    if (committedSnapshot && live.revision >= committedSnapshot.revision) {
+      committedSnapshot = null;
+    }
+    return live;
+  }
   if (committedSnapshot && committedSnapshot !== current) return committedSnapshot;
   if (current) return current;
+  if (live) return live;
   if (!initialSnapshot) {
     initialSnapshot = MorinoCore.isStarted() ? MorinoSurface.reset(null) : EMPTY_SURFACE_SNAPSHOT;
   }
   return initialSnapshot;
 }
 
-const nodeCache = new Map<string, TilingNode>();
-const panelCache = new Map<string, PanelInstance>();
+let prevNodesById = new Map<string, TilingNode>();
+let prevPanelsById = new Map<string, PanelInstance>();
 
-function mapNode(node: CoreSurfaceNode): TilingNode {
+function panelsEqual(a: PanelInstance, b: PanelInstance): boolean {
+  return (
+    a.id === b.id &&
+    a.pluginId === b.pluginId &&
+    a.kind === b.kind &&
+    a.resourceKey === b.resourceKey &&
+    a.title === b.title &&
+    a.icon === b.icon &&
+    a.workspaceKey === b.workspaceKey &&
+    a.mountMode === b.mountMode &&
+    a.dirty === b.dirty &&
+    a.status === b.status &&
+    a.nativeChrome === b.nativeChrome &&
+    a.inlineEditorActive === b.inlineEditorActive
+  );
+}
+
+function stringArraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function tilingNodesEqual(a: TilingNode, b: TilingNode): boolean {
+  if (a.type !== b.type || a.id !== b.id) return false;
+  if (a.type === "leaf" && b.type === "leaf") {
+    return a.activeTabId === b.activeTabId && stringArraysEqual(a.tabIds, b.tabIds);
+  }
+  if (a.type === "split" && b.type === "split") {
+    return (
+      a.axis === b.axis &&
+      a.ratio === b.ratio &&
+      a.first === b.first &&
+      a.second === b.second
+    );
+  }
+  return false;
+}
+
+function stagesEqual(a: StageState, b: StageState): boolean {
+  return (
+    a.id === b.id &&
+    a.activeLeafId === b.activeLeafId &&
+    a.maximizedLeafId === b.maximizedLeafId &&
+    a.root === b.root
+  );
+}
+
+function mapNode(node: CoreSurfaceNode, nextCache: Map<string, TilingNode>): TilingNode {
   let mapped: TilingNode;
   if (node.kind === "split" && node.first.length > 0 && node.second.length > 0) {
     mapped = {
@@ -104,8 +172,8 @@ function mapNode(node: CoreSurfaceNode): TilingNode {
       id: node.id,
       axis: node.axis === "vertical" ? "vertical" : "horizontal",
       ratio: node.ratio ?? 0.5,
-      first: mapNode(node.first[0]!),
-      second: mapNode(node.second[0]!),
+      first: mapNode(node.first[0]!, nextCache),
+      second: mapNode(node.second[0]!, nextCache),
     };
   } else {
     mapped = {
@@ -115,14 +183,13 @@ function mapNode(node: CoreSurfaceNode): TilingNode {
       activeTabId: node.activeTabId ?? null,
     };
   }
-  const key = JSON.stringify(mapped);
-  const cached = nodeCache.get(key);
-  if (cached) return cached;
-  nodeCache.set(key, mapped);
-  return mapped;
+  const prev = prevNodesById.get(mapped.id);
+  const stable = prev && tilingNodesEqual(prev, mapped) ? prev : mapped;
+  nextCache.set(stable.id, stable);
+  return stable;
 }
 
-function mapPanel(panel: CoreSurfacePanel): PanelInstance {
+function mapPanel(panel: CoreSurfacePanel, nextCache: Map<string, PanelInstance>): PanelInstance {
   const specTitle = getPanelSpec(panel.kind)?.title;
   const mapped: PanelInstance = {
     id: panel.id,
@@ -138,56 +205,58 @@ function mapPanel(panel: CoreSurfacePanel): PanelInstance {
     nativeChrome: panel.nativeChrome,
     inlineEditorActive: panel.inlineEditorActive,
   };
-  const key = JSON.stringify(mapped);
-  const cached = panelCache.get(key);
-  if (cached) return cached;
-  panelCache.set(key, mapped);
-  return mapped;
+  const prev = prevPanelsById.get(mapped.id);
+  const stable = prev && panelsEqual(prev, mapped) ? prev : mapped;
+  nextCache.set(stable.id, stable);
+  return stable;
 }
 
-function computePanels(snapshot: CoreSurfaceSnapshot): PanelInstance[] {
-  return snapshot.panels.map(mapPanel);
+function computePanels(snapshot: CoreSurfaceSnapshot, commitCache: boolean): PanelInstance[] {
+  const nextCache = new Map<string, PanelInstance>();
+  const next = snapshot.panels.map((panel) => mapPanel(panel, nextCache));
+  if (commitCache) prevPanelsById = nextCache;
+  return next;
 }
 
-function computeStages(snapshot: CoreSurfaceSnapshot): StageState[] {
-  return snapshot.stages.map((stage) => ({
+function computeStages(snapshot: CoreSurfaceSnapshot, commitCache: boolean): StageState[] {
+  const nextCache = new Map<string, TilingNode>();
+  const next = snapshot.stages.map((stage) => ({
     id: stage.id,
-    root: mapNode(stage.root),
+    root: mapNode(stage.root, nextCache),
     activeLeafId: stage.activeLeafId,
     maximizedLeafId: stage.maximizedLeafId ?? null,
   }));
+  if (commitCache) prevNodesById = nextCache;
+  return next;
 }
 
 let panelSource: CoreSurfaceSnapshot | null = null;
-let panelKey = "";
 let panelValue: PanelInstance[] = [];
 function readPanels(snapshot?: CoreSurfaceSnapshot): PanelInstance[] {
-  if (snapshot) return computePanels(snapshot);
+  if (snapshot) return computePanels(snapshot, false);
   const source = readSnapshot();
-  if (source === panelSource && panelValue.length > 0) return panelValue;
-  const next = computePanels(source);
-  const key = JSON.stringify(next);
-  if (source === panelSource && key === panelKey) return panelValue;
-  const stable = key === panelKey ? panelValue : next;
+  if (source === panelSource && panelValue.length === source.panels.length) return panelValue;
+  const next = computePanels(source, true);
+  const same =
+    next.length === panelValue.length && next.every((panel, index) => panel === panelValue[index]);
+  const stable = same ? panelValue : next;
   panelSource = source;
-  panelKey = key;
   panelValue = stable;
   return stable;
 }
 
 let stageSource: CoreSurfaceSnapshot | null = null;
-let stageKey = "";
 let stageValue: StageState[] = [];
 function readStages(snapshot?: CoreSurfaceSnapshot): StageState[] {
-  if (snapshot) return computeStages(snapshot);
+  if (snapshot) return computeStages(snapshot, false);
   const source = readSnapshot();
-  if (source === stageSource && stageValue.length > 0) return stageValue;
-  const next = computeStages(source);
-  const key = JSON.stringify(next);
-  if (source === stageSource && key === stageKey) return stageValue;
-  const stable = key === stageKey ? stageValue : next;
+  if (source === stageSource && stageValue.length === source.stages.length) return stageValue;
+  const next = computeStages(source, true);
+  const same =
+    next.length === stageValue.length &&
+    next.every((stage, index) => stagesEqual(stage, stageValue[index]!));
+  const stable = same ? stageValue : next;
   stageSource = source;
-  stageKey = key;
   stageValue = stable;
   return stable;
 }
@@ -207,6 +276,7 @@ function applyAction(
 ): CoreSurfaceSnapshot {
   readSnapshot();
   const next = MorinoSurface.apply(action, JSON.stringify(payload));
+  flushSurfaceCore();
   return updateSnapshot(next);
 }
 
@@ -441,6 +511,7 @@ function resetTransientFrameState() {
 export function resetFrameForWorkspace(workspaceKey: string | null) {
   resetTransientFrameState();
   const next = MorinoSurface.reset(workspaceKey);
+  flushSurfaceCore();
   updateSnapshot(next);
 }
 
@@ -710,6 +781,7 @@ export function invokeRustTabMenuEntry(panelId: string, entryId: string): void {
 /** Synchronizes queued Rust surface actions into the reactive projection. */
 export function syncSurfaceFromCore() {
   if (!MorinoCore.isStarted()) return;
+  flushSurfaceCore();
   const next = MorinoSurface.snapshot();
   const current = surfaceSignal()();
   if (!current || next.revision !== current.revision || next.ok !== current.ok) {

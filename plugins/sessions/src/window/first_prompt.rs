@@ -224,28 +224,6 @@ impl Handoff {
         Some((source.leaf, submission))
     }
 
-    pub fn inspector_ready(&self, observation: Observation<'_>) -> bool {
-        match &self.stage {
-            Stage::Creating { scope, .. } | Stage::Reading { scope, .. } => {
-                scope.matches(observation)
-            }
-            _ => false,
-        }
-    }
-
-    pub fn header_leaf(
-        &self,
-        observation: Observation<'_>,
-        rows: &[SessionRow],
-        active: impl FnOnce() -> LeafSelection,
-    ) -> Option<LeafId> {
-        let Stage::Reading { leaf, .. } = &self.stage else {
-            return None;
-        };
-        let session = self.reading(observation, rows)?;
-        active().shows(*leaf, session).then_some(*leaf)
-    }
-
     /// This is the only detail that may be requested solely for the handoff.
     pub fn reading(
         &self,

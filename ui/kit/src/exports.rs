@@ -630,6 +630,10 @@ pub struct LayoutTokens {
     pub sidebar_footer_inset_y: f32,
     /// Sidebar footer icon button extent.
     pub sidebar_footer_button: f32,
+    /// Top scrolling fade distance for borderless reading streams under a pane header.
+    pub reading_fade_top: f32,
+    /// Bottom scrolling fade distance for reading streams above a floating composer.
+    pub reading_fade_bottom: f32,
 }
 
 /// Shared corner radius tokens.
@@ -1007,6 +1011,8 @@ impl KitTokens {
             sidebar_footer_inset_x: dimension::SIDEBAR_FOOTER_INSET_X,
             sidebar_footer_inset_y: dimension::SIDEBAR_FOOTER_INSET_Y,
             sidebar_footer_button: dimension::SIDEBAR_FOOTER_BUTTON,
+            reading_fade_top: dimension::READING_FADE_TOP,
+            reading_fade_bottom: dimension::READING_FADE_BOTTOM,
         }
     }
 
@@ -1303,6 +1309,11 @@ impl KitIcons {
     pub fn markup(name: String) -> Option<String> {
         let key = canonical_icon_key(&name);
         crate::icons::markup(key).map(str::to_owned)
+    }
+
+    /// Returns the official multi-color brand SVG markup for an agent key or alias.
+    pub fn agent_mark(key: String) -> Option<String> {
+        crate::brand::agent_mark(&key).map(|mark| mark.markup.to_owned())
     }
 
     /// Returns the Catppuccin SVG markup for a file name in light or dark flavor.

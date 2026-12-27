@@ -178,7 +178,8 @@ export function RetainedLayer() {
             const hide = getPanelContribution(panel().kind)?.hideCompactHeader?.(ctx);
             return hide !== true;
           };
-          const headerOffset = () => headerVisible() ? PANE_HEADER_HEIGHT + 1 : 0;
+          const headerHeight = () => (isCompactLayout() ? 42 : PANE_HEADER_HEIGHT);
+          const headerOffset = () => (headerVisible() ? headerHeight() + 1 : 0);
 
           return (
             <View

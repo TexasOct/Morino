@@ -31,7 +31,7 @@ use morino_ui_files::{
     editor::{EditorAction, EditorIntent},
     runtime::FilesHandle,
 };
-use morino_ui_sessions::runtime::SessionsHandle;
+use morino_ui_sessions::plugin::SessionsHandle;
 use morino_ui_workspace::snapshot::{DaemonEndpointSummary, Snapshot, Status};
 use morino_wire::{
     WIRE_SCHEMA_VERSION,

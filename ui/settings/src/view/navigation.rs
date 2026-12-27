@@ -430,11 +430,11 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                 .flex_none()
                 .style_when(
                     move || active_page.get() == item,
-                    |s| s.text_color(style::color(ColorRole::Accent)),
+                    |s| s.text_color(style::color(ColorRole::IconActive)),
                 )
                 .style_when(
                     move || active_page.get() != item,
-                    |s| s.text_color(style::color(ColorRole::Quiet)),
+                    |s| s.text_color(style::color(ColorRole::Icon)),
                 ),
             )
             .child(

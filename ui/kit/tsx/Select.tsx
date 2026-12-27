@@ -1,5 +1,12 @@
 import { Icon } from "morino-ui-kit/native";
-import { GLASS_CLASS, glassShadow, MOTION_CLASS, TYPE } from "./tokens";
+import {
+  GLASS_CLASS,
+  glassShadow,
+  isTouchCompact,
+  MENU_CLASS,
+  MOTION_CLASS,
+  TYPE,
+} from "./tokens";
 import { type StyleProp, Text, token, View, type ViewStyle } from "nsh";
 import { Select as BaseSelect, type SelectItem } from "nsh/base";
 
@@ -11,6 +18,8 @@ export function Select(props: {
   accessibilityLabel?: string;
   testID?: string;
   disabled?: boolean;
+  searchable?: boolean;
+  searchPlaceholder?: string;
   size?: "default" | "sm";
   variant?: "default" | "pill";
   triggerClass?: string;
@@ -32,19 +41,48 @@ export function Select(props: {
       placeholder={props.placeholder}
       accessibilityLabel={props.accessibilityLabel}
       disabled={props.disabled}
+      searchable={props.searchable}
+      searchPlaceholder={props.searchPlaceholder}
       style={props.style}
       class={`group ${props.class ?? ""}`}
       onChange={(e) => {
         if (e.value !== null) props.onChange(e.value);
       }}
       popupClass={
-        isPill()
-          ? `min-w-[168px] rounded-[12px] border border-glass-edge bg-popover p-1 shadow-lg ${MOTION_CLASS.selectPopup}`
-          : `min-w-[180px] rounded-[10px] border border-border bg-popover p-1 shadow-md ${MOTION_CLASS.selectPopup}`
+        isTouchCompact()
+          ? `w-full rounded-t-[24px] rounded-b-none border-t border-border/70 bg-popover pt-3 px-4 pb-5 shadow-xl ${MOTION_CLASS.selectPopup}`
+          : `${isPill() ? "min-w-[168px]" : "min-w-[180px]"} ${MENU_CLASS.popup} ${MOTION_CLASS.selectPopup}`
       }
       popupStartingClass={MOTION_CLASS.selectStarting}
       popupEndingClass={MOTION_CLASS.selectEnding}
-      itemClass={`rounded-[6px] px-2.5 py-1.5 ${isPill() ? TYPE.secondary : TYPE.bodySmall} text-popover-foreground hover:bg-hover focus:bg-hover selected:bg-selected-row selected:font-medium`}
+      searchClass={
+        isTouchCompact()
+          ? "min-h-[44px] w-full rounded-[12px] border border-border/70 bg-inset px-3 mb-1 text-[16px] leading-[22px] text-foreground placeholder:text-muted-foreground outline-none focus:border-ring/60 focus:bg-composer"
+          : MENU_CLASS.search
+      }
+      listClass={isTouchCompact() ? "gap-[4px] max-h-[360px]" : `${MENU_CLASS.list} max-h-[260px]`}
+      itemClass={
+        isTouchCompact()
+          ? `group min-h-[44px] rounded-[12px] px-3 py-2.5 ${TYPE.mobileUi} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:text-foreground selected:font-medium`
+          : `group rounded-[7px] px-2.5 py-[6px] ${TYPE.pickerOption} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:text-foreground selected:font-medium`
+      }
+      renderItem={(item) => (
+        <View class="flex-row items-center gap-2 w-full">
+          <Text
+            class={`flex-1 min-w-0 truncate ${isTouchCompact() ? TYPE.mobileUi : TYPE.pickerOption} text-popover-foreground group-selected:text-foreground group-selected:font-medium`}
+            style={{ numberOfLines: 1 }}
+          >
+            {item.title}
+          </Text>
+          <View class="flex-none opacity-0 group-selected:opacity-100">
+            <Icon
+              name="check"
+              size={isTouchCompact() ? 16 : 14}
+              tintColor={token("primary")}
+            />
+          </View>
+        </View>
+      )}
       trigger={
         <View
           class={
@@ -64,7 +102,7 @@ export function Select(props: {
           <Icon
             name="chevron-down"
             size={isPill() ? 12 : 14}
-            tintColor={token("muted-foreground")}
+            tintColor={token("icon")}
           />
         </View>
       }

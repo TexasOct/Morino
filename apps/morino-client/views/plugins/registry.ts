@@ -1071,3 +1071,60 @@ export function renderPluginDrawer(
   }
   return owner.render(ctx);
 }
+
+/** Whether any registered non-blocked plugin supplies a custom empty-workspace surface. */
+export function hasPluginEmptyRenderer(): boolean {
+  version();
+  for (const entry of plugins.values()) {
+    if (!isPluginBlocked(entry.plugin.id) && entry.plugin.renderEmpty) return true;
+  }
+  return false;
+}
+
+/** Renders the primary candidate plugin's custom empty-workspace surface when provided. */
+export function renderPluginEmpty(host: import("@morino/sdk").HostContext): JSX.Element | null {
+  version();
+  for (const entry of plugins.values()) {
+    if (!isPluginBlocked(entry.plugin.id) && entry.plugin.renderEmpty) {
+      return entry.plugin.renderEmpty(host);
+    }
+  }
+  return null;
+}
+
+/** Whether any registered non-blocked plugin supplies a custom sidebar section. */
+export function hasPluginSidebarSections(): boolean {
+  version();
+  for (const entry of plugins.values()) {
+    if (!isPluginBlocked(entry.plugin.id) && entry.plugin.renderSidebarSection) return true;
+  }
+  return false;
+}
+
+/** Renders all registered plugin-contributed sidebar sections. */
+export function renderPluginSidebarSections(
+  host: import("@morino/sdk").HostContext,
+): JSX.Element[] {
+  version();
+  const out: JSX.Element[] = [];
+  for (const entry of plugins.values()) {
+    if (!isPluginBlocked(entry.plugin.id) && entry.plugin.renderSidebarSection) {
+      out.push(entry.plugin.renderSidebarSection(host));
+    }
+  }
+  return out;
+}
+
+/** Renders all registered plugin-contributed shell-level overlays. */
+export function renderPluginShellOverlays(
+  host: import("@morino/sdk").HostContext,
+): JSX.Element[] {
+  version();
+  const out: JSX.Element[] = [];
+  for (const entry of plugins.values()) {
+    if (!isPluginBlocked(entry.plugin.id) && entry.plugin.renderShellOverlay) {
+      out.push(entry.plugin.renderShellOverlay(host));
+    }
+  }
+  return out;
+}

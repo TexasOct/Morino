@@ -50,7 +50,7 @@ export function SegmentedControl<T extends string = string>(props: SegmentedCont
                 <Icon
                   name={item().icon!}
                   size={ICON_SIZE.sm()}
-                  tintColor={token(active() ? "foreground" : "muted-foreground")}
+                  tintColor={token(active() ? "icon-active" : "icon")}
                 />
               </If>
               <If when={showLabel()}>

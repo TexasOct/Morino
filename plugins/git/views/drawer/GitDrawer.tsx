@@ -126,7 +126,7 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
         }`}
       >
         <View class="flex-row items-center gap-2 min-w-0 flex-1">
-          <Icon name="git-branch" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />
+          <Icon name="git-branch" size={ICON_SIZE.md()} tintColor={token("icon")} />
           <View class="flex-col min-w-0 flex-1">
             <Text
               class={`${isTouchCompact() ? TYPE.workspace : TYPE.secondary} font-semibold text-foreground truncate`}

@@ -69,6 +69,13 @@ pub fn inline_naming(
         }
     });
     let native_editable = computed(move || editable.get() || composing.get());
+    let has_danger_border = {
+        let status = status.clone();
+        move || {
+            let (msg, role) = status();
+            !msg.is_empty() && matches!(role, ColorRole::Danger)
+        }
+    };
     let has_danger = {
         let status = status.clone();
         move || {
@@ -88,14 +95,25 @@ pub fn inline_naming(
 
     view()
         .flex_col()
+        .w_full()
         .min_w(px(0.0))
         .py(px(dimension::BORDER))
+        .style_when(style::is_touch_layout, move |s| {
+            let s = s.py(px(6.0)).pr(px(12.0));
+            if options.depth == 0 {
+                s.pl(px(12.0))
+            } else {
+                s
+            }
+        })
         .child(
             view()
                 .flex_row()
                 .items_center()
+                .w_full()
                 .min_w(px(0.0))
                 .h(px(dimension::FILE_TREE_ROW_HEIGHT))
+                .style_when(style::is_touch_layout, |s| s.h(px(44.0)))
                 .child(style::files_tree_guides(options.depth))
                 .child(
                     view()
@@ -107,27 +125,53 @@ pub fn inline_naming(
                         .px(px(dimension::FILE_TREE_ROW_INSET_X))
                         .gap(px(space::XS))
                         .rounded(px(dimension::FILE_TREE_ROW_RADIUS))
+                        .style_when(style::is_touch_layout, |s| {
+                            s.h(px(44.0))
+                                .pl(px(14.0))
+                                .pr(px(6.0))
+                                .gap(px(6.0))
+                                .rounded(px(12.0))
+                                .border(px(dimension::BORDER))
+                                .border_color(move || {
+                                    style::color(if has_danger_border() {
+                                        ColorRole::Danger
+                                    } else if focused.get() {
+                                        ColorRole::Accent
+                                    } else {
+                                        ColorRole::SoftBorder
+                                    })
+                                })
+                        })
                         .bg(move || -> AdaptiveColor {
                             if has_danger() {
                                 style::color(ColorRole::DangerWash).into()
+                            } else if style::is_touch_layout() {
+                                style::surface_fill(if focused.get() {
+                                    style::SurfaceRole::InputActive
+                                } else {
+                                    style::SurfaceRole::InputInactive
+                                })()
                             } else if focused.get() {
                                 style::focus_surface().into()
                             } else {
                                 style::surface_fill(style::SurfaceRole::DialogField)()
                             }
                         })
-                        .child(
-                            style::icon(icon)
-                                .size(px(dimension::FILE_TREE_ICON))
-                                .text_color(move || {
-                                    style::color(if focused.get() {
-                                        ColorRole::Link
-                                    } else {
-                                        ColorRole::Muted
+                        .child(when(
+                            move || !style::is_touch_layout(),
+                            move || {
+                                style::icon(icon)
+                                    .size(px(dimension::FILE_TREE_ICON))
+                                    .text_color(move || {
+                                        style::color(if focused.get() {
+                                            ColorRole::Link
+                                        } else {
+                                            ColorRole::Muted
+                                        })
                                     })
-                                })
-                                .flex_none(),
-                        )
+                                    .flex_none()
+                            },
+                        ))
                         .child(
                             input()
                                 .element_ref(&input_ref)
@@ -184,6 +228,9 @@ pub fn inline_naming(
                                 .bg(AdaptiveColor::TRANSPARENT)
                                 .border(px(0.0))
                                 .modern_type(typography::FILE_TREE_LABEL)
+                                .style_when(style::is_touch_layout, |s| {
+                                    s.h(px(40.0)).modern_type(typography::MOBILE_UI)
+                                })
                                 .font_family(typography::FILE_TREE_FAMILY)
                                 .text_color(style::color(ColorRole::Text)),
                         )
@@ -198,6 +245,16 @@ pub fn inline_naming(
                                         "check",
                                         dimension::TAB_CLOSE_TARGET,
                                     )
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.w(px(34.0)).h(px(34.0)).rounded(px(8.0))
+                                    })
+                                    .bg(move || -> AdaptiveColor {
+                                        if style::is_touch_layout() && confirmable.get() {
+                                            style::tint(ColorRole::Accent, 0.14).into()
+                                        } else {
+                                            AdaptiveColor::TRANSPARENT
+                                        }
+                                    })
                                     .text_color(move || {
                                         style::color(if confirmable.get() {
                                             ColorRole::Accent
@@ -226,6 +283,9 @@ pub fn inline_naming(
                                         "close",
                                         dimension::TAB_CLOSE_TARGET,
                                     )
+                                    .style_when(style::is_touch_layout, |s| {
+                                        s.w(px(34.0)).h(px(34.0)).rounded(px(8.0))
+                                    })
                                     .accessibility_label(move || Some(dismiss_text().into()))
                                     .disabled_style(|s| {
                                         s.opacity(move || {
@@ -249,6 +309,7 @@ pub fn inline_naming(
             view()
                 .flex_row()
                 .items_start()
+                .w_full()
                 .min_w(px(0.0))
                 .style_when(
                     move || status_hidden_check().0.is_empty() && !check_visible.get(),
@@ -264,6 +325,7 @@ pub fn inline_naming(
                             + dimension::FILE_TREE_ICON
                             + space::XS))
                         .pr(px(dimension::FILE_TREE_ROW_INSET_X))
+                        .style_when(style::is_touch_layout, |s| s.px(px(14.0)))
                         .pt(px(space::XXS))
                         .pb(px(space::XS))
                         .gap(px(space::XS))

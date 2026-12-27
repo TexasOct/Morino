@@ -8,6 +8,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::{LazyLock, Mutex},
 };
 
 use morino_i18n::{I18n, message::UiText};
@@ -61,6 +62,30 @@ pub(crate) struct SurfaceCore {
     headless_kinds: RefCell<HashSet<String>>,
     pending_actions: RefCell<Vec<(String, serde_json::Value)>>,
     pending_close_commands: RefCell<Vec<CloseCommand>>,
+    mutation_signal: RefCell<Option<nsh_core::prelude::Signal<u64>>>,
+}
+
+static INTERNED_KINDS: LazyLock<Mutex<HashSet<&'static str>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub(super) fn intern_kind_str(kind: &str) -> &'static str {
+    let mut set = INTERNED_KINDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&existing) = set.get(kind) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(kind.to_owned().into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
+
+pub(super) fn intern_panel_kind(
+    state: &morino_ui_surface::frame::FrameState,
+    kind: &str,
+) -> &'static str {
+    if let Some(desc) = state.registry().descriptor(kind) {
+        return desc.kind;
+    }
+    intern_kind_str(kind)
 }
 
 impl SurfaceCore {
@@ -72,7 +97,7 @@ impl SurfaceCore {
         if state.registry().provider(kind).is_some() {
             return;
         }
-        let static_kind: &'static str = Box::leak(kind.to_owned().into_boxed_str());
+        let static_kind: &'static str = intern_kind_str(kind);
         let _ = state.register_provider(Rc::new(HeadlessProvider { kind: static_kind }));
         self.headless_kinds.borrow_mut().insert(kind.to_owned());
     }
@@ -99,7 +124,35 @@ impl SurfaceCore {
             headless_kinds: RefCell::new(HashSet::new()),
             pending_actions: RefCell::new(Vec::new()),
             pending_close_commands: RefCell::new(Vec::new()),
+            mutation_signal: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn install_mutation_signal(
+        &self,
+        sig: Option<nsh_core::prelude::Signal<u64>>,
+    ) {
+        *self.mutation_signal.borrow_mut() = sig;
+    }
+
+    pub(crate) fn notify_mutation(&self) {
+        let sig = *self.mutation_signal.borrow();
+        if let Some(sig) = sig {
+            untracked(|| sig.update(|n| *n = n.wrapping_add(1)));
+        }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.view_state.borrow().revision
+    }
+
+    pub(crate) fn has_pending_close_jobs(&self) -> bool {
+        if self.window_close_pending.get() {
+            return true;
+        }
+        self.frame
+            .try_borrow()
+            .is_ok_and(|frame| frame.state().close_queue().pending() > 0)
     }
 
     pub(crate) fn queue_host_view(&self, update: HostViewUpdate) {
@@ -110,7 +163,7 @@ impl SurfaceCore {
         *self.pending_frame_size.borrow_mut() = Some((width, height));
     }
 
-    fn apply_pending_geometry(&self, host_ui: &HostUiSignals) {
+    pub(crate) fn apply_pending_geometry(&self, host_ui: &HostUiSignals) {
         if let Some(update) = self.pending_host_view.borrow_mut().take() {
             host_ui.width.set(update.width);
             host_ui.height.set(update.height);
@@ -182,6 +235,55 @@ impl SurfaceCore {
 
     pub(crate) fn has_workspace(&self) -> bool {
         self.workspace_key.borrow().is_some()
+    }
+
+    pub(crate) fn refresh_reactive(&self, host_ui: &HostUiSignals) {
+        self.process_close_commands();
+        self.drain_pending_actions();
+        self.apply_pending_geometry(host_ui);
+        self.poll_close_jobs();
+        self.hydrate_primary_if_empty();
+        self.sync_panel_presentations();
+        let frame = self.frame.borrow();
+        let state = frame.state();
+        *self.workspace_key.borrow_mut() = state.snapshot().workspace_id.get_untracked();
+        let mut next = HashMap::new();
+        for provider in state.registry().providers() {
+            let kind = provider.descriptor().kind.to_owned();
+            let resources = untracked(|| provider.workspace_resources());
+            next.insert(
+                kind,
+                resources
+                    .into_iter()
+                    .map(|resource| WorkspaceResourceView {
+                        resource_key: resource.resource.to_string(),
+                        kind: resource.resource.kind.to_owned(),
+                        key: resource.resource.key.clone(),
+                        title: resource.title,
+                        icon: resource.icon.to_owned(),
+                        status: match resource.status {
+                            StatusLight::Normal => "normal",
+                            StatusLight::Running => "running",
+                            StatusLight::Done => "done",
+                            StatusLight::Error => "error",
+                        }
+                        .to_owned(),
+                        attention: resource.attention,
+                    })
+                    .collect(),
+            );
+        }
+        drop(frame);
+        *self.resource_cache.borrow_mut() = next;
+    }
+
+    pub(crate) fn workspace_statuses_tracked(
+        &self,
+    ) -> morino_ui_surface::frame::WorkspaceStatusRollup {
+        let Ok(frame) = self.frame.try_borrow() else {
+            return morino_ui_surface::frame::WorkspaceStatusRollup::default();
+        };
+        frame.state().workspace_statuses()
     }
 
     pub(crate) fn workspace_statuses(&self) -> morino_ui_surface::frame::WorkspaceStatusRollup {

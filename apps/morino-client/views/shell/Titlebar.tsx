@@ -128,7 +128,7 @@ export function HostPill() {
         <Icon
           name={selectedHost()?.host.isRelay === true ? "cloud" : "server"}
           size={13}
-          tintColor={token("muted-foreground")}
+          tintColor={token("icon")}
         />
       </View>
       <Text
@@ -138,7 +138,7 @@ export function HostPill() {
         {currentLabel()}
       </Text>
       <View class="flex-none" style={{ transform: [{ rotate: "180deg" }] }}>
-        <Icon name="chevron-down" size={12} tintColor={token("muted-foreground")} />
+        <Icon name="chevron-down" size={12} tintColor={token("icon")} />
       </View>
     </>
   );
@@ -174,12 +174,12 @@ export function HostPill() {
               class={`min-h-[50px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 hover:bg-foreground/6 active:bg-foreground/10 ${MOTION_CLASS.row}`}
             >
               <View class="w-[20px] h-[20px] items-center justify-center flex-none">
-                <Icon name="settings-2" size={17} tintColor={token("muted-foreground")} />
+                <Icon name="settings-2" size={17} tintColor={token("icon")} />
               </View>
               <Text class={`flex-1 min-w-0 ${TYPE.ui} font-medium text-popover-foreground`}>
                 {t("navigator-host-manage")}
               </Text>
-              <Icon name="chevron-right" size={16} tintColor={token("muted-foreground")} />
+              <Icon name="chevron-right" size={16} tintColor={token("icon")} />
             </BaseButton>
           }
         >
@@ -202,7 +202,7 @@ export function HostPill() {
               <Icon
                 name="server"
                 size={17}
-                tintColor={token(allSelected() ? "foreground" : "muted-foreground")}
+                tintColor={token(allSelected() ? "icon-active" : "icon")}
               />
             </View>
             <View class="flex-1 min-w-0 flex-col gap-0.5">
@@ -217,7 +217,7 @@ export function HostPill() {
               </Text>
             </View>
             <If when={allSelected()}>
-              <Icon name="check" size={16} tintColor={token("foreground")} />
+              <Icon name="check" size={16} tintColor={token("icon-active")} />
             </If>
           </BaseButton>
           <Each of={hosts()} key={(host) => host.key}>
@@ -277,11 +277,11 @@ export function HostPill() {
                   </View>
                   <If when={host().isRelay === true}>
                     <View testID={`host-menu-relay-icon-${host().key}`} class="flex-none">
-                      <Icon name="cloud" size={14} tintColor={token("muted-foreground")} />
+                      <Icon name="cloud" size={14} tintColor={token("icon")} />
                     </View>
                   </If>
                   <If when={isSelected()}>
-                    <Icon name="check" size={16} tintColor={token("foreground")} />
+                    <Icon name="check" size={16} tintColor={token("icon-active")} />
                   </If>
                 </BaseButton>
               );
@@ -309,7 +309,7 @@ export function HostPill() {
           {pillContent}
         </View>
       }
-      popupClass={`min-w-[236px] max-w-[300px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
+      popupClass={`min-w-[236px] max-w-[300px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
       popupStartingClass={MOTION_CLASS.menuStartingUp}
       popupEndingClass={MOTION_CLASS.menuEndingUp}
     >
@@ -328,7 +328,7 @@ export function HostPill() {
           if (isSurfaceBlocked()) return;
           void dispatch({ type: "SetHostFilter", hostKey: null });
         }}
-        class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
+        class={`flex-row items-center gap-2.5 rounded-[7px] px-2.5 py-[6px] ${MOTION_CLASS.row} ${
           allSelected()
             ? "bg-selected-row shadow-sm"
             : "hover:bg-foreground/6 focus:bg-foreground/6"
@@ -338,7 +338,7 @@ export function HostPill() {
           <Icon
             name="server"
             size={14}
-            tintColor={token(allSelected() ? "foreground" : "muted-foreground")}
+            tintColor={token(allSelected() ? "icon-active" : "icon")}
           />
         </View>
         <View class="flex-1 min-w-0 flex-col gap-[1.5px]">
@@ -389,7 +389,7 @@ export function HostPill() {
                 if (isSurfaceBlocked()) return;
                 void dispatch({ type: "SetHostFilter", hostKey: host().key });
               }}
-              class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
+              class={`flex-row items-center gap-2.5 rounded-[7px] px-2.5 py-[6px] ${MOTION_CLASS.row} ${
                 isSelected()
                   ? "bg-selected-row shadow-sm"
                   : "hover:bg-foreground/6 focus:bg-foreground/6"
@@ -420,7 +420,7 @@ export function HostPill() {
               </View>
               <If when={host().isRelay === true}>
                 <View testID={`host-menu-relay-icon-${host().key}`} class="flex-none">
-                  <Icon name="cloud" size={12} tintColor={token("muted-foreground")} />
+                  <Icon name="cloud" size={12} tintColor={token("icon")} />
                 </View>
               </If>
             </MenuItem>
@@ -434,10 +434,10 @@ export function HostPill() {
         onSelect={() => {
           if (!isSurfaceBlocked()) void dispatch({ type: "RequestManageHosts" });
         }}
-        class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} hover:bg-foreground/8 focus:bg-foreground/8`}
+        class={`flex-row items-center gap-2.5 rounded-[7px] px-2.5 py-[6px] ${MOTION_CLASS.row} hover:bg-foreground/8 focus:bg-foreground/8`}
       >
         <View class="w-[16px] h-[16px] items-center justify-center flex-none">
-          <Icon name="settings-2" size={14} tintColor={token("muted-foreground")} />
+          <Icon name="settings-2" size={14} tintColor={token("icon")} />
         </View>
         <Text
           class={`${TYPE.menu} text-popover-foreground`}
@@ -455,6 +455,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
   const showingPage = () => page() !== null;
   const settings = () => page() === "settings";
   const hasWorkspace = () => workspace().selectedWorkspaceKey !== null || getOpenPanels().length > 0;
+  const toggleHovered = signal<"sidebar" | "drawer" | null>(null);
 
   const addMenuItems = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
   let rowRef: ViewRef | null = null;
@@ -495,6 +496,8 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
           accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar")}
           tooltip={sidebarTooltip(() => t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar"))}
           onPress={() => void runCommand("shell.sidebar")}
+          onMouseEnter={() => toggleHovered.set("sidebar")}
+          onMouseLeave={() => toggleHovered.set(null)}
           class={`items-center justify-center ${MOTION_CLASS.iconButton} ${GLASS_CLASS.iconQuiet} focus-visible:outline-2 focus-visible:outline-ring`}
           style={{
             width: LAYOUT.titlebarAction,
@@ -504,7 +507,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
           <Icon
             name={isSidebarOpen() ? "panel-left-fill" : "panel-left"}
             size={16}
-            tintColor={token(isSidebarOpen() ? "foreground" : "muted-foreground")}
+            tintColor={token(toggleHovered() === "sidebar" ? "icon-active" : "icon")}
           />
         </BaseButton>
 
@@ -517,7 +520,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
                 onPress={() => void runCommand("shell.close")}
                 class="flex-row items-center gap-1 h-6 rounded-full px-2.5 hover:bg-foreground/6"
               >
-                <Icon name="chevron-left" size={12} tintColor={token("muted-foreground")} />
+                <Icon name="chevron-left" size={12} tintColor={token("icon")} />
                 <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ lineHeight: 16 }}>
                   {t("shell-back")}
                 </Text>
@@ -548,7 +551,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
             onPress={() => void runCommand("shell.close")}
             class={`h-[28px] w-[28px] items-center justify-center rounded-full hover:bg-hover/80 ${MOTION_CLASS.iconButton}`}
           >
-            <Icon name="chevron-left" size={15} tintColor={token("muted-foreground")} />
+            <Icon name="chevron-left" size={15} tintColor={token("icon")} />
           </BaseButton>
         </If>
         <If when={!showingPage() && hasWorkspace()}>
@@ -563,7 +566,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
                 class={`h-[30px] flex-row items-center gap-1.5 px-[12px] ${GLASS_CLASS.pill} active:opacity-80 ${MOTION_CLASS.button}`}
                 style={{ boxShadow: glassShadow() }}
               >
-                <Icon name="plus" size={13} tintColor={token("foreground")} />
+                <Icon name="plus" size={13} tintColor={token("icon")} />
                 <Text class={`${TYPE.secondary} font-medium text-foreground`} style={{ lineHeight: 16 }}>
                   {t("workspace-add-title")}
                 </Text>
@@ -589,6 +592,8 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
             accessibilityLabel={t(isDrawerOpen() ? "shell-hide-inspector" : "shell-show-inspector")}
             tooltip={sidebarTooltip(() => t(isDrawerOpen() ? "shell-hide-inspector" : "shell-show-inspector"))}
             onPress={() => void runCommand("shell.inspector")}
+            onMouseEnter={() => toggleHovered.set("drawer")}
+            onMouseLeave={() => toggleHovered.set(null)}
             class={`items-center justify-center ${MOTION_CLASS.iconButton} ${GLASS_CLASS.iconQuiet} focus-visible:outline-2 focus-visible:outline-ring`}
             style={{
               width: LAYOUT.titlebarAction,
@@ -598,7 +603,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
             <Icon
               name={isDrawerOpen() ? "panel-right-fill" : "panel-right"}
               size={16}
-              tintColor={token(isDrawerOpen() ? "foreground" : "muted-foreground")}
+              tintColor={token(toggleHovered() === "drawer" ? "icon-active" : "icon")}
             />
           </BaseButton>
         </If>
@@ -665,7 +670,7 @@ function MobileTitlebar() {
           }
         >
           <View class="h-8 w-8 items-center justify-center rounded-full">
-            <Icon name="chevron-left" size={18} tintColor={token("foreground")} />
+            <Icon name="chevron-left" size={18} tintColor={token("icon-active")} />
           </View>
         </If>
         <View class="flex-col min-w-0 flex-1">
@@ -700,7 +705,7 @@ function MobileTitlebar() {
             onPress={() => void dispatch({ type: "RequestManageHosts" })}
             class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`}
           >
-            <Icon name="server" size={19} tintColor={token("muted-foreground")} />
+            <Icon name="server" size={19} tintColor={token("icon")} />
           </BaseButton>
         </View>
       </If>
@@ -742,12 +747,12 @@ function MobileTitlebar() {
                 class={`min-h-[50px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 hover:bg-foreground/6 active:bg-foreground/10 ${MOTION_CLASS.row}`}
               >
                 <View class="w-[20px] h-[20px] items-center justify-center flex-none">
-                  <Icon name="plus" size={17} tintColor={token("muted-foreground")} />
+                  <Icon name="plus" size={17} tintColor={token("icon")} />
                 </View>
                 <Text class={`flex-1 min-w-0 ${TYPE.ui} font-medium text-popover-foreground`}>
                   {t("workspace-new-pane")}
                 </Text>
-                <Icon name="chevron-right" size={16} tintColor={token("muted-foreground")} />
+                <Icon name="chevron-right" size={16} tintColor={token("icon")} />
               </BaseButton>
             }
           >
@@ -788,7 +793,7 @@ function MobileTitlebar() {
                               <Icon
                                 name={tabIconName(tab().kind, tab().icon ?? undefined)}
                                 size={17}
-                                tintColor={token(selected() ? "foreground" : "muted-foreground")}
+                                tintColor={token(selected() ? "icon-active" : "icon")}
                               />
                               <If when={tab().status !== "idle"}>
                                 <StatusDot tone={statusTone()} size={7} />
@@ -798,7 +803,7 @@ function MobileTitlebar() {
                         >
                           <View
                             class={`flex-row items-center flex-none ${
-                              selected() ? "text-foreground" : "text-muted-foreground"
+                              selected() ? "text-icon-active" : "text-icon"
                             }`}
                           >
                             <CorePanelLeading panelId={tab().id} />
@@ -821,7 +826,7 @@ function MobileTitlebar() {
                         }}
                         class={`h-10 w-10 items-center justify-center rounded-full hover:bg-glass-fill-hover flex-none ${MOTION_CLASS.iconButton}`}
                       >
-                        <Icon name="close" size={16} tintColor={token("muted-foreground")} />
+                        <Icon name="close" size={16} tintColor={token("icon")} />
                       </BaseButton>
                     </View>
                   );
@@ -840,7 +845,7 @@ function MobileTitlebar() {
             }}
             class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`}
           >
-            <Icon name="plus" size={20} tintColor={token("muted-foreground")} />
+            <Icon name="plus" size={20} tintColor={token("icon")} />
           </BaseButton>
           <ActionSheet
             testID="mobile-add-sheet"
@@ -878,7 +883,7 @@ function MobileTitlebar() {
             <Icon
               name={isDrawerOpen() ? "panel-right-fill" : "panel-right"}
               size={20}
-              tintColor={token(isDrawerOpen() ? "foreground" : "muted-foreground")}
+              tintColor={token("icon")}
             />
           </BaseButton>
         </View>
@@ -896,7 +901,7 @@ function WindowControls() {
   const foreground = () => isWindowForeground();
   const iconTint = (id: WindowControlId) => {
     if (id === "close" && hovered() === "close") return token("destructive-foreground");
-    return token(hovered() === id || foreground() ? "foreground" : "muted-foreground");
+    return token(hovered() === id || foreground() ? "icon-active" : "icon");
   };
   const iconSize = isWindows ? 14 : 13;
   const standardButtonClass = isWindows

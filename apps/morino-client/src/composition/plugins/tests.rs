@@ -253,7 +253,8 @@ fn PluginProbe() -> impl IntoElement {
             .contains::<morino_ui_text::markdown::ImageSourceHost>()
     );
     assert!(router.has_call("browser.links"));
-    assert_eq!(frame.mount_shell_overlays().len(), 3);
+    // Files + Browser; Sessions rename overlay moved to TSX `renderShellOverlay`.
+    assert_eq!(frame.mount_shell_overlays().len(), 2);
     assert!(
         frame
             .registry()

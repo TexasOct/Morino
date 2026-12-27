@@ -1,6 +1,6 @@
 //! Rust backend for the Sessions hybrid plugin registered from TSX.
 //!
-//! The UI manifest lives in `plugins/sessions/tsx/index.tsx`; this backend
+//! The UI manifest lives in `plugins/sessions/views/index.tsx`; this backend
 //! supplies runtime capabilities, invocation and lifecycle hooks.
 
 use std::{cell::RefCell, collections::HashMap};

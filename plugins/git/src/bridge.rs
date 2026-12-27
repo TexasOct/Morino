@@ -187,6 +187,11 @@ impl MorinoGit {
         rev
     }
 
+    /// Flushes queued Git demand and subscriber updates immediately on the current engine commit.
+    pub fn flush(_cx: &mut ModuleCx) {
+        sync_engine_tick();
+    }
+
     /// Acquires a live `git_overview` stream demand while a TSX Git surface is mounted.
     pub fn acquire_demand(token: String) -> bool {
         if token.trim().is_empty() {

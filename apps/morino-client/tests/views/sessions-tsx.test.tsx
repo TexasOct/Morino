@@ -1,0 +1,197 @@
+import { open, test } from "nsh/test";
+
+test("TSX transcript renders user bubble, tool group disclosure, assistant markdown, and history retry", async () => {
+  const app = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 900,
+    height: 720,
+    platform: "macos",
+  });
+  await app.waitFor("id:session-transcript-list");
+  await app.waitFor("Explain the plugin architecture.");
+  await app.waitFor("Explored 2 files");
+  await app.waitFor("id:session-history-failed");
+  await app.waitFor("id:session-history-retry");
+
+  // Group child is collapsed initially; expanding reveals nested tool row via external disclosure store.
+  if (app.count("id:session-row-activity-1:3") !== 0) {
+    throw new Error("expected nested tool child to be collapsed initially");
+  }
+  await app.press("id:session-disclosure-1:2");
+  await app.waitFor("id:session-row-activity-1:3");
+  await app.press("id:session-disclosure-1:2");
+  await app.wait(320);
+  await app.waitFor("Explored 2 files");
+
+  await app.waitFor("id:session-reply-copy-1:4");
+
+  // User message metadata uses native group-hover: hidden at rest, revealed on hover.
+  const metaBefore = app.viewStyle("id:session-user-meta-1:1")?.opacity ?? -1;
+  if (metaBefore !== 0) {
+    throw new Error(`expected user metadata opacity 0 before hover, got ${metaBefore}`);
+  }
+  await app.hover("id:session-row-user-1:1");
+  await app.waitUntil(() => (app.viewStyle("id:session-user-meta-1:1")?.opacity ?? 0) > 0.9);
+
+  // Jump-to-latest is hidden while connected & at latest.
+  if (app.shows("id:session-jump-latest")) {
+    throw new Error("expected jump-to-latest to be hidden when at latest");
+  }
+
+  // Populate scrollable overflow rows, wheel upward while connected: unfollows and reveals jump-to-latest without yanking back.
+  await app.press("id:transcript-add-overflow");
+  await app.waitFor("History message #45 with enough vertical spacing to overflow the transcript viewport.");
+  await app.wait(120);
+  await app.wheel("id:session-transcript-list", { x: 0, y: -240 });
+  await app.waitFor("id:session-jump-latest");
+  await app.waitFor("text:nav:unfollow");
+  await app.press("id:session-jump-latest");
+  await app.waitFor("text:nav:follow");
+  await app.waitUntil(() => !app.shows("id:session-jump-latest"));
+
+  // Detached state also reveals jump-to-latest and dispatches jumpLatest.
+  await app.press("id:transcript-toggle-detach");
+  await app.waitFor("id:session-jump-latest");
+  await app.press("id:session-jump-latest");
+  await app.waitFor("text:nav:jumpLatest");
+});
+
+test("TSX session sidebar, header chips, and empty draft render and respond", async () => {
+  const app = await open("./fixtures/SessionsShellHarness.tsx", { width: 980, height: 680 });
+  await app.waitFor("id:sessions-sidebar-section");
+  await app.waitFor("Migrate Sessions UI");
+  await app.waitFor("id:pane-header-branch-chip");
+  await app.waitFor("id:pane-header-worktree-chip");
+  await app.waitFor("id:session-empty-draft");
+  await app.waitFor("id:session-draft-input");
+  await app.waitFor("visual-ok");
+
+  // Local TSX empty-draft typing & submit (no Rust draftEdit round-trips).
+  await app.type("id:session-draft-input", "Start here");
+  await app.press("id:session-draft-send");
+  await app.waitFor("draftSubmit:Start here");
+
+  // Local TSX rename dialog open, edit, and commit API ticket.
+  await app.press("id:shell-open-rename");
+  await app.waitFor("id:session-rename-field");
+  await app.clear("id:session-rename-field");
+  await app.type("id:session-rename-field", "Renamed Session");
+  await app.press("id:session-rename-save");
+  await app.waitFor("renameSession:Renamed Session");
+});
+
+test("TSX composer renders queue, permission, extension, selectors, completion, context meter, and dispatches commands", async () => {
+  const app = await open("./fixtures/SessionsComposerHarness.tsx", {
+    width: 920,
+    height: 820,
+    platform: "macos",
+  });
+
+  // Queue card: inline pause banner + Resume/Clear + cards, no top summary header.
+  await app.waitFor("id:session-queue-stack");
+  await app.waitFor("id:session-queue-paused-banner");
+  await app.waitFor("id:session-queue-resume");
+  await app.waitFor("id:session-queue-clear");
+  await app.waitFor("id:session-queue-card-1");
+  await app.waitFor("id:session-queue-card-2");
+  await app.press("id:session-queue-steer-1");
+  await app.waitFor("text:cmd:composerQueueItemAction:sendNow");
+  await app.press("id:session-queue-resume");
+  await app.waitFor("text:cmd:composerQueueItemAction:resume");
+  await app.press("id:session-queue-clear");
+  await app.waitFor("text:cmd:composerQueueClear:");
+
+  // Permission banner allow once & cancel.
+  await app.waitFor("id:session-permission-perm-1");
+  await app.press("id:session-permission-opt-perm-1-allow-once");
+  await app.waitFor("text:cmd:composerDecidePermission:allow-once");
+  await app.press("id:session-permission-cancel-perm-1");
+  await app.waitFor("text:cmd:composerDecidePermission:");
+
+  // Extension prompt submit & decline.
+  await app.waitFor("id:session-extension-prompt");
+  await app.press("id:session-extension-submit");
+  await app.waitFor("text:cmd:composerRespondExtension:text");
+  await app.press("id:session-extension-decline");
+  await app.waitFor("text:cmd:composerRespondExtension:cancel");
+
+  // Completion popup selection.
+  await app.waitFor("id:session-composer-completion");
+  await app.press("id:session-completion-item-0");
+  await app.waitFor("text:cmd:composerSelectCompletion:0");
+
+  // Context meter, unified Input proposal round-trip, Attach, Stop, and Send.
+  await app.waitFor("id:session-composer-input");
+  await app.waitFor("text:editor:Adopted:req=1:auth=7:text=");
+  await app.type("id:session-composer-input", "ping");
+  await app.waitFor("text:editor:Changed:req=1:auth=7:text=ping");
+  await app.waitFor("id:session-context-meter");
+  await app.waitFor("id:session-composer-attach");
+  await app.press("id:session-composer-stop");
+  await app.waitFor("text:cmd:composerStop:");
+  await app.press("id:session-composer-send");
+  await app.waitFor("text:send:Changed:req=1:auth=7:text=ping");
+  await app.waitFor("text:cmd:composerSend:");
+
+  // Selector controls: model picker with >= 6 choices shows search input and dispatches select.
+  await app.waitFor("id:session-picker-agent");
+  await app.waitFor("id:session-picker-model");
+  await app.press("id:session-picker-model");
+  await app.waitFor("id:session-picker-search-model");
+  await app.press("id:session-picker-opt-model-m6");
+  await app.waitFor("text:cmd:composerSelectSetting:m6");
+});
+
+test("TSX mobile composer consolidates selectors into one bottom sheet", async () => {
+  const app = await open("./fixtures/SessionsComposerHarness.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+  });
+  await app.waitFor("id:mobile-agent-settings-trigger");
+  await app.waitFor("id:session-composer-agent-mark");
+  await app.press("id:mobile-agent-settings-trigger");
+  await app.waitFor("id:mobile-agent-settings-sheet");
+  await app.waitFor("id:mobile-sheet-agent-row");
+  await app.waitFor("id:mobile-sheet-model-row");
+  await app.waitFor("id:mobile-sheet-thinking-card");
+  await app.waitFor("id:mobile-sheet-thinking-slider");
+  await app.press("id:mobile-sheet-model-row");
+  await app.waitFor("id:mobile-agent-settings-back");
+  await app.waitFor("id:session-picker-search-model");
+  await app.press("id:session-picker-opt-model-m6");
+  await app.waitFor("text:cmd:composerSelectSetting:m6");
+});
+
+test("TSX mobile composer attach button opens photo/file sheet and batch imports", async () => {
+  const app = await open("./fixtures/SessionsComposerHarness.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+  });
+  app.onPick((pick) => {
+    if (!pick.multiple) {
+      throw new Error(`expected multiple=true for ${pick.kind}`);
+    }
+    if (pick.kind === "images") {
+      return [
+        { name: "a.png", type: "image/png", data: new Uint8Array([137, 80, 78, 71]) },
+        { name: "b.png", type: "image/png", data: new Uint8Array([137, 80, 78, 71]) },
+      ];
+    }
+    return [
+      { name: "notes.txt", type: "text/plain", data: new TextEncoder().encode("hello") },
+      { name: "readme.md", type: "text/markdown", data: new TextEncoder().encode("# hi") },
+    ];
+  });
+
+  await app.waitFor("id:session-composer-attach");
+  await app.press("id:session-composer-attach");
+  await app.waitFor("id:session-attach-sheet");
+  await app.press("id:session-attach-photos");
+  await app.waitFor("text:cmd:composerImportFiles:2:a.png,b.png");
+
+  await app.press("id:session-composer-attach");
+  await app.waitFor("id:session-attach-sheet");
+  await app.press("id:session-attach-files");
+  await app.waitFor("text:cmd:composerImportFiles:2:notes.txt,readme.md");
+});

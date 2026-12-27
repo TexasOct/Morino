@@ -3,10 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use morino_domain::{
     ActivityState, ConversationPhase, RuntimeState,
-    session::{
-        hook::HookState,
-        message::{ExtensionMethod, MessageRole},
-    },
+    session::{hook::HookState, message::MessageRole},
     settings::locale::SupportedLocale,
 };
 use morino_plugin_sdk::i18n::{
@@ -271,13 +268,4 @@ pub(super) fn notice_summary(
         ));
     }
     facts.join(" · ")
-}
-
-pub fn extension_method(method: &ExtensionMethod) -> crate::i18n::SessionsMessage {
-    match method {
-        ExtensionMethod::Select => crate::i18n::SessionsMessage::SessionExtensionSelect,
-        ExtensionMethod::Confirm => crate::i18n::SessionsMessage::SessionExtensionConfirm,
-        ExtensionMethod::Input => crate::i18n::SessionsMessage::SessionExtensionInput,
-        ExtensionMethod::Editor => crate::i18n::SessionsMessage::SessionExtensionEditor,
-    }
 }

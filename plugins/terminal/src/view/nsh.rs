@@ -881,25 +881,58 @@ impl Grid {
         }
         {
             let grid = self.clone();
-            let timer = set_interval(Duration::from_millis(16), move || {
-                grid.pump();
-                grid.suppress_enter
-                    .set(grid.suppress_enter.get().saturating_sub(1));
-                grid.poll_shell();
-                // Blink only while this terminal owns the keyboard.
-                if grid.terminal_focused() {
-                    let left = grid.blink_ticks.get().saturating_sub(1);
-                    grid.blink_ticks.set(left);
-                    if left == 0 {
-                        grid.blink_ticks.set(33);
-                        grid.cursor_on.update(|on| *on = !*on);
-                    }
-                } else if !grid.cursor_on.get() {
-                    grid.cursor_on.set(true);
-                    grid.blink_ticks.set(33);
+            let timer_task: Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
+                Rc::new(std::cell::RefCell::new(None));
+            let cleanup_task = Rc::clone(&timer_task);
+            cleanup(move || {
+                if let Some(handle) = cleanup_task.borrow_mut().take() {
+                    handle.cancel();
                 }
             });
-            cleanup(move || timer.cancel());
+            effect(move || {
+                if let Some(handle) = timer_task.borrow_mut().take() {
+                    handle.cancel();
+                }
+                let is_active = (grid.active)();
+                if is_active {
+                    let grid = grid.clone();
+                    untracked(|| grid.pump());
+                    let handle = set_interval(Duration::from_millis(16), move || {
+                        grid.pump();
+                        grid.suppress_enter
+                            .set(grid.suppress_enter.get().saturating_sub(1));
+                        grid.poll_shell();
+                        // Blink only while this terminal owns the keyboard.
+                        if grid.terminal_focused() {
+                            let left = grid.blink_ticks.get().saturating_sub(1);
+                            grid.blink_ticks.set(left);
+                            if left == 0 {
+                                grid.blink_ticks.set(33);
+                                grid.cursor_on.update(|on| *on = !*on);
+                            }
+                        } else if !grid.cursor_on.get() {
+                            grid.cursor_on.set(true);
+                            grid.blink_ticks.set(33);
+                        }
+                    });
+                    *timer_task.borrow_mut() = Some(handle);
+                } else {
+                    let grid = grid.clone();
+                    untracked(|| {
+                        if !grid.cursor_on.get_untracked() {
+                            grid.cursor_on.set(true);
+                        }
+                        grid.blink_ticks.set(33);
+                    });
+                    // Back off parked terminals past NSH's 1s idle-GC/raster-pool
+                    // quiet window while still observing background OSC 133 events.
+                    let handle = set_interval(Duration::from_millis(1500), move || {
+                        grid.pump();
+                        grid.poll_shell();
+                    });
+                    *timer_task.borrow_mut() = Some(handle);
+                }
+            });
         }
         {
             let grid = self.clone();

@@ -20,7 +20,7 @@ export function AddMenuItemIcon(props: { entry: AddMenuIconEntry; size?: number 
           <Icon
             name={asIconName(props.entry.icon)}
             size={props.size ?? 14}
-            tintColor={token("muted-foreground")}
+            tintColor={token("icon")}
           />
         }
       >

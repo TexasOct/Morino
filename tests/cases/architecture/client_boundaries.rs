@@ -200,7 +200,7 @@ fn persistence_layer_stays_below_ui_and_ipc() {
 #[test]
 fn git_workspace_summary_logic_stays_in_ui_git() {
     for panel_rel in [
-        "plugins/sessions/src/surface.rs",
+        "plugins/sessions/src/bridge/projection.rs",
         "plugins/terminal/src/surface.rs",
     ] {
         let panel_src = code_only(&source(&client_root().join("../..").join(panel_rel)));
@@ -242,8 +242,9 @@ fn client_runtime_tests_do_not_own_feature_plugin_internals() {
             "morino_ui_files::create::coordinator",
             "morino_ui_git::plugin::install",
             "morino_ui_sessions::plugin::build",
-            "morino_ui_sessions::controller::creation",
-            "morino_ui_sessions::controller::naming",
+            "morino_ui_sessions::controller::lifecycle",
+            "morino_ui_sessions::controller::lifecycle::creation",
+            "morino_ui_sessions::controller::lifecycle::naming",
         ] {
             assert!(
                 !code.contains(forbidden),
@@ -437,7 +438,7 @@ fn client_plugins_use_unified_manifest_and_generated_catalogs() {
 #[test]
 fn sessions_console_uses_shared_core_and_generic_bridge_only() {
     let root = client_root().join("../..");
-    let tsx = source(&root.join("plugins/sessions/tsx/index.tsx"));
+    let tsx = source(&root.join("plugins/sessions/views/index.tsx"));
     let hybrid = source(&root.join("plugins/sessions/src/hybrid.rs"));
     let core = source(&client_root().join("src/core/client.rs"));
     let mut surface = source(&client_root().join("src/core/surface.rs"));
@@ -450,12 +451,12 @@ fn sessions_console_uses_shared_core_and_generic_bridge_only() {
     let sdk_services = source(&root.join("plugins/plugin-sdk/tsx/services.ts"));
     let sdk_actions = source(&root.join("plugins/plugin-sdk/tsx/actions.ts"));
     assert!(
-        tsx.contains("CorePanelHost"),
-        "sessions panel must mount the generic core host"
+        tsx.contains("SessionPane"),
+        "sessions panel must mount the TSX SessionPane view"
     );
     assert!(
         tsx.contains("ctx.instance().resourceKey"),
-        "sessions panels must render their projected resource through the generic host"
+        "sessions panels must project their resource through ctx.instance().resourceKey"
     );
     assert!(
         !tsx.contains("SessionsBackend"),

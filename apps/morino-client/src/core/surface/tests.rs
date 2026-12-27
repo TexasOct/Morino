@@ -356,7 +356,9 @@ fn fresh_workspace_uses_primary_empty_then_hydrates_created_session() {
         let switched = core.switch_workspace_layout(Some(workspace_scope.clone()));
         assert!(switched.ok);
         assert!(switched.panels.is_empty());
-        assert!(frame.borrow().state().primary_empty().is_some());
+        // Sessions empty-workspace draft is rendered by TSX `renderEmpty` (`SessionDraftEmpty`),
+        // so the Rust frame no longer mounts a `primary_empty` element.
+        assert!(frame.borrow().state().primary_empty().is_none());
 
         core.persist_live_layout();
         let (_, layouts) = core.load_layout_documents();

@@ -2,22 +2,16 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::message::navigation::{Navigation, NavigationIntent};
-use morino_api::{ErrorCode, SessionKey, WorkspaceKey};
+use morino_api::{ErrorCode, WorkspaceKey};
 use nsh_core::prelude::Signal;
 
 use crate::{
     controller::{
-        CreatedSession,
         creation::{FirstPromptReceipt, FirstSession},
         mailbox::HistoryRequest,
     },
-    reading::{
-        history::HistoryDemand,
-        row::SessionRow,
-        transcript::{HistoryTrigger, ReadingSource},
-    },
-    runtime::SessionsHandle,
-    window::agent_selection::Selection,
+    reading::history::{HistoryDemand, HistoryTrigger, ReadingSource},
+    plugin::SessionsHandle,
 };
 
 fn navigation_intent(namespace: u64, action: Navigation) -> NavigationIntent {
@@ -73,24 +67,6 @@ pub fn request_history(
         .request_history_direction(request, source.0.clone(), intent, direction)
 }
 
-pub struct CreationStatus {
-    pub connected: bool,
-    pub has_workspace: bool,
-    pub has_service: bool,
-    pub creating: bool,
-    pub archived_project: bool,
-}
-
-impl CreationStatus {
-    pub fn unavailable(self) -> bool {
-        !self.connected
-            || !self.has_workspace
-            || !self.has_service
-            || self.creating
-            || self.archived_project
-    }
-}
-
 pub fn create_session(
     sessions: &SessionsHandle,
     workspace: WorkspaceKey,
@@ -105,47 +81,4 @@ pub fn create_session(
         first_admitted(&receipt, submission);
     }
     Ok(())
-}
-
-pub fn reconcile_selection(
-    rows: &[SessionRow],
-    selected: Signal<Option<SessionKey>>,
-    revision: Signal<u64>,
-) {
-    if selected.with(|key| {
-        key.as_ref()
-            .is_some_and(|key| !rows.iter().any(|session| &session.key == key))
-    }) {
-        revision.update(|revision| *revision += 1);
-        selected.set(None);
-    }
-}
-
-pub fn dispatch_created_sessions(
-    selection: Signal<Selection>,
-    created: &[CreatedSession],
-    primary_surface: bool,
-    can_navigate_leaf: impl FnOnce() -> bool,
-    destination: impl FnOnce(&mut Selection) -> Option<SessionKey>,
-    admit: impl FnOnce(&SessionKey),
-) {
-    selection.update(|selection| {
-        selection.observe(created.to_vec());
-        if !primary_surface {
-            selection.pending = None;
-            selection.created = None;
-        }
-    });
-    if !can_navigate_leaf() {
-        selection.set(Selection::default());
-        return;
-    }
-    let mut next = selection.get_untracked();
-    let target = destination(&mut next);
-    selection.set(next);
-    if let Some(target) = target {
-        // A settled receipt gets one attempt to place its tab.
-        admit(&target);
-        selection.update(|selection| selection.commit(&target));
-    }
 }

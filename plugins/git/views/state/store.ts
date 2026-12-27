@@ -30,18 +30,43 @@ function readNativeRev(): number {
   return accessor ? accessor() : 0;
 }
 
+function flushGitBridge() {
+  try {
+    MorinoGit.flush();
+  } catch {
+    // Headless mocks or isolated runs may omit the live native module.
+  }
+}
+
 const defaultAdapter: GitBridgeAdapter = {
   subscribe: readNativeRev,
-  acquireDemand: (token) => MorinoGit.acquireDemand(token),
-  releaseDemand: (token) => MorinoGit.releaseDemand(token),
+  acquireDemand: (token) => {
+    const ok = MorinoGit.acquireDemand(token);
+    flushGitBridge();
+    return ok;
+  },
+  releaseDemand: (token) => {
+    const ok = MorinoGit.releaseDemand(token);
+    flushGitBridge();
+    return ok;
+  },
   snapshotJson: (workspaceKey, optionsJson) =>
     MorinoGit.snapshotJson(workspaceKey, optionsJson),
-  submitActionJson: (workspaceKey, actionJson) =>
-    MorinoGit.submitActionJson(workspaceKey, actionJson),
-  updatePaneJson: (workspaceKey, patchJson) =>
-    MorinoGit.updatePaneJson(workspaceKey, patchJson),
-  prepareOpenTile: (workspaceKey, targetJson, sourceResource) =>
-    MorinoGit.prepareOpenTile(workspaceKey, targetJson, sourceResource),
+  submitActionJson: (workspaceKey, actionJson) => {
+    const res = MorinoGit.submitActionJson(workspaceKey, actionJson);
+    flushGitBridge();
+    return res;
+  },
+  updatePaneJson: (workspaceKey, patchJson) => {
+    const ok = MorinoGit.updatePaneJson(workspaceKey, patchJson);
+    flushGitBridge();
+    return ok;
+  },
+  prepareOpenTile: (workspaceKey, targetJson, sourceResource) => {
+    const res = MorinoGit.prepareOpenTile(workspaceKey, targetJson, sourceResource);
+    flushGitBridge();
+    return res;
+  },
   seedWorktreeDefault: (root, branch) =>
     MorinoGit.seedWorktreeDefault(root, branch),
   parsePatchJson: (patch, expanded) =>
@@ -60,6 +85,7 @@ export function getGitBridge(): GitBridgeAdapter {
 }
 
 const localRev = signal(0);
+const MAX_PANE_WIDTH_ENTRIES = 32;
 const paneWidths = new Map<string, Signal<number>>();
 
 function bumpLocal() {
@@ -69,7 +95,15 @@ function bumpLocal() {
 /** Shared measured pane width per workspace key so header chrome tracks the exact tile width. */
 export function getPaneWidthSignal(workspaceKey: string): Signal<number> {
   const existing = paneWidths.get(workspaceKey);
-  if (existing) return existing;
+  if (existing) {
+    paneWidths.delete(workspaceKey);
+    paneWidths.set(workspaceKey, existing);
+    return existing;
+  }
+  if (paneWidths.size >= MAX_PANE_WIDTH_ENTRIES) {
+    const oldest = paneWidths.keys().next().value;
+    if (oldest !== undefined) paneWidths.delete(oldest);
+  }
   const created = signal(0);
   paneWidths.set(workspaceKey, created);
   return created;

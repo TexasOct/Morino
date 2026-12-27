@@ -56,17 +56,17 @@ function RemoteRowMenu(props: {
           accessibilityLabel={props.profile.label}
           class={`items-center justify-center rounded-full hover:bg-foreground/10 ${isCompactLayout() ? "h-10 w-10" : "h-6 w-6"}`}
         >
-          <Icon name="ellipsis" size={isCompactLayout() ? 16 : 13} tintColor={token("muted-foreground")} />
+          <Icon name="ellipsis" size={isCompactLayout() ? 16 : 13} tintColor={token("icon")} />
         </View>
       }
-      popupClass="min-w-[168px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md"
+      popupClass="min-w-[168px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg"
     >
       <If when={canPair()}>
         <MenuItem
           onSelect={() => props.onPair(target(), "list")}
-          class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="link" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-pair-new-device")}</Text>
         </MenuItem>
       </If>
@@ -74,9 +74,9 @@ function RemoteRowMenu(props: {
         <MenuItem
           disabled={props.blocked}
           onSelect={() => props.onConnect(props.profile.id)}
-          class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
         >
-          <Icon name="link" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`}>
             {t("navigator-host-connect", { host: props.profile.label })}
           </Text>
@@ -85,16 +85,16 @@ function RemoteRowMenu(props: {
       <MenuItem
         disabled={props.blocked}
         onSelect={() => props.onEdit(props.profile)}
-        class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
-        <Icon name="pencil" size={13} tintColor={token("muted-foreground")} />
+        <Icon name="pencil" size={13} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-host-edit")}</Text>
       </MenuItem>
       <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
       <MenuItem
         disabled={props.blocked}
         onSelect={() => props.onRemove(props.profile)}
-        class="flex-row items-center gap-2 rounded-[9px] px-2.5 py-2 hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="trash" size={13} tintColor={token("destructive")} />
         <Text class={`${TYPE.menu} text-destructive`}>{t("navigator-host-delete")}</Text>
@@ -204,7 +204,7 @@ export function HostRail(props: {
               onPress={props.onReloadProfiles}
               class={`flex-row items-center justify-center gap-1.5 rounded-full border border-border/50 bg-secondary hover:bg-hover ${isCompactLayout() ? "h-10 px-4" : "h-7 px-3"}`}
             >
-              <Icon name="refresh-cw" size={12} tintColor={token("foreground")} />
+              <Icon name="refresh-cw" size={12} tintColor={token("icon-active")} />
               <Text class={`${TYPE.secondary} text-foreground`}>{t("navigator-host-profiles-reload")}</Text>
             </BaseButton>
           </View>
@@ -220,7 +220,7 @@ export function HostRail(props: {
                 class={`w-full flex-row items-center justify-center gap-1.5 ${isCompactLayout() ? "h-11 px-4" : "h-8 px-3"} ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
                 style={{ boxShadow: glassShadow() }}
               >
-                <Icon name="plus" size={12} tintColor={token("foreground")} />
+                <Icon name="plus" size={12} tintColor={token("icon-active")} />
                 <Text class={`${TYPE.secondary} font-medium text-foreground`}>
                   {t("navigator-pair-with-host")}
                 </Text>
@@ -277,7 +277,7 @@ export function HostRail(props: {
                             <Icon
                               name="cloud"
                               size={11}
-                              tintColor={token(isWarn() ? "status-warning" : "muted-foreground")}
+                              tintColor={token(isWarn() ? "status-warning" : "icon")}
                             />
                           </View>
                         </If>

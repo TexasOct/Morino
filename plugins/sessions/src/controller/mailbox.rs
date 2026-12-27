@@ -1613,8 +1613,8 @@ mod tests {
 
     use super::{super::details::DetailRestore, *};
     use crate::controller::{
-        DraftFactory, SessionDraftStore, drafts::composer::test_snapshot,
-        workspace::client::tests::CommandBackend,
+        DraftFactory, SessionDraftStore, input::drafts::composer::test_snapshot,
+        sync::workspace::client::tests::CommandBackend,
     };
 
     #[test]
@@ -1872,7 +1872,7 @@ mod tests {
                 slot: current.slot,
                 binding: current.binding,
                 restoration: current.restoration,
-                sources: vec![super::super::AttachmentSource::Path(path.clone()); 2],
+                sources: vec![crate::controller::input::AttachmentSource::Path(path.clone()); 2],
             })
             .unwrap();
         let outcome = f.inbox.dispatch(
@@ -2409,7 +2409,7 @@ mod tests {
                     )
                     .unwrap();
                 let source =
-                    super::super::AttachmentSource::Path(directory.path().join("same.txt"));
+                    crate::controller::input::AttachmentSource::Path(directory.path().join("same.txt"));
                 std::fs::write(directory.path().join("same.txt"), file.text.as_ref()).unwrap();
                 f.handle
                     .import_attachments(

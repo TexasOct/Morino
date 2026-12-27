@@ -211,6 +211,17 @@ export function glassShadow(): BoxShadowLayer[] {
   return [{ x: 0, y: 1, blur: 0, spread: 0, color: token("glass-specular"), inset: true }];
 }
 
+/** Unified floating menu / select popup and item Tailwind classes (concentric 12 - 5 = 7px). */
+export const MENU_CLASS = {
+  popup: "rounded-[12px] border border-border/70 bg-popover p-[5px] shadow-lg",
+  list: "gap-[2px]",
+  search:
+    "h-[30px] w-full rounded-[7px] border border-border/70 bg-inset px-2.5 mb-[3px] text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:border-ring/60 focus:bg-composer",
+  item: "group flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] text-[12.9px] leading-[18px] text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6",
+  itemSelected: "bg-selected-row text-foreground font-medium",
+  separator: "my-1 mx-1.5 h-px bg-border/60",
+} as const;
+
 /** Grounding drop shadow plus inner top-edge specular sheen for lifted active pills. */
 export function glassLiftedShadow(): BoxShadowLayer[] {
   return [

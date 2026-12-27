@@ -75,6 +75,51 @@ fn submitted() -> (
     )
 }
 
+fn user_transcript(namespace: u64) -> Vec<crate::message::rows::TranscriptRow> {
+    use crate::message::{
+        groups::ActivityGroups,
+        input::{TranscriptRead, TranscriptRevision},
+        locale::SessionLocale,
+        presentation::Presentation,
+        rows,
+    };
+    use morino_domain::{
+        ConversationState, TimelineItem,
+        session::message::{ContentBlock, NormalizedMessage},
+    };
+    let mut state = ConversationState::default();
+    state
+        .timeline
+        .push(TimelineItem::HistoryMessage(NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("Synthetic reading 0".to_owned())],
+            serde_json::Value::Null,
+        )));
+    let mut presentation = Presentation::default();
+    let read = TranscriptRead::new(
+        &state.timeline,
+        state.streaming.as_ref(),
+        state.streaming_hidden,
+        &state.phase,
+        &state.activities,
+        TranscriptRevision::Canonical(1),
+        TranscriptRevision::NoStream,
+        None,
+        None,
+        &[],
+        state.work_started_at,
+    );
+    presentation.update_read(read, |_, _| true);
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&presentation.rows, |_| false);
+    rows::project(
+        namespace,
+        &groups,
+        &SessionLocale::new(Default::default()),
+        None,
+    )
+}
+
 #[test]
 fn delivery_waits_for_the_original_reading_and_attached_user_row() {
     let runtime = Runtime::default();
@@ -91,8 +136,7 @@ fn delivery_waits_for_the_original_reading_and_attached_user_row() {
     drafts.poll(&scope, store);
     assert!(drafts.busy.get());
     store.update(|s| {
-        s.rows[0].transcript =
-            crate::test_transcript::projected_with_roles(1, [MessageRole::User]).into();
+        s.rows[0].transcript = user_transcript(1).into();
     });
     drafts.poll(&scope, store);
     assert!(drafts.busy.get());

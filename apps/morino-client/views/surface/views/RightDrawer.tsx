@@ -209,7 +209,7 @@ export function RightDrawer() {
                     <Icon
                       name={(spec().icon ?? "stack") as IconName}
                       size={ICON_SIZE.sm()}
-                      tintColor={token(active() ? "foreground" : "muted-foreground")}
+                      tintColor={token("icon")}
                     />
                     <If when={!isCompactLayout() || active()}>
                       <Text
@@ -245,7 +245,7 @@ export function RightDrawer() {
               <Icon
                 name="info-circle"
                 size={14}
-                tintColor={token(selectedId() === "inspector" ? "foreground" : "muted-foreground")}
+                tintColor={token("icon")}
               />
             </BaseButton>
           </If>

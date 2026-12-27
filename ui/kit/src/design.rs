@@ -70,6 +70,8 @@ pub enum ColorRole {
     SidebarGroup,
     Muted,
     Quiet,
+    Icon,
+    IconActive,
     Border,
     SoftBorder,
     InputBorder,
@@ -136,6 +138,8 @@ pub const fn color(role: ColorRole) -> ColorPair {
         | ColorRole::TabInactive
         | ColorRole::SidebarGroup => (0x525d64, 0xcad6de),
         ColorRole::Quiet => (0x4d5a63, 0xc2d0d9),
+        ColorRole::Icon => (0x5b656e, 0x9aa7b2),
+        ColorRole::IconActive => (0x414c54, 0xd4dfe7),
         ColorRole::Border | ColorRole::SoftBorder | ColorRole::InputBorder => (0x183245, 0xd3ebff),
         ColorRole::Accent => (0x1f6fa3, 0x56aaff),
         ColorRole::AccentHover => (0x155785, 0x72b9ff),
@@ -559,7 +563,7 @@ pub mod surfaces {
             }
             (Vibrancy, Canvas) => (paint(p.pane_vib.light, 0.88), paint(p.pane_vib.dark, 0.84)),
             (Vibrancy, Card) => (paint(p.ink.light, 0.03), paint(p.ink.dark, 0.035)),
-            (Vibrancy, Popover) => (paint(p.chrome.light, 0.95), paint(p.chrome.dark, 0.92)),
+            (Vibrancy, Popover) => (paint(p.chrome.light, 0.95), paint(p.chrome.dark, 0.94)),
             (Vibrancy, Modal) => (paint(p.pane.light, 1.0), paint(p.chrome.dark, 1.0)),
         };
         let (light_edge, dark_edge) = match (mode, role) {

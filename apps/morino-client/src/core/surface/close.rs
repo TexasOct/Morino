@@ -296,7 +296,7 @@ impl SurfaceCore {
         result
     }
 
-    pub(super) fn poll_close_jobs(&self) {
+    pub(crate) fn poll_close_jobs(&self) {
         let outcomes = {
             let mut frame = self.frame.borrow_mut();
             let state = frame.state_mut();

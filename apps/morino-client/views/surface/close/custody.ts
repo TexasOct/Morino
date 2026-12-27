@@ -1,5 +1,5 @@
 import type { CloseDecision, WindowCloseKind } from "@morino/sdk";
-import { signal } from "nsh";
+import { effect, signal } from "nsh";
 import { Application } from "nsh/desktop";
 import { defineFrontendSlice } from "@/state/registry";
 import {
@@ -7,6 +7,7 @@ import {
   MorinoHost,
   MorinoI18n,
   MorinoPlugins,
+  MorinoSurface,
   type QuitOutcome,
 } from "morino-client/native";
 import { closeMainWindow } from "@/host/window";
@@ -238,11 +239,24 @@ function syncRustWindowClose() {
   for (const resolve of waiters) resolve(result === 1);
 }
 
+function flushSurface() {
+  try { MorinoSurface.flush(); } catch { /* isolated previews */ }
+}
+
 /** Synchronizes the shared Rust close queue into the TSX dialog projection. */
 export function syncCloseCustody() {
   syncRustWatchers();
   syncRustWindowClose();
   syncPending();
+}
+
+/** Reactively syncs Rust close-queue snapshots without polling intervals. */
+export function bindCloseCustodySync() {
+  effect(() => {
+    getCloseSnapshot();
+    getOpenPanels();
+    queueMicrotask(syncCloseCustody);
+  });
 }
 
 export const getPendingClose = () => pendingClose();
@@ -499,6 +513,7 @@ async function runEntry(entry: CloseEntry): Promise<void> {
     let closed = false;
     try {
       closed = MorinoCore.requestClosePanel(entry.panelId);
+      flushSurface();
       syncSurfaceFromCore();
       closed = closed && getPanelById(entry.panelId) === null;
     } catch {
@@ -540,6 +555,7 @@ function requestRustClosePanel(panelId: string): Promise<boolean> {
     let accepted = false;
     try {
       accepted = MorinoCore.requestClosePanel(panelId);
+      flushSurface();
     } catch {
       accepted = false;
     }
@@ -598,6 +614,7 @@ export function requestWindowClose(kind: WindowCloseKind = "closeWindow"): Promi
   const hasTsGuard = panels.some((panel) => Boolean(getPanelContribution(panel.kind)?.canClose));
   if (!hasTsGuard) {
     const code = MorinoCore.requestWindowClose(kind);
+    flushSurface();
     if (code === 2) return Promise.resolve(true);
     if (code === 0) return Promise.resolve(false);
     rustWindowRequest = new Promise<boolean>((resolve) => {
@@ -688,6 +705,7 @@ export function confirmClosePanel(choice: "save" | "discard" = "save") {
       try {
         if (rust.needsDecision) MorinoCore.decideClose(choice);
         else MorinoCore.confirmClose();
+        flushSurface();
       } catch { /* isolated previews */ }
       syncSurfaceFromCore();
     }
@@ -716,7 +734,10 @@ export function cancelClosePanel() {
   const active = entries.filter((entry) => !entry.settled);
   if (active.length === 0) {
     try {
-      if (getCloseSnapshot()?.pending) MorinoCore.cancelClose();
+      if (getCloseSnapshot()?.pending) {
+        MorinoCore.cancelClose();
+        flushSurface();
+      }
     } catch { /* isolated previews */ }
     syncSurfaceFromCore();
     syncCloseCustody();

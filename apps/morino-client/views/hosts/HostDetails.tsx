@@ -2,7 +2,7 @@ import { Badge, GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } fr
 import { Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
-import { t } from "@/state";
+import { isCompactLayout, t } from "@/state";
 import {
   findHostForTarget,
   formatLatencyMs,
@@ -33,7 +33,7 @@ function NavRow(props: {
       disabled={props.disabled}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class={`flex-row w-full min-h-[44px] items-center gap-2.5 px-4 py-3 hover:bg-foreground/5 active:bg-foreground/8 ${MOTION_CLASS.row}`}
+      class={`flex-row w-full items-center gap-2.5 px-4 py-3 hover:bg-foreground/5 active:bg-foreground/8 ${isCompactLayout() ? "min-h-[48px]" : "min-h-[44px]"} ${MOTION_CLASS.row}`}
     >
       <Icon name={props.icon} size={14} tintColor={token("muted-foreground")} />
       <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
@@ -61,7 +61,7 @@ function ActionPill(props: {
       disabled={props.disabled}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class={`h-8 flex-row items-center gap-1.5 px-3.5 ${MOTION_CLASS.button} ${
+      class={`flex-row items-center gap-1.5 ${isCompactLayout() ? "h-11 px-4" : "h-8 px-3.5"} ${MOTION_CLASS.button} ${
         isPrimary()
           ? "rounded-full bg-primary text-primary-foreground hover:opacity-90"
           : `${GLASS_CLASS.pill} text-foreground`
@@ -167,7 +167,10 @@ export function HostDetails(props: {
       {/* Flat Hero */}
       <View class="flex-col gap-3">
         <View class="flex-row items-center gap-2 min-w-0">
-          <Text class="text-[16px] leading-[22px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+          <Text
+            class={`font-semibold text-foreground ${isCompactLayout() ? "text-[19px] leading-[25px]" : "text-[16px] leading-[22px]"}`}
+            style={{ numberOfLines: 1 }}
+          >
             {name()}
           </Text>
           <Badge
@@ -266,7 +269,7 @@ export function HostDetails(props: {
                   <View
                     testID="host-detail-more"
                     accessibilityLabel={name()}
-                    class={`h-8 w-8 items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                    class={`items-center justify-center ${isCompactLayout() ? "h-11 w-11" : "h-8 w-8"} ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
                     style={{ boxShadow: glassShadow() }}
                   >
                     <Icon name="ellipsis" size={14} tintColor={token("foreground")} />
@@ -361,7 +364,7 @@ export function HostDetails(props: {
               disabled={props.blocked()}
               accessibilityLabel={t("navigator-host-latency-refresh")}
               onPress={props.onProbeLatency}
-              class={`h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
+              class={`items-center justify-center rounded-full hover:bg-foreground/10 ${isCompactLayout() ? "h-10 w-10" : "h-6 w-6"} ${MOTION_CLASS.iconButton}`}
             >
               <If
                 when={props.probingLatency()}
@@ -412,7 +415,7 @@ export function HostDetails(props: {
             const prof = profile();
             if (prof) props.onRemoveProfile(prof);
           }}
-          class={`h-9 w-full flex-row items-center justify-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 hover:bg-destructive/15 ${MOTION_CLASS.button} ${props.blocked() ? "opacity-45" : ""}`}
+          class={`w-full flex-row items-center justify-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 hover:bg-destructive/15 ${isCompactLayout() ? "h-11" : "h-9"} ${MOTION_CLASS.button} ${props.blocked() ? "opacity-45" : ""}`}
         >
           <Icon name="trash" size={13} tintColor={token("destructive")} />
           <Text class={`${TYPE.secondary} font-medium text-destructive`}>

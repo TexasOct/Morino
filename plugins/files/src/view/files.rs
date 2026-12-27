@@ -80,7 +80,7 @@ pub fn files_panel(
         .style_when(style::is_mobile_layout, |s| {
             s.gap(px(space::SM))
                 .px(px(space::MOBILE_PAGE_X))
-                .pb(move || px(safe_area().bottom.0.max(space::MOBILE_GROUP_GAP)))
+                .pb(px(0.0))
         })
         .style_when(move || !visible.get(), |s| s.hidden())
         .child(contents(model, submit, open, create, copy))
@@ -253,7 +253,14 @@ fn contents(
                         // The scroll content is one column: a horizontal scroller
                         // lays its children out in a row, which would stack the
                         // tree sideways.
-                        .child(view().flex_col().children(root_input).child(each(
+                        .child(
+                            view()
+                                .flex_col()
+                                .style_when(style::is_mobile_layout, |s| {
+                                    s.pb(move || px(safe_area().bottom.0 + space::MOBILE_GROUP_GAP))
+                                })
+                                .children(root_input)
+                                .child(each(
                             move || {
                                 tree.with(|tree| {
                                     tree.as_ref()

@@ -122,10 +122,9 @@ fn preferred_language() -> String {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        nsh_core::element::locale_settings()
-            .languages
-            .first()
-            .map(|language| language.to_string())
+        std::panic::catch_unwind(nsh_core::element::locale_settings)
+            .ok()
+            .map(|settings| settings.languages.first().to_string())
             .unwrap_or_default()
     }
 }
@@ -172,7 +171,18 @@ impl MorinoHost {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            false
+            if std::env::var_os("MORINO_HOME").is_none_or(|value| value.is_empty())
+                && let Some(data_dir) = nsh_core::data_dir()
+                && !data_dir.as_os_str().is_empty()
+            {
+                let morino_home = data_dir.join("morino");
+                let _ = std::fs::create_dir_all(&morino_home);
+                // SAFETY: Called synchronously once at TSX startup before worker threads spawn.
+                unsafe {
+                    std::env::set_var("MORINO_HOME", &morino_home);
+                }
+            }
+            true
         }
     }
 
@@ -233,15 +243,19 @@ impl MorinoHost {
                 }
             });
             #[cfg(not(target_os = "macos"))]
-            set_interval(Duration::from_millis(500), move || {
-                let next = SystemEnvironmentSnapshot {
-                    reduce_transparency: false,
-                    preferred_language: preferred_language(),
-                };
-                if state.get_untracked() != next {
-                    state.set(next);
-                }
-            });
+            {
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                morino_ui_kit::fonts::register_embedded_mobile_fonts();
+                set_interval(Duration::from_millis(500), move || {
+                    let next = SystemEnvironmentSnapshot {
+                        reduce_transparency: false,
+                        preferred_language: preferred_language(),
+                    };
+                    if state.get_untracked() != next {
+                        state.set(next);
+                    }
+                });
+            }
         }
         state
     }

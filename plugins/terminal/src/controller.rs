@@ -17,7 +17,6 @@ use std::{
 use morino_api::{BackendError, WorkspaceKey, terminal_agents::TerminalAgentSnapshot};
 use morino_domain::workspace::WorkspaceTerminalId;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 use crate::termini::Stream;
 use crate::{
     frame::TerminalFrame,
@@ -215,7 +214,6 @@ struct Admission {
 
 struct Inner {
     images: Arc<Store>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: Option<Arc<Stream>>,
     pointer: Arc<Mutex<pointer::Custody>>,
     commands: mpsc::Sender<Command>,
@@ -277,10 +275,8 @@ impl TerminalController {
         let worker_pointer = pointer.clone();
         let images = Arc::new(Store::default());
         let worker_images = images.clone();
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
         // The view's byte feed, independent of the Termini projection.
         let termini = Some(Arc::new(Stream::default()));
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let worker_termini = termini.clone();
         let memory = crate::memory::register();
         let worker_memory = memory.clone();
@@ -293,7 +289,6 @@ impl TerminalController {
             Worker {
                 images: worker_images,
                 pointer: worker_pointer,
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
                 termini: worker_termini,
                 commands: queue,
                 view: worker_view,
@@ -334,7 +329,6 @@ impl TerminalController {
             inner: Arc::new(Inner {
                 images,
                 pointer,
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
                 termini,
                 commands,
                 view,
@@ -472,7 +466,6 @@ impl TerminalController {
         self.inner.images.clone()
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(crate) fn termini(&self) -> Option<Arc<Stream>> {
         self.inner.termini.clone()
     }
@@ -695,7 +688,6 @@ impl TerminalController {
 /// An explicit close whose real settlement may outlive the 5 second deadline.
 struct Worker {
     images: Arc<Store>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: Option<Arc<Stream>>,
     pointer: Arc<Mutex<pointer::Custody>>,
     commands: mpsc::Receiver<Command>,

@@ -147,7 +147,6 @@ fn synchronized_credit_and_deadline_survive_a_saturated_control_fifo() {
     ));
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
 fn snapshot_request_compacts_the_live_replay_journal() {
     let shared = Arc::new(Shared::default());

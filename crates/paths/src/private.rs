@@ -97,23 +97,36 @@ pub fn ios_sandbox_root_for(path: &Path, home: Option<&Path>) -> Option<PathBuf>
     }
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn ios_sandbox_root(path: &Path) -> Option<PathBuf> {
     let home = std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    ios_sandbox_root_for(path, home.as_deref())
+    if let Some(root) = ios_sandbox_root_for(path, home.as_deref()) {
+        return Some(root);
+    }
+    #[cfg(target_os = "android")]
+    {
+        if let Some(morino_home) = std::env::var_os("MORINO_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            && path.starts_with(&morino_home)
+        {
+            return Some(morino_home);
+        }
+    }
+    None
 }
 
 fn inspect_private_directory(path: &Path, create: bool) -> io::Result<()> {
     // On iOS (including iOS Simulator, where CoreSimulator creates the device
-    // `data/` root with mode 0775), the OS sandbox owns every ancestor above
-    // `Library/Application Support` (or `HOME` for other container paths).
-    // Enforce strict ownership and mode checks starting below the sandbox root
-    // while still creating `Library/Application Support` if absent.
-    #[cfg(target_os = "ios")]
+    // `data/` root with mode 0775) and Android (where SELinux protects `/data`
+    // ancestors above the app's private data directory), the OS sandbox owns
+    // every ancestor above the app sandbox root. Enforce strict ownership and
+    // mode checks starting below the sandbox root.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     let sandbox_root = ios_sandbox_root(path);
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let sandbox_root: Option<PathBuf> = None;
     inspect_private_directory_with_sandbox(path, create, sandbox_root.as_deref())
 }

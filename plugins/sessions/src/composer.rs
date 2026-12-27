@@ -13,10 +13,8 @@ pub const NATIVE_COMPONENT: &str = "morino/session-composer";
 pub mod binding;
 pub mod completion;
 pub mod edits;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod local_draft;
 pub mod port;
 pub mod protocol;
 pub mod state;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod view;

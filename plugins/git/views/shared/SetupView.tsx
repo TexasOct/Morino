@@ -1,4 +1,4 @@
-import { Button, Card, Icon, TYPE } from "@morino/kit";
+import { Button, Card, Icon, ICON_SIZE, isTouchCompact, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { signal, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
@@ -105,8 +105,10 @@ export function SetupView(props: SetupViewProps) {
   };
 
   const busy = () => Boolean(props.snapshot().setup.busy || props.snapshot().loading);
-  const inputClass =
-    "h-[30px] rounded-[8px] border border-border/55 bg-inset px-2.5 text-[12.5px] text-foreground";
+  const inputClass = () =>
+    isTouchCompact()
+      ? "h-11 rounded-[12px] border border-border/55 bg-inset px-3.5 text-[15px] text-foreground"
+      : "h-[30px] rounded-[8px] border border-border/55 bg-inset px-2.5 text-[12.5px] text-foreground";
 
   return (
     <View testID="git-setup-view" class="flex-col w-full gap-3 px-3 pt-2 pb-4">
@@ -174,7 +176,7 @@ export function SetupView(props: SetupViewProps) {
               value={branch()}
               placeholder="main"
               onChange={({ value }) => branchEdit.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="gap-1">
@@ -185,7 +187,7 @@ export function SetupView(props: SetupViewProps) {
               value={authorName()}
               placeholder="Your Name"
               onChange={({ value }) => authorNameEdit.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="gap-1">
@@ -196,7 +198,7 @@ export function SetupView(props: SetupViewProps) {
               value={authorEmail()}
               placeholder="you@example.com"
               onChange={({ value }) => authorEmailEdit.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="flex-row items-center justify-between pt-1">
@@ -241,7 +243,7 @@ export function SetupView(props: SetupViewProps) {
               value={authorName()}
               placeholder="Your Name"
               onChange={({ value }) => authorNameEdit.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="gap-1">
@@ -252,7 +254,7 @@ export function SetupView(props: SetupViewProps) {
               value={authorEmail()}
               placeholder="you@example.com"
               onChange={({ value }) => authorEmailEdit.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="flex-row justify-end pt-1">
@@ -291,7 +293,7 @@ export function SetupView(props: SetupViewProps) {
               value={message()}
               placeholder="Initial commit"
               onChange={({ value }) => message.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <If when={props.snapshot().setup.commitPathsCount === 0}>
@@ -334,7 +336,7 @@ export function SetupView(props: SetupViewProps) {
               value={wtPath()}
               placeholder="/path/to/worktree"
               onChange={({ value }) => wtPathEdit.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="gap-1">
@@ -345,7 +347,7 @@ export function SetupView(props: SetupViewProps) {
               value={wtBranch()}
               placeholder="feature-wt"
               onChange={({ value }) => wtBranchEdit.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="flex-row items-center justify-end gap-2 pt-1">
@@ -403,7 +405,7 @@ export function SetupView(props: SetupViewProps) {
               value={remoteName()}
               placeholder="origin"
               onChange={({ value }) => remoteName.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="gap-1">
@@ -414,7 +416,7 @@ export function SetupView(props: SetupViewProps) {
               value={remoteUrl()}
               placeholder="https://..."
               onChange={({ value }) => remoteUrl.set(value)}
-              class={inputClass}
+              class={inputClass()}
             />
           </View>
           <View class="flex-row items-center justify-end gap-2 pt-1">
@@ -477,7 +479,7 @@ export function SetupView(props: SetupViewProps) {
               submitGitAction(props.workspaceKey(), { type: "probe" }, props.host)
             }
           >
-            <Icon name="refresh-cw" size={13} tintColor={token("muted-foreground")} />
+            <Icon name="refresh-cw" size={ICON_SIZE.sm()} tintColor={token("muted-foreground")} />
             <Text class={`${TYPE.secondary} text-foreground`}>
               {tr(props.host, "git-setup-retry")}
             </Text>

@@ -46,6 +46,8 @@ pub struct HostProfile {
 pub(crate) fn profile() -> HostProfile {
     let host = if cfg!(target_os = "ios") {
         "ios"
+    } else if cfg!(target_os = "android") {
+        "android"
     } else if cfg!(feature = "gpui") {
         "gpui"
     } else {

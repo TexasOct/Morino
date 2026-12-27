@@ -309,7 +309,6 @@ impl Worker {
         let mailbox = Mailbox::new(mount);
         let images = controller.images();
         mailbox.set_images(images);
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let Some(stream) = controller.termini() {
             mailbox.set_termini(stream);
         }

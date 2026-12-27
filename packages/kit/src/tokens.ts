@@ -9,7 +9,7 @@ import {
   type ThemePresetId,
   type ThemePresetMeta,
 } from "morino-ui-kit/native";
-import { token, type BoxShadowLayer } from "nsh";
+import { platform, token, type BoxShadowLayer } from "nsh";
 
 export type { AppearanceMode, ThemePresetId, ThemePresetMeta };
 
@@ -35,7 +35,7 @@ export const MOTION = KitTokens.motion();
  * Static Tailwind typography class map for NSH's CSS extractor.
  * Kept in lockstep with Rust `TYPO` (verified by automated test in `gates.test.tsx`).
  */
-export const TYPE = {
+const DESKTOP_TYPE = {
   ui: "text-[14px] leading-[20px]",
   body: "text-[14.5px] leading-[23.2px]",
   heading: "text-[15px] leading-[22px]",
@@ -62,6 +62,36 @@ export const TYPE = {
   display: "text-[16px] leading-[21px]",
   mobileUi: "text-[15px] leading-[21px]",
 } as const;
+
+const MOBILE_TYPE: Record<keyof typeof DESKTOP_TYPE, string> = {
+  ui: "text-[16px] leading-[22px]",
+  body: "text-[16px] leading-[24px]",
+  heading: "text-[18px] leading-[24px]",
+  secondary: "text-[13.5px] leading-[18px]",
+  tab: "text-[14px] leading-[20px]",
+  workspace: "text-[15px] leading-[20px]",
+  projectTitle: "text-[15.5px] leading-[21px]",
+  workspaceMetadata: "text-[13.5px] leading-[18px]",
+  sidebarFooter: "text-[15px] leading-[20px]",
+  settingsTitle: "text-[16px] leading-[22px]",
+  settingsNav: "text-[15.5px] leading-[22px]",
+  settingsRow: "text-[14.5px] leading-[20px]",
+  settingsNote: "text-[13px] leading-[19px]",
+  searchField: "text-[14.5px] leading-[20px]",
+  swatchLabel: "text-[12px] leading-[16px]",
+  pickerOption: "text-[15px] leading-[20px]",
+  menu: "text-[15px] leading-[20px]",
+  small: "text-[14px] leading-[19px]",
+  bodySmall: "text-[15px] leading-[20px]",
+  mobileMeta: "text-[13px] leading-[18px]",
+  segmented: "text-[14.5px] leading-[20px]",
+  caption: "text-[12.5px] leading-[17px]",
+  micro: "text-[12px] leading-[16px]",
+  display: "text-[18px] leading-[24px]",
+  mobileUi: "text-[16px] leading-[22px]",
+};
+
+export const TYPE = platform.desktop ? DESKTOP_TYPE : MOBILE_TYPE;
 
 /** Shared Tailwind transition and press-feedback class presets. */
 export const MOTION_CLASS = {

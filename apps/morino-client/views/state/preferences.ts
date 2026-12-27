@@ -1,5 +1,5 @@
 import { TYPO, type AppearanceMode, type ThemePresetId } from "@morino/kit";
-import { effect, setTheme, signal, type TextStyle } from "nsh";
+import { effect, platform, setTheme, signal, type TextStyle } from "nsh";
 import {
   type Accessor,
   type LocaleEntry,
@@ -47,7 +47,7 @@ export function uiFontScale(): number {
 
 export function uiTypeStyle(role: keyof typeof TYPO, extra?: TextStyle): TextStyle {
   const metric = TYPO[role];
-  const scale = uiFontScale();
+  const scale = uiFontScale() * (platform.desktop ? 1 : 1.15);
   return {
     fontSize: metric.size * scale,
     lineHeight: metric.lineHeight * scale,

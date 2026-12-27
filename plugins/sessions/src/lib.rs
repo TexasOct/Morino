@@ -10,10 +10,6 @@
 //!
 //! The Apple-only NSH views provide the call sites for desktop presentation
 //! helpers; non-Apple architecture builds compile the headless subset.
-#![cfg_attr(
-    not(any(target_os = "macos", target_os = "ios")),
-    allow(dead_code, unused_imports)
-)]
 pub mod composer;
 pub mod controller;
 pub mod hybrid;
@@ -24,7 +20,6 @@ pub mod runtime;
 pub mod store;
 pub mod style;
 pub mod subagents;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod surface;
 pub mod window;
 

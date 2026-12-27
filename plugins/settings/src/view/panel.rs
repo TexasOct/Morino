@@ -803,12 +803,85 @@ impl SettingsPanel {
         let copy = self.copy;
         let choose = self.clone();
         let composing = self.interaction_blocked();
+        let is_selected = move || feedback.get().preferences.appearance == value;
+        let mobile = style::is_mobile_layout();
+        let preview_block = if mobile {
+            view()
+                .relative()
+                .w_full()
+                .child(miniature(value))
+                .child(
+                    view()
+                        .absolute()
+                        .top(px(5.0))
+                        .right(px(5.0))
+                        .size(px(18.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border(px(1.5))
+                        .border_color(style::color(ColorRole::Pane))
+                        .bg(style::color(ColorRole::Accent))
+                        .style_when(move || !is_selected(), |s| s.opacity(0.0))
+                        .child(
+                            style::icon("check")
+                                .size(px(11.0))
+                                .text_color(style::color(ColorRole::OnAccent)),
+                        ),
+                )
+                .into_element()
+        } else {
+            miniature(value).into_element()
+        };
+        let label_row = if mobile {
+            view()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .child(
+                    text(move || copy.text(label))
+                        .text_center()
+                        .number_of_lines(1u32)
+                        .truncate(),
+                )
+                .into_element()
+        } else {
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(space::XS))
+                .child(
+                    text(move || copy.text(label))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .number_of_lines(1u32)
+                        .truncate(),
+                )
+                .child(
+                    view()
+                        .size(px(16.0))
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(style::color(ColorRole::Accent))
+                        .style_when(move || !is_selected(), |s| s.opacity(0.0))
+                        .child(
+                            style::icon("check")
+                                .size(px(12.0))
+                                .text_color(style::color(ColorRole::OnAccent)),
+                        ),
+                )
+                .into_element()
+        };
         style::press_feedback(
             style::selectable_card()
                 .min_w(px(0.0))
                 .bg(style::surface_fill(style::SurfaceRole::Card))
                 .px(px(6.0))
                 .py(px(6.0))
+                .style_when(style::is_mobile_layout, |s| s.pb(px(8.0)))
                 .adaptive_rounded(10.0, shape::MOBILE_ROW)
                 .border_curve(style::mobile_border_curve())
                 .border(px(1.0))
@@ -817,7 +890,7 @@ impl SettingsPanel {
                 .hover(|s| s.bg(style::wash_surface()))
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || composing.get())
-                .selected(move || feedback.get().preferences.appearance == value)
+                .selected(is_selected)
                 .selected_style(|s| {
                     s.bg(style::color(ColorRole::SelectedRow))
                         .border_color(style::tint(ColorRole::Accent, 0.50))
@@ -831,40 +904,7 @@ impl SettingsPanel {
                         choose.choose(value);
                     }
                 })
-                .child(
-                    view().flex_col().w_full().child(miniature(value)).child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(space::XS))
-                            .child(
-                                text(move || copy.text(label))
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .number_of_lines(1u32)
-                                    .truncate(),
-                            )
-                            .child(
-                                view()
-                                    .size(px(16.0))
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .bg(style::color(ColorRole::Accent))
-                                    .style_when(
-                                        move || feedback.get().preferences.appearance != value,
-                                        |s| s.opacity(0.0),
-                                    )
-                                    .child(
-                                        style::icon("check")
-                                            .size(px(12.0))
-                                            .text_color(style::color(ColorRole::OnAccent)),
-                                    ),
-                            ),
-                    ),
-                ),
+                .child(view().flex_col().w_full().child(preview_block).child(label_row)),
             motion::PRESS_SCALE,
         )
     }
@@ -875,6 +915,133 @@ fn fixed(role: ColorRole, dark: bool) -> AdaptiveColor {
     AdaptiveColor::new(value, value)
 }
 fn miniature(value: AppearancePreference) -> impl IntoElement {
+    if style::is_mobile_layout() {
+        let phone = |dark| {
+            view()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .bg(move || fixed(ColorRole::Shell, dark))
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .h(px(14.0))
+                        .px(px(6.0))
+                        .child(
+                            view()
+                                .w(percentage(0.42))
+                                .h(px(3.5))
+                                .rounded_full()
+                                .bg(move || {
+                                    fixed(
+                                        if dark {
+                                            ColorRole::Raised
+                                        } else {
+                                            ColorRole::Border
+                                        },
+                                        dark,
+                                    )
+                                }),
+                        )
+                        .child(
+                            view()
+                                .size(px(5.0))
+                                .rounded_full()
+                                .bg(move || {
+                                    fixed(
+                                        if dark {
+                                            ColorRole::Raised
+                                        } else {
+                                            ColorRole::Border
+                                        },
+                                        dark,
+                                    )
+                                }),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .justify_between()
+                        .rounded_t(px(7.0))
+                        .bg(move || fixed(ColorRole::Pane, dark))
+                        .p(px(5.0))
+                        .child(
+                            view()
+                                .flex_col()
+                                .gap(px(3.5))
+                                .child(
+                                    view()
+                                        .w(percentage(0.72))
+                                        .h(px(5.0))
+                                        .rounded_full()
+                                        .bg(move || {
+                                            fixed(
+                                                if dark {
+                                                    ColorRole::Chrome
+                                                } else {
+                                                    ColorRole::Inset
+                                                },
+                                                dark,
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    view()
+                                        .w(percentage(0.50))
+                                        .h(px(5.0))
+                                        .rounded_full()
+                                        .bg(move || {
+                                            fixed(
+                                                if dark {
+                                                    ColorRole::Chrome
+                                                } else {
+                                                    ColorRole::Inset
+                                                },
+                                                dark,
+                                            )
+                                        }),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .w_full()
+                                .h(px(10.0))
+                                .rounded_full()
+                                .border(px(0.5))
+                                .border_color(move || fixed(ColorRole::Border, dark))
+                                .bg(move || {
+                                    fixed(
+                                        if dark {
+                                            ColorRole::Raised
+                                        } else {
+                                            ColorRole::Pane
+                                        },
+                                        dark,
+                                    )
+                                }),
+                        ),
+                )
+        };
+        return view()
+            .flex_row()
+            .w_full()
+            .h(px(72.0))
+            .mb(px(space::SM))
+            .rounded(px(9.0))
+            .border_curve(style::mobile_border_curve())
+            .border(px(1.0))
+            .border_color(style::line_border())
+            .overflow_hidden()
+            .child(phone(value == AppearancePreference::Dark))
+            .children((value == AppearancePreference::System).then(|| phone(true)));
+    }
     let pane = |dark| {
         view()
             .flex_row()

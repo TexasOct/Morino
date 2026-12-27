@@ -29,10 +29,26 @@ fn preferred_languages() -> Vec<String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        nsh_core::element::locale_settings()
-            .languages
-            .iter()
-            .map(|language| language.to_string())
+        // `MorinoI18n::supported_locales()` runs at top-level JS module load
+        // before NSH enters the reactive runtime; calling `locale_settings()`
+        // outside the engine thread panics with "no reactive runtime".
+        let languages: Vec<String> = std::panic::catch_unwind(nsh_core::element::locale_settings)
+            .map(|settings| {
+                settings
+                    .languages
+                    .iter()
+                    .map(|language| language.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !languages.is_empty() {
+            return languages;
+        }
+        std::env::var("LC_ALL")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var("LANG").ok().filter(|v| !v.is_empty()))
+            .into_iter()
             .collect()
     }
 }
@@ -49,7 +65,11 @@ fn resolve_locale_from(pref: Option<LocalePreference>, languages: &[String]) -> 
 }
 
 fn resolve_locale(pref: Option<LocalePreference>) -> SupportedLocale {
-    resolve_locale_from(pref, &preferred_languages())
+    match pref {
+        Some(LocalePreference::Explicit(locale)) => locale,
+        Some(LocalePreference::System) => resolve_locale_from(pref, &preferred_languages()),
+        None => SupportedLocale::default(),
+    }
 }
 
 fn with_catalog<R>(read: impl FnOnce(&mut I18n) -> R) -> R {

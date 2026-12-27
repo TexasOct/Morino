@@ -2,7 +2,7 @@ import type { ButtonSize, ButtonVariant } from "morino-ui-kit/native";
 import { glassShadow, MOTION_CLASS, TYPE } from "./tokens";
 
 import type { JSX, StyleProp, ViewStyle } from "nsh";
-import { Text } from "nsh";
+import { platform, Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 
 export type { ButtonSize, ButtonVariant };
@@ -23,15 +23,25 @@ const TEXT_CLASS: Record<ButtonVariant, string> = {
   icon: "text-muted-foreground",
 };
 
-const SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-7 px-3 gap-1.5 rounded-full",
-  md: "h-8 px-3.5 gap-2 rounded-full",
-};
+const SIZE_CLASS: Record<ButtonSize, string> = platform.desktop
+  ? {
+      sm: "h-7 px-3 gap-1.5 rounded-full",
+      md: "h-8 px-3.5 gap-2 rounded-full",
+    }
+  : {
+      sm: "h-10 px-4 gap-1.5 rounded-full",
+      md: "h-11 px-5 gap-2 rounded-full",
+    };
 
-const ICON_SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-7 w-7 rounded-full",
-  md: "h-8 w-8 rounded-full",
-};
+const ICON_SIZE_CLASS: Record<ButtonSize, string> = platform.desktop
+  ? {
+      sm: "h-7 w-7 rounded-full",
+      md: "h-8 w-8 rounded-full",
+    }
+  : {
+      sm: "h-10 w-10 rounded-full",
+      md: "h-11 w-11 rounded-full",
+    };
 
 /** Styled button wrapping `nsh/base`'s `Button`. */
 export function Button(props: {

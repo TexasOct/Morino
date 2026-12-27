@@ -1,4 +1,4 @@
-import { Icon, Spinner, TYPE } from "@morino/kit";
+import { Icon, ICON_SIZE, isTouchCompact, Spinner, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -63,10 +63,14 @@ export function DrawerChanges(props: DrawerChangesProps) {
       <If when={props.snapshot().displayedRepository && !props.requestedStep()}>
         <If when={isClean()}>
           <View class="flex-col items-center gap-2 py-8">
-            <View class="h-[32px] w-[32px] rounded-full bg-status-done/15 items-center justify-center">
-              <Icon name="check" size={16} tintColor={token("status-done")} />
+            <View
+              class={`rounded-full bg-status-done/15 items-center justify-center ${
+                isTouchCompact() ? "h-[44px] w-[44px]" : "h-[32px] w-[32px]"
+              }`}
+            >
+              <Icon name="check" size={ICON_SIZE.lg()} tintColor={token("status-done")} />
             </View>
-            <Text class={`${TYPE.secondary} text-muted-foreground`}>
+            <Text class={`${isTouchCompact() ? TYPE.bodySmall : TYPE.secondary} text-muted-foreground`}>
               {tr(props.host, "git-clean")}
             </Text>
           </View>
@@ -81,14 +85,20 @@ export function DrawerChanges(props: DrawerChangesProps) {
                   testID={`git-drawer-group-${group().id}`}
                   accessibilityState={{ expanded: expanded() }}
                   onPress={() => toggleGroup(group().id)}
-                  class="h-[26px] flex-row items-center gap-1.5 px-2.5 rounded-[6px] hover:bg-foreground/6"
+                  class={`flex-row items-center gap-1.5 rounded-[6px] hover:bg-foreground/6 ${
+                    isTouchCompact() ? "min-h-[40px] px-3.5" : "h-[26px] px-2.5"
+                  }`}
                 >
                   <Icon
                     name={expanded() ? "chevron-down" : "chevron-right"}
-                    size={12}
+                    size={ICON_SIZE.xs()}
                     tintColor={token("muted-foreground")}
                   />
-                  <Text class={`${TYPE.caption} font-semibold text-muted-foreground`}>
+                  <Text
+                    class={`${
+                      isTouchCompact() ? TYPE.secondary : TYPE.caption
+                    } font-semibold text-muted-foreground`}
+                  >
                     {trCount(props.host, group().titleKey, group().count)}
                   </Text>
                 </BaseButton>
@@ -98,6 +108,7 @@ export function DrawerChanges(props: DrawerChangesProps) {
                       host={props.host}
                       rows={() => group().rows}
                       interactive={false}
+                      mobile={isTouchCompact()}
                       onToggleFolder={(key) =>
                         updateGitPane(props.workspaceKey(), { toggleFoldPath: key })
                       }

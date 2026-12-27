@@ -66,6 +66,8 @@ impl MorinoRuntime {
     pub fn info() -> RuntimeInfo {
         let host = if cfg!(target_os = "ios") {
             "ios"
+        } else if cfg!(target_os = "android") {
+            "android"
         } else if cfg!(feature = "gpui") {
             "gpui"
         } else {

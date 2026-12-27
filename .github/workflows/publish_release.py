@@ -115,6 +115,22 @@ def collect(output, version, identity, commit):
         stage(linux, f"Morino-{version}-linux-x86_64.{extension}")
     linux_tar_name = f"Morino-{version}-linux-x86_64.tar.gz"
     linux_archive = stage(linux, linux_tar_name) if (linux / linux_tar_name).is_file() else None
+    mobile_provenances = []
+    for label, dirname in (("android-arm64", "android-app"), ("ios-arm64", "ios-app")):
+        directory = Path("release-artifacts") / dirname
+        if not directory.is_dir():
+            continue
+        prov = json.loads((directory / "build-provenance.json").read_text())
+        require(
+            prov["source_commit"] == commit
+            and not prov["source_dirty"]
+            and prov["target"] == label,
+            f"{label} App provenance mismatch",
+        )
+        require(bool(prov.get("artifacts")), f"{label} App provenance lists no artifacts")
+        for name in prov["artifacts"]:
+            stage(directory, name)
+        mobile_provenances.append((label, directory))
     for target in DAEMON_TARGETS:
         stage(
             Path(f"release-artifacts/daemon-host-{target}"),
@@ -123,7 +139,7 @@ def collect(output, version, identity, commit):
     sums = output / "SHA256SUMS"
     sums.write_text("".join(f"{digest}  {path.name}\n" for path, digest in packages))
     evidence = []
-    for label, directory in (("darwin-arm64", mac), ("linux-x64", linux)):
+    for label, directory in (("darwin-arm64", mac), ("linux-x64", linux), *mobile_provenances):
         dest = output / f"build-provenance-{label}.json"
         shutil.copyfile(directory / "build-provenance.json", dest)
         evidence.append(dest)
@@ -354,7 +370,7 @@ def publish():
             "Releases require a package built for anonymous updates",
         )
         flags = ["--prerelease"] if nightly else []
-        notes = f"Morino {channel} for macOS and Linux. Source: `{commit}`."
+        notes = f"Morino {channel} for macOS, Linux, Android, and iOS. Source: `{commit}`."
         if manual:
             notes += "\n\nThe macOS DMG uses the TexasOct self-signed certificate and requires manual installation."
         else:

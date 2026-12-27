@@ -605,6 +605,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             .flex_row()
             .items_center()
             .gap(px(6.0))
+            .px(px(SETTINGS_INSET_COMPACT_X))
             .py(px(space::XS));
         for target in Page::ALL {
             if mobile_pruned()
@@ -666,12 +667,19 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             .test_id("settings-mobile-categories")
             .flex_none()
             .w_full()
-            .px(px(SETTINGS_INSET_COMPACT_X))
             .py(px(space::XS))
             .border_b(px(1.0))
             .border_color(style::line_border())
             .bg(style::surface_fill(style::SurfaceRole::Canvas))
-            .child(style::quiet_scroll_x().w_full().child(row))
+            .child(
+                style::quiet_scroll_x()
+                    .w_full()
+                    .fading_edge_length(|| nsh_core::FadingEdge {
+                        start: px(24.0),
+                        end: px(24.0),
+                    })
+                    .child(row),
+            )
     });
     let doc_scroll = morino_ui_kit::style::quiet_scroll()
         .test_id("settings-document")

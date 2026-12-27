@@ -100,15 +100,15 @@ export function ArchiveModal() {
             disabled={archiveRestoringKey() !== null || archiveSearchComposing()}
             accessibilityLabel={t("session-list-close")}
             onPress={dismiss}
-            class="h-7 w-7 flex-none items-center justify-center rounded-full bg-inset/80 hover:bg-hover"
+            class={`flex-none items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${platform.desktop ? "h-7 w-7" : "h-10 w-10"}`}
           >
-            <Icon name="close" size={13} tintColor={token("muted-foreground")} />
+            <Icon name="close" size={platform.desktop ? 13 : 16} tintColor={token("muted-foreground")} />
           </BaseButton>
         </View>
 
         {/* Controls: search input with leading search icon + scrollable host filter pills */}
         <View class="flex-col flex-none gap-2.5 px-5 py-3">
-          <View class="flex-row items-center gap-2 h-9 rounded-full border border-input bg-composer px-3.5">
+          <View class={`flex-row items-center gap-2 rounded-full border border-input bg-composer px-3.5 ${platform.desktop ? "h-9" : "h-11"}`}>
             <Icon name="search" size={14} tintColor={token("muted-foreground")} />
             <Input
               testID="archive-dialog-search"
@@ -125,7 +125,7 @@ export function ArchiveModal() {
               testID="archive-host-chip-all"
               accessibilityLabel={t("navigator-host-all")}
               onPress={() => archiveHostFilter.set(null)}
-              class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] px-2.5 ${archiveHostFilter() === null ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
+              class={`flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] ${platform.desktop ? "h-7 px-2.5" : "h-9 px-3.5"} ${archiveHostFilter() === null ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
               style={{ boxShadow: archiveHostFilter() === null ? glassLiftedShadow() : glassShadow() }}
             >
               <Text class={`${TYPE.workspaceMetadata} ${archiveHostFilter() === null ? "text-foreground font-medium" : "text-muted-foreground"}`}>

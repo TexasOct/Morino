@@ -1,4 +1,9 @@
 import { cleanup, reduceMotion, signal, type ViewRef, type ViewStyle } from "nsh";
+import { Haptics } from "nsh/mobile";
+
+const LONG_PRESS_DELAY_MS = 300;
+const LONG_PRESS_MOVE_SLOP = 8;
+const PRESS_SUPPRESS_MS = 400;
 
 export type SidebarOrderKind = "project" | "workspace";
 
@@ -299,6 +304,33 @@ export function sidebarOrderAnimating(meta: SidebarOrderRowMeta): boolean {
   return false;
 }
 
+function hasReorderableSiblings(info: SidebarOrderRowMeta): boolean {
+  let count = 0;
+  for (const entry of rowNodes.values()) {
+    if (sameGroup(info, entry.meta())) {
+      count += 1;
+      if (count >= 2) return true;
+    }
+  }
+  return false;
+}
+
+function triggerLiftHaptic() {
+  try {
+    Haptics.impact("medium");
+  } catch {}
+}
+
+function triggerStepHaptic() {
+  try {
+    Haptics.selection();
+  } catch {}
+}
+
+export function isSidebarOrderDragging(): boolean {
+  return drag() !== null;
+}
+
 export function sidebarOrderDragging(meta: SidebarOrderRowMeta): boolean {
   const current = drag();
   return current !== null && sameGroup(current, meta) && current.sourceId === meta.id;
@@ -309,7 +341,9 @@ export function sidebarOrderTransformStyle(meta: SidebarOrderRowMeta): ViewStyle
   const animating = sidebarOrderAnimating(meta);
   const dragging = sidebarOrderDragging(meta);
   return {
-    transform: [{ translateY: offset }],
+    transform: dragging && !reduceMotion()
+      ? [{ translateY: offset }, { scale: 1.02 }]
+      : [{ translateY: offset }],
     zIndex: dragging ? 10 : undefined,
     transitionProperty: animating ? "transform" : "none",
     transitionDuration: animating ? "280ms" : "0ms",
@@ -321,6 +355,7 @@ export function sidebarOrderDrag(
   meta: () => SidebarOrderRowMeta,
   onDrop: (targetId: string, after: boolean) => void,
   enabled?: () => boolean,
+  options?: { longPress?: () => boolean },
 ) {
   let active = false;
   let seq = 0;
@@ -330,16 +365,40 @@ export function sidebarOrderDrag(
   let latestX = 0;
   let startY = 0;
   let releasePending = false;
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  let armed = false;
+  let responderGranted = false;
+  let pressStartX = 0;
+  let pressStartY = 0;
+  let suppressPressUntil = 0;
+  let lastTargetIndex = -1;
+
+  const isLongPress = () => Boolean(options?.longPress?.());
+
+  const clearHoldTimer = () => {
+    if (holdTimer !== null) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+  };
 
   const clear = () => {
+    clearHoldTimer();
     active = false;
+    armed = false;
+    responderGranted = false;
+    lastTargetIndex = -1;
     source = null;
     geometry = null;
     drag.set(null);
   };
 
   cleanup(() => {
+    clearHoldTimer();
     active = false;
+    armed = false;
+    responderGranted = false;
+    lastTargetIndex = -1;
     seq += 1;
     drag.set(null);
     settle.set(null);
@@ -363,6 +422,12 @@ export function sidebarOrderDrag(
     const delta = clampDelta(pageY - startY, rows, fromIndex);
     const mids = midpoints(rows);
     const targetIndex = computeTargetIndex(fromIndex, pageY, mids);
+    if (isLongPress()) {
+      if (lastTargetIndex !== -1 && targetIndex !== lastTargetIndex) {
+        triggerStepHaptic();
+      }
+      lastTargetIndex = targetIndex;
+    }
     const movedStride = strides(rows)[fromIndex] ?? rows[fromIndex]!.height;
     drag.set({
       kind: source.kind,
@@ -384,6 +449,9 @@ export function sidebarOrderDrag(
         finishReturnSettle(state);
       }
       active = false;
+      armed = false;
+      responderGranted = false;
+      lastTargetIndex = -1;
       source = null;
       geometry = null;
     }
@@ -408,11 +476,92 @@ export function sidebarOrderDrag(
 
   return {
     target: sidebarOrderTarget(meta),
+    shouldSuppressPress: () => Date.now() < suppressPressUntil || armed || active,
     handlers: {
+      onTouchStartCapture: (e: { pageX: number; pageY: number }) => {
+        if (!isLongPress()) return;
+        clearHoldTimer();
+        armed = false;
+        responderGranted = false;
+        lastTargetIndex = -1;
+        releasePending = false;
+        const info = meta();
+        if ((enabled && !enabled()) || !hasReorderableSiblings(info)) return;
+        pressStartX = e.pageX;
+        pressStartY = e.pageY;
+        latestX = e.pageX;
+        latestY = e.pageY;
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          if ((enabled && !enabled()) || !hasReorderableSiblings(meta())) return;
+          armed = true;
+          suppressPressUntil = Date.now() + 1000;
+          triggerLiftHaptic();
+          void begin(latestX, latestY);
+        }, LONG_PRESS_DELAY_MS);
+      },
+      onTouchMoveCapture: (e: { pageX: number; pageY: number }) => {
+        if (!isLongPress()) return;
+        if (!armed) {
+          if (holdTimer !== null) {
+            if (Math.hypot(e.pageX - pressStartX, e.pageY - pressStartY) > LONG_PRESS_MOVE_SLOP) {
+              clearHoldTimer();
+            } else {
+              latestX = e.pageX;
+              latestY = e.pageY;
+            }
+          }
+          return;
+        }
+        if (!responderGranted) {
+          suppressPressUntil = Date.now() + 1000;
+          update(e.pageX, e.pageY, false);
+        }
+      },
+      onTouchEndCapture: (e: { pageX: number; pageY: number }) => {
+        if (!isLongPress()) return;
+        clearHoldTimer();
+        if (armed && !responderGranted) {
+          armed = false;
+          suppressPressUntil = Date.now() + PRESS_SUPPRESS_MS;
+          if (!geometry) {
+            releasePending = true;
+            latestX = e.pageX;
+            latestY = e.pageY;
+          } else {
+            releasePending = false;
+            update(e.pageX, e.pageY, true);
+          }
+        }
+      },
+      onTouchCancelCapture: () => {
+        if (!isLongPress()) return;
+        clearHoldTimer();
+        if (armed && !responderGranted) {
+          armed = false;
+          suppressPressUntil = Date.now() + PRESS_SUPPRESS_MS;
+          const current = drag();
+          clear();
+          if (current) finishReturnSettle(current);
+        }
+      },
       onMoveShouldSetResponderCapture: (_: unknown, gesture: { dx: number; dy: number }) =>
-        (!enabled || enabled()) &&
-        Math.abs(gesture.dy) >= 5 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        isLongPress()
+          ? armed
+          : (!enabled || enabled()) &&
+            Math.abs(gesture.dy) >= 5 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
       onResponderGrant: (e: { pageX: number; pageY: number }) => {
+        if (isLongPress()) {
+          if (!armed) return false;
+          responderGranted = true;
+          releasePending = false;
+          if (active) {
+            update(e.pageX, e.pageY, false);
+          } else {
+            void begin(e.pageX, e.pageY);
+          }
+          return true;
+        }
         releasePending = false;
         latestX = e.pageX;
         latestY = e.pageY;
@@ -422,20 +571,37 @@ export function sidebarOrderDrag(
       },
       onResponderMove: (e: { pageX: number; pageY: number }) => {
         releasePending = false;
+        if (isLongPress()) {
+          suppressPressUntil = Date.now() + 1000;
+        }
         update(e.pageX, e.pageY, false);
       },
       onResponderRelease: (e: { pageX: number; pageY: number }) => {
+        clearHoldTimer();
+        if (isLongPress() || active) {
+          suppressPressUntil = Date.now() + PRESS_SUPPRESS_MS;
+        }
         if (!geometry) {
           releasePending = true;
           latestX = e.pageX;
           latestY = e.pageY;
+          armed = false;
+          responderGranted = false;
+          lastTargetIndex = -1;
           return;
         }
         releasePending = false;
+        armed = false;
+        responderGranted = false;
+        lastTargetIndex = -1;
         update(e.pageX, e.pageY, true);
       },
       onResponderTerminationRequest: () => false,
       onResponderTerminate: () => {
+        clearHoldTimer();
+        if (armed || active) {
+          suppressPressUntil = Date.now() + PRESS_SUPPRESS_MS;
+        }
         const current = drag();
         clear();
         if (current) finishReturnSettle(current);

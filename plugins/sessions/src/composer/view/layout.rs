@@ -74,6 +74,26 @@ pub(super) fn current_density() -> Memo<ComposerDensity> {
         .unwrap_or_else(|| computed(|| ComposerDensity::Standard))
 }
 
+/// Bottom inset for the floating mobile composer column.
+///
+/// On Face ID iPhones `safe_area().bottom` is ~34pt while the Home Indicator
+/// pill occupies only the bottom ~13pt; adding `MOBILE_COMPOSER_BOTTOM` on
+/// top leaves an oversized ~42pt gap. Trimming 14pt off the iOS home-bar
+/// safe inset yields ~20pt (~7pt clearance above the indicator).
+pub(crate) fn mobile_composer_bottom_inset(
+    safe_bottom: f32,
+    keyboard_height: f32,
+    is_ios: bool,
+) -> f32 {
+    if keyboard_height > 0.0 {
+        return MOBILE_COMPOSER_BOTTOM;
+    }
+    if is_ios && safe_bottom > 0.0 {
+        return (safe_bottom - 14.0).max(MOBILE_COMPOSER_BOTTOM);
+    }
+    MOBILE_COMPOSER_BOTTOM + safe_bottom.max(0.0)
+}
+
 /// Reading-width column surrounding the composer surface.
 pub fn composer_column() -> View {
     crate::style::composer_column()
@@ -84,12 +104,11 @@ pub fn composer_column() -> View {
         .pb(px(COMPOSER_WRAP_INSET_BOTTOM))
         .style_when(style::is_mobile_layout, |s| {
             s.px(px(MOBILE_COMPOSER_X)).pb(move || {
-                px(MOBILE_COMPOSER_BOTTOM
-                    + if keyboard_height().0 > 0.0 {
-                        0.0
-                    } else {
-                        safe_area().bottom.0
-                    })
+                px(mobile_composer_bottom_inset(
+                    safe_area().bottom.0,
+                    keyboard_height().0,
+                    os() == nsh_core::platform::Os::Ios,
+                ))
             })
         })
         .gap(px(COMPOSER_HINT_INSET_TOP))
@@ -232,4 +251,27 @@ pub fn composer_textarea_height(
         .map(|measure| measure.height + COMPOSER_NATIVE_TOP)
         .unwrap_or(minimum)
         .clamp(minimum, cap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobile_composer_bottom_inset_trims_ios_home_indicator_gap() {
+        assert_eq!(mobile_composer_bottom_inset(34.0, 0.0, true), 20.0);
+        assert_eq!(
+            mobile_composer_bottom_inset(34.0, 336.0, true),
+            MOBILE_COMPOSER_BOTTOM
+        );
+        assert_eq!(
+            mobile_composer_bottom_inset(0.0, 0.0, true),
+            MOBILE_COMPOSER_BOTTOM
+        );
+        assert_eq!(mobile_composer_bottom_inset(24.0, 0.0, false), 32.0);
+        assert_eq!(
+            mobile_composer_bottom_inset(24.0, 300.0, false),
+            MOBILE_COMPOSER_BOTTOM
+        );
+    }
 }

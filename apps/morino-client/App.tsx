@@ -9,8 +9,9 @@ import {
   shellOpacity,
   skyOpacity,
 } from "@morino/kit";
-import { colorScheme, ErrorBoundary, effect, mount, platform, Text, token, View } from "nsh";
+import { colorScheme, ErrorBoundary, effect, keyboardFrame, mount, platform, safeArea, Text, token, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
+import { BackHandler } from "nsh/mobile";
 import { dispatch } from "@/host/actions";
 import {
   applyWindowMaterial,
@@ -19,6 +20,7 @@ import {
   isWindowOpen,
   markWindowHidden,
   openCloseChoice,
+  setKeyboardVisible,
   setWindowFocused,
   setWindowMode,
   titlebarHeight,
@@ -45,6 +47,8 @@ import {
   getSystemEnvironment,
   hostProfile,
   initAppStore,
+  isCompactLayout,
+  isDrawerClosing,
   isSidebarDocked,
   isSettingsOpen,
   isSidebarFullscreen,
@@ -63,6 +67,7 @@ import { bindCommands, runCommand } from "@/host/commands";
 import { bindBootstrapFailureDesktop, bindDesktop } from "@/host/desktop";
 import { getHostContext } from "@/host/context";
 import { FrameworkFeedback } from "@/surface/close/feedback";
+import { OverlayDrawerLayer } from "@/surface/views/RightDrawer";
 import { SurfaceCanvas } from "@/surface/views/SurfaceCanvas";
 
 registerModalOcclusionHandler(setDialogModalOpen);
@@ -137,6 +142,29 @@ function ShellRoot() {
     }
   });
   effect(() => {
+    if (!platform.desktop) {
+      setKeyboardVisible(keyboardFrame().height > 100);
+    }
+  });
+  effect(() => {
+    if (platform.os !== "android") return;
+    return BackHandler.on("press", () => {
+      if (isDrawerOpen() && isDrawerOverlay()) {
+        void dispatch({ type: "CloseDrawer" });
+        return true;
+      }
+      if (isSidebarOpen() && isSidebarOverlay()) {
+        void dispatch({ type: "SetSidebarOpen", open: false });
+        return true;
+      }
+      if (getMainPageId() !== null) {
+        void runCommand("shell.close");
+        return true;
+      }
+      return false;
+    });
+  });
+  effect(() => {
     const active = materialActive();
     applyWindowMaterial(active, active && materialHost() === "gpui" ? "window" : "none");
   });
@@ -183,7 +211,10 @@ function ShellRoot() {
         </View>
       )}
     >
-      <View class="relative flex-1 flex-col min-w-0 min-h-0 font-sans">
+      <View
+        class="relative flex-1 flex-col min-w-0 min-h-0 font-sans"
+        style={{ paddingTop: platform.desktop ? 0 : safeArea().top }}
+      >
         <CoreSurfacePump />
         <ShellBackground />
         <Titlebar />
@@ -202,6 +233,9 @@ function ShellRoot() {
         </View>
         <If when={(isSidebarOpen() || isSidebarOverlayClosing()) && isSidebarFullscreen()}>
           <SidebarOverlay fullscreen />
+        </If>
+        <If when={getMainPageId() === null && (isDrawerOpen() || isDrawerClosing()) && isDrawerOverlay() && isCompactLayout()}>
+          <OverlayDrawerLayer fullscreen />
         </If>
         <FrameworkFeedback />
         <ShellModals />
@@ -257,9 +291,16 @@ function BootstrapFailureWindow() {
 }
 
 function RootWindow() {
-  bindDesktop();
   bindPreferencesState();
   bindLocaleState();
+  if (!platform.desktop) {
+    return (
+      <CoreSurfaceMaterial>
+        <ShellRoot />
+      </CoreSurfaceMaterial>
+    );
+  }
+  bindDesktop();
   const height = () => titlebarHeight();
   const systemWindowControls = platform.os === "macos";
   return (

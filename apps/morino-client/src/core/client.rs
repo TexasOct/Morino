@@ -171,7 +171,6 @@ impl AppHost {
         let mut registry = base_registry();
         let services = FrameServices::default();
         Occlusion::install();
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
         super::preferences::provide(&settings);
         let mut install_ctx = ClientPluginInstall {
             backends: &mut rust_plugins,
@@ -439,7 +438,7 @@ impl ClientCore {
             })
         });
 
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         if super::process::offline_preview() {
             model.update(|m| m.status = morino_ui_workspace::snapshot::Status::NoWorkspaces);
             let frame = Rc::new(RefCell::new(host.into_frame(snapshot, [0.0; 4])));

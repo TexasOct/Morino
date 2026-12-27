@@ -1,7 +1,6 @@
 //! Panel kinds shared by window projections and desktop Surface providers.
 
 /// The drawer id and panel kind.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub const SUBAGENTS_DRAWER_KIND: &str = "morino.subagents";
 
 /// The kind of the main Session panel.

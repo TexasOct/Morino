@@ -1,3 +1,4 @@
+export { ActionSheet, ListRow, type ActionSheetProps, type ListRowProps } from "./ActionSheet";
 export { Badge, StatusDot, type StatusTone } from "./Badge";
 export { Button, type ButtonSize, type ButtonVariant } from "./Button";
 export { Card, type CardSurface } from "./Card";
@@ -12,7 +13,19 @@ export {
   type IconName,
   type IconProps,
 } from "./Icon";
+export { IconButton, type IconButtonProps, type IconButtonSize, type IconButtonTone } from "./IconButton";
+export {
+  CONTROL_SIZE,
+  deviceSize,
+  ICON_SIZE,
+  isTouchCompact,
+  responsive,
+  RESPONSIVE,
+  type DeviceSize,
+  type ResponsiveTokens,
+} from "./responsive";
 export { EmptyState, SectionHeader } from "./SectionHeader";
+export { SegmentedControl, type SegmentedControlProps, type SegmentedItem } from "./SegmentedControl";
 export { Select } from "./Select";
 export { Spinner, type SpinnerProps } from "./Spinner";
 export { Switch } from "./Switch";

@@ -106,7 +106,11 @@ export function PaneCard(props: { leafId: string }) {
       surface="pane"
       style={{ opacity: draggedAway() || previewing() ? 0 : 1, pointerEvents: draggedAway() ? "none" : "auto" }}
       class={`flex-1 flex-col min-w-0 min-h-0 overflow-hidden shadow-sm ${
-        isMultiLeaf() && isFocused() ? "border-foreground/22" : "border-border/45"
+        isCompactLayout()
+          ? "rounded-t-[20px] rounded-b-none border-x-0 border-b-0 border-border/45"
+          : isMultiLeaf() && isFocused()
+            ? "border-foreground/22"
+            : "border-border/45"
       }`}
     >
       {/* Header for active retained panel (body lives in RetainedLayer). */}

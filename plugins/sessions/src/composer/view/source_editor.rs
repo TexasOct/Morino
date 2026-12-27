@@ -180,7 +180,7 @@ fn source_editor_inner(
 
 /// UIKit already owns the live selection when the same draft is echoed.
 /// An explicit insertion or a different draft still needs a native write.
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 fn ios_selection_write(
     same_source: bool,
     same_text: bool,
@@ -200,7 +200,7 @@ fn ios_selection_write(
 /// UIKit has no AppKit editor view: the composer is NSH's own multiline text
 /// input, and this host turns its value, selection and return key into the same
 /// adoption/edit/send observations the retained binding already consumes.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn source_editor_inner(
     source: SourceEditor,
     height: Memo<f32>,
@@ -404,7 +404,7 @@ fn source_editor_inner(
 
 /// The input's props take one appearance's color; the theme resolves the
 /// adaptive pair against the current preset first.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn input_color(role: ColorRole) -> Hsla {
     let color: AdaptiveColor = morino_ui_kit::style::color(role).into();
     if dark() { color.dark } else { color.light }

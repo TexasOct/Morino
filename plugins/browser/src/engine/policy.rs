@@ -6,6 +6,7 @@
 pub enum TargetPlatform {
     MacOs,
     Ios,
+    Android,
     Windows,
     Linux,
     Other,
@@ -22,6 +23,10 @@ impl TargetPlatform {
         {
             Self::Ios
         }
+        #[cfg(target_os = "android")]
+        {
+            Self::Android
+        }
         #[cfg(target_os = "windows")]
         {
             Self::Windows
@@ -33,6 +38,7 @@ impl TargetPlatform {
         #[cfg(not(any(
             target_os = "macos",
             target_os = "ios",
+            target_os = "android",
             target_os = "windows",
             target_os = "linux"
         )))]
@@ -125,7 +131,10 @@ pub fn sanitize_version(raw: Option<&str>, fallback: &str) -> String {
 /// still recognizing an up-to-date desktop browser version.
 pub fn build_desktop_user_agent(platform: TargetPlatform, version: Option<&str>) -> String {
     match platform {
-        TargetPlatform::MacOs | TargetPlatform::Ios | TargetPlatform::Other => {
+        TargetPlatform::MacOs
+        | TargetPlatform::Ios
+        | TargetPlatform::Android
+        | TargetPlatform::Other => {
             let ver = sanitize_version(version, DEFAULT_SAFARI_VERSION);
             format!(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{ver} Safari/605.1.15"

@@ -1,5 +1,5 @@
-import { TYPE } from "@morino/kit";
 import {
+  ActionSheet,
   BrandLogo,
   GLASS_CLASS,
   glassShadow,
@@ -7,7 +7,9 @@ import {
   LAYOUT,
   MOTION,
   MOTION_CLASS,
+  RESPONSIVE,
   StatusDot,
+  TYPE,
   type IconName,
   type StatusTone,
 } from "@morino/kit";
@@ -16,7 +18,7 @@ import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar as titleBarArea } from "nsh/desktop";
 import { getAddMenuEntries, getPanelSpec } from "@/plugins/registry";
 import { asIconName } from "@morino/kit";
-import { ADD_MENU_POPUP_CLASS, AddMenuContent } from "@/surface/views/AddMenuContent";
+import { ADD_MENU_POPUP_CLASS, AddMenuContent, AddMenuSheetContent } from "@/surface/views/AddMenuContent";
 import { TopTabStrip } from "@/shell/TopTabStrip";
 import { collectLeaves } from "@/surface/model";
 import { tabGesture } from "@/surface/drag/tabGesture";
@@ -75,6 +77,7 @@ function phaseTone(phase: string): StatusTone {
 
 export function HostPill() {
   const hosts = () => workspace().hosts ?? [];
+  const hostSheetOpen = signal(false);
   const currentLabel = computed(() => {
     const filter = getHostFilter();
     const list = hosts();
@@ -102,6 +105,189 @@ export function HostPill() {
       idx: typeof extra.hostIndex === "number" ? extra.hostIndex : index,
     };
   });
+  const pillContent = (
+    <>
+      <If
+        when={selectedHost() !== null}
+        else={<StatusDot tone={anyConnected() ? "done" : "error"} size={6} />}
+      >
+        <View
+          class="flex-none rounded-full"
+          style={{
+            width: 6,
+            height: 6,
+            backgroundColor: token(hostDotToken(selectedHost()?.idx ?? 0)),
+            opacity: selectedHost()?.host.connected ? 1 : 0.45,
+          }}
+        />
+      </If>
+      <View class="flex-none">
+        <Icon
+          name={selectedHost()?.host.isRelay === true ? "cloud" : "server"}
+          size={13}
+          tintColor={token("muted-foreground")}
+        />
+      </View>
+      <Text
+        class={`min-w-0 shrink truncate ${TYPE.small} text-foreground`}
+        style={uiTypeStyle("small", { fontWeight: 500, numberOfLines: 1, textOverflow: "ellipsis" })}
+      >
+        {currentLabel()}
+      </Text>
+      <View class="flex-none" style={{ transform: [{ rotate: "180deg" }] }}>
+        <Icon name="chevron-down" size={12} tintColor={token("muted-foreground")} />
+      </View>
+    </>
+  );
+  if (isCompactLayout()) {
+    return (
+      <>
+        <BaseButton
+          testID="host-pill"
+          accessibilityLabel={t("navigator-host-menu-title")}
+          onPress={() => {
+            if (!blocked()) hostSheetOpen.set(true);
+          }}
+          class={`max-w-full min-w-0 overflow-hidden flex-row items-center gap-[5px] h-[40px] px-[12px] ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+          style={{ opacity: 1, boxShadow: glassShadow() }}
+        >
+          {pillContent}
+        </BaseButton>
+        <ActionSheet
+          testID="host-menu-sheet"
+          open={hostSheetOpen}
+          onClose={() => hostSheetOpen.set(false)}
+          title={() => t("navigator-host-menu-title")}
+          closeLabel={t("workspace-close-tab")}
+          footer={
+            <BaseButton
+              testID="host-manage-open"
+              disabled={blocked()}
+              onPress={() => {
+                if (isSurfaceBlocked()) return;
+                hostSheetOpen.set(false);
+                void dispatch({ type: "RequestManageHosts" });
+              }}
+              class={`min-h-[50px] w-full flex-row items-center gap-3 rounded-[14px] px-3.5 hover:bg-foreground/6 active:bg-foreground/10 ${MOTION_CLASS.row}`}
+            >
+              <View class="w-[20px] h-[20px] items-center justify-center flex-none">
+                <Icon name="settings-2" size={17} tintColor={token("muted-foreground")} />
+              </View>
+              <Text class={`flex-1 min-w-0 ${TYPE.ui} font-medium text-popover-foreground`}>
+                {t("navigator-host-manage")}
+              </Text>
+              <Icon name="chevron-right" size={16} tintColor={token("muted-foreground")} />
+            </BaseButton>
+          }
+        >
+          <BaseButton
+            testID="host-menu-all"
+            selected={allSelected()}
+            onPress={() => {
+              if (isSurfaceBlocked()) return;
+              hostSheetOpen.set(false);
+              void dispatch({ type: "SetHostFilter", hostKey: null });
+            }}
+            class={`min-h-[54px] w-full flex-row items-center gap-3 rounded-[14px] px-3.5 py-2.5 ${MOTION_CLASS.row} ${
+              allSelected()
+                ? "bg-selected-row border-[0.5px] border-glass-edge"
+                : "hover:bg-foreground/6 active:bg-foreground/10"
+            }`}
+            style={{ boxShadow: allSelected() ? glassShadow() : undefined }}
+          >
+            <View class="w-[20px] h-[20px] items-center justify-center flex-none">
+              <Icon
+                name="server"
+                size={17}
+                tintColor={token(allSelected() ? "foreground" : "muted-foreground")}
+              />
+            </View>
+            <View class="flex-1 min-w-0 flex-col gap-0.5">
+              <Text
+                class={`${TYPE.ui} ${allSelected() ? "font-semibold text-foreground" : "text-popover-foreground"}`}
+                style={{ numberOfLines: 1 }}
+              >
+                {t("navigator-host-all")}
+              </Text>
+              <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                {t("navigator-host-all-summary", { count: hosts().length })}
+              </Text>
+            </View>
+            <If when={allSelected()}>
+              <Icon name="check" size={16} tintColor={token("foreground")} />
+            </If>
+          </BaseButton>
+          <Each of={hosts()} key={(host) => host.key}>
+            {(host) => {
+              const isSelected = () => getHostFilter() === host().key;
+              const idx = () => {
+                const extra = host() as typeof host extends () => infer T ? T & { hostIndex?: number } : never;
+                if (typeof extra.hostIndex === "number") return extra.hostIndex;
+                const found = hosts().findIndex((h) => h.key === host().key);
+                return found >= 0 ? found : 0;
+              };
+              const isLocal = () => {
+                const extra = host() as typeof host extends () => infer T ? T & { isLocal?: boolean } : never;
+                return extra.isLocal === true || host().endpointKind === "local";
+              };
+              const subtitle = () => {
+                const roleText = t(isLocal() ? "navigator-host-local" : "navigator-host-remote");
+                const statusText = t(hostMenuPhaseLabelKey(host().phase));
+                const extra = host() as typeof host extends () => infer T ? T & { activityStale?: boolean | null } : never;
+                if (host().phase === "connected" && extra.activityStale === true) {
+                  return `${roleText} · ${statusText} · ${t("navigator-host-activity-stale")}`;
+                }
+                return `${roleText} · ${statusText}`;
+              };
+              return (
+                <BaseButton
+                  testID={`host-menu-item-${host().key}`}
+                  selected={isSelected()}
+                  onPress={() => {
+                    if (isSurfaceBlocked()) return;
+                    hostSheetOpen.set(false);
+                    void dispatch({ type: "SetHostFilter", hostKey: host().key });
+                  }}
+                  class={`min-h-[54px] w-full flex-row items-center gap-3 rounded-[14px] px-3.5 py-2.5 ${MOTION_CLASS.row} ${
+                    isSelected()
+                      ? "bg-selected-row border-[0.5px] border-glass-edge"
+                      : "hover:bg-foreground/6 active:bg-foreground/10"
+                  }`}
+                  style={{ boxShadow: isSelected() ? glassShadow() : undefined }}
+                >
+                  <View class="w-[20px] h-[20px] items-center justify-center flex-none">
+                    <View
+                      class={`rounded-full ${hostDotClass(idx())}`}
+                      style={{ width: 8, height: 8, opacity: host().connected ? 1 : 0.45 }}
+                    />
+                  </View>
+                  <View class="flex-1 min-w-0 flex-col gap-0.5">
+                    <Text
+                      class={`${TYPE.ui} ${isSelected() ? "font-semibold text-foreground" : "text-popover-foreground"}`}
+                      style={{ numberOfLines: 1 }}
+                    >
+                      {host().hostname || host().label}
+                    </Text>
+                    <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                      {subtitle()}
+                    </Text>
+                  </View>
+                  <If when={host().isRelay === true}>
+                    <View testID={`host-menu-relay-icon-${host().key}`} class="flex-none">
+                      <Icon name="cloud" size={14} tintColor={token("muted-foreground")} />
+                    </View>
+                  </If>
+                  <If when={isSelected()}>
+                    <Icon name="check" size={16} tintColor={token("foreground")} />
+                  </If>
+                </BaseButton>
+              );
+            }}
+          </Each>
+        </ActionSheet>
+      </>
+    );
+  }
   return (
     <Menu
       open={blocked() ? false : null}
@@ -114,39 +300,10 @@ export function HostPill() {
           testID="host-pill"
           desktop={{ windowDrag: false }}
           accessibilityLabel={t("navigator-host-menu-title")}
-          class={`h-[30px] max-w-full min-w-0 overflow-hidden flex-row items-center gap-[5px] px-[9px] ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+          class={`max-w-full min-w-0 overflow-hidden flex-row items-center gap-[5px] h-[30px] px-[9px] ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
           style={{ opacity: 1, boxShadow: glassShadow() }}
         >
-          <If
-            when={selectedHost() !== null}
-            else={<StatusDot tone={anyConnected() ? "done" : "error"} size={6} />}
-          >
-            <View
-              class="flex-none rounded-full"
-              style={{
-                width: 6,
-                height: 6,
-                backgroundColor: token(hostDotToken(selectedHost()?.idx ?? 0)),
-                opacity: selectedHost()?.host.connected ? 1 : 0.45,
-              }}
-            />
-          </If>
-          <View class="flex-none">
-            <Icon
-              name={selectedHost()?.host.isRelay === true ? "cloud" : "server"}
-              size={13}
-              tintColor={token("muted-foreground")}
-            />
-          </View>
-          <Text
-            class={`min-w-0 shrink truncate ${TYPE.small} text-foreground`}
-            style={uiTypeStyle("small", { fontWeight: 500, numberOfLines: 1, textOverflow: "ellipsis" })}
-          >
-            {currentLabel()}
-          </Text>
-          <View class="flex-none" style={{ transform: [{ rotate: "180deg" }] }}>
-            <Icon name="chevron-down" size={12} tintColor={token("muted-foreground")} />
-          </View>
+          {pillContent}
         </View>
       }
       popupClass={`min-w-[236px] max-w-[300px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
@@ -451,6 +608,8 @@ function MobileTitlebar() {
   const page = () => getMainPageId();
   const showingPage = () => page() !== null;
   const hasWorkspace = () => workspace().selectedWorkspaceKey !== null;
+  const tabSheetOpen = signal(false);
+  const addSheetOpen = signal(false);
   const title = () => {
     if (page() === "settings") return t("settings-title");
     const key = workspace().selectedWorkspaceKey;
@@ -472,46 +631,205 @@ function MobileTitlebar() {
     return snap.serverHostname ?? host?.hostname ?? host?.label ?? "";
   };
   const isSettings = () => page() === "settings";
+  const openTabs = computed(() => getOpenPanels());
+  const addMenuEntries = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
+  const currentActiveId = () => activePanel()?.id ?? null;
+  const tabIconName = (kind: string, fallback?: string): IconName => {
+    const spec = getPanelSpec(kind);
+    return asIconName(fallback || spec?.icon || "stack");
+  };
   return (
     <View
       testID="shell-titlebar-mobile"
-      class={`flex-1 flex-row items-center gap-2 min-w-0 ${usesCustomWindowControls() ? "pl-3 pr-1" : "px-3"}`}
+      class={`flex-1 flex-row items-center gap-1 min-w-0 ${usesCustomWindowControls() ? "pl-3 pr-1" : "pl-2.5 pr-2"}`}
     >
       <BaseButton
         testID="mobile-workspace-trigger"
         accessibilityLabel={t("navigator-current-workspace-sessions")}
         onPress={() => void runCommand(isSettings() ? "shell.close" : "shell.sidebar")}
-        class={`flex-1 flex-row items-center gap-2 min-w-0 rounded-[10px] px-1 py-1 hover:bg-foreground/6 ${MOTION_CLASS.button}`}
+        class={`flex-1 flex-row items-center gap-2 min-w-0 min-h-[44px] rounded-[12px] px-2 py-1 hover:bg-glass-fill-hover ${MOTION_CLASS.button}`}
       >
-        <If when={isSettings()} else={<StatusDot tone={phaseTone(workspace().linkPhase)} size={7} />}>
-          <View class="h-9 w-9 items-center justify-center rounded-[8px]">
+        <If
+          when={isSettings()}
+          else={
+            <If
+              when={hasWorkspace()}
+              else={<BrandLogo size={RESPONSIVE.mobileBrandHeaderLogo} />}
+            >
+              <StatusDot tone={phaseTone(workspace().linkPhase)} size={7} />
+            </If>
+          }
+        >
+          <View class="h-8 w-8 items-center justify-center rounded-full">
             <Icon name="chevron-left" size={18} tintColor={token("foreground")} />
           </View>
         </If>
         <View class="flex-col min-w-0 flex-1">
-          <Text testID="mobile-titlebar-title" class="text-foreground" style={{ numberOfLines: 1, fontSize: isSettings() ? 16 : 14, lineHeight: isSettings() ? 21 : undefined, fontWeight: isSettings() ? 600 : undefined }}>
+          <Text
+            testID="mobile-titlebar-title"
+            class="text-foreground"
+            style={{ numberOfLines: 1, fontSize: 17, lineHeight: 22, fontWeight: 600 }}
+          >
             {title()}
           </Text>
-          <If when={!isSettings()}>
-            <Text testID="mobile-titlebar-subtitle" class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+          <If when={!isSettings() && subtitle().length > 0}>
+            <Text
+              testID="mobile-titlebar-subtitle"
+              class={`${TYPE.mobileMeta} text-muted-foreground`}
+              style={{ numberOfLines: 1 }}
+            >
               {subtitle()}
             </Text>
           </If>
         </View>
       </BaseButton>
+      <If when={!showingPage() && !hasWorkspace()}>
+        <View class="flex-row items-center flex-none">
+          <BaseButton
+            testID="mobile-titlebar-hosts"
+            accessibilityLabel={t("navigator-host-manage")}
+            onPress={() => void dispatch({ type: "RequestManageHosts" })}
+            class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`}
+          >
+            <Icon name="server" size={19} tintColor={token("muted-foreground")} />
+          </BaseButton>
+        </View>
+      </If>
       <If when={!showingPage() && hasWorkspace()}>
-        <BaseButton
-          testID="mobile-titlebar-tools"
-          accessibilityLabel={t("shell-show-inspector")}
-          onPress={() => void runCommand("shell.inspector")}
-          class={`h-[32px] w-[32px] items-center justify-center rounded-[9px] hover:bg-hover/80 ${MOTION_CLASS.iconButton}`}
-        >
-          <Icon
-            name={isDrawerOpen() ? "panel-right-fill" : "panel-right"}
-            size={17}
-            tintColor={token(isDrawerOpen() ? "foreground" : "muted-foreground")}
-          />
-        </BaseButton>
+        <View class="flex-row items-center flex-none">
+          <BaseButton
+            testID="mobile-tab-count-trigger"
+            accessibilityLabel={t("navigator-current-workspace-sessions")}
+            onPress={() => {
+              if (!isSurfaceBlocked()) tabSheetOpen.set(true);
+            }}
+            class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`}
+          >
+            <View class="min-w-[17px] h-[17px] px-1 items-center justify-center rounded-[4.5px] border-[1.5px] border-muted-foreground">
+              <Text
+                class="text-[11.5px] leading-[13px] font-semibold text-foreground"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {String(openTabs().length)}
+              </Text>
+            </View>
+          </BaseButton>
+          <ActionSheet
+            testID="mobile-tabs-sheet"
+            open={tabSheetOpen}
+            onClose={() => tabSheetOpen.set(false)}
+            title={() => t("navigator-current-workspace-sessions")}
+            closeLabel={t("workspace-close-tab")}
+          >
+            <If
+              when={openTabs().length > 0}
+              else={
+                <View class="px-3 py-8 items-center">
+                  <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                    {t("shell-no-sessions-detail")}
+                  </Text>
+                </View>
+              }
+            >
+              <Each of={openTabs()} key={(tab) => tab.id}>
+                {(tab) => {
+                  const selected = () => currentActiveId() === tab().id;
+                  const statusTone = (): StatusTone =>
+                    tab().status === "error" ? "error" : tab().status === "done" ? "done" : "running";
+                  return (
+                    <View
+                      class={`flex-row items-center gap-1 min-h-[54px] rounded-[14px] pl-3.5 pr-2 ${
+                        selected() ? "border-[0.5px] border-glass-edge bg-selected-row" : "hover:bg-glass-fill"
+                      }`}
+                      style={{ boxShadow: selected() ? glassShadow() : undefined }}
+                    >
+                      <BaseButton
+                        testID={`mobile-tab-item-${tab().id}`}
+                        onPress={() => {
+                          tabSheetOpen.set(false);
+                          void dispatch({ type: "FocusPanel", resource: tab().id });
+                        }}
+                        class="flex-1 min-w-0 flex-row items-center gap-2.5 py-2.5 pr-1"
+                      >
+                        <View class="w-[18px] h-[18px] items-center justify-center flex-none">
+                          <If
+                            when={tab().status !== "idle"}
+                            else={
+                              <Icon
+                                name={tabIconName(tab().kind, tab().icon)}
+                                size={17}
+                                tintColor={token(selected() ? "foreground" : "muted-foreground")}
+                              />
+                            }
+                          >
+                            <StatusDot tone={statusTone()} size={7} />
+                          </If>
+                        </View>
+                        <Text
+                          class={`flex-1 min-w-0 truncate ${TYPE.ui} ${selected() ? "font-semibold text-foreground" : "text-popover-foreground"}`}
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {tab().title}
+                        </Text>
+                        <If when={selected()}>
+                          <Icon name="check" size={16} tintColor={token("foreground")} />
+                        </If>
+                      </BaseButton>
+                      <BaseButton
+                        testID={`mobile-tab-close-${tab().id}`}
+                        accessibilityLabel={t("workspace-close-tab")}
+                        onPress={() => {
+                          const closingLast = openTabs().length <= 1;
+                          void dispatch({ type: "ClosePanel", resource: tab().id });
+                          if (closingLast) tabSheetOpen.set(false);
+                        }}
+                        class={`h-10 w-10 items-center justify-center rounded-full hover:bg-glass-fill-hover flex-none ${MOTION_CLASS.iconButton}`}
+                      >
+                        <Icon name="close" size={16} tintColor={token("muted-foreground")} />
+                      </BaseButton>
+                    </View>
+                  );
+                }}
+              </Each>
+            </If>
+          </ActionSheet>
+          <BaseButton
+            testID="mobile-add-tab-trigger"
+            accessibilityLabel={t("workspace-new-pane")}
+            onPress={() => {
+              if (!isSurfaceBlocked()) addSheetOpen.set(true);
+            }}
+            class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`}
+          >
+            <Icon name="plus" size={20} tintColor={token("muted-foreground")} />
+          </BaseButton>
+          <ActionSheet
+            testID="mobile-add-sheet"
+            open={addSheetOpen}
+            onClose={() => addSheetOpen.set(false)}
+            title={() => t("workspace-new-pane")}
+            closeLabel={t("workspace-close-tab")}
+          >
+            <AddMenuSheetContent
+              entries={addMenuEntries}
+              placement="newStage"
+              testIdPrefix="mobile-add"
+              onSelect={() => addSheetOpen.set(false)}
+            />
+          </ActionSheet>
+          <BaseButton
+            testID="mobile-titlebar-tools"
+            accessibilityLabel={t("shell-show-inspector")}
+            onPress={() => void runCommand("shell.inspector")}
+            class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`}
+          >
+            <Icon
+              name={isDrawerOpen() ? "panel-right-fill" : "panel-right"}
+              size={20}
+              tintColor={token(isDrawerOpen() ? "foreground" : "muted-foreground")}
+            />
+          </BaseButton>
+        </View>
       </If>
     </View>
   );

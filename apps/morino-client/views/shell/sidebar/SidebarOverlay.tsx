@@ -1,6 +1,5 @@
-import { LAYOUT, MOTION, TYPE } from "@morino/kit";
-import { cleanup, effect, reduceMotion, signal, Text, token, View } from "nsh";
-import { Icon } from "@morino/kit";
+import { BrandLogo, Icon, LAYOUT, MOTION, RESPONSIVE, TYPE } from "@morino/kit";
+import { cleanup, effect, reduceMotion, safeArea, signal, Text, token, View } from "nsh";
 import { SettingsSidebar, Sidebar } from "@/shell/sidebar/Sidebar";
 import {
   dismissSidebarOverlay,
@@ -130,20 +129,24 @@ export function SidebarOverlay(props: { fullscreen?: boolean }) {
       >
         {props.fullscreen ? (
           <>
-            <View class="flex-row items-center justify-between px-2 pt-2 flex-none">
-              <Text class={`${TYPE.workspace} font-semibold text-foreground px-2`}>Morino</Text>
+            <View
+              class="flex-row items-center justify-between pl-4 pr-2 pb-1 flex-none"
+              style={{ paddingTop: Math.max(12, safeArea().top + 6) }}
+            >
+              <View class="flex-row items-center gap-2.5">
+                <BrandLogo size={RESPONSIVE.mobileBrandHeaderLogo} />
+                <Text class={`${TYPE.display} font-semibold text-foreground`}>Morino</Text>
+              </View>
               <View
                 testID="mobile-sidebar-close"
                 accessibilityLabel={t("shell-hide-sidebar")}
-                class="h-8 w-8 items-center justify-center rounded-full hover:bg-hover/80"
+                class="h-10 w-10 items-center justify-center rounded-full hover:bg-glass-fill-hover"
                 onPress={() => dismissSidebarOverlay()}
               >
-                <Icon name="close" size={15} tintColor={token("muted-foreground")} />
+                <Icon name="close" size={16} tintColor={token("muted-foreground")} />
               </View>
             </View>
-            <If when={isSettingsOpen()} else={<Sidebar />}>
-              <SettingsSidebar fullWidth />
-            </If>
+            <Sidebar />
           </>
         ) : (
           <If when={isSettingsOpen()} else={<Sidebar />}>

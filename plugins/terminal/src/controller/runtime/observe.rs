@@ -73,7 +73,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
     let mut fresh_parser = true;
     let mut eof = None;
     let mut barrier_sent = false;
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let mut snapshot_since: Option<Instant> = None;
     loop {
         if crate::memory::enabled() {
@@ -105,7 +104,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             state.dirty.store(true, Ordering::Release);
             return Ok(());
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let Some(stream) = &state.termini {
             if stream.snapshot_requested() {
                 snapshot_since.get_or_insert_with(Instant::now);
@@ -159,7 +157,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 };
                 if crate::clear::primary(&mut term.lock_or_recover()) {
                     state.images.clear();
-                    #[cfg(any(target_os = "macos", target_os = "ios"))]
                     if let Some(stream) = &state.termini {
                         stream.mark_clear();
                     }
@@ -204,7 +201,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
         let mut output = match remote.try_pull(cursor) {
             Ok(Some(output)) => output,
             Ok(None) => {
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
                 let snapshot_waiting = if let Some(since) = snapshot_since {
                     let now = Instant::now();
                     let elapsed = now.saturating_duration_since(since);
@@ -222,8 +218,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 } else {
                     false
                 };
-                #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-                let snapshot_waiting = false;
                 let deadline = if remote.event_driven() {
                     if snapshot_waiting {
                         Some(Instant::now() + TURN)
@@ -298,7 +292,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             state.dirty.store(true, Ordering::Release);
         }
         if fresh_parser {
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
             if let Some(stream) = &state.termini {
                 stream.reset(&output.replay_prelude);
             }
@@ -329,7 +322,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     // later reaches the parser inside a synchronized update.
                     let settled = capture.feed(chunk, &mut |bytes| {
                         if !bytes.is_empty() {
-                            #[cfg(any(target_os = "macos", target_os = "ios"))]
                             if let Some(stream) = &state.termini {
                                 stream.append(bytes);
                             }
@@ -417,7 +409,6 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             PtyStatus::Failed { detail } => return Err(bounded(detail)),
         }
         parsed(remote, cursor, &parser)?;
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let Some(since) = snapshot_since {
             let elapsed = Instant::now().saturating_duration_since(since);
             if (!fresh_parser && parser.sync_bytes_count() == 0)
@@ -453,7 +444,6 @@ fn segments(bytes: &[u8]) -> Vec<&[u8]> {
     segments
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn publish_snapshot(state: &Arc<State>, term: &Arc<Mutex<Term<TerminalEvents>>>) {
     let Some(stream) = &state.termini else {
         return;

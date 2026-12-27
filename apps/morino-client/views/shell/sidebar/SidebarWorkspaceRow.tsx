@@ -1,4 +1,4 @@
-import { glassLiftedShadow, Icon, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
+import { ActionSheet, glassLiftedShadow, Icon, ICON_SIZE, ListRow, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type WorkspaceSummary } from "morino-client/native";
@@ -227,9 +227,80 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
     orderMeta,
     (target, after) => reorderWorkspaces(ws().projectId, ws().key, target, after),
     canReorder,
+    { longPress: compact },
   );
   const dragging = () => sidebarOrderDragging(orderMeta());
   const showActions = () => (hovered() || optionsOpen() || compact()) && !dragging();
+  const closeOptions = () => optionsOpen.set(false);
+  const worktreeLabel = () =>
+    meta().linkedWorktree && meta().worktree
+      ? meta().worktree!.split(/[\\/]/).pop() ?? meta().worktree!
+      : t("navigator-worktree-main");
+  const renderWorkspaceButton = () => (
+    <BaseButton
+      testID={`sidebar-workspace-${ws().key}`}
+      selected={selected()}
+      disabled={isSurfaceBlocked() || !hostOnline()}
+      disabledStyle={{ opacity: 1 }}
+      accessibilityLabel={accessibility()}
+      onPress={() => {
+        if (order.shouldSuppressPress() || isSurfaceBlocked() || !hostOnline()) return;
+        void dispatch({ type: "SwitchWorkspace", workspaceKey: ws().key });
+      }}
+      class={`w-full flex-col items-stretch gap-[4px] min-h-[38px] rounded-[10px] border-[0.5px] pl-[11.5px] py-[8px] ${MOTION_CLASS.row} ${
+        dragging()
+          ? "border-glass-edge bg-secondary shadow-md"
+          : selected()
+            ? "border-glass-edge bg-selected-row"
+            : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"
+      }`}
+      style={{
+        paddingRight: showActions() ? (compact() ? 42 : 34) : 11.5,
+        boxShadow: selected() && !dragging() ? glassLiftedShadow() : undefined,
+      }}
+    >
+      <View class="flex-row items-center min-w-0">
+        <AnimatedWorkspaceStatusSlot
+          activity={() => status().activity}
+          tone={() => status().tone}
+        />
+        <View
+          class="flex-1 min-w-0 overflow-hidden"
+          tooltip={sidebarTooltip(() => ws().title)}
+        >
+          <Text
+            class={`w-full ${TYPE.workspace} ${selected() || hovered() ? "text-foreground" : "text-foreground/90"}`}
+            style={uiTypeStyle("workspace", {
+              numberOfLines: 1,
+              fontWeight: selected() ? 520 : undefined,
+            })}
+          >
+            {ws().title}
+          </Text>
+        </View>
+      </View>
+      <If when={metadataParts().length > 0}>
+        <View
+          class="flex-row items-center gap-2.5 min-w-0 overflow-hidden"
+          tooltip={sidebarTooltip(() => metadataParts().map((fact) => fact.text).join(" · "))}
+        >
+          <Each of={metadataParts()} key={(fact) => `${fact.icon}:${fact.text}`}>
+            {(fact) => (
+              <View class="flex-row items-center gap-1 min-w-0">
+                <Icon name={fact().icon} size={12} tintColor={token("muted-foreground")} />
+                <Text
+                  class={`${TYPE.workspaceMetadata} text-muted-foreground`}
+                  style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
+                >
+                  {fact().text}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+    </BaseButton>
+  );
   return (
     <View
       ref={order.target}
@@ -242,80 +313,18 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
       >
-        <View {...(compact() ? {} : order.handlers)} class="w-full">
-          <ContextMenu
-            disabled={isSurfaceBlocked()}
-            trigger={
-              <BaseButton
-                testID={`sidebar-workspace-${ws().key}`}
-                selected={selected()}
-                disabled={isSurfaceBlocked() || !hostOnline()}
-                disabledStyle={{ opacity: 1 }}
-                accessibilityLabel={accessibility()}
-                onPress={() => {
-                  if (isSurfaceBlocked() || !hostOnline()) return;
-                  void dispatch({ type: "SwitchWorkspace", workspaceKey: ws().key });
-                }}
-                class={`w-full flex-col items-stretch gap-[4px] min-h-[38px] rounded-[10px] border-[0.5px] pl-[11.5px] py-[8px] ${MOTION_CLASS.row} ${
-                  dragging()
-                    ? "border-glass-edge bg-secondary shadow-md"
-                    : selected()
-                      ? "border-glass-edge bg-selected-row"
-                      : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"
-                }`}
-                style={{
-                  paddingRight: showActions() ? (compact() ? 86 : 34) : 11.5,
-                  boxShadow: selected() && !dragging() ? glassLiftedShadow() : undefined,
-                }}
-              >
-                <View class="flex-row items-center min-w-0">
-                  <AnimatedWorkspaceStatusSlot
-                    activity={() => status().activity}
-                    tone={() => status().tone}
-                  />
-                  <View
-                    class="flex-1 min-w-0 overflow-hidden"
-                    tooltip={sidebarTooltip(() => ws().title)}
-                  >
-                    <Text
-                      class={`w-full ${TYPE.workspace} ${selected() || hovered() ? "text-foreground" : "text-foreground/90"}`}
-                      style={uiTypeStyle("workspace", {
-                        numberOfLines: 1,
-                        fontWeight: selected() ? 520 : undefined,
-                      })}
-                    >
-                      {ws().title}
-                    </Text>
-                  </View>
-                </View>
-                <If when={metadataParts().length > 0}>
-                  <View
-                    class="flex-row items-center gap-2.5 min-w-0 overflow-hidden"
-                    tooltip={sidebarTooltip(() => metadataParts().map((fact) => fact.text).join(" · "))}
-                  >
-                    <Each of={metadataParts()} key={(fact) => `${fact.icon}:${fact.text}`}>
-                      {(fact) => (
-                        <View class="flex-row items-center gap-1 min-w-0">
-                          <Icon name={fact().icon} size={12} tintColor={token("muted-foreground")} />
-                          <Text
-                            class={`${TYPE.workspaceMetadata} text-muted-foreground`}
-                            style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
-                          >
-                            {fact().text}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </If>
-              </BaseButton>
-            }
-            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
-            popupStartingClass={MOTION_CLASS.menuStartingDown}
-            popupEndingClass={MOTION_CLASS.menuEndingDown}
-          >
-            <WorkspaceRowMenuItems ws={ws} />
-          </ContextMenu>
+        <View {...order.handlers} class="w-full">
+          <If when={!compact()} else={renderWorkspaceButton()}>
+            <ContextMenu
+              disabled={isSurfaceBlocked()}
+              trigger={renderWorkspaceButton()}
+              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupStartingClass={MOTION_CLASS.menuStartingDown}
+              popupEndingClass={MOTION_CLASS.menuEndingDown}
+            >
+              <WorkspaceRowMenuItems ws={ws} />
+            </ContextMenu>
+          </If>
         </View>
         <View
           class={`absolute right-[4px] top-0 bottom-0 flex-row items-center justify-center gap-0.5 ${MOTION_CLASS.hoverActions} ${
@@ -323,41 +332,122 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
           }`}
           style={{ pointerEvents: showActions() ? "auto" : "none" }}
         >
-          <Menu
-            open={isSurfaceBlocked() ? false : null}
-            onOpenChange={(event) => optionsOpen.set(event.open)}
-            placement="bottom"
-            align="start"
-            offset={4}
-            trigger={
-              <View
+          <If
+            when={!compact()}
+            else={
+              <BaseButton
                 testID={`sidebar-workspace-options-${ws().key}`}
                 accessibilityLabel={t("navigator-workspace-options")}
-                tooltip={sidebarTooltip(() => t("navigator-workspace-options"))}
-                class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
-                style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
+                disabled={isSurfaceBlocked()}
+                onPress={() => optionsOpen.set(true)}
+                class={`h-[32px] w-[32px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
               >
-                <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
-              </View>
+                <Icon name="dots" size={ICON_SIZE.sm()} tintColor={token("muted-foreground")} />
+              </BaseButton>
             }
-            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
-            popupStartingClass={MOTION_CLASS.menuStartingDown}
-            popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
-            <WorkspaceRowMenuItems ws={ws} />
-          </Menu>
-          <If when={compact() && canReorder()}>
-            <View
-              {...order.handlers}
-              testID="sidebar-drag-handle"
-              accessibilityLabel={t("navigator-reorder-workspace")}
-              class="h-[36px] w-[36px] items-center justify-center rounded-full flex-none"
+            <Menu
+              open={isSurfaceBlocked() ? false : null}
+              onOpenChange={(event) => optionsOpen.set(event.open)}
+              placement="bottom"
+              align="start"
+              offset={4}
+              trigger={
+                <View
+                  testID={`sidebar-workspace-options-${ws().key}`}
+                  accessibilityLabel={t("navigator-workspace-options")}
+                  tooltip={sidebarTooltip(() => t("navigator-workspace-options"))}
+                  class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+                  style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
+                >
+                  <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
+                </View>
+              }
+              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupStartingClass={MOTION_CLASS.menuStartingDown}
+              popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
-              <Icon name="grip-vertical" size={16} tintColor={token(dragging() ? "foreground" : "muted-foreground")} />
-            </View>
+              <WorkspaceRowMenuItems ws={ws} />
+            </Menu>
           </If>
         </View>
       </View>
+      <If when={compact()}>
+        <ActionSheet
+          testID={`sidebar-workspace-sheet-${ws().key}`}
+          open={optionsOpen}
+          onClose={closeOptions}
+          title={() => ws().title}
+          closeLabel={t("common-close")}
+        >
+          <View class="flex-col gap-1.5 rounded-[12px] bg-inset/55 px-3.5 py-2.5 mb-1">
+            <If when={Boolean(meta().branch)}>
+              <WorkspaceContextMetaRow
+                icon="git-branch"
+                label={t("navigator-context-branch")}
+                value={meta().branch!}
+              />
+            </If>
+            <If when={Boolean(hostDisplayName())}>
+              <WorkspaceContextMetaRow
+                icon="server"
+                label={t("navigator-context-host")}
+                value={hostDisplayName()}
+              />
+            </If>
+            <WorkspaceContextMetaRow
+              icon="worktree"
+              label={t("navigator-context-worktree")}
+              value={worktreeLabel()}
+            />
+          </View>
+          <ListRow
+            testID="sidebar-workspace-rename"
+            title={t("navigator-rename-workspace")}
+            leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            disabled={isSurfaceBlocked() || !hostOnline()}
+            onPress={() => {
+              closeOptions();
+              openProjectActionDialog({ kind: "rename-workspace", workspaceKey: ws().key, title: ws().title });
+            }}
+          />
+          <ListRow
+            testID="sidebar-workspace-archive"
+            title={t("navigator-archive-workspace")}
+            leading={<Icon name="inbox" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            disabled={isSurfaceBlocked() || !hostOnline()}
+            onPress={() => {
+              closeOptions();
+              void dispatch({ type: "ArchiveWorkspace", workspaceKey: ws().key }).then((ok) => {
+                if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });
+              });
+            }}
+          />
+          <View class="my-1 mx-2 h-px bg-border/55" />
+          <ListRow
+            testID="sidebar-workspace-copy-path"
+            title={t("common-copy-path")}
+            leading={<Icon name="copy" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            disabled={isSurfaceBlocked()}
+            onPress={() => {
+              closeOptions();
+              MorinoRuntime.copyText(ws().rootPath);
+            }}
+          />
+          <If when={isLocalHost(workspace(), ws().hostKey)}>
+            <ListRow
+              testID="sidebar-workspace-reveal"
+              title={t("navigator-open-project-folder")}
+              leading={<Icon name="folder-open" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+              disabled={isSurfaceBlocked()}
+              onPress={() => {
+                closeOptions();
+                MorinoRuntime.revealInFinder(ws().rootPath);
+              }}
+            />
+          </If>
+        </ActionSheet>
+      </If>
     </View>
   );
 }

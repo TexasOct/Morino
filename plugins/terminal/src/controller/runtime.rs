@@ -57,7 +57,6 @@ const EXITED_TURN: Duration = Duration::from_millis(200);
 
 struct State {
     images: Arc<Store>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: Option<Arc<crate::termini::Stream>>,
     dirty: AtomicBool,
     sync_pending: AtomicUsize,
@@ -236,7 +235,6 @@ impl Runtime {
             terminal,
             TerminalSize::default(),
             Arc::new(Store::default()),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
             None,
         )
     }
@@ -247,7 +245,7 @@ impl Runtime {
         terminal: WorkspaceTerminalId,
         size: TerminalSize,
         images: Arc<Store>,
-        #[cfg(any(target_os = "macos", target_os = "ios"))] termini: Option<
+        termini: Option<
             Arc<crate::termini::Stream>,
         >,
     ) -> Result<Arc<Self>, TerminalStartError> {
@@ -261,7 +259,6 @@ impl Runtime {
         let input = InputSender { queue, wake };
         let state = Arc::new(State {
             images,
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
             termini,
             dirty: AtomicBool::new(true),
             sync_pending: AtomicUsize::new(0),
@@ -647,7 +644,6 @@ pub(super) struct ScopedFactory {
     attached: Option<u64>,
     initial_size: TerminalSize,
     images: Option<Arc<Store>>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: Option<Arc<crate::termini::Stream>>,
 }
 
@@ -659,7 +655,6 @@ impl ScopedFactory {
             attached: None,
             initial_size: TerminalSize::default(),
             images: None,
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
             termini: None,
         }
     }
@@ -671,7 +666,6 @@ impl ScopedFactory {
             attached: Some(terminal),
             initial_size: TerminalSize::default(),
             images: None,
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
             termini: None,
         }
     }
@@ -688,7 +682,6 @@ impl ScopedFactory {
         self
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn with_termini(mut self, stream: Option<Arc<crate::termini::Stream>>) -> Self {
         self.termini = stream;
         self
@@ -724,7 +717,6 @@ impl TerminalFactory for ScopedFactory {
             self.scope.terminal().clone(),
             size,
             self.images.unwrap_or_else(|| Arc::new(Store::default())),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
             self.termini,
         )
     }

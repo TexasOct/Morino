@@ -36,7 +36,7 @@ export function MainPage() {
             <View
               testID={`main-page-surface-${panelKind}`}
               class={`flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-pane ${
-                isCompactLayout() ? "" : "rounded-[12px] shadow-sm"
+                isCompactLayout() ? "rounded-t-[20px]" : "rounded-[12px] shadow-sm"
               }`}
             >
               {panelContent}

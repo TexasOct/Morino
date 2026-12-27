@@ -40,7 +40,7 @@ impl DaemonTarget {
         Self::Local(profile)
     }
 
-    #[cfg(any(test, target_os = "ios"))]
+    #[cfg(any(test, target_os = "ios", target_os = "android"))]
     pub(crate) fn attach(socket: impl Into<PathBuf>) -> Self {
         Self::Local(LocalProfile::attach(socket))
     }
@@ -63,7 +63,7 @@ impl DaemonTarget {
         Self::Connector(connector)
     }
 
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     pub(crate) fn ios_attach_default() -> Self {
         Self::attach(default_socket_path())
     }
@@ -223,19 +223,11 @@ pub fn managed_profile_from_environment() -> LocalProfile {
     LocalProfile::managed(default_socket_path(), launch)
 }
 
-/// Whether the iOS shell renders without dialing. Simulator builds default to
-/// the offline style preview (`MORINO_IOS_OFFLINE_PREVIEW=0` dials the
-/// attach-only profile instead). Physical iOS device builds default to online
-/// attach mode so SpringBoard launches can pair and connect to remote daemons
-/// (`MORINO_IOS_OFFLINE_PREVIEW=1` opts into the offline preview).
-#[cfg(target_os = "ios")]
+/// Whether the mobile shell renders without dialing. Both simulator and
+/// device builds default to online attach mode so users can pair and connect
+/// to remote daemons over LAN or WAN relay (`MORINO_IOS_OFFLINE_PREVIEW=1` opts
+/// into the offline preview).
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) fn ios_offline_preview() -> bool {
-    #[cfg(target_abi = "sim")]
-    {
-        std::env::var_os("MORINO_IOS_OFFLINE_PREVIEW").is_none_or(|value| value != "0")
-    }
-    #[cfg(not(target_abi = "sim"))]
-    {
-        std::env::var_os("MORINO_IOS_OFFLINE_PREVIEW").is_some_and(|value| value == "1")
-    }
+    std::env::var_os("MORINO_IOS_OFFLINE_PREVIEW").is_some_and(|value| value == "1")
 }

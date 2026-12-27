@@ -26,9 +26,9 @@ pub(super) fn prepare_directory(
     directory: &Path,
     sync: impl Fn(&Path) -> std::io::Result<()>,
 ) -> Result<(), ProfileError> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     let sandbox_root = morino_paths::private::ios_sandbox_root(directory);
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let sandbox_root: Option<std::path::PathBuf> = None;
     prepare_directory_with_sandbox(directory, sandbox_root.as_deref(), sync)
 }

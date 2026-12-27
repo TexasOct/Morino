@@ -1,6 +1,13 @@
-import { glassShadow, Icon, MOTION_CLASS, TYPE, type IconName } from "@morino/kit";
+import {
+  glassShadow,
+  Icon,
+  ICON_SIZE,
+  IconButton,
+  isTouchCompact,
+  TYPE,
+  type IconName,
+} from "@morino/kit";
 import { Text, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import type { LineStatsDto, RefPillDto } from "../state/types";
 import { branchLaneToken, colorToken, GIT_DIM, initialsOf, type GitUiColorToken } from "./tokens";
 
@@ -40,13 +47,17 @@ export function RefPill(props: {
 
   return (
     <View
-      class={`flex-row items-center flex-none rounded-[5px] gap-1 px-1.5 ${
-        props.compact ? "h-[18px]" : "h-[20px]"
+      class={`flex-row items-center flex-none rounded-[5px] gap-1 ${
+        isTouchCompact()
+          ? "h-[24px] px-2"
+          : props.compact
+            ? "h-[18px] px-1.5"
+            : "h-[20px] px-1.5"
       } ${tintBg()}`}
     >
-      <Icon name={iconName()} size={11} tintColor={colorToken(tintToken())} />
+      <Icon name={iconName()} size={ICON_SIZE.xs()} tintColor={colorToken(tintToken())} />
       <Text
-        class={`${TYPE.caption} font-semibold truncate`}
+        class={`${isTouchCompact() ? TYPE.micro : TYPE.caption} font-semibold truncate`}
         style={{
           color: colorToken(tintToken()),
           fontVariant: ["tabular-nums"],
@@ -77,7 +88,9 @@ export function BranchChip(props: {
   return (
     <View
       testID={props.testID}
-      class="h-[24px] flex-row items-center flex-none gap-1 rounded-full border-[0.5px] border-glass-edge bg-glass-fill px-2.5"
+      class={`flex-row items-center flex-none gap-1 rounded-full border-[0.5px] border-glass-edge bg-glass-fill ${
+        isTouchCompact() ? "h-[30px] px-3" : "h-[24px] px-2.5"
+      }`}
       style={{
         boxShadow: glassShadow(),
         ...(props.maxWidth ? { maxWidth: props.maxWidth } : {}),
@@ -85,11 +98,11 @@ export function BranchChip(props: {
     >
       <Icon
         name={props.icon ?? "git-branch"}
-        size={12}
+        size={ICON_SIZE.xs()}
         tintColor={colorToken(colorTok())}
       />
       <Text
-        class={`${TYPE.caption} font-medium truncate`}
+        class={`${isTouchCompact() ? TYPE.secondary : TYPE.caption} font-medium truncate`}
         style={{
           color: colorToken(colorTok()),
           numberOfLines: 1,
@@ -120,8 +133,15 @@ export function StatusChip(props: {
     }
   };
   return (
-    <View class={`h-[20px] flex-row items-center flex-none rounded-full px-2 ${cls()}`}>
-      <Text class={`${TYPE.caption} font-medium truncate`} style={{ numberOfLines: 1 }}>
+    <View
+      class={`flex-row items-center flex-none rounded-full ${
+        isTouchCompact() ? "h-[24px] px-2.5" : "h-[20px] px-2"
+      } ${cls()}`}
+    >
+      <Text
+        class={`${isTouchCompact() ? `${TYPE.micro} font-semibold` : `${TYPE.caption} font-medium`} truncate`}
+        style={{ numberOfLines: 1 }}
+      >
         {props.label}
       </Text>
     </View>
@@ -139,7 +159,7 @@ export function LineStats(props: {
       <View class="flex-row items-center flex-none" style={{ gap: GIT_DIM.statGap }}>
         <If when={(props.lines?.added ?? 0) > 0}>
           <Text
-            class={`${props.compact ? TYPE.caption : TYPE.secondary} text-git-added flex-none`}
+            class={`${isTouchCompact() ? TYPE.secondary : props.compact ? TYPE.caption : TYPE.secondary} text-git-added flex-none`}
             style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}
           >
             {`+${props.lines?.added ?? 0}`}
@@ -147,7 +167,7 @@ export function LineStats(props: {
         </If>
         <If when={(props.lines?.removed ?? 0) > 0}>
           <Text
-            class={`${props.compact ? TYPE.caption : TYPE.secondary} text-git-deleted flex-none`}
+            class={`${isTouchCompact() ? TYPE.secondary : props.compact ? TYPE.caption : TYPE.secondary} text-git-deleted flex-none`}
             style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}
           >
             {`−${props.lines?.removed ?? 0}`}
@@ -186,27 +206,17 @@ export function GitIconButton(props: {
   spinning?: boolean;
 }) {
   return (
-    <BaseButton
+    <IconButton
       testID={props.testID}
-      accessibilityLabel={props.label}
-      accessibilityState={{
-        disabled: Boolean(props.disabled),
-        selected: Boolean(props.selected),
-      }}
+      icon={props.icon}
+      label={props.label}
+      size="md"
+      iconSize={props.size}
+      selected={props.selected}
       disabled={props.disabled}
+      spinning={props.spinning}
+      tone="muted"
       onPress={props.onPress}
-      class={`h-[26px] w-[26px] flex-none items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-        props.selected
-          ? "bg-selected-row shadow-sm"
-          : "hover:bg-foreground/8 active:bg-foreground/12"
-      } ${props.disabled ? "opacity-40" : ""}`}
-    >
-      <Icon
-        name={props.icon}
-        size={props.size ?? GIT_DIM.toolbarIcon}
-        tintColor={colorToken(props.selected ? "foreground" : "muted-foreground")}
-        class={props.spinning ? "animate-spin" : ""}
-      />
-    </BaseButton>
+    />
   );
 }

@@ -15,10 +15,6 @@
 //! to an authorized terminal host. On macOS, [`view`] is the terminal leaf with
 //! its retained AppKit grid. The daemon owns the process: dropping an
 //! observation detaches, and only an explicit close ends it.
-#![cfg_attr(
-    not(any(target_os = "macos", target_os = "ios")),
-    allow(dead_code, unused_imports)
-)]
 mod capture;
 mod clear;
 mod executor;
@@ -41,19 +37,14 @@ pub mod plugin;
 pub mod pty;
 pub mod runtime;
 pub mod settlement;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod snapshot;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod surface;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod termini;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 // The PTY fixture stays available to the crate's tests.
 #[cfg(test)]
 #[path = "../tests/support/test_support.rs"]
 pub mod test_support;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod view;
 
 pub use hybrid::rust_plugin;

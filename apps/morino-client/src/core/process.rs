@@ -28,18 +28,17 @@ pub(crate) fn profile() -> LocalProfile {
         .clone()
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) fn profile() -> LocalProfile {
     PROFILE
         .get_or_init(|| LocalProfile::attach(crate::daemon::default_socket_path()))
         .clone()
 }
 
-/// Whether the iOS shell renders without dialing. Simulator builds default to
-/// the offline style preview (`MORINO_IOS_OFFLINE_PREVIEW=0` dials attach-only);
-/// physical device builds default to online attach mode
-/// (`MORINO_IOS_OFFLINE_PREVIEW=1` opts into offline preview).
-#[cfg(target_os = "ios")]
+/// Whether the mobile shell renders without dialing. Both simulator and
+/// device builds default to online attach mode (`MORINO_IOS_OFFLINE_PREVIEW=1`
+/// opts into offline preview).
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) fn offline_preview() -> bool {
     crate::daemon::ios_offline_preview()
 }

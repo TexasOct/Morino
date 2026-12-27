@@ -6,11 +6,8 @@
 //! services in [`os`] and [`quit`]; an AppKit or GPUI concern lives in
 //! its own adapter file instead of spreading `cfg` arms through shared code.
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod app;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod host;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod material;
 pub(crate) mod power;
 
@@ -22,7 +19,6 @@ pub(crate) mod quit;
 pub(crate) mod startup;
 #[cfg(target_os = "macos")]
 pub(crate) mod tray;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use app::App;
 
 /// Retained native views both macOS hosts mount. Their code is the client's

@@ -12,10 +12,6 @@
 //!   peer cannot widen its own bound after the handshake.
 //! - Protocol values stay wire values: `morino-api` types are mapped before they reach this crate
 //!   and after they leave it.
-#![cfg_attr(
-    not(any(target_os = "macos", target_os = "ios")),
-    allow(dead_code, unused_imports)
-)]
 // Some host modules (GPUI native keyboard routing) are compiled twice: into
 // this library and, through `#[path]`, into an integration harness. Only the
 // crate's own name resolves in both, so it needs an in-crate alias.
@@ -32,10 +28,8 @@ mod persistence;
 #[cfg(feature = "service-tests")]
 #[path = "../tests/support/service_tests.rs"]
 pub mod service_tests;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod updates;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod bridge;
 pub mod core;
 #[cfg(all(test, target_os = "macos"))]
@@ -44,9 +38,7 @@ pub(crate) mod harness;
 // Unconditional: `platform::run` also answers on targets without a desktop
 // host, so the binary always has one entry.
 pub mod platform;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod runtime;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use platform::App;
 
 /// App-local components are also registered by NSH's generated native host.
@@ -69,7 +61,6 @@ pub fn app_components(components: &nsh_platform_ios::Components) {
 /// modules for the opt-in TSX UI (`apps/morino-client/views`). Its native
 /// components travel through [`app_components`] on the platform `Components`
 /// registry instead.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[nsh_core::prelude::native_module("morino-client/native")]
 pub fn native(registry: &mut nsh_core::element::Registry) {
     bridge::register(registry);

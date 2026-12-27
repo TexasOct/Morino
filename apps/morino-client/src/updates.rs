@@ -1,6 +1,6 @@
 #![allow(clippy::type_complexity)]
 //! App self-update service powered by `nsh-updater`.
-#[cfg(target_os = "ios")]
+#[cfg(not(target_os = "macos"))]
 use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use std::{
@@ -150,7 +150,7 @@ struct Inner {
 pub(crate) struct Updates(Arc<Inner>);
 
 impl Updates {
-    #[cfg(target_os = "ios")]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn for_app() -> Self {
         let (snapshot, _) = watch::channel(Snapshot {
             status: Status::Disabled,

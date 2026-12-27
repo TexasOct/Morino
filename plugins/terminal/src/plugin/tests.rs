@@ -259,7 +259,6 @@ fn worker_attaches_parks_on_navigate_and_clears_on_link_lost() {
     assert!(handle.current().is_none());
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
 fn window_mounts_track_composing_pins() {
     use nsh_core::element::reactive::{Runtime, create_root};

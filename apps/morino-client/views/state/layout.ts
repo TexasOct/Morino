@@ -242,7 +242,8 @@ export function getDrawerWidthRange(): DrawerWidthRange {
 
 /** Resolves docked/overlay presentation and clamped width for the active drawer. */
 export function drawerGeometry(): DrawerGeometry {
-  const viewportWidth = Math.max(0, quantizeWindowGeometry(windowSize().width) - LAYOUT.canvasInset * 2);
+  const fullWidth = Math.max(0, quantizeWindowGeometry(windowSize().width));
+  const viewportWidth = Math.max(0, fullWidth - LAYOUT.canvasInset * 2);
   const compact = isMobileCompact();
   const treeMin = compact ? DRAWER_TREE_MIN_WIDTH : treeMinWidth();
   const range = getDrawerWidthRange();
@@ -254,12 +255,12 @@ export function drawerGeometry(): DrawerGeometry {
       : "overlay";
   const visible = drawerOpen() && !drawerClosing();
   const closing = drawerClosing();
-  if (compact && mode === "overlay" && viewportWidth > 0) {
+  if (compact && mode === "overlay" && fullWidth > 0) {
     return {
       mode,
-      width: viewportWidth,
-      minWidth: Math.min(range.minWidth, viewportWidth),
-      maxWidth: viewportWidth,
+      width: fullWidth,
+      minWidth: Math.min(range.minWidth, fullWidth),
+      maxWidth: fullWidth,
       visible,
       closing,
       mounted: visible || closing,
@@ -550,6 +551,9 @@ export function toggleDrawer() {
 export function openSettings(category?: SettingsCategory) {
   if (category) settingsCategory.set(category);
   openMainPage("settings");
+  if (isSidebarFullscreen()) {
+    dismissSidebarOverlay();
+  }
 }
 
 export function closeSettings() {

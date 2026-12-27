@@ -1065,20 +1065,41 @@ pub mod dimension {
     pub const MOBILE_TOUCH: f32 = 44.0;
     /// Minimum hit area for primary phone controls on Android.
     pub const ANDROID_TOUCH: f32 = 48.0;
+    /// Unified desktop icon scale paired with `MOBILE_ICON_*`.
+    pub const ICON_XS: f32 = COMPACT_ICON;
+    pub const ICON_SM: f32 = 13.0;
+    pub const ICON_MD: f32 = MENU_ICON;
+    pub const ICON_LG: f32 = ICON;
+    /// Unified desktop icon-button boxes paired with `MOBILE_ICON_BUTTON_*`.
+    pub const ICON_BUTTON_SM: f32 = 26.0;
+    pub const ICON_BUTTON_MD: f32 = DENSE_CONTROL_HEIGHT;
+    pub const ICON_BUTTON_LG: f32 = CONTROL_HEIGHT;
     /// Unified mobile icon scale (iOS & Android touch layouts).
     pub const MOBILE_ICON_XS: f32 = 14.0;
     pub const MOBILE_ICON_SM: f32 = 16.0;
     pub const MOBILE_ICON_MD: f32 = 18.0;
     pub const MOBILE_ICON_LG: f32 = 20.0;
     pub const MOBILE_BRAND_MARK: f32 = 18.0;
+    pub const MOBILE_BRAND_HEADER_LOGO: f32 = 28.0;
     pub const MOBILE_EMPTY_STATE_ICON: f32 = 32.0;
     pub const MOBILE_HEADER_BADGE: f32 = 16.0;
     pub const MOBILE_HEADER_BADGE_BORDER: f32 = 1.5;
     pub const MOBILE_CLOSE_CIRCLE: f32 = 36.0;
+    pub const SEGMENT_HEIGHT: f32 = 26.0;
     pub const MOBILE_SEGMENT_HEIGHT: f32 = 38.0;
+    pub const INPUT_HEIGHT: f32 = 30.0;
+    pub const ROW_HEIGHT: f32 = 28.0;
     pub const MOBILE_ROW_HEIGHT: f32 = 48.0;
+    pub const ROW_TALL_HEIGHT: f32 = 50.0;
     pub const MOBILE_ROW_TALL_HEIGHT: f32 = 60.0;
+    pub const CHIP_HEIGHT: f32 = 20.0;
+    pub const MOBILE_CHIP_HEIGHT: f32 = 24.0;
+    pub const PILL_HEIGHT: f32 = COMPACT_CONTROL_HEIGHT;
+    pub const MOBILE_PILL_HEIGHT: f32 = 30.0;
     pub const MOBILE_TREE_DEPTH: f32 = 18.0;
+    pub const MOBILE_ICON_BUTTON_SM: f32 = MOBILE_SEGMENT_HEIGHT;
+    pub const MOBILE_ICON_BUTTON_MD: f32 = MOBILE_DIALOG_ACTION;
+    pub const MOBILE_ICON_BUTTON_LG: f32 = MOBILE_TOUCH;
     /// User message bubble max width ratio on mobile phones.
     pub const MOBILE_HEADER: f32 = 60.0;
     pub const MOBILE_HEADER_TYPING: f32 = 56.0;

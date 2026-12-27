@@ -1,5 +1,6 @@
-import { asIconName, Card, Icon, LAYOUT, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
-import { cleanup, computed, effect, reduceMotion, signal, Text, token, type PressEvent, View } from "nsh";
+import { asIconName, BrandLogo, Card, Icon, LAYOUT, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { computed, signal, Text, token, type PressEvent, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import {
   getDrawerGeometry,
   t,
@@ -10,6 +11,7 @@ import {
   isDrawerOpen,
   isDrawerOverlay,
   isSidebarDocked,
+  workspace,
 } from "@/state";
 import { dispatch } from "@/host/actions";
 import { CorePrimaryEmpty } from "morino-client/native";
@@ -18,7 +20,7 @@ import { CloseDialog } from "@/surface/close/CloseDialog";
 import { type TilingNode, clampSplitRatio, collectLeaves, countSplits, findLeaf, projectSplit } from "@/surface/model";
 import { PaneCard } from "@/surface/views/PaneCard";
 import { RetainedLayer } from "@/surface/views/RetainedLayer";
-import { RightDrawer } from "@/surface/views/RightDrawer";
+import { OverlayDrawerLayer, RightDrawer } from "@/surface/views/RightDrawer";
 import { getFocusedLeafId, getMainPageId, getOpenPanels, getTilingRoot, getVisibleRoot, leafMinSize, setFrameLaneSize } from "@/surface/store";
 import { bindLaneNode } from "@/surface/drag/geometry";
 import { getPanelSpec } from "@/plugins/registry";
@@ -295,95 +297,6 @@ function PreviewTilingLayer() {
   );
 }
 
-function OverlayDrawerLayer() {
-  const slide = () => getDrawerGeometry().width + LAYOUT.canvasInset;
-  const offsetX = signal(slide());
-  const scrimOpacity = signal(0);
-  const animating = signal(false);
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let first = true;
-  cleanup(() => {
-    if (timer !== null) clearTimeout(timer);
-  });
-
-  effect(() => {
-    const open = isDrawerOpen();
-    const closing = isDrawerClosing();
-    const width = slide();
-    if (!open && !closing) return;
-    if (reduceMotion()) {
-      queueMicrotask(() => {
-        offsetX.set(closing ? width : 0);
-        scrimOpacity.set(closing ? 0 : 1);
-        animating.set(false);
-      });
-      return;
-    }
-    if (first) {
-      first = false;
-      if (closing) return;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        animating.set(true);
-        offsetX.set(0);
-        scrimOpacity.set(1);
-      }, 16);
-      return;
-    }
-    queueMicrotask(() => {
-      animating.set(true);
-      if (closing) {
-        offsetX.set(width);
-        scrimOpacity.set(0);
-      } else if (open) {
-        offsetX.set(0);
-        scrimOpacity.set(1);
-      }
-    });
-  });
-
-  const duration = () => isDrawerClosing() ? MOTION.drawerExitMs : MOTION.overlayDrawerEnterMs;
-  return (
-    <>
-      <View
-        testID="drawer-overlay-scrim"
-        class="absolute inset-0 bg-black/20"
-        style={{
-          zIndex: 20,
-          opacity: scrimOpacity(),
-          pointerEvents: isDrawerClosing() ? "none" : "auto",
-          transitionProperty: animating() ? "opacity" : "none",
-          transitionDuration: `${duration()}ms`,
-          transitionTimingFunction: "ease-out",
-        }}
-        onPress={() => {
-          void dispatch({ type: "CloseDrawer" });
-        }}
-      />
-      <View
-        testID={isDrawerClosing() ? "drawer-overlay-closing-panel" : "drawer-overlay-panel"}
-        class="flex-col shadow-lg"
-        style={{
-          position: "absolute",
-          right: LAYOUT.canvasInset,
-          top: 0,
-          bottom: LAYOUT.canvasInset,
-          width: getDrawerGeometry().width,
-          zIndex: 25,
-          pointerEvents: isDrawerClosing() ? "none" : "auto",
-          transform: [{ translateX: offsetX() }],
-          transitionProperty: animating() ? "transform" : "none",
-          transitionDuration: `${duration()}ms`,
-          transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
-        }}
-      >
-        <RightDrawer />
-      </View>
-    </>
-  );
-}
-
 /**
  * Plugin-agnostic Surface Frame Engine stage rendering the recursive tiling
  * tree, root-mounted `RetainedLayer`, ordered `RightDrawer`, and unified
@@ -394,9 +307,9 @@ export function SurfaceCanvas() {
     <View
       class="relative flex-1 flex-row min-w-0 min-h-0"
       style={{
-        paddingRight: LAYOUT.canvasInset,
-        paddingBottom: LAYOUT.canvasInset,
-        paddingLeft: isSidebarDocked() ? 0 : LAYOUT.canvasInset,
+        paddingRight: isCompactLayout() ? 0 : LAYOUT.canvasInset,
+        paddingBottom: isCompactLayout() ? 0 : LAYOUT.canvasInset,
+        paddingLeft: isCompactLayout() || isSidebarDocked() ? 0 : LAYOUT.canvasInset,
       }}
     >
       <View
@@ -415,10 +328,50 @@ export function SurfaceCanvas() {
                     testID="surface-primary-empty"
                     surface="pane"
                     class={`relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden shadow-sm border-border/45 ${
-                      isCompactLayout() ? "rounded-none border-0" : ""
+                      isCompactLayout() ? "rounded-t-[20px] rounded-b-none border-x-0 border-b-0" : ""
                     }`}
                   >
-                    <CorePrimaryEmpty />
+                    <If
+                      when={isCompactLayout() && !workspace().connected}
+                      else={<CorePrimaryEmpty />}
+                    >
+                      <View
+                        testID="mobile-disconnected-state"
+                        class="flex-1 flex-col items-center justify-center gap-5 px-8"
+                      >
+                        <BrandLogo size={52} />
+                        <View class="flex-col items-center gap-1.5">
+                          <Text
+                            class="text-foreground"
+                            style={{ fontSize: 20, lineHeight: 26, fontWeight: 600 }}
+                          >
+                            Morino
+                          </Text>
+                          <Text
+                            class={`${TYPE.body} text-muted-foreground text-center`}
+                            style={{ maxWidth: 260 }}
+                          >
+                            {workspace().linkPhase === "connecting" || workspace().linkPhase === "reconnecting"
+                              ? t("shell-reconnecting")
+                              : t("shell-not-connected")}
+                          </Text>
+                        </View>
+                        <BaseButton
+                          testID="mobile-empty-manage-hosts"
+                          accessibilityLabel={t("navigator-host-manage")}
+                          onPress={() => void dispatch({ type: "RequestManageHosts" })}
+                          class={`h-[44px] flex-row items-center justify-center gap-2 rounded-full bg-foreground px-6 active:opacity-85 ${MOTION_CLASS.button}`}
+                        >
+                          <Icon name="server" size={16} tintColor={token("background")} />
+                          <Text
+                            class="text-background"
+                            style={{ fontSize: 15, lineHeight: 20, fontWeight: 600 }}
+                          >
+                            {t("navigator-host-manage")}
+                          </Text>
+                        </BaseButton>
+                      </View>
+                    </If>
                   </Card>
                 }
               >
@@ -470,10 +423,8 @@ export function SurfaceCanvas() {
         </If>
       </View>
 
-      <If when={getMainPageId() === null && (isDrawerOpen() || isDrawerClosing())}>
-        <If when={isDrawerOverlay()}>
-          <OverlayDrawerLayer />
-        </If>
+      <If when={getMainPageId() === null && (isDrawerOpen() || isDrawerClosing()) && isDrawerOverlay() && !isCompactLayout()}>
+        <OverlayDrawerLayer />
       </If>
 
       <CloseDialog />

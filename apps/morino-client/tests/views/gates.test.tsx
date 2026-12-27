@@ -1,5 +1,6 @@
 import { test } from "nsh/test";
-import { asIconName, materialEnabled, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
+import { asIconName, CONTROL_SIZE, ICON_SIZE, materialEnabled, RESPONSIVE, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
+import { KitTokens } from "morino-ui-kit/native";
 import { MorinoOcclusion } from "morino-client/native";
 import { collectLeaves } from "@/surface/model";
 import { confirmDialog, dismissConfirmation, hasConfirmation, resetFeedbackForTest } from "@/surface/close/feedback";
@@ -157,6 +158,13 @@ test("kit typography classes, presets, and icons stay aligned with Rust exports"
   check(asIconName("stack") === "stack", "stack alias resolves");
   check(asIconName("terminal") === "terminal", "terminal alias resolves");
   check(asIconName("nonexistent-icon-key") === "stack", "unknown icon falls back to stack");
+
+  const rustResp = KitTokens.responsive();
+  check(RESPONSIVE.iconXs === rustResp.iconXs && RESPONSIVE.mobileIconMd === rustResp.mobileIconMd, "RESPONSIVE matches Rust KitTokens.responsive()");
+  check(RESPONSIVE.mobileBrandHeaderLogo === 28, "mobile header brand logo stays 28pt");
+  check(ICON_SIZE.xs() === rustResp.iconXs && ICON_SIZE.md() === rustResp.iconMd, "desktop ICON_SIZE matches Rust exports");
+  check(CONTROL_SIZE.iconButton() === rustResp.iconButtonSm && CONTROL_SIZE.segmentedHeight() === rustResp.segmentHeight, "desktop CONTROL_SIZE matches Rust exports");
+  check(CONTROL_SIZE.rowHeight() === rustResp.rowHeight && CONTROL_SIZE.rowTallHeight() === rustResp.rowTallHeight, "desktop row heights match Rust exports");
 });
 
 test("Escape resolution prioritizes overlays and main page deterministically", () => {

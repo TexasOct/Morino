@@ -1,4 +1,4 @@
-import { Icon, MOTION_CLASS, TYPE } from "@morino/kit";
+import { ActionSheet, Icon, ICON_SIZE, ListRow, MOTION_CLASS, TYPE } from "@morino/kit";
 import { reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type ProjectSummary } from "morino-client/native";
@@ -103,6 +103,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
     orderMeta,
     (target, after) => reorderProjects(project().id, target, after),
     canReorder,
+    { longPress: compact },
   );
   const dragging = () => sidebarOrderDragging(orderMeta());
   const showActions = () => (hovered() || optionsOpen() || compact()) && !dragging();
@@ -119,6 +120,50 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
       })
       .finally(() => creating.set(false));
   };
+  const closeOptions = () => optionsOpen.set(false);
+  const renderHeaderButton = () => (
+    <BaseButton
+      testID={`sidebar-project-header-${project().id}`}
+      accessibilityLabel={project().title}
+      accessibilityState={{ expanded: !isProjectCollapsed(project().id) }}
+      onPress={() => {
+        if (order.shouldSuppressPress()) return;
+        void dispatch({ type: "ToggleProject", projectId: project().id });
+      }}
+      class={`w-full ${compact() ? "min-h-[36px]" : "min-h-[26px]"} flex-row items-center gap-[6px] rounded-[9px] pl-[8px] py-0 ${MOTION_CLASS.row} ${
+        dragging() ? "bg-secondary shadow-md" : hovered() ? "bg-foreground/5" : ""
+      }`}
+      style={{
+        paddingRight: showActions() ? (compact() ? 74 : 58) : 8,
+      }}
+    >
+      <View
+        class={`w-[14px] h-[14px] items-center justify-center flex-none ${
+          reduceMotion() ? "" : MOTION_CLASS.chevron
+        }`}
+        style={{
+          transform: [{ rotate: isProjectCollapsed(project().id) ? "0deg" : "90deg" }],
+        }}
+      >
+        <Icon
+          name="chevron-right"
+          size={13.5}
+          tintColor={token(hovered() ? "foreground" : "muted-foreground")}
+        />
+      </View>
+      <View
+        class="flex-1 min-w-0 overflow-hidden"
+        tooltip={sidebarTooltip(() => project().title)}
+      >
+        <Text
+          class={`w-full ${TYPE.projectTitle} ${hovered() ? "text-foreground" : "text-muted-foreground"}`}
+          style={uiTypeStyle("projectTitle", { fontWeight: 550, numberOfLines: 1 })}
+        >
+          {project().title}
+        </Text>
+      </View>
+    </BaseButton>
+  );
   return (
     <View
       ref={order.target}
@@ -131,55 +176,18 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
       >
-        <View {...(compact() ? {} : order.handlers)} class="w-full">
-          <ContextMenu
-            disabled={isSurfaceBlocked()}
-            trigger={
-              <BaseButton
-                testID={`sidebar-project-header-${project().id}`}
-                accessibilityLabel={project().title}
-                accessibilityState={{ expanded: !isProjectCollapsed(project().id) }}
-                onPress={() => void dispatch({ type: "ToggleProject", projectId: project().id })}
-                class={`w-full ${compact() ? "min-h-[36px]" : "min-h-[26px]"} flex-row items-center gap-[6px] rounded-[9px] pl-[8px] py-0 ${MOTION_CLASS.row} ${
-                  dragging() ? "bg-secondary shadow-md" : hovered() ? "bg-foreground/5" : ""
-                }`}
-                style={{
-                  paddingRight: showActions() ? (compact() ? 98 : 58) : 8,
-                }}
-              >
-                <View
-                  class={`w-[14px] h-[14px] items-center justify-center flex-none ${
-                    reduceMotion() ? "" : MOTION_CLASS.chevron
-                  }`}
-                  style={{
-                    transform: [{ rotate: isProjectCollapsed(project().id) ? "0deg" : "90deg" }],
-                  }}
-                >
-                  <Icon
-                    name="chevron-right"
-                    size={13.5}
-                    tintColor={token(hovered() ? "foreground" : "muted-foreground")}
-                  />
-                </View>
-                <View
-                  class="flex-1 min-w-0 overflow-hidden"
-                  tooltip={sidebarTooltip(() => project().title)}
-                >
-                  <Text
-                    class={`w-full ${TYPE.projectTitle} ${hovered() ? "text-foreground" : "text-muted-foreground"}`}
-                    style={uiTypeStyle("projectTitle", { fontWeight: 550, numberOfLines: 1 })}
-                  >
-                    {project().title}
-                  </Text>
-                </View>
-              </BaseButton>
-            }
-            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
-            popupStartingClass={MOTION_CLASS.menuStartingDown}
-            popupEndingClass={MOTION_CLASS.menuEndingDown}
-          >
-            <ProjectRowMenuItems project={project} />
-          </ContextMenu>
+        <View {...order.handlers} class="w-full">
+          <If when={!compact()} else={renderHeaderButton()}>
+            <ContextMenu
+              disabled={isSurfaceBlocked()}
+              trigger={renderHeaderButton()}
+              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupStartingClass={MOTION_CLASS.menuStartingDown}
+              popupEndingClass={MOTION_CLASS.menuEndingDown}
+            >
+              <ProjectRowMenuItems project={project} />
+            </ContextMenu>
+          </If>
         </View>
         <View
           class={`absolute right-[4px] top-0 bottom-0 flex-row items-center gap-0.5 ${MOTION_CLASS.hoverActions} ${
@@ -194,45 +202,113 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             disabled={isSurfaceBlocked() || !hostOnline() || creating()}
             disabledStyle={{ opacity: hostOnline() ? 1 : 0.45 }}
             onPress={createDefaultWorkspace}
-            class={`h-[24px] w-[24px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+            class={`${compact() ? "h-[32px] w-[32px]" : "h-[24px] w-[24px]"} items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
           >
-            <Icon name="plus" size={12} tintColor={token("muted-foreground")} />
+            <Icon name="plus" size={compact() ? ICON_SIZE.sm() : 12} tintColor={token("muted-foreground")} />
           </BaseButton>
-          <Menu
-            open={isSurfaceBlocked() ? false : null}
-            onOpenChange={(event) => optionsOpen.set(event.open)}
-            placement="bottom"
-            align="start"
-            offset={4}
-            trigger={
-              <View
+          <If
+            when={!compact()}
+            else={
+              <BaseButton
                 testID={`sidebar-project-options-${project().id}`}
                 accessibilityLabel={t("navigator-project-options")}
-                tooltip={sidebarTooltip(() => t("navigator-project-options"))}
-                class={`h-[24px] w-[24px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
-                style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
+                disabled={isSurfaceBlocked()}
+                onPress={() => optionsOpen.set(true)}
+                class={`h-[32px] w-[32px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
               >
-                <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
-              </View>
+                <Icon name="dots" size={ICON_SIZE.sm()} tintColor={token("muted-foreground")} />
+              </BaseButton>
             }
-            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
-            popupStartingClass={MOTION_CLASS.menuStartingDown}
-            popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
-            <ProjectRowMenuItems project={project} />
-          </Menu>
-          <If when={compact() && canReorder()}>
-            <View
-              {...order.handlers}
-              testID="sidebar-drag-handle"
-              accessibilityLabel={t("navigator-reorder-project")}
-              class="h-[36px] w-[36px] items-center justify-center rounded-full flex-none"
+            <Menu
+              open={isSurfaceBlocked() ? false : null}
+              onOpenChange={(event) => optionsOpen.set(event.open)}
+              placement="bottom"
+              align="start"
+              offset={4}
+              trigger={
+                <View
+                  testID={`sidebar-project-options-${project().id}`}
+                  accessibilityLabel={t("navigator-project-options")}
+                  tooltip={sidebarTooltip(() => t("navigator-project-options"))}
+                  class={`h-[24px] w-[24px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
+                  style={{ pointerEvents: isSurfaceBlocked() ? "none" : "auto" }}
+                >
+                  <Icon name="dots" size={12} tintColor={token("muted-foreground")} />
+                </View>
+              }
+              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupStartingClass={MOTION_CLASS.menuStartingDown}
+              popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
-              <Icon name="grip-vertical" size={16} tintColor={token(dragging() ? "foreground" : "muted-foreground")} />
-            </View>
+              <ProjectRowMenuItems project={project} />
+            </Menu>
           </If>
         </View>
       </View>
+      <If when={compact()}>
+        <ActionSheet
+          testID={`sidebar-project-sheet-${project().id}`}
+          open={optionsOpen}
+          onClose={closeOptions}
+          title={() => project().title}
+          closeLabel={t("common-close")}
+        >
+          <ListRow
+            testID="sidebar-project-new-workspace"
+            title={t("navigator-new-workspace")}
+            leading={<Icon name="plus" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            disabled={isSurfaceBlocked() || !hostOnline()}
+            onPress={() => {
+              closeOptions();
+              openProjectActionDialog({ kind: "create-workspace", projectId: project().id, title: "" });
+            }}
+          />
+          <ListRow
+            testID="sidebar-project-rename"
+            title={t("navigator-rename-project")}
+            leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            disabled={isSurfaceBlocked() || !hostOnline()}
+            onPress={() => {
+              closeOptions();
+              openProjectActionDialog({ kind: "rename-project", projectId: project().id, title: project().title });
+            }}
+          />
+          <ListRow
+            testID="sidebar-project-remove"
+            title={t("navigator-remove-project")}
+            leading={<Icon name="trash" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            disabled={isSurfaceBlocked() || !hostOnline()}
+            onPress={() => {
+              closeOptions();
+              openProjectActionDialog({ kind: "remove-project", projectId: project().id, title: project().title });
+            }}
+          />
+          <View class="my-1 mx-2 h-px bg-border/55" />
+          <ListRow
+            testID="sidebar-project-copy-path"
+            title={t("common-copy-path")}
+            leading={<Icon name="copy" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+            disabled={isSurfaceBlocked()}
+            onPress={() => {
+              closeOptions();
+              MorinoRuntime.copyText(projectPath(project()));
+            }}
+          />
+          <If when={isLocalHost(workspace(), project().hostKey)}>
+            <ListRow
+              testID="sidebar-project-reveal"
+              title={t("navigator-open-project-folder")}
+              leading={<Icon name="folder-open" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />}
+              disabled={isSurfaceBlocked()}
+              onPress={() => {
+                closeOptions();
+                MorinoRuntime.revealInFinder(projectPath(project()));
+              }}
+            />
+          </If>
+        </ActionSheet>
+      </If>
       <If when={!isProjectCollapsed(project().id)}>
         <View class="flex-col gap-1">
           <Each

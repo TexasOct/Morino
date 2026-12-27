@@ -2,7 +2,7 @@ import { Badge, Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTIO
 import { effect, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import type { HostSummary, ProjectSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
-import { t } from "@/state";
+import { isCompactLayout, t } from "@/state";
 import { animateDisclosure } from "@/surface/motion";
 import {
   findHostForTarget,
@@ -54,7 +54,7 @@ export function ProjectsSubpage(props: {
             disabled={props.blocked()}
             accessibilityLabel={t("navigator-add-project-folder")}
             onPress={props.onAddProject}
-            class={`h-[30px] flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 hover:opacity-90 ${MOTION_CLASS.button}`}
+            class={`flex-row items-center gap-1.5 rounded-full bg-primary hover:opacity-90 ${isCompactLayout() ? "h-10 px-4" : "h-[30px] px-3.5"} ${MOTION_CLASS.button}`}
           >
             <Icon name="plus" size={12} tintColor={token("primary-foreground")} />
             <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
@@ -74,7 +74,7 @@ export function ProjectsSubpage(props: {
           testID="host-projects-tab-active"
           disabled={props.blocked()}
           onPress={() => { animateDisclosure(); props.setShowArchived(false); }}
-          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${!props.showArchived() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${!props.showArchived() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: !props.showArchived() ? glassLiftedShadow() : undefined }}
         >
           <Icon name="folder" size={12} tintColor={token(!props.showArchived() ? "foreground" : "muted-foreground")} />
@@ -86,7 +86,7 @@ export function ProjectsSubpage(props: {
           testID="host-projects-tab-archived"
           disabled={props.blocked()}
           onPress={() => { animateDisclosure(); props.setShowArchived(true); }}
-          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${props.showArchived() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${props.showArchived() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: props.showArchived() ? glassLiftedShadow() : undefined }}
         >
           <Icon name="archive" size={12} tintColor={token(props.showArchived() ? "foreground" : "muted-foreground")} />
@@ -137,9 +137,9 @@ export function ProjectsSubpage(props: {
                         disabled={props.blocked()}
                         accessibilityLabel={t("navigator-rename-project")}
                         onPress={() => props.onRenameProject(props.target(), project())}
-                        class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
+                        class={`items-center justify-center rounded-full hover:bg-foreground/10 ${isCompactLayout() ? "h-10 w-10" : "h-7 w-7"} ${MOTION_CLASS.iconButton}`}
                       >
-                        <Icon name="pencil" size={12} tintColor={token("muted-foreground")} />
+                        <Icon name="pencil" size={isCompactLayout() ? 15 : 12} tintColor={token("muted-foreground")} />
                       </BaseButton>
                       <BaseButton
                         testID="host-project-archive"
@@ -150,11 +150,11 @@ export function ProjectsSubpage(props: {
                             : t("navigator-host-archive-project")
                         }
                         onPress={() => props.onArchiveProject(props.target(), project(), !project().archived)}
-                        class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
+                        class={`items-center justify-center rounded-full hover:bg-foreground/10 ${isCompactLayout() ? "h-10 w-10" : "h-7 w-7"} ${MOTION_CLASS.iconButton}`}
                       >
                         <Icon
                           name={project().archived ? "undo-2" : "archive"}
-                          size={12}
+                          size={isCompactLayout() ? 15 : 12}
                           tintColor={token("muted-foreground")}
                         />
                       </BaseButton>
@@ -201,7 +201,7 @@ export function DevicesSubpage(props: {
             disabled={props.blocked()}
             accessibilityLabel={t("navigator-pair-new-device")}
             onPress={() => props.onPair(props.target(), "devices")}
-            class={`h-[30px] flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 hover:opacity-90 ${MOTION_CLASS.button}`}
+            class={`flex-row items-center gap-1.5 rounded-full bg-primary hover:opacity-90 ${isCompactLayout() ? "h-10 px-4" : "h-[30px] px-3.5"} ${MOTION_CLASS.button}`}
           >
             <Icon name="link" size={12} tintColor={token("primary-foreground")} />
             <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
@@ -260,7 +260,7 @@ export function DevicesSubpage(props: {
                         confirmSelfRevoke.set(false);
                         props.onRevoke(device().deviceId);
                       }}
-                      class={`h-7 flex-none flex-row items-center gap-1 rounded-full border px-3 ${MOTION_CLASS.button} ${
+                      class={`flex-none flex-row items-center gap-1 rounded-full border ${isCompactLayout() ? "h-9 px-3.5" : "h-7 px-3"} ${MOTION_CLASS.button} ${
                         confirming()
                           ? "border-destructive bg-destructive"
                           : "border-destructive/35 bg-destructive/10 hover:bg-destructive/18"
@@ -434,7 +434,7 @@ export function TransportSubpage(props: {
           disabled={props.saving()}
           accessibilityLabel={t("navigator-transport-mode-direct")}
           onPress={() => { animateDisclosure(); draftMode.set("direct"); }}
-          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${draftMode() === "direct" ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${draftMode() === "direct" ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: draftMode() === "direct" ? glassLiftedShadow() : undefined }}
         >
           <Icon name="globe" size={12} tintColor={token(draftMode() === "direct" ? "foreground" : "muted-foreground")} />
@@ -447,7 +447,7 @@ export function TransportSubpage(props: {
           disabled={props.saving()}
           accessibilityLabel={t("navigator-transport-mode-relay")}
           onPress={() => { animateDisclosure(); draftMode.set("relay"); }}
-          class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${draftMode() === "relay" ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${draftMode() === "relay" ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: draftMode() === "relay" ? glassLiftedShadow() : undefined }}
         >
           <Icon name="cloud" size={12} tintColor={token(draftMode() === "relay" ? "foreground" : "muted-foreground")} />
@@ -485,7 +485,7 @@ export function TransportSubpage(props: {
               readonly={directManagedByEnv() || props.saving()}
               placeholder={t("navigator-transport-advertise-placeholder")}
               onChange={({ value }) => draftAdvertise.set(value)}
-              class="h-9 w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground"
+              class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
             />
             <Text class={`${TYPE.caption} text-muted-foreground`}>
               {directManagedByEnv()
@@ -556,7 +556,7 @@ export function TransportSubpage(props: {
                   readonly={relayManagedByEnv() || props.saving()}
                   placeholder={t("navigator-transport-relay-url-placeholder")}
                   onChange={({ value }) => draftUrl.set(value)}
-                  class="h-9 w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground"
+                  class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
                 />
               </View>
               <View class="flex-col gap-1.5">
@@ -574,7 +574,7 @@ export function TransportSubpage(props: {
                       : t("navigator-transport-relay-secret-placeholder")
                   }
                   onChange={({ value }) => draftSecret.set(value)}
-                  class="h-9 w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground"
+                  class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
                 />
               </View>
               <If when={relayManagedByEnv()}>

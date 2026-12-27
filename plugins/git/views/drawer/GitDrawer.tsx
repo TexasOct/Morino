@@ -1,7 +1,13 @@
-import { GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
+import {
+  Icon,
+  ICON_SIZE,
+  IconButton,
+  isTouchCompact,
+  SegmentedControl,
+  TYPE,
+} from "@morino/kit";
 import type { DrawerRenderContext } from "@morino/sdk";
-import { effect, Scroll, signal, Text, token, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { effect, platform, safeArea, Scroll, signal, Text, token, View } from "nsh";
 import { headDetail, headTitle, tr } from "../state/i18n";
 import {
   prepareOpenGitTile,
@@ -114,21 +120,31 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
   return (
     <View testID="git-drawer-host" class="flex-1 flex-col min-w-0 min-h-0">
       {/* Header */}
-      <View class="flex-row items-center justify-between gap-2 px-3 pt-2.5 pb-2 border-b border-border/45">
+      <View
+        class={`flex-row items-center justify-between gap-2 border-b border-border/45 ${
+          isTouchCompact() ? "px-4 pt-3 pb-2.5" : "px-3 pt-2.5 pb-2"
+        }`}
+      >
         <View class="flex-row items-center gap-2 min-w-0 flex-1">
-          <Icon name="git-branch" size={14} tintColor={token("muted-foreground")} />
+          <Icon name="git-branch" size={ICON_SIZE.md()} tintColor={token("muted-foreground")} />
           <View class="flex-col min-w-0 flex-1">
-            <Text class={`${TYPE.secondary} font-semibold text-foreground truncate`} style={{ numberOfLines: 1 }}>
+            <Text
+              class={`${isTouchCompact() ? TYPE.workspace : TYPE.secondary} font-semibold text-foreground truncate`}
+              style={{ numberOfLines: 1 }}
+            >
               {title()}
             </Text>
             <If when={Boolean(subtitle())}>
-              <Text class={`${TYPE.caption} text-muted-foreground truncate`} style={{ numberOfLines: 1 }}>
+              <Text
+                class={`${isTouchCompact() ? TYPE.secondary : TYPE.caption} text-muted-foreground truncate`}
+                style={{ numberOfLines: 1 }}
+              >
                 {subtitle()}
               </Text>
             </If>
           </View>
         </View>
-        <View class="flex-row items-center gap-0.5 flex-none">
+        <View class={`flex-row items-center flex-none ${isTouchCompact() ? "gap-1" : "gap-0.5"}`}>
           <GitIconButton
             testID="git-drawer-worktree-btn"
             icon="worktree"
@@ -156,13 +172,15 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
             disabled={!props.ctx.host.daemon.connected()}
             onPress={() => void openTile(null, false)}
           />
-          <GitIconButton
-            testID="git-drawer-open-beside"
-            icon="columns-2"
-            label={tr(props.ctx.host, "git-open-beside")}
-            disabled={!props.ctx.host.daemon.connected()}
-            onPress={() => void openTile(null, true)}
-          />
+          <If when={!isTouchCompact()}>
+            <GitIconButton
+              testID="git-drawer-open-beside"
+              icon="columns-2"
+              label={tr(props.ctx.host, "git-open-beside")}
+              disabled={!props.ctx.host.daemon.connected()}
+              onPress={() => void openTile(null, true)}
+            />
+          </If>
           <GitIconButton
             testID="git-drawer-refresh"
             icon="refresh-cw"
@@ -175,65 +193,42 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
 
       {/* Segmented Changes / Log tabs */}
       <If when={snapshot().displayedRepository && !requestedStep()}>
-        <View class="flex-row items-center justify-between gap-2 px-3 py-2">
-          <View
-            class={`flex-row items-center rounded-full p-0.5 flex-1 ${GLASS_CLASS.track}`}
-            style={{ boxShadow: glassShadow() }}
-          >
-            <BaseButton
-              testID="git-drawer-tab-changes"
-              selected={effectiveTab() === "changes"}
-              onPress={() => activeTab.set("changes")}
-              class={`flex-1 h-[26px] flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${
-                effectiveTab() === "changes" ? "bg-selected-row shadow-sm" : "hover:bg-foreground/6"
-              }`}
-            >
-              <Icon
-                name="files"
-                size={13}
-                tintColor={token(effectiveTab() === "changes" ? "foreground" : "muted-foreground")}
-              />
-              <Text
-                class={`${TYPE.caption} ${
-                  effectiveTab() === "changes" ? "font-semibold text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                {tr(props.ctx.host, "git-tab-changes")}
-              </Text>
-            </BaseButton>
-            <BaseButton
-              testID="git-drawer-tab-log"
-              selected={effectiveTab() === "log"}
-              onPress={() => activeTab.set("log")}
-              class={`flex-1 h-[26px] flex-row items-center justify-center gap-1.5 rounded-full ${MOTION_CLASS.button} ${
-                effectiveTab() === "log" ? "bg-selected-row shadow-sm" : "hover:bg-foreground/6"
-              }`}
-            >
-              <Icon
-                name="clock"
-                size={13}
-                tintColor={token(effectiveTab() === "log" ? "foreground" : "muted-foreground")}
-              />
-              <Text
-                class={`${TYPE.caption} ${
-                  effectiveTab() === "log" ? "font-semibold text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                {tr(props.ctx.host, "git-tab-log")}
-              </Text>
-            </BaseButton>
-          </View>
+        <View
+          class={`flex-row items-center justify-between gap-2 ${
+            isTouchCompact() ? "px-3.5 py-2.5" : "px-3 py-2"
+          }`}
+        >
+          <SegmentedControl
+            class="flex-1"
+            value={effectiveTab}
+            onChange={(next) => activeTab.set(next)}
+            items={[
+              {
+                value: "changes",
+                label: tr(props.ctx.host, "git-tab-changes"),
+                icon: "files",
+                testID: "git-drawer-tab-changes",
+              },
+              {
+                value: "log",
+                label: tr(props.ctx.host, "git-tab-log"),
+                icon: "clock",
+                testID: "git-drawer-tab-log",
+              },
+            ]}
+          />
           <If when={effectiveTab() === "log" && (scrolled() || snapshot().log.offset > 0)}>
-            <BaseButton
+            <IconButton
               testID="git-drawer-back-to-latest"
+              icon="arrow-up"
+              size="sm"
+              tone="muted"
+              label={tr(props.ctx.host, "git-refresh")}
               onPress={() => {
                 scrolled.set(false);
                 submitGitAction(wsKey(), { type: "logLatest", count: 100 }, props.ctx.host);
               }}
-              class={`h-[26px] px-2 flex-row items-center gap-1 rounded-full hover:bg-foreground/6 ${MOTION_CLASS.button}`}
-            >
-              <Icon name="arrow-up" size={12} tintColor={token("muted-foreground")} />
-            </BaseButton>
+            />
           </If>
         </View>
       </If>
@@ -242,7 +237,11 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
       <If
         when={effectiveTab() === "log" && snapshot().displayedRepository && !requestedStep()}
         else={
-          <Scroll class="flex-1 min-w-0 min-h-0" scrollbar={false}>
+          <Scroll
+            class="flex-1 min-w-0 min-h-0"
+            scrollbar={false}
+            contentStyle={!platform.desktop ? { paddingBottom: Math.max(16, safeArea().bottom + 12) } : undefined}
+          >
             <DrawerChanges
               host={props.ctx.host}
               workspaceKey={wsKey}

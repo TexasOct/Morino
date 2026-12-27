@@ -148,3 +148,75 @@ jobs:
             target/distribution/morino-only/darwin-arm64/*SHA256SUMS
             target/distribution/morino-only/darwin-arm64/build-provenance.json
           if-no-files-found: warn
+  android-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up JDK 21
+        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Rust toolchain
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup target add aarch64-linux-android
+          rustc --version
+          cargo --version
+      - name: Install Android NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" >/dev/null
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Install nsh CLI
+        uses: ./.github/actions/setup-nsh
+      - name: Packaging tests
+        run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
+      - name: Package Android APK (no release publication)
+        env:
+          MORINO_BUNDLE_ID: app.morino.client
+        run: python3 packaging/android_package.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Morino-internal-android-arm64
+          path: |
+            target/distribution/morino-only/android-arm64/*.apk
+            target/distribution/morino-only/android-arm64/SHA256SUMS
+            target/distribution/morino-only/android-arm64/build-provenance.json
+          if-no-files-found: warn
+  ios-arm64:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup target add aarch64-apple-ios-sim
+          rustc --version
+          cargo --version
+      - name: Install nsh CLI
+        uses: ./.github/actions/setup-nsh
+      - name: Packaging tests
+        run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
+      - name: Package iOS app (simulator archive without signing secrets)
+        env:
+          MORINO_BUNDLE_ID: app.morino.client
+        run: python3 packaging/ios_package.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Morino-internal-ios-arm64
+          path: |
+            target/distribution/morino-only/ios-arm64/*.ipa
+            target/distribution/morino-only/ios-arm64/*.app.tar.gz
+            target/distribution/morino-only/ios-arm64/SHA256SUMS
+            target/distribution/morino-only/ios-arm64/build-provenance.json
+          if-no-files-found: warn

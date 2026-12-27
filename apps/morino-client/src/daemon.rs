@@ -24,7 +24,7 @@ pub(crate) use link::DEAD_LINK_MISSES;
 pub(crate) use link::{DaemonLink, is_dead_link};
 pub(crate) use target::DaemonTarget;
 pub use target::default_socket_path;
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) use target::ios_offline_preview;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use target::managed_profile_from_environment;

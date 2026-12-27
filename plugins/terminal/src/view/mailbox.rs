@@ -41,7 +41,6 @@ struct Slot {
 
 pub struct Mailbox {
     images: OnceLock<Arc<Store>>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: OnceLock<Arc<crate::termini::Stream>>,
     mount: u64,
     slot: Mutex<Slot>,
@@ -57,7 +56,6 @@ impl Mailbox {
     pub fn new(mount: u64) -> Arc<Self> {
         let mailbox = Arc::new(Self {
             images: OnceLock::new(),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
             termini: OnceLock::new(),
             mount,
             slot: Mutex::default(),
@@ -73,7 +71,6 @@ impl Mailbox {
         let _ = self.images.set(images);
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub fn set_termini(&self, stream: Arc<crate::termini::Stream>) {
         let _ = self.termini.set(stream);
     }
@@ -151,7 +148,6 @@ pub fn images(mount: u64) -> Option<Arc<Store>> {
         .flatten()
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn termini(mount: u64) -> Option<Arc<crate::termini::Stream>> {
     let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
     (!mailbox.slot.lock().ok()?.revoked)

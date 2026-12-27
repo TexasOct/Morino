@@ -750,6 +750,80 @@ pub struct MotionTokens {
     pub drag_tilt_decay_ms: u32,
 }
 
+/// Paired desktop and mobile responsive icon, control, row, and sheet metrics
+/// exported from Rust `ui/kit/src/design.rs` as the single source of truth.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ResponsiveTokens {
+    /// Desktop extra-small icon size in points.
+    pub icon_xs: f32,
+    /// Desktop small icon size in points.
+    pub icon_sm: f32,
+    /// Desktop medium icon size in points.
+    pub icon_md: f32,
+    /// Desktop large icon size in points.
+    pub icon_lg: f32,
+    /// Mobile extra-small icon size in points.
+    pub mobile_icon_xs: f32,
+    /// Mobile small icon size in points.
+    pub mobile_icon_sm: f32,
+    /// Mobile medium icon size in points.
+    pub mobile_icon_md: f32,
+    /// Mobile large icon size in points.
+    pub mobile_icon_lg: f32,
+    /// Desktop small icon-button box size in points.
+    pub icon_button_sm: f32,
+    /// Desktop medium icon-button box size in points.
+    pub icon_button_md: f32,
+    /// Desktop large icon-button box size in points.
+    pub icon_button_lg: f32,
+    /// Mobile small icon-button box size in points.
+    pub mobile_icon_button_sm: f32,
+    /// Mobile medium icon-button box size in points.
+    pub mobile_icon_button_md: f32,
+    /// Mobile large icon-button box size in points.
+    pub mobile_icon_button_lg: f32,
+    /// iOS minimum touch target size in points.
+    pub touch_target: f32,
+    /// Android minimum touch target size in dp.
+    pub android_touch_target: f32,
+    /// Desktop segmented control height in points.
+    pub segment_height: f32,
+    /// Mobile segmented control height in points.
+    pub mobile_segment_height: f32,
+    /// Desktop text input height in points.
+    pub input_height: f32,
+    /// Mobile text input height in points.
+    pub mobile_input_height: f32,
+    /// Desktop standard list row height in points.
+    pub row_height: f32,
+    /// Mobile standard list row height in points.
+    pub mobile_row_height: f32,
+    /// Desktop tall list row height in points.
+    pub row_tall_height: f32,
+    /// Mobile tall list row height in points.
+    pub mobile_row_tall_height: f32,
+    /// Desktop status chip height in points.
+    pub chip_height: f32,
+    /// Mobile status chip height in points.
+    pub mobile_chip_height: f32,
+    /// Desktop compact pill height in points.
+    pub pill_height: f32,
+    /// Mobile compact pill height in points.
+    pub mobile_pill_height: f32,
+    /// Mobile bottom-sheet top corner radius in points.
+    pub mobile_sheet_radius: f32,
+    /// Mobile bottom-sheet grabber width in points.
+    pub mobile_sheet_handle_width: f32,
+    /// Mobile bottom-sheet grabber height in points.
+    pub mobile_sheet_handle_height: f32,
+    /// Mobile circular close button visual diameter in points.
+    pub mobile_close_circle: f32,
+    /// Mobile interactive list row corner radius in points.
+    pub mobile_row_radius: f32,
+    /// Mobile header brand logo icon size in points.
+    pub mobile_brand_header_logo: f32,
+}
+
 /// Constants driving native material opacity and sky gradient stops.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct MaterialConstants {
@@ -992,6 +1066,46 @@ impl KitTokens {
             drag_tilt_y_limit: motion::DRAG_TILT_Y_LIMIT,
             drag_rotate_z_limit: motion::DRAG_ROTATE_Z_LIMIT,
             drag_tilt_decay_ms: motion::DRAG_TILT_DECAY_MS as u32,
+        }
+    }
+
+    /// Returns paired desktop/mobile responsive metrics from `design::dimension` and `design::shape`.
+    pub fn responsive() -> ResponsiveTokens {
+        ResponsiveTokens {
+            icon_xs: dimension::ICON_XS,
+            icon_sm: dimension::ICON_SM,
+            icon_md: dimension::ICON_MD,
+            icon_lg: dimension::ICON_LG,
+            mobile_icon_xs: dimension::MOBILE_ICON_XS,
+            mobile_icon_sm: dimension::MOBILE_ICON_SM,
+            mobile_icon_md: dimension::MOBILE_ICON_MD,
+            mobile_icon_lg: dimension::MOBILE_ICON_LG,
+            icon_button_sm: dimension::ICON_BUTTON_SM,
+            icon_button_md: dimension::ICON_BUTTON_MD,
+            icon_button_lg: dimension::ICON_BUTTON_LG,
+            mobile_icon_button_sm: dimension::MOBILE_ICON_BUTTON_SM,
+            mobile_icon_button_md: dimension::MOBILE_ICON_BUTTON_MD,
+            mobile_icon_button_lg: dimension::MOBILE_ICON_BUTTON_LG,
+            touch_target: dimension::MOBILE_TOUCH,
+            android_touch_target: dimension::ANDROID_TOUCH,
+            segment_height: dimension::SEGMENT_HEIGHT,
+            mobile_segment_height: dimension::MOBILE_SEGMENT_HEIGHT,
+            input_height: dimension::INPUT_HEIGHT,
+            mobile_input_height: dimension::MOBILE_TOUCH,
+            row_height: dimension::ROW_HEIGHT,
+            mobile_row_height: dimension::MOBILE_ROW_HEIGHT,
+            row_tall_height: dimension::ROW_TALL_HEIGHT,
+            mobile_row_tall_height: dimension::MOBILE_ROW_TALL_HEIGHT,
+            chip_height: dimension::CHIP_HEIGHT,
+            mobile_chip_height: dimension::MOBILE_CHIP_HEIGHT,
+            pill_height: dimension::PILL_HEIGHT,
+            mobile_pill_height: dimension::MOBILE_PILL_HEIGHT,
+            mobile_sheet_radius: shape::MOBILE_SHEET,
+            mobile_sheet_handle_width: dimension::MOBILE_SHEET_HANDLE_WIDTH,
+            mobile_sheet_handle_height: dimension::MOBILE_SHEET_HANDLE_HEIGHT,
+            mobile_close_circle: dimension::MOBILE_CLOSE_CIRCLE,
+            mobile_row_radius: shape::MOBILE_ROW,
+            mobile_brand_header_logo: dimension::MOBILE_BRAND_HEADER_LOGO,
         }
     }
 
@@ -1459,5 +1573,12 @@ mod tests {
             MaterialWindowMode::FullScreen,
             MaterialHost::Appkit
         ));
+
+        let resp = KitTokens::responsive();
+        assert_eq!(resp.icon_xs, dimension::ICON_XS);
+        assert_eq!(resp.mobile_icon_md, dimension::MOBILE_ICON_MD);
+        assert_eq!(resp.mobile_row_tall_height, dimension::MOBILE_ROW_TALL_HEIGHT);
+        assert_eq!(resp.mobile_sheet_radius, shape::MOBILE_SHEET);
+        assert_eq!(resp.mobile_brand_header_logo, 28.0);
     }
 }

@@ -1,8 +1,8 @@
 import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
-import { signal, Text, token, View } from "nsh";
+import { platform, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
-import { t } from "@/state";
+import { isCompactLayout, t } from "@/state";
 import {
   findHostForTarget,
   formatLatencyMs,
@@ -54,9 +54,9 @@ function RemoteRowMenu(props: {
         <View
           testID={`host-row-menu-${props.profile.id}`}
           accessibilityLabel={props.profile.label}
-          class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10"
+          class={`items-center justify-center rounded-full hover:bg-foreground/10 ${isCompactLayout() ? "h-10 w-10" : "h-6 w-6"}`}
         >
-          <Icon name="ellipsis" size={13} tintColor={token("muted-foreground")} />
+          <Icon name="ellipsis" size={isCompactLayout() ? 16 : 13} tintColor={token("muted-foreground")} />
         </View>
       }
       popupClass="min-w-[168px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md"
@@ -130,37 +130,39 @@ export function HostRail(props: {
 
   return (
     <View class="flex-col w-full gap-0.5 px-2 py-1">
-      <View testID="host-manager-local" class="flex-row items-center w-full">
-        <BaseButton
-          testID="host-local-details"
-          disabled={props.blocked()}
-          accessibilityLabel={localName()}
-          onPress={() => props.onSelect({ kind: "local" })}
-          class={`flex-row flex-1 items-center gap-2.5 rounded-[10px] border-[0.5px] px-3 py-2.5 ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "local" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
-          style={{ boxShadow: targetsEqual(props.selected(), { kind: "local" }) ? glassLiftedShadow() : undefined }}
-        >
-          <HostDot idx={0} online={localOnline()} />
-          <View class="flex-col flex-1 min-w-0 gap-0.5">
-            <View class="flex-row items-center gap-1.5 min-w-0">
-              <Text class={`${TYPE.workspace} font-medium text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
-                {localName()}
-              </Text>
-              <If when={localOnline() && hasLatency(localRow()?.latencyMs)}>
-                <Text
-                  testID="host-rail-latency-local"
-                  class={`${TYPE.micro} flex-none ${latencyToneTextClass(latencyTone(localRow()?.latencyMs))}`}
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {formatLatencyMs(localRow()?.latencyMs)}
+      <If when={platform.desktop}>
+        <View testID="host-manager-local" class="flex-row items-center w-full">
+          <BaseButton
+            testID="host-local-details"
+            disabled={props.blocked()}
+            accessibilityLabel={localName()}
+            onPress={() => props.onSelect({ kind: "local" })}
+            class={`flex-row flex-1 items-center gap-2.5 rounded-[10px] border-[0.5px] px-3 py-2.5 ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "local" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
+            style={{ boxShadow: targetsEqual(props.selected(), { kind: "local" }) ? glassLiftedShadow() : undefined }}
+          >
+            <HostDot idx={0} online={localOnline()} />
+            <View class="flex-col flex-1 min-w-0 gap-0.5">
+              <View class="flex-row items-center gap-1.5 min-w-0">
+                <Text class={`${TYPE.workspace} font-medium text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
+                  {localName()}
                 </Text>
-              </If>
+                <If when={localOnline() && hasLatency(localRow()?.latencyMs)}>
+                  <Text
+                    testID="host-rail-latency-local"
+                    class={`${TYPE.micro} flex-none ${latencyToneTextClass(latencyTone(localRow()?.latencyMs))}`}
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {formatLatencyMs(localRow()?.latencyMs)}
+                  </Text>
+                </If>
+              </View>
+              <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                {localSub()}
+              </Text>
             </View>
-            <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
-              {localSub()}
-            </Text>
-          </View>
-        </BaseButton>
-      </View>
+          </BaseButton>
+        </View>
+      </If>
 
       <If when={attachedRow() !== null}>
         <BaseButton
@@ -200,7 +202,7 @@ export function HostRail(props: {
             <BaseButton
               disabled={props.blocked()}
               onPress={props.onReloadProfiles}
-              class="flex-row items-center justify-center gap-1.5 h-7 rounded-full border border-border/50 bg-secondary px-3 hover:bg-hover"
+              class={`flex-row items-center justify-center gap-1.5 rounded-full border border-border/50 bg-secondary hover:bg-hover ${isCompactLayout() ? "h-10 px-4" : "h-7 px-3"}`}
             >
               <Icon name="refresh-cw" size={12} tintColor={token("foreground")} />
               <Text class={`${TYPE.secondary} text-foreground`}>{t("navigator-host-profiles-reload")}</Text>
@@ -215,7 +217,7 @@ export function HostRail(props: {
               <BaseButton
                 disabled={props.blocked()}
                 onPress={props.onAddHost}
-                class={`h-8 w-full flex-row items-center justify-center gap-1.5 px-3 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+                class={`w-full flex-row items-center justify-center gap-1.5 ${isCompactLayout() ? "h-11 px-4" : "h-8 px-3"} ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
                 style={{ boxShadow: glassShadow() }}
               >
                 <Icon name="plus" size={12} tintColor={token("foreground")} />
@@ -250,7 +252,7 @@ export function HostRail(props: {
                     disabled={props.blocked()}
                     accessibilityLabel={entry().label}
                     onPress={() => props.onSelect(target())}
-                    class={`flex-row flex-1 items-center gap-2.5 rounded-[10px] border-[0.5px] pl-3 pr-8 py-2.5 ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
+                    class={`flex-row flex-1 items-center gap-2.5 rounded-[10px] border-[0.5px] pl-3 py-2.5 ${isCompactLayout() ? "min-h-[52px] pr-12" : "pr-8"} ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
                     style={{ boxShadow: selected() ? glassLiftedShadow() : undefined }}
                   >
                     <HostDot idx={idx()} online={host()?.connected === true} />
@@ -290,7 +292,7 @@ export function HostRail(props: {
                   </BaseButton>
                   <View
                     class={`absolute right-1.5 top-0 bottom-0 items-center justify-center ${MOTION_CLASS.hoverActions}`}
-                    style={{ opacity: hovered() || selected() ? 1 : 0 }}
+                    style={{ opacity: isCompactLayout() || hovered() || selected() ? 1 : 0 }}
                   >
                     <RemoteRowMenu
                       profile={entry()}

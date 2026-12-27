@@ -4,7 +4,7 @@ import { Button as BaseButton, Tooltip } from "nsh/base";
 import { MorinoUpdates } from "morino-client/native";
 import { dispatch } from "@/host/actions";
 import { updateBannerInfo } from "@/shell/updateModel";
-import { getNavigatorMode, getUpdateSnapshot, t, uiTypeStyle } from "@/state";
+import { getNavigatorMode, getUpdateSnapshot, isSidebarFullscreen, t, uiTypeStyle } from "@/state";
 import { getSidebarDragVisual } from "./drag";
 
 export function sidebarTooltip(label: () => string) {
@@ -109,12 +109,13 @@ export function UpdateBanner() {
 export function ViewSwitcher() {
   const mode = () => getNavigatorMode();
   const hovered = signal<string | null>(null);
+  const pillW = () => (isSidebarFullscreen() ? 42 : 30);
   return (
     <View
       testID="sidebar-view-switcher"
       class={`relative flex-row items-center gap-[2px] p-[2.5px] ${GLASS_CLASS.track}`}
       style={{
-        height: LAYOUT.titlebarAction,
+        height: isSidebarFullscreen() ? 38 : LAYOUT.titlebarAction,
         boxShadow: glassShadow(),
       }}
     >
@@ -124,10 +125,10 @@ export function ViewSwitcher() {
           left: 2.5,
           top: 2.5,
           bottom: 2.5,
-          width: 30,
+          width: pillW(),
           pointerEvents: "none",
           boxShadow: glassLiftedShadow(),
-          transform: [{ translateX: mode() === "activity" ? 32 : 0 }],
+          transform: [{ translateX: mode() === "activity" ? pillW() + 2 : 0 }],
           transitionProperty: reduceMotion() ? "none" : "transform",
           transitionDuration: "180ms",
           transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
@@ -139,15 +140,16 @@ export function ViewSwitcher() {
         accessibilityLabel={t("navigator-view-projects")}
         tooltip={sidebarTooltip(() => t("navigator-view-projects"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "projects" })}
-        class={`h-full w-[30px] items-center justify-center rounded-full ${MOTION_CLASS.button} ${
+        class={`h-full items-center justify-center rounded-full ${MOTION_CLASS.button} ${
           mode() !== "projects" && hovered() === "projects" ? "bg-foreground/5" : ""
         }`}
+        style={{ width: pillW() }}
         onMouseEnter={() => hovered.set("projects")}
         onMouseLeave={() => hovered.set(null)}
       >
         <Icon
           name="folder"
-          size={15}
+          size={isSidebarFullscreen() ? 17 : 15}
           tintColor={token(mode() === "projects" || hovered() === "projects" ? "foreground" : "muted-foreground")}
         />
       </BaseButton>
@@ -157,15 +159,16 @@ export function ViewSwitcher() {
         accessibilityLabel={t("navigator-view-activity")}
         tooltip={sidebarTooltip(() => t("navigator-view-activity"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "activity" })}
-        class={`h-full w-[30px] items-center justify-center rounded-full ${MOTION_CLASS.button} ${
+        class={`h-full items-center justify-center rounded-full ${MOTION_CLASS.button} ${
           mode() !== "activity" && hovered() === "activity" ? "bg-foreground/5" : ""
         }`}
+        style={{ width: pillW() }}
         onMouseEnter={() => hovered.set("activity")}
         onMouseLeave={() => hovered.set(null)}
       >
         <Icon
           name="list"
-          size={15}
+          size={isSidebarFullscreen() ? 17 : 15}
           tintColor={token(mode() === "activity" || hovered() === "activity" ? "foreground" : "muted-foreground")}
         />
       </BaseButton>

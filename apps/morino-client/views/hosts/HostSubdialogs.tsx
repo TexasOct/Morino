@@ -1,7 +1,7 @@
 import { Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { t } from "@/state";
+import { isCompactLayout, t } from "@/state";
 import { animateDisclosure } from "@/surface/motion";
 import {
   transportProviderName,
@@ -171,7 +171,7 @@ export function PairHostDialogBody(props: {
               testID="pair-host-regenerate"
               disabled={props.busy()}
               onPress={props.onRegenerate}
-              class={`h-8 flex-row items-center gap-1.5 px-3.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              class={`flex-row items-center gap-1.5 ${isCompactLayout() ? "h-11 px-4" : "h-8 px-3.5"} ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
               style={{ boxShadow: glassShadow() }}
             >
               <Icon name="refresh-cw" size={12} tintColor={token("foreground")} />
@@ -183,7 +183,7 @@ export function PairHostDialogBody(props: {
               testID="pair-host-copy-link"
               disabled={props.busy()}
               onPress={props.onCopyLink}
-              class={`h-8 flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 hover:opacity-90 ${MOTION_CLASS.button}`}
+              class={`flex-row items-center gap-1.5 rounded-full bg-primary hover:opacity-90 ${isCompactLayout() ? "h-11 px-4" : "h-8 px-3.5"} ${MOTION_CLASS.button}`}
             >
               <Icon name="copy" size={12} tintColor={token("primary-foreground")} />
               <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
@@ -243,7 +243,7 @@ export function PairClientDialogBody(props: {
         <BaseButton
           disabled={waiting()}
           onPress={() => { animateDisclosure(); tab.set(0); selectedPin.set(null); }}
-          class={`flex-1 h-7 items-center justify-center rounded-full ${MOTION_CLASS.button} ${tab() === 0 ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          class={`flex-1 items-center justify-center rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${tab() === 0 ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: tab() === 0 ? glassLiftedShadow() : undefined }}
         >
           <Text class={`${TYPE.secondary} ${tab() === 0 ? "font-medium text-foreground" : "text-muted-foreground"}`}>
@@ -253,7 +253,7 @@ export function PairClientDialogBody(props: {
         <BaseButton
           disabled={waiting()}
           onPress={() => { animateDisclosure(); tab.set(1); }}
-          class={`flex-1 h-7 items-center justify-center rounded-full ${MOTION_CLASS.button} ${tab() === 1 ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
+          class={`flex-1 items-center justify-center rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${tab() === 1 ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
           style={{ boxShadow: tab() === 1 ? glassLiftedShadow() : undefined }}
         >
           <Text class={`${TYPE.secondary} ${tab() === 1 ? "font-medium text-foreground" : "text-muted-foreground"}`}>
@@ -276,7 +276,7 @@ export function PairClientDialogBody(props: {
                 <BaseButton
                   disabled={props.state().discovering || waiting()}
                   onPress={props.onDiscover}
-                  class={`h-7 flex-row items-center gap-1 px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+                  class={`flex-row items-center gap-1 ${isCompactLayout() ? "h-9 px-3.5" : "h-7 px-2.5"} ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
                   style={{ boxShadow: glassShadow() }}
                 >
                   <If
@@ -349,7 +349,7 @@ export function PairClientDialogBody(props: {
                 disabled={waiting()}
                 placeholder={t("navigator-pair-code-placeholder")}
                 onChange={({ value }) => code.set(value.replace(/[^0-9]/g, "").slice(0, 6))}
-                class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
+                class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
               />
             </View>
             <View class="flex-col gap-1">
@@ -358,7 +358,7 @@ export function PairClientDialogBody(props: {
                 value={props.deviceName()}
                 disabled={waiting()}
                 onChange={({ value }) => props.setDeviceName(value)}
-                class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
+                class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
               />
             </View>
             <View class="flex-row justify-end gap-2 pt-1">
@@ -387,7 +387,7 @@ export function PairClientDialogBody(props: {
               disabled={waiting()}
               placeholder={t("navigator-pair-link-placeholder")}
               onChange={({ value }) => link.set(value)}
-              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
+              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
             />
           </View>
           <View class="flex-col gap-1">
@@ -397,7 +397,7 @@ export function PairClientDialogBody(props: {
               disabled={waiting()}
               placeholder={t("navigator-pair-remote-address-placeholder")}
               onChange={({ value }) => remoteAddress.set(value)}
-              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
+              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
             />
           </View>
           <View class="flex-col gap-1">
@@ -406,7 +406,7 @@ export function PairClientDialogBody(props: {
               value={props.deviceName()}
               disabled={waiting()}
               onChange={({ value }) => props.setDeviceName(value)}
-              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
+              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
             />
           </View>
           <View class="flex-row justify-end gap-2 pt-1">
@@ -450,7 +450,7 @@ export function EditProfileDialogBody(props: {
           value={name()}
           disabled={props.busy()}
           onChange={({ value }) => name.set(value)}
-          class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
+          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
         />
       </View>
       <View class="flex-col gap-1">
@@ -460,7 +460,7 @@ export function EditProfileDialogBody(props: {
           value={address()}
           disabled={props.busy() || props.profile.addressLocked}
           onChange={({ value }) => address.set(value)}
-          class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
+          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
         />
       </View>
       <Text class={`${TYPE.caption} text-muted-foreground`}>
@@ -552,7 +552,7 @@ export function RenameDialogBody(props: {
           value={name()}
           disabled={props.busy()}
           onChange={({ value }) => name.set(value)}
-          class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
+          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
         />
       </View>
       <View class="flex-row justify-end gap-2 pt-1">

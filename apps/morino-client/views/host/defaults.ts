@@ -6,8 +6,10 @@ import { chooseAutoTileSplit, collectLeaves, findLeaf } from "@/surface/model";
 import * as frame from "@/surface/store";
 import { getMenuContribution, getPanelContribution, getPanelSpec, isPluginBlocked } from "@/plugins/registry";
 import {
+  dismissSidebarOverlay,
   isDrawerOpen,
   isDrawerOverlay,
+  isSidebarFullscreen,
   isSidebarOpen,
   isSidebarOverlay,
   refreshWorkspaces,
@@ -72,6 +74,9 @@ function open(action: Extract<HostAction, { type: "OpenPanel" }>) {
   if (spec.slot === "rightDrawer") return dispatch({ type: "ShowDrawer", drawerId: kind });
   if (spec.slot === "mainPage") {
     frame.openMainPage(kind);
+    if (isSidebarFullscreen()) {
+      dismissSidebarOverlay();
+    }
     return true;
   }
   const key = workspace().selectedWorkspaceKey ?? null;

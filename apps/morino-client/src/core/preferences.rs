@@ -140,7 +140,6 @@ pub(crate) fn install(
         let locale = resolve_locale(preference.get(), &languages);
         updated_cell.borrow_mut().set_locale(locale);
         untracked(|| i18n.update(|i18n| i18n.borrow_mut().set_locale(locale)));
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
         crate::bridge::i18n::notify_locale_changed(locale);
     });
     let copy = i18n.read_only();

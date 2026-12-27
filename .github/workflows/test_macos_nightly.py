@@ -419,6 +419,33 @@ class InstallerReleaseTests(unittest.TestCase):
         (linux / "SHA256SUMS").write_text(
             "".join(f"{publish_release.sha(path)}  {path.name}\n" for path in linux_files)
         )
+        android = root / "release-artifacts" / "android-app"
+        android.mkdir(parents=True)
+        android_apk = android / f"Morino-{version}-android-arm64.apk"
+        android_apk.write_bytes(b"android apk fixture")
+        android_sha = publish_release.sha(android_apk)
+        (android / "build-provenance.json").write_text(json.dumps({
+            "source_commit": commit,
+            "source_dirty": False,
+            "target": "android-arm64",
+            "signing_mode": "debug",
+            "artifacts": {android_apk.name: android_sha},
+        }))
+        (android / "SHA256SUMS").write_text(f"{android_sha}  {android_apk.name}\n")
+
+        ios = root / "release-artifacts" / "ios-app"
+        ios.mkdir(parents=True)
+        ios_archive = ios / f"Morino-{version}-ios-simulator-arm64.app.tar.gz"
+        ios_archive.write_bytes(b"ios sim fixture")
+        ios_sha = publish_release.sha(ios_archive)
+        (ios / "build-provenance.json").write_text(json.dumps({
+            "source_commit": commit,
+            "source_dirty": False,
+            "target": "ios-arm64",
+            "signing_mode": "ios-simulator",
+            "artifacts": {ios_archive.name: ios_sha},
+        }))
+        (ios / "SHA256SUMS").write_text(f"{ios_sha}  {ios_archive.name}\n")
         for target in publish_release.DAEMON_TARGETS:
             directory = root / "release-artifacts" / f"daemon-host-{target}"
             directory.mkdir(parents=True)
@@ -452,6 +479,16 @@ class InstallerReleaseTests(unittest.TestCase):
         self.assertTrue(
             (output / f"morino-daemon-{identity}-linux-amd64.tar.gz").is_file()
         )
+        self.assertTrue(
+            (output / f"Morino-{identity}-android-arm64.apk").is_file()
+        )
+        self.assertTrue(
+            (output / f"Morino-{identity}-ios-simulator-arm64.app.tar.gz").is_file()
+        )
+        self.assertIn(f"Morino-{identity}-android-arm64.apk", sums)
+        self.assertIn(f"Morino-{identity}-ios-simulator-arm64.app.tar.gz", sums)
+        self.assertTrue((output / "build-provenance-android-arm64.json").is_file())
+        self.assertTrue((output / "build-provenance-ios-arm64.json").is_file())
 
 
 if __name__ == "__main__":

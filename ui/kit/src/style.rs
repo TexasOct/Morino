@@ -5,7 +5,11 @@
 //! reactive roles, NSH tokens and shared recipes without a second color table.
 //! App page geometry and window material stay with the application shell.
 
-use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use morino_domain::settings::appearance::ThemePreset;
 use nsh_base::{ButtonElement, MenuItemElement, SelectElement, SelectEntry, Theme};

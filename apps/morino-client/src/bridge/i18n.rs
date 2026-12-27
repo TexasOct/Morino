@@ -1,9 +1,12 @@
 //! Localization catalog bridge exported as `MorinoI18n`.
 
-use std::{cell::RefCell, collections::HashMap, sync::OnceLock};
+use std::cell::RefCell;
 
 use morino_domain::settings::locale::{LocalePreference, SupportedLocale};
-use morino_i18n::{I18n, message::MessageId};
+use morino_i18n::{
+    I18n,
+    message::{MessageId, UiValue},
+};
 use nsh_core::prelude::*;
 
 use crate::{
@@ -118,12 +121,81 @@ pub struct LocaleEntry {
     pub label: String,
 }
 
+fn parse_args_json(args_json: &str) -> Vec<(String, UiValue)> {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(args_json)
+    else {
+        return Vec::new();
+    };
+    map.into_iter()
+        .map(|(name, value)| {
+            let ui = match value {
+                serde_json::Value::String(text) => UiValue::Text(text),
+                serde_json::Value::Number(num) => {
+                    if let Some(i) = num.as_i64() {
+                        UiValue::Integer(i)
+                    } else if let Some(u) = num.as_u64() {
+                        UiValue::Unsigned(u)
+                    } else {
+                        UiValue::Decimal(num.as_f64().unwrap_or(0.0))
+                    }
+                }
+                other => UiValue::Text(other.to_string()),
+            };
+            (name, ui)
+        })
+        .collect()
+}
+
 /// Morino localization lookup backed by `morino-i18n`.
 #[module]
 pub struct MorinoI18n;
 
 #[module]
 impl MorinoI18n {
+    /// Registers a TS plugin's key-value locale maps into the shared `morino-i18n` registry.
+    pub fn register_plugin(
+        plugin_id: String,
+        default_locale: String,
+        locales_json: String,
+    ) -> bool {
+        morino_plugin_sdk::i18n::PluginI18n::register_plugin(
+            plugin_id,
+            default_locale,
+            locales_json,
+        )
+    }
+
+    /// Registers a plugin's Fluent `.ftl` locale bundles into the shared `morino-i18n` registry.
+    pub fn register_plugin_ftl(
+        plugin_id: String,
+        default_locale: String,
+        locales_ftl_json: String,
+    ) -> bool {
+        morino_plugin_sdk::i18n::PluginI18n::register_plugin_ftl(
+            plugin_id,
+            default_locale,
+            locales_ftl_json,
+        )
+    }
+
+    /// Removes a plugin's catalog from the shared `morino-i18n` registry.
+    pub fn unregister_plugin(plugin_id: String) {
+        morino_plugin_sdk::i18n::PluginI18n::unregister_plugin(plugin_id);
+    }
+
+    /// Translates a message key inside one registered plugin catalog.
+    pub fn tr_plugin(plugin_id: String, key: String) -> String {
+        with_catalog(|i18n| i18n.tr_plugin(&plugin_id, &key, &[]))
+    }
+
+    /// Translates a message key inside one registered plugin catalog with JSON arguments.
+    pub fn tr_plugin_args(plugin_id: String, key: String, args_json: String) -> String {
+        let owned = parse_args_json(&args_json);
+        let args: Vec<(&str, UiValue)> =
+            owned.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        with_catalog(|i18n| i18n.tr_plugin(&plugin_id, &key, &args))
+    }
+
     /// Reactive active locale tag (`en-US` or `zh-CN`).
     pub fn locale(_cx: &mut ModuleCx) -> Signal<String> {
         let state = global::<String>();
@@ -186,58 +258,15 @@ impl MorinoI18n {
 
     /// Translates a named message key with its `title` placeholder.
     pub fn tr_title(key: String, title: String) -> String {
-        let Some(id) = lookup_message_id(&key) else {
-            return key;
-        };
-        with_catalog(|i18n| i18n.tr(id, &[("title", morino_i18n::message::UiValue::Text(title))]))
+        with_catalog(|i18n| i18n.tr_key(&key, &[("title", UiValue::Text(title))]))
     }
 
     /// Translates a Morino message key with JSON-encoded placeholder arguments.
     pub fn tr_args(key: String, args_json: String) -> String {
-        let Some(id) = lookup_message_id(&key) else {
-            return key;
-        };
-        let Ok(serde_json::Value::Object(map)) =
-            serde_json::from_str::<serde_json::Value>(&args_json)
-        else {
-            return with_catalog(|i18n| i18n.tr(id, &[]));
-        };
-        let args: Vec<(&'static str, morino_i18n::message::UiValue)> = map
-            .into_iter()
-            .filter_map(|(name, value)| {
-                let static_name: &'static str = match name.as_str() {
-                    "host" => "host",
-                    "device" => "device",
-                    "title" => "title",
-                    "seconds" => "seconds",
-                    "count" => "count",
-                    "reason" => "reason",
-                    "name" => "name",
-                    "project" => "project",
-                    "workspace" => "workspace",
-                    "remote" => "remote",
-                    "requirement" => "requirement",
-                    "version" => "version",
-                    "window" => "window",
-                    _ => return None,
-                };
-                let ui = match value {
-                    serde_json::Value::String(text) => morino_i18n::message::UiValue::Text(text),
-                    serde_json::Value::Number(num) => {
-                        if let Some(i) = num.as_i64() {
-                            morino_i18n::message::UiValue::Integer(i)
-                        } else if let Some(u) = num.as_u64() {
-                            morino_i18n::message::UiValue::Unsigned(u)
-                        } else {
-                            morino_i18n::message::UiValue::Decimal(num.as_f64().unwrap_or(0.0))
-                        }
-                    }
-                    other => morino_i18n::message::UiValue::Text(other.to_string()),
-                };
-                Some((static_name, ui))
-            })
-            .collect();
-        with_catalog(|i18n| i18n.tr(id, &args))
+        let owned = parse_args_json(&args_json);
+        let args: Vec<(&str, UiValue)> =
+            owned.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        with_catalog(|i18n| i18n.tr_key(&key, &args))
     }
 
     /// Translates a Morino message key using the active locale catalog.
@@ -251,29 +280,62 @@ impl MorinoI18n {
                 }
             });
         }
-        let Some(id) = lookup_message_id(&key) else {
-            return key;
-        };
-        with_catalog(|i18n| i18n.tr(id, &[]))
+        with_catalog(|i18n| i18n.tr_key(&key, &[]))
     }
-}
-
-fn lookup_message_id(key: &str) -> Option<MessageId> {
-    static IDS: OnceLock<HashMap<&'static str, MessageId>> = OnceLock::new();
-    IDS.get_or_init(|| {
-        MessageId::ALL
-            .iter()
-            .copied()
-            .map(|id| (id.key(), id))
-            .collect()
-    })
-    .get(key)
-    .copied()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unified_registry_shares_ts_and_rust_plugin_catalogs_across_locale_changes() {
+        let ts_locales = r#"{"en-US":{"shared-ts-key":"TS Hello {name}"},"zh-CN":{"shared-ts-key":"TS 你好 {name}"}}"#;
+        assert!(MorinoI18n::register_plugin(
+            "test-unified-ts".to_owned(),
+            "en-US".to_owned(),
+            ts_locales.to_owned(),
+        ));
+        let rs_catalog =
+            morino_i18n::PluginCatalog::new(SupportedLocale::EnUs, "shared-rs-key = RS Hello\n")
+                .with_locale(SupportedLocale::ZhCn, "shared-rs-key = RS 你好\n");
+        morino_i18n::register_plugin("test-unified-rs", rs_catalog);
+
+        set_active_locale_preference(LocalePreference::Explicit(SupportedLocale::EnUs));
+        let mut rust_i18n = I18n::new(SupportedLocale::EnUs);
+        assert_eq!(
+            rust_i18n.tr_plugin(
+                "test-unified-ts",
+                "shared-ts-key",
+                &[("name", UiValue::Text("Morino".into()))],
+            ),
+            "TS Hello Morino"
+        );
+        assert_eq!(MorinoI18n::tr("shared-rs-key".to_owned()), "RS Hello");
+        assert_eq!(
+            MorinoI18n::tr_plugin_args(
+                "test-unified-ts".to_owned(),
+                "shared-ts-key".to_owned(),
+                r#"{"name":"Morino"}"#.to_owned(),
+            ),
+            "TS Hello Morino"
+        );
+
+        set_active_locale_preference(LocalePreference::Explicit(SupportedLocale::ZhCn));
+        rust_i18n.set_locale(SupportedLocale::ZhCn);
+        assert_eq!(
+            rust_i18n.tr_plugin(
+                "test-unified-ts",
+                "shared-ts-key",
+                &[("name", UiValue::Text("Morino".into()))],
+            ),
+            "TS 你好 Morino"
+        );
+        assert_eq!(MorinoI18n::tr("shared-rs-key".to_owned()), "RS 你好");
+
+        MorinoI18n::unregister_plugin("test-unified-ts".to_owned());
+        morino_i18n::unregister_plugin("test-unified-rs");
+    }
 
     #[test]
     fn system_locale_uses_preferred_languages_and_explicit_wins() {

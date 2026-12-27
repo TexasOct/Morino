@@ -4,7 +4,7 @@ use std::{
     rc::Rc,
 };
 
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 use nsh_core::prelude::*;
 
 use super::{

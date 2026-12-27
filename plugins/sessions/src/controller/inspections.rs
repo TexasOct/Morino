@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::message::locale::SessionLocale;
 use morino_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey, snapshots::SessionSnapshot,
@@ -23,7 +24,6 @@ use morino_domain::{
     settings::locale::SupportedLocale,
 };
 use morino_ui_core::runtime::clock::AwakeDeadline;
-use morino_ui_message::locale::SessionLocale;
 
 use super::custody::SessionHandle;
 use crate::subagents::{

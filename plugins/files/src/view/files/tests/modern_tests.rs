@@ -5,7 +5,7 @@ use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 
 use super::*;
 use crate::{FilesTreePath, browser::FilesView, navigator::projection::TreeProjectionKey};

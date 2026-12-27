@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use morino_domain::workspace::BrowserTabId;
-use morino_i18n::{I18n, message::MessageId};
+use morino_plugin_sdk::i18n::{I18n, message::MessageRef};
 use morino_ui_kit::style::{self, dimension};
 use morino_ui_surface::plugin::ResourceKey;
 use nsh_core::prelude::*;
@@ -15,12 +15,13 @@ pub type TabCopy = ReadSignal<Rc<RefCell<I18n>>>;
 /// The browser panel kind.
 pub const KIND: &str = "browser";
 
-fn tr(copy: TabCopy, id: MessageId) -> String {
-    copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
+fn tr(copy: TabCopy, id: impl Into<MessageRef>) -> String {
+    crate::i18n::register();
+    copy.with(|i18n| i18n.borrow_mut().tr_ref(id, &[]))
 }
 
 pub fn title(copy: TabCopy) -> String {
-    tr(copy, MessageId::BrowserTab)
+    tr(copy, crate::i18n::BrowserMessage::BrowserTab)
 }
 
 pub fn globe() -> AnyElement {

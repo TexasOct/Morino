@@ -11,6 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::message::{
+    navigation::{Navigation, NavigationIntent, NavigationView, ViewportAnchor, ViewportSample},
+    rows::{RowId, TranscriptRow},
+    transcripts::{CapturedViewport, HistoryJoin, Transcripts},
+};
 use morino_api::{
     BackendError, BackendHandle, ErrorCode, MessageKey, Query, QueryResult, RequestHandle,
     RequestPoll, ServiceId, SessionHistoryPage, SessionKey, Wake,
@@ -22,11 +27,6 @@ use morino_domain::{
     settings::locale::SupportedLocale,
 };
 use morino_logging::Logger;
-use morino_ui_message::{
-    navigation::{Navigation, NavigationIntent, NavigationView, ViewportAnchor, ViewportSample},
-    rows::{RowId, TranscriptRow},
-    transcripts::{CapturedViewport, HistoryJoin, Transcripts},
-};
 
 mod admission;
 use super::window;

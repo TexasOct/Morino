@@ -228,7 +228,10 @@ mod tests {
             assert!(svg.contains("viewBox=\"0 0 24 24\""), "{name} grid");
             assert!(!svg.contains('#'), "{name} must stay tintable");
             for forbidden in ["<text", "<image", "<script", "<foreignObject", "<style"] {
-                assert!(!svg.contains(forbidden), "{name} must not contain {forbidden}");
+                assert!(
+                    !svg.contains(forbidden),
+                    "{name} must not contain {forbidden}"
+                );
             }
             let is_filled = svg.contains("fill=\"currentColor\"") && !svg.contains("fill=\"none\"");
             let is_outline = [

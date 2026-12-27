@@ -148,7 +148,7 @@ pub(crate) fn install(
             .iter()
             .map(|(key, value)| (*key, UiValue::Text(value.clone())))
             .collect::<Vec<_>>();
-        copy.with(|i18n| i18n.borrow_mut().tr(id, &args))
+        copy.with(|i18n| i18n.borrow_mut().tr_ref(id, &args))
     }));
     let syntax = SyntaxService::start(syntax_directory);
     settings.attach_syntax_service(syntax.clone(), Rc::new(syntax::pick_resource));

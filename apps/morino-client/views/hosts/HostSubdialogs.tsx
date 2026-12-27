@@ -349,7 +349,8 @@ export function PairClientDialogBody(props: {
                 disabled={waiting()}
                 placeholder={t("navigator-pair-code-placeholder")}
                 onChange={({ value }) => code.set(value.replace(/[^0-9]/g, "").slice(0, 6))}
-                class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
+                class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
               />
             </View>
             <View class="flex-col gap-1">
@@ -358,11 +359,12 @@ export function PairClientDialogBody(props: {
                 value={props.deviceName()}
                 disabled={waiting()}
                 onChange={({ value }) => props.setDeviceName(value)}
-                class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
+                class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
               />
             </View>
             <View class="flex-row justify-end gap-2 pt-1">
-              <Button variant="secondary" size="sm" label={t("navigator-cancel")} onPress={props.onCancel} />
+              <Button variant="secondary" size="sm" label={t("common-cancel")} onPress={props.onCancel} />
               <Button
                 variant="primary"
                 size="sm"
@@ -387,7 +389,8 @@ export function PairClientDialogBody(props: {
               disabled={waiting()}
               placeholder={t("navigator-pair-link-placeholder")}
               onChange={({ value }) => link.set(value)}
-              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
+              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="flex-col gap-1">
@@ -397,7 +400,8 @@ export function PairClientDialogBody(props: {
               disabled={waiting()}
               placeholder={t("navigator-pair-remote-address-placeholder")}
               onChange={({ value }) => remoteAddress.set(value)}
-              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
+              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="flex-col gap-1">
@@ -406,11 +410,12 @@ export function PairClientDialogBody(props: {
               value={props.deviceName()}
               disabled={waiting()}
               onChange={({ value }) => props.setDeviceName(value)}
-              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
+              class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="flex-row justify-end gap-2 pt-1">
-            <Button variant="secondary" size="sm" label={t("navigator-cancel")} onPress={props.onCancel} />
+            <Button variant="secondary" size="sm" label={t("common-cancel")} onPress={props.onCancel} />
             <Button
               variant="primary"
               size="sm"
@@ -450,7 +455,8 @@ export function EditProfileDialogBody(props: {
           value={name()}
           disabled={props.busy()}
           onChange={({ value }) => name.set(value)}
-          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
+          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
         />
       </View>
       <View class="flex-col gap-1">
@@ -460,20 +466,21 @@ export function EditProfileDialogBody(props: {
           value={address()}
           disabled={props.busy() || props.profile.addressLocked}
           onChange={({ value }) => address.set(value)}
-          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
+          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
         />
       </View>
       <Text class={`${TYPE.caption} text-muted-foreground`}>
         {t(props.profile.addressLocked ? "navigator-host-address-locked" : "navigator-host-address-hint")}
       </Text>
       <View class="flex-row justify-end gap-2 pt-1">
-        <Button variant="secondary" size="sm" label={t("navigator-cancel")} onPress={props.onCancel} />
+        <Button variant="secondary" size="sm" label={t("common-cancel")} onPress={props.onCancel} />
         <Button
           testID="host-form-confirm"
           variant="primary"
           size="sm"
           disabled={props.busy() || incomplete()}
-          label={t("settings-save")}
+          label={t("common-save")}
           onPress={() => props.onSave(name(), address())}
         />
       </View>
@@ -512,7 +519,7 @@ export function RemoveProfileDialogBody(props: {
         </Text>
       </View>
       <View class="flex-row justify-end gap-2 pt-1">
-        <Button variant="secondary" size="sm" label={t("navigator-cancel")} onPress={props.onCancel} />
+        <Button variant="secondary" size="sm" label={t("common-cancel")} onPress={props.onCancel} />
         <Button
           testID="host-form-confirm"
           variant="destructive"
@@ -552,17 +559,18 @@ export function RenameDialogBody(props: {
           value={name()}
           disabled={props.busy()}
           onChange={({ value }) => name.set(value)}
-          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground`}
+          class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
         />
       </View>
       <View class="flex-row justify-end gap-2 pt-1">
-        <Button variant="secondary" size="sm" label={t("navigator-cancel")} onPress={props.onCancel} />
+        <Button variant="secondary" size="sm" label={t("common-cancel")} onPress={props.onCancel} />
         <Button
           testID="host-form-confirm"
           variant="primary"
           size="sm"
           disabled={props.busy() || name().trim().length === 0}
-          label={t("settings-save")}
+          label={t("common-save")}
           onPress={() => props.onSave(name().trim())}
         />
       </View>

@@ -11,6 +11,10 @@
     "tests/views/**/*.tsx",
     "../../plugins/git/views/**/*.ts",
     "../../plugins/git/views/**/*.tsx",
+    "../../plugins/plugin-sdk/tsx/**/*.ts",
+    "../../plugins/plugin-sdk/tsx/**/*.tsx",
+    "../../ui/kit/tsx/**/*.ts",
+    "../../ui/kit/tsx/**/*.tsx",
     "../../ui/surface/tsx/**/*.ts"
   ]
 }

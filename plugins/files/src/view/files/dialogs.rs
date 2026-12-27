@@ -1,44 +1,44 @@
 //! Copy and status rules for the file create/delete dialogs.
-use morino_i18n::message::MessageId;
+use crate::i18n::FilesMessage;
 
 use super::FileCreateKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CreateCopy {
-    pub title: MessageId,
-    pub placeholder: MessageId,
+    pub title: FilesMessage,
+    pub placeholder: FilesMessage,
 }
 
 pub fn create_copy(kind: FileCreateKind) -> CreateCopy {
     if kind == FileCreateKind::Directory {
         CreateCopy {
-            title: MessageId::FileNewFolder,
-            placeholder: MessageId::FileCreateFolderPlaceholder,
+            title: crate::i18n::FilesMessage::FileNewFolder,
+            placeholder: crate::i18n::FilesMessage::FileCreateFolderPlaceholder,
         }
     } else {
         CreateCopy {
-            title: MessageId::FileNewFile,
-            placeholder: MessageId::FileCreateNamePlaceholder,
+            title: crate::i18n::FilesMessage::FileNewFile,
+            placeholder: crate::i18n::FilesMessage::FileCreateNamePlaceholder,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeleteCopy {
-    pub title: MessageId,
-    pub confirm: MessageId,
+    pub title: FilesMessage,
+    pub confirm: FilesMessage,
 }
 
 pub fn delete_copy(is_directory: bool) -> DeleteCopy {
     if is_directory {
         DeleteCopy {
-            title: MessageId::FileResourceDeleteFolderTitle,
-            confirm: MessageId::FileResourceDeleteFolderConfirm,
+            title: crate::i18n::FilesMessage::FileResourceDeleteFolderTitle,
+            confirm: crate::i18n::FilesMessage::FileResourceDeleteFolderConfirm,
         }
     } else {
         DeleteCopy {
-            title: MessageId::FileResourceDeleteTitle,
-            confirm: MessageId::FileResourceDeleteConfirm,
+            title: crate::i18n::FilesMessage::FileResourceDeleteTitle,
+            confirm: crate::i18n::FilesMessage::FileResourceDeleteConfirm,
         }
     }
 }
@@ -78,11 +78,11 @@ mod tests {
     fn create_and_delete_copy_follow_the_kind() {
         assert_eq!(
             create_copy(FileCreateKind::Directory).title,
-            MessageId::FileNewFolder
+            crate::i18n::FilesMessage::FileNewFolder
         );
         assert_eq!(
             delete_copy(true).confirm,
-            MessageId::FileResourceDeleteFolderConfirm
+            crate::i18n::FilesMessage::FileResourceDeleteFolderConfirm
         );
     }
 }

@@ -1,5 +1,8 @@
-//! Design tokens, material policy, component variant enums, and product icon
-//! registry exported directly to TypeScript as `morino-ui-kit/native`.
+//! Design tokens, material policy, component variant enums, product icon
+//! registry, and native UI components exported directly to TypeScript as
+//! `morino-ui-kit/native`.
+
+mod components;
 
 use morino_domain::settings::appearance::ThemePreset;
 use nsh_core::{element::Registry, prelude::*};
@@ -80,7 +83,7 @@ pub enum MaterialWindowMode {
 }
 
 /// Semantic tone for status dots and badges.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
 pub enum StatusTone {
     /// Idle neutral state.
     #[prop(rename = "idle")]
@@ -98,17 +101,19 @@ pub enum StatusTone {
     #[prop(rename = "warning")]
     Warning,
     /// Subdued muted state.
+    #[default]
     #[prop(rename = "muted")]
     Muted,
 }
 
 /// Visual variants supported by the shared `Button` component.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
 pub enum ButtonVariant {
     /// High-emphasis primary action.
     #[prop(rename = "primary")]
     Primary,
     /// Standard bordered secondary action.
+    #[default]
     #[prop(rename = "secondary")]
     Secondary,
     /// Transparent hover-revealed action.
@@ -123,23 +128,58 @@ pub enum ButtonVariant {
 }
 
 /// Size scale supported by the shared `Button` component.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
 pub enum ButtonSize {
-    /// Compact 28pt control height.
+    /// Compact 28pt control height (40pt on mobile).
     #[prop(rename = "sm")]
     Sm,
-    /// Default 32pt control height.
+    /// Default 32pt control height (44/48pt touch target on mobile).
+    #[default]
     #[prop(rename = "md")]
     Md,
+    /// Large 40pt CTA control height (48pt on mobile).
+    #[prop(rename = "lg")]
+    Lg,
+}
+
+/// Size scale supported by the shared `IconButton` component.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
+pub enum IconButtonSize {
+    /// Compact icon button.
+    #[prop(rename = "sm")]
+    Sm,
+    /// Default icon button.
+    #[default]
+    #[prop(rename = "md")]
+    Md,
+    /// Large header icon button.
+    #[prop(rename = "lg")]
+    Lg,
+}
+
+/// Visual tint tone supported by the shared `IconButton` component.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
+pub enum IconButtonTone {
+    /// Primary foreground ink.
+    #[prop(rename = "default")]
+    Default,
+    /// Subdued muted ink.
+    #[default]
+    #[prop(rename = "muted")]
+    Muted,
+    /// Destructive warning ink.
+    #[prop(rename = "danger")]
+    Danger,
 }
 
 /// Surface role supported by the shared `Card` container.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
 pub enum CardSurface {
     /// Primary pane reading surface.
     #[prop(rename = "pane")]
     Pane,
     /// Elevated card surface.
+    #[default]
     #[prop(rename = "card")]
     Card,
     /// Recessed inset surface.
@@ -148,7 +188,7 @@ pub enum CardSurface {
 }
 
 /// Semantic icon names supported by the shared Rust icon registry (including aliases).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PropEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
 pub enum IconName {
     /// Alert circle icon.
     #[prop(rename = "alert-circle")]
@@ -208,6 +248,7 @@ pub enum IconName {
     #[prop(rename = "link")]
     Link,
     /// Spinner circle icon.
+    #[default]
     #[prop(rename = "loader-circle")]
     LoaderCircle,
     /// Maximize icon.
@@ -237,6 +278,9 @@ pub enum IconName {
     /// Copy clipboard icon.
     #[prop(rename = "copy")]
     Copy,
+    /// Enter / return arrow icon.
+    #[prop(rename = "corner-down-left")]
+    CornerDownLeft,
     /// Dots alias for `ellipsis`.
     #[prop(rename = "dots")]
     Dots,
@@ -586,8 +630,6 @@ pub struct LayoutTokens {
     pub sidebar_footer_inset_y: f32,
     /// Sidebar footer icon button extent.
     pub sidebar_footer_button: f32,
-    /// Width below which Settings rows stack vertically.
-    pub settings_stack_window: f32,
 }
 
 /// Shared corner radius tokens.
@@ -634,18 +676,8 @@ pub struct TypographyTokens {
     pub workspace_metadata: TypeMetric,
     /// Sidebar footer label metric.
     pub sidebar_footer: TypeMetric,
-    /// Settings card title metric.
-    pub settings_title: TypeMetric,
-    /// Settings nav item metric.
-    pub settings_nav: TypeMetric,
-    /// Settings row label metric.
-    pub settings_row: TypeMetric,
-    /// Settings helper note metric.
-    pub settings_note: TypeMetric,
     /// Search input metric.
     pub search_field: TypeMetric,
-    /// Theme swatch label metric.
-    pub swatch_label: TypeMetric,
     /// Picker option label metric.
     pub picker_option: TypeMetric,
     /// Menu row label metric.
@@ -664,6 +696,10 @@ pub struct TypographyTokens {
     pub micro: TypeMetric,
     /// Display title metric.
     pub display: TypeMetric,
+    /// Mobile reading body metric.
+    pub mobile_body: TypeMetric,
+    /// Mobile navigation / sheet bar title metric.
+    pub mobile_bar_title: TypeMetric,
     /// Mobile UI label metric.
     pub mobile_ui: TypeMetric,
 }
@@ -971,7 +1007,6 @@ impl KitTokens {
             sidebar_footer_inset_x: dimension::SIDEBAR_FOOTER_INSET_X,
             sidebar_footer_inset_y: dimension::SIDEBAR_FOOTER_INSET_Y,
             sidebar_footer_button: dimension::SIDEBAR_FOOTER_BUTTON,
-            settings_stack_window: breakpoint::SETTINGS_STACK_WINDOW,
         }
     }
 
@@ -1002,12 +1037,7 @@ impl KitTokens {
             project_title: metric(typography::PROJECT_TITLE),
             workspace_metadata: metric(typography::WORKSPACE_METADATA),
             sidebar_footer: metric(typography::SIDEBAR_FOOTER),
-            settings_title: metric(typography::SETTINGS_TITLE),
-            settings_nav: metric(typography::SETTINGS_NAV),
-            settings_row: metric(typography::SETTINGS_ROW),
-            settings_note: metric(typography::SETTINGS_NOTE),
             search_field: metric(typography::SEARCH_FIELD),
-            swatch_label: metric(typography::SWATCH_LABEL),
             picker_option: metric(typography::PICKER_OPTION),
             menu: metric(typography::MENU),
             small: metric(typography::SMALL),
@@ -1017,6 +1047,8 @@ impl KitTokens {
             caption: metric(typography::CAPTION),
             micro: metric(typography::MICRO),
             display: metric(typography::DISPLAY),
+            mobile_body: metric(typography::MOBILE_BODY),
+            mobile_bar_title: metric(typography::MOBILE_BAR_TITLE),
             mobile_ui: metric(typography::MOBILE_UI),
         }
     }
@@ -1156,7 +1188,7 @@ impl KitTokens {
 
     /// Returns all supported button sizes.
     pub fn button_sizes() -> Vec<ButtonSize> {
-        vec![ButtonSize::Sm, ButtonSize::Md]
+        vec![ButtonSize::Sm, ButtonSize::Md, ButtonSize::Lg]
     }
 
     /// Returns all supported card surface roles.
@@ -1236,6 +1268,18 @@ fn canonical_icon_key(name: &str) -> &str {
 }
 
 const MORINO_MARK: &str = include_str!("../../../assets/icons/morino/morino-mark.svg");
+
+pub(crate) fn canonical_icon_markup(name: IconName) -> &'static str {
+    let raw = <IconName as nsh_core::element::PropEnum>::js_name(&name);
+    let key = canonical_icon_key(raw);
+    crate::icons::markup(key)
+        .or_else(|| crate::icons::markup("layers"))
+        .unwrap_or_default()
+}
+
+pub(crate) fn morino_mark_svg(dark: bool) -> String {
+    KitIcons::brand_mark(dark)
+}
 
 /// Product SVG icon registry exported from `morino-ui-kit`.
 #[module]
@@ -1404,181 +1448,8 @@ pub(crate) fn register(registry: &mut Registry) {
         .module::<KitTokens>()
         .module::<KitMaterial>()
         .module::<KitIcons>();
+    components::register(registry);
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn kit_exports_match_design_presets_and_icon_registry() {
-        let presets = KitTokens::theme_presets();
-        assert_eq!(presets.len(), design::PRESET_PALETTES.len());
-        for (exported, palette) in presets.iter().zip(design::PRESET_PALETTES.iter()) {
-            assert_eq!(exported.label, palette.label);
-            assert_eq!(exported.swatch_light, palette.swatch[0]);
-            assert_eq!(exported.swatch_dark, palette.swatch[1]);
-        }
-
-        for name in [
-            "alert-circle",
-            "archive",
-            "arrow-left",
-            "arrow-up",
-            "bot",
-            "brain",
-            "check",
-            "arrows-maximize",
-            "browser",
-            "chevron-down",
-            "chevron-left",
-            "chevron-right",
-            "close",
-            "circle-x",
-            "columns-2",
-            "ellipsis",
-            "external-link",
-            "layout-dashboard",
-            "link",
-            "loader-circle",
-            "maximize",
-            "message-square",
-            "minimize",
-            "minus",
-            "panel-right-open",
-            "refresh-cw",
-            "replace",
-            "rows-2",
-            "copy",
-            "dots",
-            "files",
-            "folder",
-            "folder-open",
-            "folder-plus",
-            "git",
-            "git-branch",
-            "globe",
-            "inbox",
-            "info-circle",
-            "list",
-            "message",
-            "moon",
-            "palette",
-            "panel-left",
-            "panel-left-fill",
-            "panel-right",
-            "panel-right-fill",
-            "paperclip",
-            "plus",
-            "refresh",
-            "search",
-            "server",
-            "settings",
-            "settings-2",
-            "square-terminal",
-            "stack",
-            "sun",
-            "case-sensitive",
-            "circle-check",
-            "code",
-            "grip-vertical",
-            "info",
-            "keyboard",
-            "undo-2",
-            "unlink",
-            "worktree",
-            "circle-gauge",
-            "circle-check-big",
-            "triangle-alert",
-            "pencil",
-            "trash",
-            "terminal",
-            "arrow-down",
-            "arrow-right",
-            "calendar",
-            "chevron-up",
-            "chevrons-up-down",
-            "clock",
-            "cloud",
-            "file",
-            "file-text",
-            "fold",
-            "git-all",
-            "git-commit",
-            "layers",
-            "panel-left-close",
-            "panel-left-open",
-            "panel-right-close",
-            "space",
-            "tag",
-            "unfold",
-            "user",
-            "wrap-text",
-        ] {
-            assert!(
-                KitIcons::markup(name.to_owned()).is_some(),
-                "missing SVG markup for icon `{name}`"
-            );
-        }
-
-        let file_light = KitIcons::file_icon("main.rs".to_owned(), false);
-        let file_dark = KitIcons::file_icon("main.rs".to_owned(), true);
-        assert!(
-            file_light.starts_with("<svg"),
-            "file light SVG must start with <svg"
-        );
-        assert!(
-            file_dark.starts_with("<svg"),
-            "file dark SVG must start with <svg"
-        );
-        let folder_closed = KitIcons::folder_icon("src".to_owned(), false, true);
-        let folder_open = KitIcons::folder_icon("src".to_owned(), true, true);
-        assert!(folder_closed.starts_with("<svg"));
-        assert!(folder_open.starts_with("<svg"));
-        assert_ne!(folder_closed, folder_open);
-
-        let light_mark = KitIcons::brand_mark(false);
-        let dark_mark = KitIcons::brand_mark(true);
-        assert!(
-            light_mark.starts_with("<svg"),
-            "light mark must start with <svg"
-        );
-        assert!(
-            dark_mark.starts_with("<svg"),
-            "dark mark must start with <svg"
-        );
-        assert_ne!(
-            light_mark, dark_mark,
-            "light and dark brand marks must differ"
-        );
-        assert!(
-            light_mark.contains("#161616"),
-            "light mark keeps base triad ink"
-        );
-        assert!(
-            dark_mark.contains("#F2F2F2"),
-            "dark mark derives light triad ink"
-        );
-
-        assert!((KitMaterial::sky_opacity(50.0) - 0.79).abs() < 1e-6);
-        assert!(KitMaterial::enabled(
-            true,
-            false,
-            MaterialWindowMode::Normal,
-            MaterialHost::Appkit
-        ));
-        assert!(!KitMaterial::enabled(
-            true,
-            false,
-            MaterialWindowMode::FullScreen,
-            MaterialHost::Appkit
-        ));
-
-        let resp = KitTokens::responsive();
-        assert_eq!(resp.icon_xs, dimension::ICON_XS);
-        assert_eq!(resp.mobile_icon_md, dimension::MOBILE_ICON_MD);
-        assert_eq!(resp.mobile_row_tall_height, dimension::MOBILE_ROW_TALL_HEIGHT);
-        assert_eq!(resp.mobile_sheet_radius, shape::MOBILE_SHEET);
-        assert_eq!(resp.mobile_brand_header_logo, 28.0);
-    }
-}
+mod tests;

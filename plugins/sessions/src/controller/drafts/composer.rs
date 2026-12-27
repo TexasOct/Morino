@@ -21,7 +21,7 @@ use morino_domain::{
     ConversationDrafts,
     session::{DraftMode, PromptFile, PromptImage, prompt::PromptInputError},
 };
-use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_plugin_sdk::i18n::message::{UiText, UiValue};
 
 use super::attachment_draft::{
     self, AttachmentContent, AttachmentView, Attachments, ImportAttachments, ImportJob,
@@ -94,7 +94,7 @@ impl Default for ComposerView {
             pending: false,
             confirmed_sends: 0,
             last_confirmed_send: None,
-            status: UiText::message(MessageId::ComposerLoadingDraft),
+            status: UiText::from_ref(crate::i18n::SessionsMessage::ComposerLoadingDraft),
             notice: None,
         }
     }
@@ -159,13 +159,17 @@ impl SendIntent {
             .generation
             .filter(|generation| *generation != 0 && snapshot.generation == Some(*generation))
         else {
-            return Err(UiText::message(MessageId::SessionCompactUnsupported));
+            return Err(UiText::from_ref(
+                crate::i18n::SessionsMessage::SessionCompactUnsupported,
+            ));
         };
         if !snapshot
             .input_capabilities
             .is_some_and(|capabilities| capabilities.compaction)
         {
-            return Err(UiText::message(MessageId::SessionCompactUnsupported));
+            return Err(UiText::from_ref(
+                crate::i18n::SessionsMessage::SessionCompactUnsupported,
+            ));
         }
         if !self.files.is_empty() || !self.images.is_empty() || !self.occurrences.is_empty() {
             return Err(UiText::verbatim(
@@ -693,35 +697,32 @@ impl Composers {
         let status = if let Some(error) = &state.disk_error {
             error.clone()
         } else if !ready {
-            state
-                .feedback
-                .clone()
-                .unwrap_or_else(|| UiText::message(MessageId::ComposerLoadingDraft))
+            state.feedback.clone().unwrap_or_else(|| {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerLoadingDraft)
+            })
         } else if state.uncertain {
-            state
-                .feedback
-                .clone()
-                .unwrap_or_else(|| UiText::message(MessageId::ComposerOutcomeUnknown))
+            state.feedback.clone().unwrap_or_else(|| {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerOutcomeUnknown)
+            })
         } else if let Some(error) = policy_error {
-            UiText::message(MessageId::ComposerInputRefused)
+            UiText::from_ref(crate::i18n::SessionsMessage::ComposerInputRefused)
                 .with_arg("reason", UiValue::Text(format!("{error:?}")))
         } else if service.is_none() {
             if dirty {
-                UiText::message(MessageId::ComposerDisconnectedSaving)
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerDisconnectedSaving)
             } else {
-                UiText::message(MessageId::ComposerDisconnectedSaved)
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerDisconnectedSaved)
             }
         } else if state.opened.as_ref() != service {
-            state
-                .feedback
-                .clone()
-                .unwrap_or_else(|| UiText::message(MessageId::ComposerOpeningRetained))
+            state.feedback.clone().unwrap_or_else(|| {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerOpeningRetained)
+            })
         } else if state.send.is_some() {
-            UiText::message(MessageId::ComposerAwaitingReceipt)
+            UiText::from_ref(crate::i18n::SessionsMessage::ComposerAwaitingReceipt)
         } else if let Some(message) = &state.feedback {
             message.clone()
         } else if dirty {
-            UiText::message(MessageId::ComposerSavingDraft)
+            UiText::from_ref(crate::i18n::SessionsMessage::ComposerSavingDraft)
         } else {
             UiText::verbatim("")
         };
@@ -954,7 +955,8 @@ impl Composers {
             .map_err(|error| error.to_string())?;
         let foreign = handle.id().service != intent.service;
         state.uncertain |= foreign;
-        state.feedback = foreign.then(|| UiText::message(MessageId::ComposerForeignRequest));
+        state.feedback =
+            foreign.then(|| UiText::from_ref(crate::i18n::SessionsMessage::ComposerForeignRequest));
         state.send = Some(PendingSend {
             handle,
             intent,
@@ -1046,7 +1048,9 @@ impl DraftState {
                     retained.push(job);
                     continue;
                 }
-                Err(_) => Err(UiText::message(MessageId::ComposerAttachmentReaderStopped)),
+                Err(_) => Err(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentReaderStopped,
+                )),
             };
             changed = true;
             job.receiver = None;
@@ -1079,14 +1083,16 @@ impl DraftState {
                     let text = delivery_text(self.drafts.draft(job.slot), &files);
                     let policy_error = if let Some(policy) = job.policy {
                         policy.validate(&text, &images).err().map(|error| {
-                            UiText::message(MessageId::ComposerAttachmentInputRefused)
-                                .with_arg("reason", UiValue::Text(format!("{error:?}")))
+                            UiText::from_ref(
+                                crate::i18n::SessionsMessage::ComposerAttachmentInputRefused,
+                            )
+                            .with_arg("reason", UiValue::Text(format!("{error:?}")))
                         })
                     } else if job.discovery_required
                         && matches!(content, AttachmentContent::Image(_))
                     {
-                        Some(UiText::message(
-                            MessageId::ComposerAttachmentCapabilitiesUnknown,
+                        Some(UiText::from_ref(
+                            crate::i18n::SessionsMessage::ComposerAttachmentCapabilitiesUnknown,
                         ))
                     } else {
                         None
@@ -1095,7 +1101,9 @@ impl DraftState {
                         job.error = Some(error);
                         retained.push(job);
                     } else if used.saturating_add(bytes) > attachment_draft::MAX_BYTES {
-                        job.error = Some(UiText::message(MessageId::ComposerAttachmentDraftLimit));
+                        job.error = Some(UiText::from_ref(
+                            crate::i18n::SessionsMessage::ComposerAttachmentDraftLimit,
+                        ));
                         retained.push(job);
                     } else {
                         self.attachments
@@ -1276,16 +1284,22 @@ impl DraftState {
                     self.opened = Some(service);
                 }
                 Ok(_) => {
-                    self.feedback = Some(UiText::message(MessageId::ComposerOpeningUnexpected))
+                    self.feedback = Some(UiText::from_ref(
+                        crate::i18n::SessionsMessage::ComposerOpeningUnexpected,
+                    ))
                 }
                 Err(error) => {
-                    self.feedback =
-                        Some(UiText::message(MessageId::ComposerOpeningRefused).with_arg(
-                            "reason",
-                            UiValue::Text(
-                                crate::controller::error_copy::user_facing_error_summary(&error),
+                    self.feedback = Some(
+                        UiText::from_ref(crate::i18n::SessionsMessage::ComposerOpeningRefused)
+                            .with_arg(
+                                "reason",
+                                UiValue::Text(
+                                    crate::controller::error_copy::user_facing_error_summary(
+                                        &error,
+                                    ),
+                                ),
                             ),
-                        ))
+                    )
                 }
             }
         }
@@ -1339,12 +1353,14 @@ impl DraftState {
             Err(error) if error.code == ErrorCode::Busy => return false,
             Ok(RequestPoll::Ready(result)) => result,
             Err(error) => {
-                let message = UiText::message(MessageId::ComposerReceiptUnreadable).with_arg(
-                    "reason",
-                    UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
-                        &error,
-                    )),
-                );
+                let message =
+                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerReceiptUnreadable)
+                        .with_arg(
+                            "reason",
+                            UiValue::Text(
+                                crate::controller::error_copy::user_facing_error_summary(&error),
+                            ),
+                        );
                 let changed = !self.uncertain || self.feedback.as_ref() != Some(&message);
                 self.uncertain = true;
                 self.feedback = Some(message);
@@ -1377,7 +1393,9 @@ impl DraftState {
             }
             Ok(_) => {
                 self.uncertain = true;
-                self.feedback = Some(UiText::message(MessageId::ComposerReceiptUnexpected));
+                self.feedback = Some(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerReceiptUnexpected,
+                ));
                 pending.terminal = true;
                 self.send = Some(pending);
             }
@@ -1393,19 +1411,21 @@ impl DraftState {
                         | ErrorCode::WorkerFailed
                 );
                 self.feedback = Some(if self.uncertain {
-                    UiText::message(MessageId::ComposerDeliveryUnknown).with_arg(
-                        "reason",
-                        UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
-                            &error,
-                        )),
-                    )
+                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerDeliveryUnknown)
+                        .with_arg(
+                            "reason",
+                            UiValue::Text(
+                                crate::controller::error_copy::user_facing_error_summary(&error),
+                            ),
+                        )
                 } else {
-                    UiText::message(MessageId::ComposerDeliveryRefused).with_arg(
-                        "reason",
-                        UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
-                            &error,
-                        )),
-                    )
+                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerDeliveryRefused)
+                        .with_arg(
+                            "reason",
+                            UiValue::Text(
+                                crate::controller::error_copy::user_facing_error_summary(&error),
+                            ),
+                        )
                 });
                 if self.uncertain {
                     pending.terminal = true;
@@ -1424,13 +1444,15 @@ impl DraftState {
                 Err(error) if error.code == ErrorCode::Busy => return false,
                 Ok(RequestPoll::Ready(result)) => result,
                 Err(error) => {
-                    let message = UiText::message(MessageId::ComposerDraftReceiptUnreadable)
-                        .with_arg(
-                            "reason",
-                            UiValue::Text(
-                                crate::controller::error_copy::user_facing_error_summary(&error),
-                            ),
-                        );
+                    let message = UiText::from_ref(
+                        crate::i18n::SessionsMessage::ComposerDraftReceiptUnreadable,
+                    )
+                    .with_arg(
+                        "reason",
+                        UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                            &error,
+                        )),
+                    );
                     let changed = self.disk_error.as_ref() != Some(&message);
                     self.disk_error = Some(message);
                     return changed;
@@ -1457,7 +1479,9 @@ impl DraftState {
                         })
                     {
                         self.fatal = true;
-                        self.feedback = Some(UiText::message(MessageId::ComposerPayloadMismatch));
+                        self.feedback = Some(UiText::from_ref(
+                            crate::i18n::SessionsMessage::ComposerPayloadMismatch,
+                        ));
                     } else {
                         if !commit {
                             self.drafts = document.drafts().clone();
@@ -1567,12 +1591,14 @@ impl DraftState {
         );
         self.failures = self.failures.saturating_add(1);
         self.retry = now + Duration::from_millis(100 << self.failures.min(5));
-        self.disk_error = Some(UiText::message(MessageId::ComposerSaveBlocked).with_arg(
-            "reason",
-            UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
-                &error,
-            )),
-        ));
+        self.disk_error = Some(
+            UiText::from_ref(crate::i18n::SessionsMessage::ComposerSaveBlocked).with_arg(
+                "reason",
+                UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                    &error,
+                )),
+            ),
+        );
         // Keep the exact immutable transaction across an uncertain write error.
     }
 }
@@ -2806,8 +2832,8 @@ mod tests {
             assert!(state.drafts.prompt_images.is_empty());
             assert_eq!(
                 state.imports[0].error,
-                Some(UiText::message(
-                    MessageId::ComposerAttachmentCapabilitiesUnknown
+                Some(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentCapabilitiesUnknown
                 ))
             );
             state.imports.clear();
@@ -2838,7 +2864,9 @@ mod tests {
             assert_eq!(state.drafts.prompt_files.len(), 2);
             assert_eq!(
                 state.imports[0].error,
-                Some(UiText::message(MessageId::ComposerAttachmentDraftLimit))
+                Some(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentDraftLimit
+                ))
             );
         }
         #[test]
@@ -2939,10 +2967,12 @@ mod tests {
             complete.send(Ok(AttachmentContent::Text(file()))).unwrap();
             state.poll_imports();
             assert!(state.drafts.prompt_files.is_empty());
-            assert!(
-                matches!(state.imports[0].error.as_ref().unwrap(), UiText::Message { id: MessageId::ComposerAttachmentInputRefused, args }
-            if args == &[("reason", UiValue::Text("ContentTooLarge".into()))])
-            );
+            assert!(matches!(
+                state.imports[0].error.as_ref().unwrap(),
+                UiText::Plugin { plugin: "sessions", key, args }
+                    if *key == crate::i18n::SessionsMessage::ComposerAttachmentInputRefused.key()
+                        && args == &[("reason", UiValue::Text("ContentTooLarge".into()))]
+            ));
             state.imports.clear();
             state.drafts.prompt_files = vec![file()];
             state.attachments.hydrate(&state.drafts);

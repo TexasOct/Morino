@@ -29,7 +29,7 @@ thread_local! {
     static INTENTS: RefCell<Vec<FilesIntent>> = const { RefCell::new(Vec::new()) };
     static OPENED: RefCell<Vec<(FilesScope, morino_domain::workspace::WorkspaceFileId)>> = const { RefCell::new(Vec::new()) };
     static CREATED: RefCell<Vec<CreateTarget>> = const { RefCell::new(Vec::new()) };
-    static COPY: RefCell<Option<Signal<Rc<RefCell<morino_i18n::I18n>>>>> = const { RefCell::new(None) };
+    static COPY: RefCell<Option<Signal<Rc<RefCell<morino_plugin_sdk::i18n::I18n>>>>> = const { RefCell::new(None) };
     static FEEDBACK: RefCell<Vec<UiText>> = const { RefCell::new(Vec::new()) };
     static OPEN_REFUSAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -77,7 +77,9 @@ fn Fixture() -> impl IntoElement {
     let model = signal(model());
     MODEL.with(|slot| *slot.borrow_mut() = Some(model));
     let copy = signal_with(
-        Rc::new(RefCell::new(morino_i18n::I18n::new(SupportedLocale::EnUs))),
+        Rc::new(RefCell::new(morino_plugin_sdk::i18n::I18n::new(
+            SupportedLocale::EnUs,
+        ))),
         SignalEquals::Never,
     );
     COPY.with(|slot| *slot.borrow_mut() = Some(copy));
@@ -88,7 +90,9 @@ fn Fixture() -> impl IntoElement {
     let open: Open = Rc::new(|scope, file| {
         OPENED.with(|opened| opened.borrow_mut().push((scope, file)));
         if OPEN_REFUSAL.get() {
-            Err(UiText::message(MessageId::ShellEditorUnavailable))
+            Err(UiText::from_ref(
+                crate::i18n::FilesMessage::ShellEditorUnavailable,
+            ))
         } else {
             Ok(())
         }

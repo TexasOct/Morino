@@ -1,5 +1,5 @@
 use morino_domain::{settings::locale::SupportedLocale, workspace::TerminalAgentKind};
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 
 use super::*;
 
@@ -85,11 +85,11 @@ fn close_copy_names_a_running_session() {
     assert!(rendered.contains("Deploy the daemon"), "{rendered}");
     assert_eq!(
         prompt.confirm_label,
-        UiText::message(MessageId::NoticeStopAndClose)
+        UiText::from_ref(crate::i18n::SessionsMessage::NoticeStopAndClose)
     );
     assert_eq!(
         prompt.cancel_label,
-        UiText::message(MessageId::WindowCloseCancel)
+        UiText::message(MessageId::CommonCancel)
     );
     assert!(prompt.detail.is_some());
 }

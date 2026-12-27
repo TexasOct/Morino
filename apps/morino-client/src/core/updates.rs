@@ -151,26 +151,26 @@ fn release(
         }
     };
     let page = candidate.can_open_page().then(|| {
-        action(MessageId::SettingsUpdatesOpen, |service, id| {
+        action(MessageId::SettingsUpdatesOpen.into(), |service, id| {
             service.perform_primary_action(id, |url| drop(open_url(url.to_string())));
         })
     });
     if !matches!(phase, ReleasePhase::Downloading | ReleasePhase::Opening) {
         model.remind = Some(action(
-            MessageId::SettingsUpdatesLater,
+            MessageId::SettingsUpdatesLater.into(),
             Updates::remind_later,
         ));
     }
     model.primary = match phase {
         ReleasePhase::Downloading => Some(action(
-            MessageId::SettingsUpdatesCancelDownload,
+            MessageId::SettingsUpdatesCancelDownload.into(),
             Updates::cancel_download,
         )),
         ReleasePhase::Ready if updates.can_install() => on_install
             .map(|install| {
                 let install = install.clone();
                 UpdateAction {
-                    label: MessageId::SettingsUpdatesInstallRestart,
+                    label: MessageId::SettingsUpdatesInstallRestart.into(),
                     run: Rc::new(move || install(id)),
                 }
             })
@@ -183,9 +183,12 @@ fn release(
             if matches!(phase, ReleasePhase::DownloadFailed) {
                 model.download_page = page;
             }
-            Some(action(MessageId::SettingsUpdatesDownload, |service, id| {
-                service.download(id);
-            }))
+            Some(action(
+                MessageId::SettingsUpdatesDownload.into(),
+                |service, id| {
+                    service.download(id);
+                },
+            ))
         }
         ReleasePhase::Available | ReleasePhase::DownloadFailed => page,
     };

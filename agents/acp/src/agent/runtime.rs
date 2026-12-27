@@ -1701,8 +1701,7 @@ impl AgentRuntimeHost for SessionHost {
                 if invalid
                     || gate
                         .with_ready(revision, || {
-                            run.inputs
-                                .resume_with(|(_, is_steer)| (revision, is_steer))
+                            run.inputs.resume_with(|(_, is_steer)| (revision, is_steer))
                         })
                         .is_none()
                 {
@@ -3160,7 +3159,8 @@ mod tests {
                 .iter()
                 .filter_map(|event| match &event.kind {
                     AgentEvent::Session(SessionEvent::MessageEnd { message })
-                        if message.role == morino_domain::session::message::MessageRole::Assistant =>
+                        if message.role
+                            == morino_domain::session::message::MessageRole::Assistant =>
                     {
                         Some(
                             message
@@ -3287,7 +3287,10 @@ mod tests {
             assert!(host.reserve(&session, 1));
             let clear = host.send(&session, SessionIntent::ClearQueue).unwrap();
             let cleared = host.poll();
-            assert_eq!(response(&cleared, &clear).cleared().follow_up, ["later", "urgent"]);
+            assert_eq!(
+                response(&cleared, &clear).cleared().follow_up,
+                ["later", "urgent"]
+            );
             let steer_replay = host
                 .replay(
                     &session,
@@ -3311,7 +3314,9 @@ mod tests {
                     && host.run.as_ref().unwrap().inputs.is_empty()
                     && events
                         .iter()
-                        .filter(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+                        .filter(|e| {
+                            matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled))
+                        })
                         .count()
                         >= 2
             });

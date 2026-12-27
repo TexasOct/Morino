@@ -1,10 +1,7 @@
 //! Typed semantic copy requests shared by the body and application shell.
 use std::rc::Rc;
 
-use morino_i18n::{
-    I18n,
-    message::{MessageId, UiValue},
-};
+use morino_plugin_sdk::i18n::{I18n, message::UiValue};
 
 use crate::controller::{TerminalReceipt, TerminalReceiptKind, TerminalState};
 #[derive(Clone, Debug)]
@@ -63,81 +60,100 @@ pub(super) fn state_copy(state: TerminalState, exit: Option<u32>) -> TerminalPag
 pub fn localize_terminal_page_text(copy: &mut I18n, message: TerminalPageText) -> String {
     let mut args = Vec::new();
     let id = match message {
-        TerminalPageText::Title => MessageId::TerminalTitle,
-        TerminalPageText::NotStarted => MessageId::TerminalNotStarted,
-        TerminalPageText::Starting => MessageId::TerminalStarting,
-        TerminalPageText::Running => MessageId::TerminalRunning,
+        TerminalPageText::Title => crate::i18n::TerminalMessage::TerminalTitle,
+        TerminalPageText::NotStarted => crate::i18n::TerminalMessage::TerminalNotStarted,
+        TerminalPageText::Starting => crate::i18n::TerminalMessage::TerminalStarting,
+        TerminalPageText::Running => crate::i18n::TerminalMessage::TerminalRunning,
         TerminalPageText::ProgramStatus(state) => {
             use crate::pty::ProgramState;
             match state {
-                ProgramState::Idle => MessageId::TerminalAgentReady,
-                ProgramState::Working => MessageId::TerminalAgentWorking,
-                ProgramState::WaitingForInput => MessageId::TerminalAgentWaitingForInput,
-                ProgramState::WaitingForPermission => MessageId::TerminalAgentWaitingForPermission,
-                ProgramState::WaitingForAuth => MessageId::TerminalProgramWaitingForAuth,
-                ProgramState::Done => MessageId::TerminalProgramDone,
-                ProgramState::Error => MessageId::TerminalProgramError,
+                ProgramState::Idle => crate::i18n::TerminalMessage::TerminalAgentReady,
+                ProgramState::Working => crate::i18n::TerminalMessage::TerminalAgentWorking,
+                ProgramState::WaitingForInput => {
+                    crate::i18n::TerminalMessage::TerminalAgentWaitingForInput
+                }
+                ProgramState::WaitingForPermission => {
+                    crate::i18n::TerminalMessage::TerminalAgentWaitingForPermission
+                }
+                ProgramState::WaitingForAuth => {
+                    crate::i18n::TerminalMessage::TerminalProgramWaitingForAuth
+                }
+                ProgramState::Done => crate::i18n::TerminalMessage::TerminalProgramDone,
+                ProgramState::Error => crate::i18n::TerminalMessage::TerminalProgramError,
             }
         }
-        TerminalPageText::Exited(None) => MessageId::TerminalExited,
+        TerminalPageText::Exited(None) => crate::i18n::TerminalMessage::TerminalExited,
         TerminalPageText::Exited(Some(code)) => {
             args.push(("code", UiValue::Unsigned(code.into())));
-            MessageId::TerminalExitedCode
+            crate::i18n::TerminalMessage::TerminalExitedCode
         }
-        TerminalPageText::Closing => MessageId::TerminalClosing,
-        TerminalPageText::Closed => MessageId::TerminalClosed,
-        TerminalPageText::CloseFailed => MessageId::TerminalCloseFailed,
-        TerminalPageText::Failed => MessageId::TerminalObservationFailed,
-        TerminalPageText::RestoreUnavailable => MessageId::TerminalRestoreUnavailable,
+        TerminalPageText::Closing => crate::i18n::TerminalMessage::TerminalClosing,
+        TerminalPageText::Closed => crate::i18n::TerminalMessage::TerminalClosed,
+        TerminalPageText::CloseFailed => crate::i18n::TerminalMessage::TerminalCloseFailed,
+        TerminalPageText::Failed => crate::i18n::TerminalMessage::TerminalObservationFailed,
+        TerminalPageText::RestoreUnavailable => {
+            crate::i18n::TerminalMessage::TerminalRestoreUnavailable
+        }
         TerminalPageText::RestoreMissingSessionDetail => {
-            MessageId::TerminalRestoreMissingSessionDetail
+            crate::i18n::TerminalMessage::TerminalRestoreMissingSessionDetail
         }
-        TerminalPageText::Start => MessageId::TerminalStartAction,
-        TerminalPageText::Attach => MessageId::TerminalAttachAction,
-        TerminalPageText::Resume => MessageId::TerminalResumeAction,
-        TerminalPageText::Close => MessageId::TerminalCloseAction,
-        TerminalPageText::Cancel => MessageId::NoticeCancel,
-        TerminalPageText::ConfirmCloseTitle => MessageId::TerminalConfirmCloseTitle,
-        TerminalPageText::ConfirmCloseDetail => MessageId::TerminalConfirmCloseDetail,
-        TerminalPageText::IdleDetail => MessageId::TerminalIdleDetail,
-        TerminalPageText::AttachDetail => MessageId::TerminalAttachDetail,
-        TerminalPageText::StartingDetail => MessageId::TerminalStartingDetail,
-        TerminalPageText::EndedDetail => MessageId::TerminalEndedDetail,
-        TerminalPageText::Unavailable => MessageId::TerminalUnavailable,
-        TerminalPageText::InputPaused => MessageId::TerminalInputPaused,
-        TerminalPageText::EscapeKey => MessageId::TerminalKeyEscape,
-        TerminalPageText::TabKey => MessageId::TerminalKeyTab,
-        TerminalPageText::ControlKey => MessageId::TerminalKeyControl,
-        TerminalPageText::UpKey => MessageId::TerminalKeyUp,
-        TerminalPageText::DownKey => MessageId::TerminalKeyDown,
-        TerminalPageText::LeftKey => MessageId::TerminalKeyLeft,
-        TerminalPageText::RightKey => MessageId::TerminalKeyRight,
-        TerminalPageText::PasteKey => MessageId::TerminalKeyPaste,
-        TerminalPageText::WaitingForInputOwner => MessageId::TerminalWaitingForInputOwner,
-        TerminalPageText::WaitingForInputOperation => MessageId::TerminalWaitingForInputOperation,
+        TerminalPageText::Start => crate::i18n::TerminalMessage::TerminalStartAction,
+        TerminalPageText::Attach => crate::i18n::TerminalMessage::TerminalAttachAction,
+        TerminalPageText::Resume => crate::i18n::TerminalMessage::TerminalResumeAction,
+        TerminalPageText::Close => crate::i18n::TerminalMessage::TerminalCloseAction,
+        TerminalPageText::Cancel => crate::i18n::TerminalMessage::NoticeCancel,
+        TerminalPageText::ConfirmCloseTitle => {
+            crate::i18n::TerminalMessage::TerminalConfirmCloseTitle
+        }
+        TerminalPageText::ConfirmCloseDetail => {
+            crate::i18n::TerminalMessage::TerminalConfirmCloseDetail
+        }
+        TerminalPageText::IdleDetail => crate::i18n::TerminalMessage::TerminalIdleDetail,
+        TerminalPageText::AttachDetail => crate::i18n::TerminalMessage::TerminalAttachDetail,
+        TerminalPageText::StartingDetail => crate::i18n::TerminalMessage::TerminalStartingDetail,
+        TerminalPageText::EndedDetail => crate::i18n::TerminalMessage::TerminalEndedDetail,
+        TerminalPageText::Unavailable => crate::i18n::TerminalMessage::TerminalUnavailable,
+        TerminalPageText::InputPaused => crate::i18n::TerminalMessage::TerminalInputPaused,
+        TerminalPageText::EscapeKey => crate::i18n::TerminalMessage::TerminalKeyEscape,
+        TerminalPageText::TabKey => crate::i18n::TerminalMessage::TerminalKeyTab,
+        TerminalPageText::ControlKey => crate::i18n::TerminalMessage::TerminalKeyControl,
+        TerminalPageText::UpKey => crate::i18n::TerminalMessage::TerminalKeyUp,
+        TerminalPageText::DownKey => crate::i18n::TerminalMessage::TerminalKeyDown,
+        TerminalPageText::LeftKey => crate::i18n::TerminalMessage::TerminalKeyLeft,
+        TerminalPageText::RightKey => crate::i18n::TerminalMessage::TerminalKeyRight,
+        TerminalPageText::PasteKey => crate::i18n::TerminalMessage::TerminalKeyPaste,
+        TerminalPageText::WaitingForInputOwner => {
+            crate::i18n::TerminalMessage::TerminalWaitingForInputOwner
+        }
+        TerminalPageText::WaitingForInputOperation => {
+            crate::i18n::TerminalMessage::TerminalWaitingForInputOperation
+        }
         TerminalPageText::Error(reason) => {
             args.push(("reason", UiValue::Text(reason)));
-            MessageId::TerminalFailed
+            crate::i18n::TerminalMessage::TerminalFailed
         }
         TerminalPageText::Receipt(receipt) => {
             let operation = match receipt.kind {
-                TerminalReceiptKind::Launch => MessageId::TerminalReceiptLaunch,
-                TerminalReceiptKind::Attach => MessageId::TerminalReceiptAttach,
-                TerminalReceiptKind::Close => MessageId::TerminalReceiptClose,
+                TerminalReceiptKind::Launch => crate::i18n::TerminalMessage::TerminalReceiptLaunch,
+                TerminalReceiptKind::Attach => crate::i18n::TerminalMessage::TerminalReceiptAttach,
+                TerminalReceiptKind::Close => crate::i18n::TerminalMessage::TerminalReceiptClose,
             };
-            args.push(("operation", UiValue::Text(copy.tr(operation, &[]))));
+            args.push((
+                "operation",
+                UiValue::Text(crate::i18n::tr(copy, operation, &[])),
+            ));
             args.push(("request", UiValue::Unsigned(receipt.request)));
             args.push(("generation", UiValue::Unsigned(receipt.generation)));
             match receipt.result {
-                Ok(()) => MessageId::TerminalReceiptAccepted,
+                Ok(()) => crate::i18n::TerminalMessage::TerminalReceiptAccepted,
                 Err(reason) => {
                     args.push(("reason", UiValue::Text(reason)));
-                    MessageId::TerminalReceiptRejected
+                    crate::i18n::TerminalMessage::TerminalReceiptRejected
                 }
             }
         }
     };
-    copy.tr(id, &args)
+    crate::i18n::tr(copy, id, &args)
 }
 
 #[cfg(test)]

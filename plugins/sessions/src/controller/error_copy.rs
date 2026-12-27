@@ -2,7 +2,7 @@
 //! and transport jargon never leak to UI copy.
 
 use morino_api::{BackendError, ErrorCode};
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 
 const FORBIDDEN_TERMS: &[&str] = &[
     "stalegeneration",
@@ -48,36 +48,42 @@ fn is_resume_failure(code: ErrorCode, detail: &str) -> bool {
         || lower.contains("could not be restored")
 }
 
-pub(crate) fn classify_error_message(error: &BackendError) -> Option<MessageId> {
+pub(crate) fn classify_error_message(error: &BackendError) -> Option<crate::i18n::SessionsMessage> {
     if is_auth_failure(&error.detail) {
-        return Some(MessageId::SessionErrorAuthRequired);
+        return Some(crate::i18n::SessionsMessage::SessionErrorAuthRequired);
     }
     if is_resume_failure(error.code, &error.detail) {
-        return Some(MessageId::SessionErrorResumeUnavailable);
+        return Some(crate::i18n::SessionsMessage::SessionErrorResumeUnavailable);
     }
     match error.code {
         ErrorCode::StaleGeneration
         | ErrorCode::StaleRevision
         | ErrorCode::StaleService
-        | ErrorCode::ChangedDuringOperation => Some(MessageId::SessionErrorStateChanged),
+        | ErrorCode::ChangedDuringOperation => {
+            Some(crate::i18n::SessionsMessage::SessionErrorStateChanged)
+        }
         ErrorCode::NotRunning | ErrorCode::Closed | ErrorCode::WorkerFailed => {
-            Some(MessageId::SessionErrorDisconnected)
+            Some(crate::i18n::SessionsMessage::SessionErrorDisconnected)
         }
         ErrorCode::UnknownOutcome
         | ErrorCode::PartialTeardown
-        | ErrorCode::SynchronizationFailed => Some(MessageId::SessionErrorUnknownOutcome),
-        ErrorCode::Busy | ErrorCode::QueueFull | ErrorCode::Backpressure => {
-            Some(MessageId::SessionErrorBusy)
+        | ErrorCode::SynchronizationFailed => {
+            Some(crate::i18n::SessionsMessage::SessionErrorUnknownOutcome)
         }
-        ErrorCode::DeadlineExceeded => Some(MessageId::SessionErrorTimeout),
-        ErrorCode::Stopping | ErrorCode::Starting => Some(MessageId::SessionErrorStopping),
+        ErrorCode::Busy | ErrorCode::QueueFull | ErrorCode::Backpressure => {
+            Some(crate::i18n::SessionsMessage::SessionErrorBusy)
+        }
+        ErrorCode::DeadlineExceeded => Some(crate::i18n::SessionsMessage::SessionErrorTimeout),
+        ErrorCode::Stopping | ErrorCode::Starting => {
+            Some(crate::i18n::SessionsMessage::SessionErrorStopping)
+        }
         _ => None,
     }
 }
 
 pub(crate) fn user_facing_error_ui_text(error: &BackendError) -> UiText {
     if let Some(id) = classify_error_message(error) {
-        return UiText::message(id);
+        return UiText::from_ref(id);
     }
     UiText::verbatim(user_facing_error_summary(error))
 }
@@ -237,21 +243,21 @@ mod tests {
                 ErrorCode::Rejected,
                 "auth_required: sign in again"
             )),
-            Some(MessageId::SessionErrorAuthRequired)
+            Some(crate::i18n::SessionsMessage::SessionErrorAuthRequired)
         );
         assert_eq!(
             classify_error_message(&BackendError::new(
                 ErrorCode::SourceMissing,
                 "native source absent"
             )),
-            Some(MessageId::SessionErrorResumeUnavailable)
+            Some(crate::i18n::SessionsMessage::SessionErrorResumeUnavailable)
         );
         assert_eq!(
             classify_error_message(&BackendError::new(
                 ErrorCode::UnknownOutcome,
                 "Internal transport error"
             )),
-            Some(MessageId::SessionErrorUnknownOutcome)
+            Some(crate::i18n::SessionsMessage::SessionErrorUnknownOutcome)
         );
     }
 

@@ -10,7 +10,7 @@ const fn boundary(bytes: &[u8], index: usize) -> bool {
                 && bytes[index + 1].is_ascii_lowercase()))
 }
 
-pub(super) const fn len(name: &str) -> usize {
+pub const fn len(name: &str) -> usize {
     let bytes = name.as_bytes();
     assert!(!bytes.is_empty(), "message identifier must be nonempty");
     assert!(
@@ -32,7 +32,7 @@ pub(super) const fn len(name: &str) -> usize {
     length
 }
 
-pub(super) const fn bytes<const N: usize>(name: &str) -> [u8; N] {
+pub const fn bytes<const N: usize>(name: &str) -> [u8; N] {
     assert!(len(name) == N, "message key length mismatch");
     let bytes = name.as_bytes();
     let mut result = [0; N];

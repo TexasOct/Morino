@@ -164,7 +164,7 @@ export function PaneHeader(props: {
                 </Text>
               </View>
             }
-            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+            popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
@@ -297,7 +297,7 @@ export function PaneHeader(props: {
                   <Icon name="columns-2" size={14} tintColor={token(splitHovered() ? "foreground" : "muted-foreground")} />
                 </View>
               }
-              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupClass={`min-w-[176px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
@@ -392,7 +392,7 @@ export function PaneHeader(props: {
                   <Icon name="columns-2" size={14} tintColor={token(narrowHovered() ? "foreground" : "muted-foreground")} />
                 </View>
               }
-              popupClass={`min-w-[168px] rounded-[14px] border border-border/70 bg-popover p-[5.25px] shadow-md ${MOTION_CLASS.menuPopup}`}
+              popupClass={`min-w-[168px] rounded-[14px] border border-border/70 bg-popover p-[6px] shadow-md ${MOTION_CLASS.menuPopup}`}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >

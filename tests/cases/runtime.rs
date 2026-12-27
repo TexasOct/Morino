@@ -624,7 +624,7 @@ fn saved_pi_title_and_bookmark_survive_daemon_restart() {
 }
 
 fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
-    use morino_ui_message::navigation::{
+    use morino_ui_sessions::message::navigation::{
         Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
     };
 

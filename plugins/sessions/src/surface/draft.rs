@@ -14,7 +14,6 @@ use morino_api::{
     commands::SessionInitialState,
     workspace::drafts::{WorkspaceDraftAttachment, WorkspaceDraftPayload, WorkspaceDraftTarget},
 };
-use morino_i18n::message::MessageId;
 use morino_ui_core::runtime::{draft::DraftOrigin, scope::ScopeStamp};
 use morino_ui_kit::{design::FeedbackLevel, occlusion::Occlusion, style::space::XS};
 use morino_ui_surface::plugin::{
@@ -352,7 +351,10 @@ pub(super) fn page(state: Rc<SessionBinding>, host: HostBridge, leaf: u64) -> An
             move || busy.get(),
             move || {
                 morino_ui_kit::surface::loading_state(move || {
-                    copy.with(|i| i.borrow_mut().tr(MessageId::WorkspaceDraftSendPending, &[]))
+                    copy.with(|i| {
+                        i.borrow_mut()
+                            .tr_ref(crate::i18n::SessionsMessage::WorkspaceDraftSendPending, &[])
+                    })
                 })
             },
         ))
@@ -379,7 +381,7 @@ fn editor(
     key: WorkspaceKey,
 ) -> impl IntoElement {
     let copy = host.snapshot.locale;
-    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let tr = move |id: crate::i18n::SessionsMessage| copy.with(|i| i.borrow_mut().tr_ref(id, &[]));
     let (initial, original) = state
         .drafts
         .documents
@@ -400,7 +402,10 @@ fn editor(
         .gap(px(XS))
         .child(agent)
         .child(checkout_view);
-    let editor = LocalDraftEditor::new(initial.clone(), &tr(MessageId::WorkspaceDraftEditorLabel));
+    let editor = LocalDraftEditor::new(
+        initial.clone(),
+        &tr(crate::i18n::SessionsMessage::WorkspaceDraftEditorLabel),
+    );
     let body = signal(initial);
     let attachments = attachments::actions(state.clone(), &host, key.clone(), original, body);
     let entries = attachments.entries;
@@ -625,7 +630,7 @@ fn editor(
                 },
                 copy,
                 attachments: entries.read_only(),
-                image_label: tr(MessageId::WorkspaceDraftImage),
+                image_label: tr(crate::i18n::SessionsMessage::WorkspaceDraftImage),
                 remove_attachment: attachments.remove,
                 add_attachment: attachments.pick,
                 add_attachment_disabled: attachments.disabled,
@@ -642,7 +647,10 @@ fn editor(
                 crate::style::send_action_with_status(disabled, computed(move || busy.get()))
                     .disabled(move || disabled.get())
                     .accessibility_label(move || {
-                        Some(tr(MessageId::WorkspaceDraftSendAccessibility).into())
+                        Some(
+                            tr(crate::i18n::SessionsMessage::WorkspaceDraftSendAccessibility)
+                                .into(),
+                        )
                     })
                     .on_press(move || {
                         if composing.get_untracked() {

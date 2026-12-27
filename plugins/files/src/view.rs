@@ -9,7 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use morino_api::WorkspaceKey;
 use morino_domain::workspace::WorkspaceFileId;
-use morino_i18n::{I18n, message::UiText};
+use morino_plugin_sdk::i18n::{I18n, message::UiText};
 use morino_ui_kit::design::FeedbackLevel;
 use morino_ui_surface::plugin::{FailureDisposition, LinkPhase, RequestKind, evaluate_error_text};
 

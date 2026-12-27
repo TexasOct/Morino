@@ -2,12 +2,12 @@
 //! time; consecutive requests arrive as new versions and replace the card.
 use morino_api::commands::ExtensionAnswer;
 use morino_domain::session::message::ExtensionMethod;
-use morino_i18n::message::{MessageId, UiValue};
+use morino_plugin_sdk::i18n::message::{MessageId, UiValue};
 use morino_ui_kit::{
     button::ButtonTone,
     style::{
         self, ColorRole, ModernStyled, dimension,
-        shape::{CONTROL, MOBILE_CARD, SHELF_CARD},
+        shape::{CONTROL, MOBILE_CARD},
         space, typography,
         weight::MEDIUM,
     },
@@ -20,6 +20,7 @@ use crate::{
     controller::ExtensionView,
     style::{
         dimension::COMPOSER_INSET_X,
+        shape::SHELF_CARD,
         typography::{COMPOSER_HINT, COMPOSER_PICKER},
     },
 };
@@ -39,12 +40,12 @@ pub(super) fn question(state: Composer, copy: Translations) -> impl IntoElement 
     )
 }
 
-fn method_label(method: ExtensionMethod) -> MessageId {
+fn method_label(method: ExtensionMethod) -> crate::i18n::SessionsMessage {
     match method {
-        ExtensionMethod::Select => MessageId::SessionExtensionSelect,
-        ExtensionMethod::Confirm => MessageId::SessionExtensionConfirm,
-        ExtensionMethod::Input => MessageId::SessionExtensionInput,
-        ExtensionMethod::Editor => MessageId::SessionExtensionEditor,
+        ExtensionMethod::Select => crate::i18n::SessionsMessage::SessionExtensionSelect,
+        ExtensionMethod::Confirm => crate::i18n::SessionsMessage::SessionExtensionConfirm,
+        ExtensionMethod::Input => crate::i18n::SessionsMessage::SessionExtensionInput,
+        ExtensionMethod::Editor => crate::i18n::SessionsMessage::SessionExtensionEditor,
     }
 }
 
@@ -117,13 +118,19 @@ fn card(
             .accessibility_elements_hidden(true),
         )
         .child(
-            text(move || tr(copy, MessageId::SessionExtensionRequest, &[]))
-                .modern_type(COMPOSER_PICKER)
-                .style_when(style::is_touch_layout, |s| {
-                    s.modern_type(typography::MOBILE_SEGMENT)
-                })
-                .font_weight(MEDIUM)
-                .text_color(style::color(ColorRole::Muted)),
+            text(move || {
+                tr(
+                    copy,
+                    crate::i18n::SessionsMessage::SessionExtensionRequest,
+                    &[],
+                )
+            })
+            .modern_type(COMPOSER_PICKER)
+            .style_when(style::is_touch_layout, |s| {
+                s.modern_type(typography::MOBILE_SEGMENT)
+            })
+            .font_weight(MEDIUM)
+            .text_color(style::color(ColorRole::Muted)),
         )
         .child(
             view()
@@ -152,7 +159,7 @@ fn card(
                         .unwrap_or(0);
                     tr(
                         copy,
-                        MessageId::SessionExtensionExpires,
+                        crate::i18n::SessionsMessage::SessionExtensionExpires,
                         &[("count", UiValue::Unsigned(seconds))],
                     )
                 })
@@ -238,7 +245,7 @@ fn card(
                 .gap(px(space::SM))
                 .min_w(px(0.0))
                 .child(action_button(
-                    move || tr(copy, MessageId::SessionCancel, &[]),
+                    move || tr(copy, MessageId::CommonCancel, &[]),
                     "close",
                     ButtonTone::Secondary,
                     editable,
@@ -252,7 +259,7 @@ fn card(
                     },
                 ))
                 .child(action_button(
-                    move || tr(copy, MessageId::SessionDecline, &[]),
+                    move || tr(copy, crate::i18n::SessionsMessage::SessionDecline, &[]),
                     "close",
                     ButtonTone::DangerSoft,
                     editable,
@@ -266,7 +273,7 @@ fn card(
                     },
                 ))
                 .child(action_button(
-                    move || tr(copy, MessageId::SessionConfirm, &[]),
+                    move || tr(copy, MessageId::CommonConfirm, &[]),
                     "check",
                     ButtonTone::Primary,
                     editable,
@@ -290,7 +297,13 @@ fn card(
             let multiline = method() == ExtensionMethod::Editor;
             let field = morino_ui_kit::input::text_field()
                 .value(move || draft_text.get())
-                .placeholder(move || tr(copy, MessageId::SessionExtensionResponsePlaceholder, &[]))
+                .placeholder(move || {
+                    tr(
+                        copy,
+                        crate::i18n::SessionsMessage::SessionExtensionResponsePlaceholder,
+                        &[],
+                    )
+                })
                 .readonly(move || !editable())
                 .on_change(move |value: &str| draft_text.set(value.to_owned()));
             let field = if multiline {
@@ -310,7 +323,7 @@ fn card(
                         .justify_end()
                         .gap(px(space::SM))
                         .child(action_button(
-                            move || tr(copy, MessageId::SessionCancel, &[]),
+                            move || tr(copy, MessageId::CommonCancel, &[]),
                             "close",
                             ButtonTone::Secondary,
                             editable,
@@ -322,7 +335,7 @@ fn card(
                             },
                         ))
                         .child(action_button(
-                            move || tr(copy, MessageId::SessionSubmit, &[]),
+                            move || tr(copy, crate::i18n::SessionsMessage::SessionSubmit, &[]),
                             "check",
                             ButtonTone::Primary,
                             move || editable() && !draft_text.get().trim().is_empty(),
@@ -352,7 +365,7 @@ fn card(
                 .gap(px(space::SM))
                 .min_w(px(0.0))
                 .child(action_button(
-                    move || tr(copy, MessageId::SessionCancel, &[]),
+                    move || tr(copy, MessageId::CommonCancel, &[]),
                     "close",
                     ButtonTone::Secondary,
                     editable,
@@ -366,7 +379,7 @@ fn card(
                     },
                 ))
                 .child(action_button(
-                    move || tr(copy, MessageId::SessionSubmit, &[]),
+                    move || tr(copy, crate::i18n::SessionsMessage::SessionSubmit, &[]),
                     "check",
                     ButtonTone::Primary,
                     move || editable() && selected.get().is_some(),

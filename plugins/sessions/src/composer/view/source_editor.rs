@@ -425,14 +425,13 @@ pub(super) fn editor_placeholder(
     copy: Translations,
     queue: impl Fn() -> bool + 'static,
 ) -> impl Fn() -> String {
-    use morino_i18n::message::MessageId;
     move || {
         super::tr(
             copy,
             if queue() {
-                MessageId::SessionComposerQueuePlaceholder
+                crate::i18n::SessionsMessage::SessionComposerQueuePlaceholder
             } else {
-                MessageId::SessionComposerPlaceholder
+                crate::i18n::SessionsMessage::SessionComposerPlaceholder
             },
             &[],
         )

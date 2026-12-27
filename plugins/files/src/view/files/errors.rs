@@ -1,5 +1,5 @@
 //! Copy for file resource mutations that the feature owns.
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceError {
@@ -13,11 +13,16 @@ pub enum ResourceError {
 
 impl ResourceError {
     pub fn message(self) -> UiText {
-        UiText::message(match self {
-            Self::Stale => MessageId::FileResourceStale,
-            Self::PathEncoding => MessageId::FileResourcePathEncoding,
-            Self::FinishComposing => MessageId::ShellFinishComposing,
-        })
+        crate::i18n::register();
+        match self {
+            Self::Stale => UiText::from_ref(crate::i18n::FilesMessage::FileResourceStale),
+            Self::PathEncoding => {
+                UiText::from_ref(crate::i18n::FilesMessage::FileResourcePathEncoding)
+            }
+            Self::FinishComposing => {
+                UiText::from_ref(crate::i18n::FilesMessage::ShellFinishComposing)
+            }
+        }
     }
 }
 
@@ -33,7 +38,7 @@ mod tests {
         );
         assert_eq!(
             ResourceError::FinishComposing.message(),
-            UiText::message(MessageId::ShellFinishComposing)
+            UiText::from_ref(crate::i18n::FilesMessage::ShellFinishComposing)
         );
     }
 }

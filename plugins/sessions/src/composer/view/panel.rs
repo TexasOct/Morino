@@ -2,9 +2,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use morino_api as api;
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
-    message::{MessageId, UiText, UiValue},
+    message::{UiText, UiValue},
 };
 use morino_ui_kit::style::{self, ColorRole, ModernStyled, dimension};
 use nsh_core::prelude::*;
@@ -90,9 +90,9 @@ pub fn panel<R: IntoElement>(
     });
     let send_label = computed(move || {
         if queue_mode.get() {
-            MessageId::SessionQueueAdd
+            crate::i18n::SessionsMessage::SessionQueueAdd
         } else {
-            MessageId::SessionSendAccessibility
+            crate::i18n::SessionsMessage::SessionSendAccessibility
         }
     });
     let paste_notify = use_context::<ComposerFeedback>();
@@ -158,19 +158,30 @@ pub fn panel<R: IntoElement>(
                     && !message.is_empty()
                 {
                     use morino_ui_kit::design::FeedbackLevel;
-                    let level = match message {
-                        UiText::Message {
-                            id:
-                                MessageId::ComposerDeliveryUnknown
-                                | MessageId::ComposerReceiptUnreadable
-                                | MessageId::ComposerDraftReceiptUnreadable
-                                | MessageId::ComposerReceiptUnexpected
-                                | MessageId::ComposerOpeningUnexpected
-                                | MessageId::ComposerForeignRequest,
-                            ..
-                        } => FeedbackLevel::Warning,
-                        _ => FeedbackLevel::Error,
-                    };
+                    let level =
+                        match message {
+                            UiText::Plugin {
+                                plugin: "sessions",
+                                key,
+                                ..
+                            } if *key == crate::i18n::SessionsMessage::ComposerDeliveryUnknown.key()
+                                || *key
+                                    == crate::i18n::SessionsMessage::ComposerReceiptUnreadable.key()
+                                || *key
+                                    == crate::i18n::SessionsMessage::ComposerDraftReceiptUnreadable
+                                        .key()
+                                || *key
+                                    == crate::i18n::SessionsMessage::ComposerReceiptUnexpected.key()
+                                || *key
+                                    == crate::i18n::SessionsMessage::ComposerOpeningUnexpected.key()
+                                || *key
+                                    == crate::i18n::SessionsMessage::ComposerForeignRequest
+                                        .key() =>
+                            {
+                                FeedbackLevel::Warning
+                            }
+                            _ => FeedbackLevel::Error,
+                        };
                     (notify.0)(message.clone(), level);
                 }
                 *previous.borrow_mut() = next;
@@ -278,9 +289,9 @@ pub fn panel<R: IntoElement>(
                             super::tr(
                                 copy,
                                 if stop_clears_queue.get() {
-                                    MessageId::SessionStopClearsQueueHint
+                                    crate::i18n::SessionsMessage::SessionStopClearsQueueHint
                                 } else {
-                                    MessageId::SessionStopAccessibility
+                                    crate::i18n::SessionsMessage::SessionStopAccessibility
                                 },
                                 &[],
                             )
@@ -295,7 +306,7 @@ pub fn panel<R: IntoElement>(
                                         Some(
                                             super::tr(
                                                 copy,
-                                                MessageId::SessionStopAccessibility,
+                                                crate::i18n::SessionsMessage::SessionStopAccessibility,
                                                 &[],
                                             )
                                             .into(),
@@ -359,7 +370,11 @@ pub fn panel<R: IntoElement>(
                 .child(
                     text(move || {
                         if deferred_hint.deferred_after_turn_pending() {
-                            return super::tr(copy, MessageId::SessionDeferredSendHint, &[]);
+                            return super::tr(
+                                copy,
+                                crate::i18n::SessionsMessage::SessionDeferredSendHint,
+                                &[],
+                            );
                         }
                         let shortcut = shortcuts.and_then(ComposerShortcuts::hint);
                         let row = delivery_hint.current().get();
@@ -374,18 +389,26 @@ pub fn panel<R: IntoElement>(
                             ) => match shortcut {
                                 Some(hint) => super::tr(
                                     copy,
-                                    MessageId::SessionShortcutQueueHint,
+                                    crate::i18n::SessionsMessage::SessionShortcutQueueHint,
                                     &[("shortcut", UiValue::Text(hint))],
                                 ),
-                                None => super::tr(copy, MessageId::SessionQueueSubmitHint, &[]),
+                                None => super::tr(
+                                    copy,
+                                    crate::i18n::SessionsMessage::SessionQueueSubmitHint,
+                                    &[],
+                                ),
                             },
                             Some(api::commands::PromptMode::Prompt) => match shortcut {
                                 Some(hint) => super::tr(
                                     copy,
-                                    MessageId::SessionShortcutSendHint,
+                                    crate::i18n::SessionsMessage::SessionShortcutSendHint,
                                     &[("shortcut", UiValue::Text(hint))],
                                 ),
-                                None => super::tr(copy, MessageId::SessionExplicitSendHint, &[]),
+                                None => super::tr(
+                                    copy,
+                                    crate::i18n::SessionsMessage::SessionExplicitSendHint,
+                                    &[],
+                                ),
                             },
                             // No queued-input slot: Send captures this draft and
                             // delivers it when the turn settles. That is an
@@ -393,12 +416,20 @@ pub fn panel<R: IntoElement>(
                             None if defer => match shortcut {
                                 Some(hint) => super::tr(
                                     copy,
-                                    MessageId::SessionShortcutSendHint,
+                                    crate::i18n::SessionsMessage::SessionShortcutSendHint,
                                     &[("shortcut", UiValue::Text(hint))],
                                 ),
-                                None => super::tr(copy, MessageId::SessionExplicitSendHint, &[]),
+                                None => super::tr(
+                                    copy,
+                                    crate::i18n::SessionsMessage::SessionExplicitSendHint,
+                                    &[],
+                                ),
                             },
-                            None => super::tr(copy, MessageId::SessionWaitForTurnHint, &[]),
+                            None => super::tr(
+                                copy,
+                                crate::i18n::SessionsMessage::SessionWaitForTurnHint,
+                                &[],
+                            ),
                         }
                     })
                     .modern_type(COMPOSER_HINT)
@@ -482,7 +513,7 @@ mod tests {
             RuntimeState, SessionId,
             workspace::{ProjectId, WorkspaceId},
         };
-        use morino_i18n::I18n;
+        use morino_plugin_sdk::i18n::I18n;
         use morino_ui_kit::style::MobileSurface;
         use nsh_core::{
             ApproxTextEngine, Core, MountItem, NodeId, Points, Size, element::Root, prelude::*,
@@ -1066,10 +1097,7 @@ mod tests {
     #[test]
     fn explicit_send_hint_has_truthful_bilingual_copy() {
         use morino_domain::settings::locale::SupportedLocale;
-        use morino_i18n::{
-            I18n,
-            message::{MessageId, UiValue},
-        };
+        use morino_plugin_sdk::i18n::{I18n, message::UiValue};
         for (locale, newline, submit) in [
             (
                 SupportedLocale::EnUs,
@@ -1078,7 +1106,8 @@ mod tests {
             ),
             (SupportedLocale::ZhCn, "Enter 换行", "发送提交"),
         ] {
-            let hint = I18n::new(locale).tr(MessageId::SessionExplicitSendHint, &[]);
+            let hint = I18n::new(locale)
+                .tr_ref(crate::i18n::SessionsMessage::SessionExplicitSendHint, &[]);
             assert!(hint.contains(newline), "{hint}");
             assert!(hint.contains(submit), "{hint}");
             assert!(!hint.contains("Click"), "{hint}");
@@ -1098,9 +1127,12 @@ mod tests {
         ] {
             let mut i18n = I18n::new(locale);
             let arg = [("shortcut", UiValue::Text("⌘ Enter".into()))];
-            assert_eq!(i18n.tr(MessageId::SessionShortcutSendHint, &arg), send_hint);
             assert_eq!(
-                i18n.tr(MessageId::SessionShortcutQueueHint, &arg),
+                i18n.tr_ref(crate::i18n::SessionsMessage::SessionShortcutSendHint, &arg),
+                send_hint
+            );
+            assert_eq!(
+                i18n.tr_ref(crate::i18n::SessionsMessage::SessionShortcutQueueHint, &arg),
                 queue_hint
             );
         }
@@ -1162,7 +1194,7 @@ mod tests {
             session::{DraftMode, settings::SessionOptionChange},
             workspace::{ProjectId, WorkspaceId},
         };
-        use morino_i18n::{I18n, message::MessageId};
+        use morino_plugin_sdk::i18n::I18n;
         use morino_ui_kit::style::MobileSurface;
         use nsh_core::{
             ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
@@ -1477,9 +1509,11 @@ mod tests {
             let mut m = Mounted::default();
             m.pump(&mut core);
             let mut i18n = I18n::new(Default::default());
-            let stop_label = i18n.tr(MessageId::SessionStopAccessibility, &[]);
-            let send_label = i18n.tr(MessageId::SessionSendAccessibility, &[]);
-            let more_label = i18n.tr(MessageId::ComposerMoreOptions, &[]);
+            let stop_label =
+                i18n.tr_ref(crate::i18n::SessionsMessage::SessionStopAccessibility, &[]);
+            let send_label =
+                i18n.tr_ref(crate::i18n::SessionsMessage::SessionSendAccessibility, &[]);
+            let more_label = i18n.tr_ref(crate::i18n::SessionsMessage::ComposerMoreOptions, &[]);
 
             // Standard (> 450): Model, Thinking, Options label all visible; overflow absent.
             assert!(m.labels.contains_key("Choose model: Sonnet"));
@@ -1539,8 +1573,12 @@ mod tests {
             let mut m = Mounted::default();
             m.pump(&mut core);
             let mut i18n = I18n::new(Default::default());
-            let stop_label = i18n.tr(MessageId::SessionStopAccessibility, &[]);
-            let clear_hint = i18n.tr(MessageId::SessionStopClearsQueueHint, &[]);
+            let stop_label =
+                i18n.tr_ref(crate::i18n::SessionsMessage::SessionStopAccessibility, &[]);
+            let clear_hint = i18n.tr_ref(
+                crate::i18n::SessionsMessage::SessionStopClearsQueueHint,
+                &[],
+            );
             let stop_btn = m.labels[&stop_label];
             let wrapper = m.parents[&stop_btn];
             assert_eq!(
@@ -1758,8 +1796,10 @@ mod tests {
             let mut m = Mounted::default();
             m.pump(&mut core);
             let mut i18n = I18n::new(Default::default());
-            let stop_label = i18n.tr(MessageId::SessionStopAccessibility, &[]);
-            let send_label = i18n.tr(MessageId::SessionSendAccessibility, &[]);
+            let stop_label =
+                i18n.tr_ref(crate::i18n::SessionsMessage::SessionStopAccessibility, &[]);
+            let send_label =
+                i18n.tr_ref(crate::i18n::SessionsMessage::SessionSendAccessibility, &[]);
 
             // Only one unified Model trigger appears; inline thinking/options do not.
             let trigger = m.test_ids["mobile-agent-settings-trigger"];

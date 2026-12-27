@@ -10,7 +10,7 @@ use morino_ui_core::ipc::request::WorkspaceRequestLane;
 use morino_ui_files::surface::{FILE_KIND, FILES_DRAWER_KIND};
 use morino_ui_git::surface::{GIT_DRAWER_KIND, GIT_KIND};
 use morino_ui_sessions::surface::SESSION_KIND;
-use morino_ui_settings::view::panel::SettingsPanel;
+use morino_ui_settings::{surface::SettingsPlugin, view::panel::SettingsPanel};
 use morino_ui_surface::{
     frame::FrameState,
     plugin::{HostSnapshot, RpcRouter},
@@ -21,15 +21,15 @@ use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
 use super::*;
 
 #[test]
-fn generated_manifest_table_covers_all_eight_builtin_plugins() {
+fn generated_manifest_table_covers_all_seven_builtin_plugins() {
     let entries = builtin_client_manifests();
-    assert_eq!(entries.len(), 8);
+    assert_eq!(entries.len(), 7);
     assert_eq!(
         entries
             .iter()
             .filter(|e| e.manifest.kind == ClientPluginKind::Hybrid)
             .count(),
-        6
+        5
     );
     assert_eq!(
         entries
@@ -45,13 +45,13 @@ fn generated_manifest_table_covers_all_eight_builtin_plugins() {
             .count(),
         1
     );
-    assert_eq!(entries.iter().filter(|e| e.backend.is_some()).count(), 7);
+    assert_eq!(entries.iter().filter(|e| e.backend.is_some()).count(), 6);
     assert_eq!(
         entries
             .iter()
             .filter(|e| e.surface_install.is_some())
             .count(),
-        6
+        5
     );
 }
 
@@ -60,7 +60,7 @@ fn backend_plugins_keep_pure_rust_and_hybrid_entries_distinct() {
     let mut registry = RustPluginRegistry::default();
     install_builtin_backends(&mut registry);
     let backends = registry.backends();
-    assert_eq!(backends.len(), 7);
+    assert_eq!(backends.len(), 6);
 
     let rust_demo = backends
         .iter()
@@ -69,9 +69,7 @@ fn backend_plugins_keep_pure_rust_and_hybrid_entries_distinct() {
     assert!(rust_demo.pure_rust);
     assert!(!rust_demo.panels.is_empty());
 
-    for id in [
-        "sessions", "files", "git", "terminal", "browser", "settings",
-    ] {
+    for id in ["sessions", "files", "git", "terminal", "browser"] {
         let backend = backends
             .iter()
             .find(|backend| backend.id == id)
@@ -169,15 +167,17 @@ fn PluginProbe() -> impl IntoElement {
         .services
         .register(Rc::new(WorkspaceRequestLane::new(|_| None)));
 
+    registry
+        .install(&SettingsPlugin::new(settings))
+        .expect("core settings plugin");
     let mut install_ctx = ClientPluginInstall {
         backends: &mut backends,
         surface: &mut registry,
         services: &services,
-        settings,
     };
     install_builtin_client_plugins(&mut install_ctx);
 
-    assert_eq!(backends.backends().len(), 7);
+    assert_eq!(backends.backends().len(), 6);
     assert_eq!(registry.plugin_count(), 6);
     for kind in [
         TERMINAL_KIND,

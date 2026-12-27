@@ -73,10 +73,10 @@ platforms = ["any"]
 
 [surfaces.client-tsx]
 default_targets = ["L0/client-tsx/sync-aliases", "L0/client-tsx/tsc"]
-description = "Client TSX shell, plugin TSX entries, packages/kit, packages/sdk, and ui/surface/tsx"
+description = "Client TSX shell, plugin TSX entries, ui/kit/tsx, plugins/plugin-sdk/tsx, and ui/surface/tsx"
 escalate = [
     "NSH `nsh test` executes `cargo test` for the Rust crates listed in `apps/morino-client/nsh.json` (`morino-client`, `morino-ui-kit`, `morino-plugin-sdk`); run `L1/client-tsx/nsh-test-compound` explicitly when exercising TSX runtime or native bindings",
-    "Changes to `packages/sdk/src/actions.ts`, `packages/sdk/src/services.ts`, or `apps/morino-client/views/host/defaults.ts` should run `L0/workspace/architecture`",
+    "Changes to `plugins/plugin-sdk/tsx/actions.ts`, `plugins/plugin-sdk/tsx/services.ts`, or `apps/morino-client/views/host/defaults.ts` should run `L0/workspace/architecture`",
 ]
 never = ["L3/*", "L4/*", "full/*"]
 platforms = ["any"]
@@ -457,13 +457,6 @@ surface = "ui-rust"
 id      = "L1/ui-kit/lib"
 layer   = "L1"
 package = "morino-ui-kit"
-runner  = "cargo_nextest_lib"
-surface = "ui-rust"
-
-[[targets]]
-id      = "L1/ui-message/lib"
-layer   = "L1"
-package = "morino-ui-message"
 runner  = "cargo_nextest_lib"
 surface = "ui-rust"
 
@@ -1463,10 +1456,13 @@ surfaces = ["ci-scripts", "client-tsx"]
 targets  = ["L0/client-tsx/sync-aliases", "L0/workspace/harness-lint"]
 
 [[rules]]
-globs = [
-    "scripts/sync_client_plugins.py",
-    "scripts/test_sync_client_plugins.py",
-]
+globs    = ["scripts/sync_package_types.py"]
+name     = "script-package-types"
+surfaces = ["ci-scripts", "client-tsx"]
+targets  = ["L0/workspace/harness-lint", "L0/workspace/architecture"]
+
+[[rules]]
+globs = ["scripts/sync_client_plugins.py", "scripts/test_sync_client_plugins.py"]
 name = "script-client-plugins"
 surfaces = ["ci-scripts", "client-tsx"]
 targets = [
@@ -1521,14 +1517,17 @@ globs = [
     "apps/morino-client/views/**",
     "apps/morino-client/tests/views/**",
     "apps/morino-client/theme.json",
-    "packages/kit/**",
-    "packages/sdk/**",
+    "ui/kit/tsx/**",
+    "ui/kit/package.json",
+    "ui/kit/nsh.json",
+    "ui/kit/types/**",
     "plugins/*/tsx/**",
     "plugins/*/views/**",
     "plugins/*/tests/views/**",
     "plugins/*/tsconfig.json",
     "plugins/*/nsh.json",
-    "plugins/pure-tsx/package.json",
+    "plugins/*/package.json",
+    "plugins/plugin-sdk/types/**",
     "ui/surface/tsx/**",
 ]
 name = "client-tsx-all"
@@ -1537,8 +1536,14 @@ targets = ["L0/client-tsx/sync-aliases", "L0/client-tsx/tsc"]
 
 [[rules]]
 globs = [
-    "packages/sdk/src/actions.ts",
-    "packages/sdk/src/services.ts",
+    "plugins/plugin-sdk/tsx/actions.ts",
+    "plugins/plugin-sdk/tsx/services.ts",
+    "plugins/plugin-sdk/package.json",
+    "plugins/plugin-sdk/nsh.json",
+    "plugins/plugin-sdk/types/**",
+    "ui/kit/package.json",
+    "ui/kit/nsh.json",
+    "ui/kit/types/**",
     "apps/morino-client/views/host/defaults.ts",
     "apps/morino-client/views/host/shellDefaults.ts",
     "apps/morino-client/views/state/registry.ts",
@@ -1860,12 +1865,6 @@ surfaces = ["ui-rust"]
 targets  = ["L2/ui-kit/component_contracts"]
 
 [[rules]]
-globs    = ["ui/message/**"]
-name     = "ui-message"
-surfaces = ["ui-rust"]
-targets  = ["L1/ui-message/lib"]
-
-[[rules]]
 globs    = ["ui/surface/src/**", "ui/surface/Cargo.toml"]
 name     = "ui-surface-src"
 surfaces = ["ui-rust"]
@@ -1915,25 +1914,30 @@ targets  = ["L2/ui-workspace/workspace_owner"]
 
 # --- Plugins (Rust side; TSX side is matched by client-tsx-all) ---
 [[rules]]
-globs    = ["plugins/browser/src/**", "plugins/browser/Cargo.toml"]
+globs    = ["plugins/browser/src/**", "plugins/browser/locales/**", "plugins/browser/Cargo.toml"]
 name     = "plugin-browser-rust"
 surfaces = ["ui-rust"]
 targets  = ["L1/ui-browser/lib"]
 
 [[rules]]
-globs    = ["plugins/files/src/**", "plugins/files/Cargo.toml", "plugins/files/tests/**"]
-name     = "plugin-files-rust"
+globs = [
+    "plugins/files/src/**",
+    "plugins/files/locales/**",
+    "plugins/files/Cargo.toml",
+    "plugins/files/tests/**",
+]
+name = "plugin-files-rust"
 surfaces = ["ui-rust"]
-targets  = ["L1/ui-files/lib"]
+targets = ["L1/ui-files/lib"]
 
 [[rules]]
-globs    = ["plugins/git/src/**", "plugins/git/Cargo.toml"]
+globs    = ["plugins/git/src/**", "plugins/git/locales/**", "plugins/git/Cargo.toml"]
 name     = "plugin-git-rust"
 surfaces = ["ui-rust"]
 targets  = ["L1/ui-git/lib"]
 
 [[rules]]
-globs    = ["plugins/plugin-sdk/**"]
+globs    = ["plugins/plugin-sdk/src/**", "plugins/plugin-sdk/Cargo.toml"]
 name     = "plugin-sdk-rust"
 surfaces = ["ui-rust"]
 targets  = ["L1/plugin-sdk/lib"]
@@ -1945,20 +1949,26 @@ surfaces = ["ui-rust"]
 targets  = ["L1/ui-rust-demo/lib"]
 
 [[rules]]
-globs    = ["plugins/sessions/src/**", "plugins/sessions/Cargo.toml"]
-name     = "plugin-sessions-rust"
+globs = [
+    "plugins/sessions/src/**",
+    "plugins/sessions/locales/**",
+    "plugins/sessions/tests/**",
+    "plugins/sessions/Cargo.toml",
+]
+name = "plugin-sessions-rust"
 surfaces = ["ui-rust"]
-targets  = ["L1/ui-sessions/lib"]
+targets = ["L1/ui-sessions/lib"]
 
 [[rules]]
-globs    = ["plugins/settings/src/**", "plugins/settings/Cargo.toml"]
-name     = "plugin-settings-rust"
+globs    = ["ui/settings/src/**", "ui/settings/locales/**", "ui/settings/Cargo.toml"]
+name     = "ui-settings-rust"
 surfaces = ["ui-rust"]
 targets  = ["L1/ui-settings/lib"]
 
 [[rules]]
 globs = [
     "plugins/terminal/src/**",
+    "plugins/terminal/locales/**",
     "plugins/terminal/Cargo.toml",
     "plugins/terminal/tests/**",
     "plugins/terminal/examples/**",
@@ -2195,7 +2205,12 @@ targets = [
 
 [profiles.tsx]
 description = "Explicit TSX typecheck and compound NSH headless test gate"
-targets     = ["L0/client-tsx/sync-aliases", "L0/client-plugins/sync-manifest", "L0/client-tsx/tsc", "L1/client-tsx/nsh-test-compound"]
+targets = [
+    "L0/client-tsx/sync-aliases",
+    "L0/client-plugins/sync-manifest",
+    "L0/client-tsx/tsc",
+    "L1/client-tsx/nsh-test-compound",
+]
 
 [profiles.python]
 description = "Explicit Python unit test suites (harness, scripts, packaging, workflows)"

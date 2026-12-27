@@ -199,9 +199,9 @@ impl Shared {
                     .store(in_flight.last().copied().unwrap_or(0), Ordering::Release);
             }
             if let Some(id) = finished_config {
-                let _ = self
-                    .configuration
-                    .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+                let _ =
+                    self.configuration
+                        .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
             }
             drop(terminal);
             drop(lock);

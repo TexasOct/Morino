@@ -17,7 +17,9 @@ fn unavailable_editor_uses_global_feedback_without_inline_error_or_render_replay
     FEEDBACK.with(|messages| {
         assert_eq!(
             &*messages.borrow(),
-            &[UiText::message(MessageId::ShellEditorUnavailable)]
+            &[UiText::from_ref(
+                crate::i18n::FilesMessage::ShellEditorUnavailable
+            )]
         )
     });
     ui.update(|model| {

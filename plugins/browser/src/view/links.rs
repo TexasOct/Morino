@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use morino_api::workspace::BrowserLinksAction;
 use morino_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::{MessageId, UiText};
 use morino_ui_kit::{
     design::FeedbackLevel,
     dialog::{self, DialogAction},
@@ -118,12 +118,12 @@ impl Links {
                                 feedback.with(|feedback| {
                                     if let Some(feedback) = feedback {
                                         let message = if pending.write {
-                                            MessageId::BrowserLinksWriteFailed
+                                            crate::i18n::BrowserMessage::BrowserLinksWriteFailed
                                         } else {
-                                            MessageId::BrowserLinksUnavailable
+                                            crate::i18n::BrowserMessage::BrowserLinksUnavailable
                                         };
                                         (feedback.0)(
-                                            UiText::message(message),
+                                            UiText::from_ref(message),
                                             FeedbackLevel::Error,
                                         );
                                     }
@@ -210,7 +210,7 @@ impl Links {
                 feedback.with(|feedback| {
                     if let Some(feedback) = feedback {
                         (feedback.0)(
-                            UiText::message(MessageId::BrowserLinksUnavailable),
+                            UiText::from_ref(crate::i18n::BrowserMessage::BrowserLinksUnavailable),
                             FeedbackLevel::Error,
                         );
                     }
@@ -302,7 +302,7 @@ impl Links {
                 });
             }
         });
-        let tr = move |id| tr(copy, id);
+        let tr = move |id: morino_plugin_sdk::i18n::message::MessageRef| tr(copy, id);
         let confirm_host = host.clone();
         view()
             .element_ref(&self.overlay)
@@ -339,7 +339,7 @@ impl Links {
                     );
                     dialog::overlay(55)
                         .pointer_events(PointerEvents::Auto)
-                        .label(move || SharedString::from(tr(MessageId::BrowserLinks)))
+                        .label(move || SharedString::from(tr(crate::i18n::BrowserMessage::BrowserLinks.into())))
                         .child(when(|| true, morino_ui_kit::occlusion::modal))
                         .child(dialog::backdrop().on_press(move || self.close()))
                         .child(
@@ -357,13 +357,13 @@ impl Links {
                                         .items_center()
                                         .gap(px(space::SM))
                                         .child(
-                                            dialog::heading("link", move || tr(MessageId::BrowserLinks))
+                                            dialog::heading("link", move || tr(crate::i18n::BrowserMessage::BrowserLinks.into()))
                                                 .flex_1(),
                                         )
                                         .child(
                                             dialog::close_button()
                                                 .element_ref(&close)
-                                                .accessibility_label(tr(MessageId::NavigatorCancel))
+                                                .accessibility_label(tr(MessageId::CommonCancel.into()))
                                                 .on_press(move || self.close()),
                                         ),
                                 )
@@ -372,7 +372,7 @@ impl Links {
                                     move || {
                                         dialog::notice(
                                             "loader-circle",
-                                            move || tr(MessageId::BrowserLinksLoading),
+                                            move || tr(crate::i18n::BrowserMessage::BrowserLinksLoading.into()),
                                             ColorRole::Muted,
                                         )
                                     },
@@ -386,7 +386,7 @@ impl Links {
                                     move || {
                                         dialog::notice(
                                             "link",
-                                            move || tr(MessageId::BrowserLinksEmpty),
+                                            move || tr(crate::i18n::BrowserMessage::BrowserLinksEmpty.into()),
                                             ColorRole::Muted,
                                         )
                                     },
@@ -446,7 +446,7 @@ impl Links {
                                                             Some(
                                                                 format!(
                                                                     "{}: {}",
-                                                                    tr(MessageId::BrowserLinksRemove),
+                                                                    tr(crate::i18n::BrowserMessage::BrowserLinksRemove.into()),
                                                                     link.with(|entry| entry
                                                                         .url
                                                                         .as_str()
@@ -471,7 +471,7 @@ impl Links {
                                     move || {
                                         dialog::notice(
                                             "info",
-                                            move || tr(MessageId::BrowserLinksShareHint),
+                                            move || tr(crate::i18n::BrowserMessage::BrowserLinksShareHint.into()),
                                             ColorRole::Muted,
                                         )
                                     },
@@ -507,7 +507,7 @@ impl Links {
                                                     );
                                                 }
                                             })
-                                            .child(text(move || tr(MessageId::BrowserLinksShare))),
+                                            .child(text(move || tr(crate::i18n::BrowserMessage::BrowserLinksShare.into()))),
                                     ),
                                 ),
                         )
@@ -534,10 +534,10 @@ impl Links {
                         55,
                         "browser-link-remove",
                         "trash",
-                        move || tr(MessageId::BrowserLinksRemove),
-                        move || tr(MessageId::BrowserLinksRemoveConfirm),
-                        move || tr(MessageId::NavigatorCancel),
-                        move || tr(MessageId::BrowserLinksRemove),
+                        move || tr(crate::i18n::BrowserMessage::BrowserLinksRemove.into()),
+                        move || tr(crate::i18n::BrowserMessage::BrowserLinksRemoveConfirm.into()),
+                        move || tr(MessageId::CommonCancel.into()),
+                        move || tr(crate::i18n::BrowserMessage::BrowserLinksRemove.into()),
                         None,
                         move || self.pending.get(),
                         None,

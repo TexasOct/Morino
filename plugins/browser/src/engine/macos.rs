@@ -506,8 +506,7 @@ fn loopback_server_trust_credential(challenge: &AnyObject) -> Option<Retained<An
         let space = space?;
 
         let method_target = resolve_message_target(&space, sel!(authenticationMethod))?;
-        let method: Option<Retained<NSString>> =
-            msg_send![&*method_target, authenticationMethod];
+        let method: Option<Retained<NSString>> = msg_send![&*method_target, authenticationMethod];
         if method?.to_string() != "NSURLAuthenticationMethodServerTrust" {
             return None;
         }

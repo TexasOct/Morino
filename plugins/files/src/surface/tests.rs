@@ -19,7 +19,7 @@ use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 use morino_ui_core::{
     ipc::request::Requests,
     runtime::{scope::ScopeStamp, worker::RuntimeEnv},

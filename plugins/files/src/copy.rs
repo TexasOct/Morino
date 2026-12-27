@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
-    message::{MessageId, UiValue},
+    message::{MessageRef, UiValue},
 };
 #[derive(Clone, Debug)]
 pub enum FilesText {
@@ -24,31 +24,41 @@ pub enum FilesText {
 }
 pub type FilesCopy = Rc<dyn Fn(FilesText) -> String>;
 pub fn translate(i18n: &mut I18n, text: FilesText) -> String {
-    let (id, args): (MessageId, Vec<(&'static str, UiValue)>) = match text {
-        FilesText::EmptyFolder => (MessageId::FileEmptyFolder, vec![]),
-        FilesText::Loading => (MessageId::FileLoading, vec![]),
-        FilesText::FolderNotLoaded => (MessageId::FileFolderNotLoaded, vec![]),
-        FilesText::LoadingFolder => (MessageId::FileLoadingFolder, vec![]),
-        FilesText::UnsupportedFilename => (MessageId::FileUnsupportedFilename, vec![]),
+    crate::i18n::register();
+    let (id, args): (MessageRef, Vec<(&'static str, UiValue)>) = match text {
+        FilesText::EmptyFolder => (crate::i18n::FilesMessage::FileEmptyFolder.into(), vec![]),
+        FilesText::Loading => (crate::i18n::FilesMessage::FileLoading.into(), vec![]),
+        FilesText::FolderNotLoaded => (
+            crate::i18n::FilesMessage::FileFolderNotLoaded.into(),
+            vec![],
+        ),
+        FilesText::LoadingFolder => (crate::i18n::FilesMessage::FileLoadingFolder.into(), vec![]),
+        FilesText::UnsupportedFilename => (
+            crate::i18n::FilesMessage::FileUnsupportedFilename.into(),
+            vec![],
+        ),
         FilesText::UnsupportedFilenames(count) => (
-            MessageId::FileUnsupportedFilenames,
+            crate::i18n::FilesMessage::FileUnsupportedFilenames.into(),
             vec![("count", UiValue::Unsigned(count as u64))],
         ),
-        FilesText::FilenameNotUtf8 => (MessageId::FileFilenameNotUtf8, vec![]),
-        FilesText::SymbolicLink => (MessageId::FileSymbolicLink, vec![]),
-        FilesText::Folder => (MessageId::FileFolder, vec![]),
-        FilesText::PanelHeading => (MessageId::FilePanelHeading, vec![]),
-        FilesText::OpenFile => (MessageId::FileOpenFile, vec![]),
-        FilesText::AccessDenied => (MessageId::FileAccessDenied, vec![]),
-        FilesText::FolderNotFound => (MessageId::FileFolderNotFound, vec![]),
+        FilesText::FilenameNotUtf8 => (
+            crate::i18n::FilesMessage::FileFilenameNotUtf8.into(),
+            vec![],
+        ),
+        FilesText::SymbolicLink => (crate::i18n::FilesMessage::FileSymbolicLink.into(), vec![]),
+        FilesText::Folder => (crate::i18n::FilesMessage::FileFolder.into(), vec![]),
+        FilesText::PanelHeading => (crate::i18n::FilesMessage::FilePanelHeading.into(), vec![]),
+        FilesText::OpenFile => (crate::i18n::FilesMessage::FileOpenFile.into(), vec![]),
+        FilesText::AccessDenied => (crate::i18n::FilesMessage::FileAccessDenied.into(), vec![]),
+        FilesText::FolderNotFound => (crate::i18n::FilesMessage::FileFolderNotFound.into(), vec![]),
         FilesText::MonitoringUnavailable(reason) => (
-            MessageId::FileMonitoringUnavailable,
+            crate::i18n::FilesMessage::FileMonitoringUnavailable.into(),
             vec![("reason", UiValue::Text(reason))],
         ),
         FilesText::FolderUnreadable(reason) => (
-            MessageId::FileFolderUnreadable,
+            crate::i18n::FilesMessage::FileFolderUnreadable.into(),
             vec![("reason", UiValue::Text(reason))],
         ),
     };
-    i18n.tr(id, &args)
+    i18n.tr_ref(id, &args)
 }

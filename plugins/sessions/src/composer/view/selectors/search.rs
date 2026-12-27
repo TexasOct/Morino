@@ -1,7 +1,6 @@
 //! Search advertised Model choices without replacing Menu's focus or scroll owner.
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use morino_i18n::message::MessageId;
 use morino_ui_kit::{
     occlusion::KeyboardRelease,
     style::{self, ColorRole, ModernStyled, typography},
@@ -132,7 +131,11 @@ impl ModelSearch {
         });
     }
 
-    pub(super) fn input(&self, copy: Translations, label: MessageId) -> impl IntoElement {
+    pub(super) fn input(
+        &self,
+        copy: Translations,
+        label: impl Into<morino_plugin_sdk::i18n::message::MessageRef> + Copy + 'static,
+    ) -> impl IntoElement {
         let search = self.search;
         let (query, focused, composing) = (search.query(), search.focused(), search.composing());
         // Menu focuses its trigger, never a field inside the popup: the search
@@ -193,7 +196,7 @@ impl ModelSearch {
     }
 
     pub(super) fn footer(copy: Translations) -> impl IntoElement {
-        text(move || tr(copy, MessageId::SessionModelKeys, &[]))
+        text(move || tr(copy, crate::i18n::SessionsMessage::SessionModelKeys, &[]))
             .modern_type(PICKER_HINT)
             .text_color(style::color(ColorRole::Quiet))
             .mt(px(PICKER_HINT_MARGIN_TOP))

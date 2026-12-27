@@ -78,7 +78,10 @@ fn wide_viewport_renders_qr_side_by_side_with_code_and_relay() {
     let text = render_text(&state, 140, 56, false);
     assert!(text.contains("◆ Morino · fedora-texas"), "{text}");
     assert!(text.contains("482 913"), "{text}");
-    assert!(text.contains("https://relay.example.com · active"), "{text}");
+    assert!(
+        text.contains("https://relay.example.com · active"),
+        "{text}"
+    );
     assert!(!text.contains("Cloudflare Worker"), "{text}");
     assert!(text.contains("SPKI Pin"), "{text}");
     assert!(text.contains("Link"), "{text}");

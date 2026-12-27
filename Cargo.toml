@@ -39,7 +39,6 @@ morino-terminal-agents = { path = "crates/terminal-agents" }
 morino-i18n         = { path = "ui/i18n" }
 morino-ui-core      = { path = "ui/core" }
 morino-ui-kit       = { path = "ui/kit" }
-morino-ui-message   = { path = "ui/message" }
 morino-ui-surface   = { path = "ui/surface" }
 morino-ui-syntax    = { path = "ui/syntax" }
 morino-ui-text      = { path = "ui/text" }
@@ -51,7 +50,7 @@ morino-ui-files     = { path = "plugins/files" }
 morino-ui-git       = { path = "plugins/git" }
 morino-ui-rust-demo = { path = "plugins/rust-demo" }
 morino-ui-sessions  = { path = "plugins/sessions" }
-morino-ui-settings  = { path = "plugins/settings" }
+morino-ui-settings  = { path = "ui/settings" }
 morino-ui-terminal  = { path = "plugins/terminal" }
 
 # Agent adapter
@@ -103,7 +102,11 @@ ratatui = { version = "=0.30.2", default-features = false, features = ["crosster
 rcgen = { version = "=0.14.12", features = ["x509-parser"] }
 redb = "5"
 rust-pty = "=0.6.1"
-rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "std", "logging"] }
+rustls = { version = "=0.23.49", default-features = false, features = [
+    "aws-lc-rs",
+    "std",
+    "logging",
+] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 sha2 = "0.11"

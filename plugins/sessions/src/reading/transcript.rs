@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use morino_ui_message::{
+use crate::message::{
     navigation::{
         MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection, ViewportAnchor,
         ViewportSample,
@@ -30,7 +30,6 @@ pub use preview::captured_reading;
 mod state;
 
 use morino_api::{ErrorCode, SessionKey};
-use morino_i18n::message::MessageId;
 use morino_ui_kit::style::{self, dimension, space};
 use nsh_core::prelude::*;
 
@@ -1954,7 +1953,7 @@ pub fn jump_latest(
     detached: Memo<bool>,
     copy: ViewCopy,
 ) -> impl IntoElement {
-    let label = || MessageId::SessionJumpLatest;
+    let label = || crate::i18n::SessionsMessage::SessionJumpLatest;
     // The composer centers this circular action; the transcript's final
     // inset clears its floating hit region.
     morino_ui_kit::style::elevated_round_icon_button("arrow-down")
@@ -1965,7 +1964,10 @@ pub fn jump_latest(
             |s| s.hidden(),
         )
         .accessibility_label(move || {
-            Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into())
+            Some(
+                copy.with(|i18n| i18n.borrow_mut().tr_ref(label(), &[]))
+                    .into(),
+            )
         })
         .on_press(move || {
             let Some(source) = source.get_untracked() else {

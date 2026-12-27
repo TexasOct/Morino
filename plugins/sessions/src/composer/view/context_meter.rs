@@ -1,5 +1,5 @@
 //! Compact context-window readout; cumulative consumption never fills the ring.
-use morino_i18n::message::{MessageId, UiValue};
+use morino_plugin_sdk::i18n::message::UiValue;
 use morino_ui_kit::{
     badge::BadgeTone,
     occlusion::Popup,
@@ -148,7 +148,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 .items_center()
                 .gap(px(space::SM))
                 .child(
-                    text(move || tr(copy, MessageId::SessionContextTitle, &[]))
+                    text(move || tr(copy, crate::i18n::SessionsMessage::SessionContextTitle, &[]))
                         .modern_type(COMPOSER_PICKER)
                         .font_weight(weight::EMPHASIS)
                         .text_color(style::color(ColorRole::Text)),
@@ -179,7 +179,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 .gap(px(space::SM))
                 .child(stat(
                     copy,
-                    MessageId::SessionContextUsedLabel,
+                    crate::i18n::SessionsMessage::SessionContextUsedLabel,
                     move || {
                         usage
                             .get()
@@ -191,7 +191,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 ))
                 .child(stat(
                     copy,
-                    MessageId::SessionContextWindowLabel,
+                    crate::i18n::SessionsMessage::SessionContextWindowLabel,
                     move || {
                         usage
                             .get()
@@ -203,7 +203,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 ))
                 .child(stat(
                     copy,
-                    MessageId::SessionContextRemainingLabel,
+                    crate::i18n::SessionsMessage::SessionContextRemainingLabel,
                     move || {
                         usage
                             .get()
@@ -233,7 +233,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                         .gap(px(space::SM))
                         .child(stat(
                             copy,
-                            MessageId::SessionTokenUsageLatestLabel,
+                            crate::i18n::SessionsMessage::SessionTokenUsageLatestLabel,
                             move || {
                                 usage
                                     .get()
@@ -245,7 +245,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                         ))
                         .child(stat(
                             copy,
-                            MessageId::SessionTokenUsageTotalLabel,
+                            crate::i18n::SessionsMessage::SessionTokenUsageTotalLabel,
                             move || {
                                 usage
                                     .get()
@@ -294,18 +294,29 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
         }))
 }
 
-type BreakdownField = (MessageId, fn(&TokenBreakdown) -> u64);
+type BreakdownField = (crate::i18n::SessionsMessage, fn(&TokenBreakdown) -> u64);
 
 const BREAKDOWN_FIELDS: &[BreakdownField] = &[
-    (MessageId::SessionTokenUsageInputLabel, |b| b.input),
-    (MessageId::SessionTokenUsageCachedLabel, |b| b.cached_input),
-    (MessageId::SessionTokenUsageCacheWriteLabel, |b| {
-        b.cache_write_input
-    }),
-    (MessageId::SessionTokenUsageOutputLabel, |b| b.output),
-    (MessageId::SessionTokenUsageReasoningLabel, |b| {
-        b.reasoning_output
-    }),
+    (
+        crate::i18n::SessionsMessage::SessionTokenUsageInputLabel,
+        |b| b.input,
+    ),
+    (
+        crate::i18n::SessionsMessage::SessionTokenUsageCachedLabel,
+        |b| b.cached_input,
+    ),
+    (
+        crate::i18n::SessionsMessage::SessionTokenUsageCacheWriteLabel,
+        |b| b.cache_write_input,
+    ),
+    (
+        crate::i18n::SessionsMessage::SessionTokenUsageOutputLabel,
+        |b| b.output,
+    ),
+    (
+        crate::i18n::SessionsMessage::SessionTokenUsageReasoningLabel,
+        |b| b.reasoning_output,
+    ),
 ];
 
 fn has_breakdown(breakdown: &TokenBreakdown) -> bool {
@@ -316,14 +327,14 @@ fn has_breakdown(breakdown: &TokenBreakdown) -> bool {
 
 fn stat(
     copy: Translations,
-    label: MessageId,
+    label: crate::i18n::SessionsMessage,
     value: impl Fn() -> String + 'static,
     tone: impl Fn() -> style::RoleColor + 'static,
 ) -> impl IntoElement {
     let column = view().flex_col().flex_1().min_w(px(0.0));
     let column = match label {
-        MessageId::SessionContextRemainingLabel => column.items_end(),
-        MessageId::SessionContextWindowLabel => column.items_center(),
+        crate::i18n::SessionsMessage::SessionContextRemainingLabel => column.items_end(),
+        crate::i18n::SessionsMessage::SessionContextWindowLabel => column.items_center(),
         _ => column.items_start(),
     };
     column
@@ -344,7 +355,7 @@ fn stat(
 
 fn breakdown_chip(
     copy: Translations,
-    label: MessageId,
+    label: crate::i18n::SessionsMessage,
     value: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
     morino_ui_kit::badge::chip(BadgeTone::Neutral)
@@ -368,7 +379,7 @@ fn context_detail_text(copy: Translations, usage: Option<ContextUsage>) -> Strin
     match usage.and_then(|usage| Some((usage.used?, usage.window))) {
         Some((used, Some(window))) => tr(
             copy,
-            MessageId::SessionContextDetail,
+            crate::i18n::SessionsMessage::SessionContextDetail,
             &[
                 ("used", UiValue::Text(compact_tokens(used))),
                 ("window", UiValue::Text(compact_tokens(window))),
@@ -376,10 +387,14 @@ fn context_detail_text(copy: Translations, usage: Option<ContextUsage>) -> Strin
         ),
         Some((used, None)) => tr(
             copy,
-            MessageId::SessionContextUsedOnly,
+            crate::i18n::SessionsMessage::SessionContextUsedOnly,
             &[("used", UiValue::Text(compact_tokens(used)))],
         ),
-        None => tr(copy, MessageId::SessionContextUnavailable, &[]),
+        None => tr(
+            copy,
+            crate::i18n::SessionsMessage::SessionContextUnavailable,
+            &[],
+        ),
     }
 }
 
@@ -387,7 +402,7 @@ fn context_label(copy: Translations, usage: Option<ContextUsage>) -> String {
     match usage.and_then(|usage| Some((usage.used?, usage.window))) {
         Some((used, Some(window))) => tr(
             copy,
-            MessageId::SessionContextObserved,
+            crate::i18n::SessionsMessage::SessionContextObserved,
             &[
                 ("used", UiValue::Text(compact_tokens(used))),
                 ("window", UiValue::Text(compact_tokens(window))),
@@ -395,10 +410,14 @@ fn context_label(copy: Translations, usage: Option<ContextUsage>) -> String {
         ),
         Some((used, None)) => tr(
             copy,
-            MessageId::SessionContextUsedOnly,
+            crate::i18n::SessionsMessage::SessionContextUsedOnly,
             &[("used", UiValue::Text(compact_tokens(used)))],
         ),
-        None => tr(copy, MessageId::SessionContextUnavailable, &[]),
+        None => tr(
+            copy,
+            crate::i18n::SessionsMessage::SessionContextUnavailable,
+            &[],
+        ),
     }
 }
 
@@ -439,7 +458,7 @@ mod tests {
         time::{Duration, SystemTime},
     };
 
-    use morino_i18n::I18n;
+    use morino_plugin_sdk::i18n::I18n;
     use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root};
 
     use super::*;

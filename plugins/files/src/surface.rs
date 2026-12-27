@@ -38,7 +38,7 @@ mod worker;
 
 use morino_api::WorkspaceKey;
 use morino_domain::workspace::WorkspaceFileId;
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::{MessageId, UiText};
 use morino_ui_syntax::service::SyntaxService;
 use morino_ui_text::markdown::ImageSourceHost;
 use nsh_core::prelude::{
@@ -69,6 +69,7 @@ pub struct FilesPlugin {
 
 impl FilesPlugin {
     pub fn new() -> Self {
+        crate::i18n::register();
         Self::default()
     }
 
@@ -161,24 +162,32 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
         });
     };
     if navigation_blocked(host.guards()) {
-        toast(UiText::message(MessageId::ShellFinishComposing));
+        toast(UiText::from_ref(
+            crate::i18n::FilesMessage::ShellFinishComposing,
+        ));
         return true;
     }
     let Some(binding) = state.get() else {
-        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        toast(UiText::from_ref(
+            crate::i18n::FilesMessage::ShellFilesUnavailable,
+        ));
         return true;
     };
     if !host.snapshot.connected.get_untracked() {
         host.dispatch(HostCommand::RequestReconnect);
         if !host.snapshot.link_phase.get_untracked().is_recovering() {
-            toast(UiText::message(MessageId::ShellFilesUnavailable));
+            toast(UiText::from_ref(
+                crate::i18n::FilesMessage::ShellFilesUnavailable,
+            ));
         }
         return true;
     }
     let scope = binding.scope.get_untracked();
     let view = binding.view.get_untracked();
     let Some(files_scope) = view.scope.clone() else {
-        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        toast(UiText::from_ref(
+            crate::i18n::FilesMessage::ShellFilesUnavailable,
+        ));
         return true;
     };
     if scope.service.is_none() || scope.workspace.as_ref() != Some(&files_scope.workspace) {
@@ -188,15 +197,21 @@ fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -
                 return true;
             }
         }
-        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        toast(UiText::from_ref(
+            crate::i18n::FilesMessage::ShellFilesUnavailable,
+        ));
         return true;
     }
     let Some(file) = resolve_link_file_id(target, view.workspace_root.as_deref()) else {
-        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        toast(UiText::from_ref(
+            crate::i18n::FilesMessage::ShellFilesUnavailable,
+        ));
         return true;
     };
     let Some(editor) = binding.editor(&files_scope.workspace) else {
-        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        toast(UiText::from_ref(
+            crate::i18n::FilesMessage::ShellFilesUnavailable,
+        ));
         return true;
     };
     if let Err(err) = editor.open(files_scope.clone(), file.clone()) {
@@ -707,7 +722,7 @@ impl PanelInstance for FileInstance {
             TabMenuEntry {
                 id: "copy-absolute-path",
                 icon: "copy",
-                label: UiText::message(MessageId::FileCopyAbsolutePath),
+                label: UiText::from_ref(crate::i18n::FilesMessage::FileCopyAbsolutePath),
                 disabled: Rc::new(move || {
                     copy_abs_disabled_state
                         .view
@@ -736,7 +751,7 @@ impl PanelInstance for FileInstance {
             TabMenuEntry {
                 id: "copy-relative-path",
                 icon: "copy",
-                label: UiText::message(MessageId::FileCopyRelativePath),
+                label: UiText::from_ref(crate::i18n::FilesMessage::FileCopyRelativePath),
                 disabled: Rc::new(|| false),
                 on_select: Rc::new(move |_| {
                     drop(nsh_core::element::set_clipboard_text(
@@ -833,10 +848,15 @@ impl PanelProvider for FilesDrawerProvider {
             MountMode::Inline,
         )
         .with_drawer(
-            DrawerSpec::new(FILES_DRAWER_KIND, MessageId::FilePanelHeading, "files", 10)
-                .with_width_policy(fixed_width_policy(DrawerWidthRange::new(
-                    320.0, 288.0, 480.0,
-                ))),
+            DrawerSpec::new(
+                FILES_DRAWER_KIND,
+                crate::i18n::FilesMessage::FilePanelHeading,
+                "files",
+                10,
+            )
+            .with_width_policy(fixed_width_policy(DrawerWidthRange::new(
+                320.0, 288.0, 480.0,
+            ))),
         )
     }
 

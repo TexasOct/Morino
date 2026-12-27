@@ -11,7 +11,6 @@ use morino_api::{
     },
 };
 use morino_domain::workspace::ProjectId;
-use morino_i18n::message::MessageId;
 use nsh_core::prelude::Memo;
 
 use super::{Controls, Discovery, Locale, tr};
@@ -71,12 +70,12 @@ pub(super) fn agent_choices(
                 description: if available {
                     None
                 } else {
-                    Some(
-                        option
-                            .unavailable_reason
-                            .clone()
-                            .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftUnavailable)),
-                    )
+                    Some(option.unavailable_reason.clone().unwrap_or_else(|| {
+                        tr(
+                            copy,
+                            crate::i18n::SessionsMessage::WorkspaceDraftUnavailable,
+                        )
+                    }))
                 },
                 tooltip: None,
                 aria_label: None,

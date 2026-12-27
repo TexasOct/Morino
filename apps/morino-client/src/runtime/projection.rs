@@ -464,8 +464,10 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preferences.json");
-        let existing =
-            ClientStateV4::new("remote-client-v1".into(), BackendId::parse("local-old").unwrap());
+        let existing = ClientStateV4::new(
+            "remote-client-v1".into(),
+            BackendId::parse("local-old").unwrap(),
+        );
         std::fs::write(&path, serde_json::to_vec_pretty(&existing).unwrap()).unwrap();
 
         let local_dir = dir.path().to_path_buf();

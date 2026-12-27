@@ -253,7 +253,7 @@ impl PanelProvider for FilesDrawerTestProvider {
         )
         .with_drawer(morino_ui_surface::plugin::DrawerSpec::new(
             morino_ui_files::surface::FILES_DRAWER_KIND,
-            morino_i18n::message::MessageId::FilePanelHeading,
+            morino_i18n::message::MessageId::WorkspacePanelOptions,
             "files",
             10,
         ))

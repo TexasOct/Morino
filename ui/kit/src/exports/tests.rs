@@ -1,0 +1,305 @@
+use super::*;
+
+#[test]
+fn kit_exports_match_design_presets_and_icon_registry() {
+    let presets = KitTokens::theme_presets();
+    assert_eq!(presets.len(), design::PRESET_PALETTES.len());
+    for (exported, palette) in presets.iter().zip(design::PRESET_PALETTES.iter()) {
+        assert_eq!(exported.label, palette.label);
+        assert_eq!(exported.swatch_light, palette.swatch[0]);
+        assert_eq!(exported.swatch_dark, palette.swatch[1]);
+    }
+
+    for name in [
+        "alert-circle",
+        "archive",
+        "arrow-left",
+        "arrow-up",
+        "bot",
+        "brain",
+        "check",
+        "arrows-maximize",
+        "browser",
+        "chevron-down",
+        "chevron-left",
+        "chevron-right",
+        "close",
+        "circle-x",
+        "columns-2",
+        "ellipsis",
+        "external-link",
+        "layout-dashboard",
+        "link",
+        "loader-circle",
+        "maximize",
+        "message-square",
+        "minimize",
+        "minus",
+        "panel-right-open",
+        "refresh-cw",
+        "replace",
+        "rows-2",
+        "copy",
+        "dots",
+        "files",
+        "folder",
+        "folder-open",
+        "folder-plus",
+        "git",
+        "git-branch",
+        "globe",
+        "inbox",
+        "info-circle",
+        "list",
+        "message",
+        "moon",
+        "palette",
+        "panel-left",
+        "panel-left-fill",
+        "panel-right",
+        "panel-right-fill",
+        "paperclip",
+        "plus",
+        "refresh",
+        "search",
+        "server",
+        "settings",
+        "settings-2",
+        "square-terminal",
+        "stack",
+        "sun",
+        "case-sensitive",
+        "circle-check",
+        "code",
+        "grip-vertical",
+        "info",
+        "keyboard",
+        "undo-2",
+        "unlink",
+        "worktree",
+        "circle-gauge",
+        "circle-check-big",
+        "triangle-alert",
+        "pencil",
+        "trash",
+        "terminal",
+        "arrow-down",
+        "arrow-right",
+        "calendar",
+        "chevron-up",
+        "chevrons-up-down",
+        "clock",
+        "cloud",
+        "file",
+        "file-text",
+        "fold",
+        "git-all",
+        "git-commit",
+        "layers",
+        "panel-left-close",
+        "panel-left-open",
+        "panel-right-close",
+        "space",
+        "tag",
+        "unfold",
+        "user",
+        "wrap-text",
+    ] {
+        assert!(
+            KitIcons::markup(name.to_owned()).is_some(),
+            "missing SVG markup for icon `{name}`"
+        );
+    }
+
+    let file_light = KitIcons::file_icon("main.rs".to_owned(), false);
+    let file_dark = KitIcons::file_icon("main.rs".to_owned(), true);
+    assert!(
+        file_light.starts_with("<svg"),
+        "file light SVG must start with <svg"
+    );
+    assert!(
+        file_dark.starts_with("<svg"),
+        "file dark SVG must start with <svg"
+    );
+    let folder_closed = KitIcons::folder_icon("src".to_owned(), false, true);
+    let folder_open = KitIcons::folder_icon("src".to_owned(), true, true);
+    assert!(folder_closed.starts_with("<svg"));
+    assert!(folder_open.starts_with("<svg"));
+    assert_ne!(folder_closed, folder_open);
+
+    let light_mark = KitIcons::brand_mark(false);
+    let dark_mark = KitIcons::brand_mark(true);
+    assert!(
+        light_mark.starts_with("<svg"),
+        "light mark must start with <svg"
+    );
+    assert!(
+        dark_mark.starts_with("<svg"),
+        "dark mark must start with <svg"
+    );
+    assert_ne!(
+        light_mark, dark_mark,
+        "light and dark brand marks must differ"
+    );
+    assert!(
+        light_mark.contains("#161616"),
+        "light mark keeps base triad ink"
+    );
+    assert!(
+        dark_mark.contains("#F2F2F2"),
+        "dark mark derives light triad ink"
+    );
+
+    assert!((KitMaterial::sky_opacity(50.0) - 0.79).abs() < 1e-6);
+    assert!(KitMaterial::enabled(
+        true,
+        false,
+        MaterialWindowMode::Normal,
+        MaterialHost::Appkit
+    ));
+    assert!(!KitMaterial::enabled(
+        true,
+        false,
+        MaterialWindowMode::FullScreen,
+        MaterialHost::Appkit
+    ));
+
+    let resp = KitTokens::responsive();
+    assert_eq!(resp.icon_xs, dimension::ICON_XS);
+    assert_eq!(resp.mobile_icon_md, dimension::MOBILE_ICON_MD);
+    assert_eq!(
+        resp.mobile_row_tall_height,
+        dimension::MOBILE_ROW_TALL_HEIGHT
+    );
+    assert_eq!(resp.mobile_sheet_radius, shape::MOBILE_SHEET);
+    assert_eq!(resp.mobile_brand_header_logo, 28.0);
+    assert_eq!(KitTokens::button_sizes().len(), 3);
+    assert!(KitIcons::markup("corner-down-left".to_owned()).is_some());
+}
+
+#[test]
+fn exported_icons_resolve_current_color_in_light_and_dark_modes() {
+    use std::collections::HashMap;
+
+    use nsh_core::{
+        ApproxTextEngine, Color, Core, MountItem,
+        canvas::{CanvasOp, Paint},
+        element::Root,
+        platform::Appearance,
+    };
+
+    use super::components::{Icon, IconButton, IconButtonProps, IconProps};
+    use crate::style::ColorRole;
+
+    const EXPLICIT: Color = Color(0x12_34_56_ff);
+
+    #[component]
+    fn IconsFixture() -> impl IntoElement {
+        view()
+            .flex_row()
+            .child(Icon::element(IconProps {
+                name: Prop::from(IconName::Settings),
+                size: Prop::from(16.0),
+                tint_color: Prop::from(None),
+            }))
+            .child(Icon::element(IconProps {
+                name: Prop::from(IconName::Sun),
+                size: Prop::from(16.0),
+                tint_color: Prop::from(Some(EXPLICIT)),
+            }))
+            .child(IconButton::element(IconButtonProps {
+                icon: Prop::from(IconName::Moon),
+                label: Prop::from(SharedString::from("Theme")),
+                size: Prop::from(IconButtonSize::Md),
+                icon_size: Prop::from(None),
+                selected: Prop::from(false),
+                disabled: Prop::from(false),
+                spinning: Prop::from(false),
+                tone: Prop::from(IconButtonTone::Muted),
+            }))
+    }
+
+    let collect_canvas_colors =
+        |batch: Option<nsh_core::MountBatch>| -> HashMap<nsh_core::NodeId, Color> {
+            let mut colors = HashMap::new();
+            if let Some(batch) = batch {
+                for item in batch.items {
+                    if let MountItem::Canvas { id, drawing } = item {
+                        for op in &drawing.ops {
+                            match op {
+                                CanvasOp::FillStyle(Paint::Color(c))
+                                | CanvasOp::StrokeStyle(Paint::Color(c)) => {
+                                    colors.entry(id).or_insert(*c);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+            colors
+        };
+
+    let text_pair = design::color(ColorRole::Text);
+    let muted_pair = design::color(ColorRole::Muted);
+    let text_light: Color = rgb(text_pair.light).into();
+    let text_dark: Color = rgb(text_pair.dark).into();
+    let muted_light: Color = rgb(muted_pair.light).into();
+    let muted_dark: Color = rgb(muted_pair.dark).into();
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(240.0), Points(120.0)),
+    );
+    core.set_appearance(Appearance::Light);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<IconsFixture>(|| ()));
+    let mut current = collect_canvas_colors(core.commit());
+    let light_colors: Vec<Color> = current.values().copied().collect();
+    assert!(
+        light_colors.contains(&text_light),
+        "light default Icon color missing: {light_colors:?}"
+    );
+    assert!(
+        light_colors.contains(&muted_light),
+        "light muted IconButton color missing: {light_colors:?}"
+    );
+    assert!(
+        light_colors.contains(&EXPLICIT),
+        "explicit light Icon color missing: {light_colors:?}"
+    );
+
+    // Live in-place Light -> Dark switch without remounting.
+    core.set_appearance(Appearance::Dark);
+    current.extend(collect_canvas_colors(core.commit()));
+    let dark_colors: Vec<Color> = current.values().copied().collect();
+    assert!(
+        dark_colors.contains(&text_dark),
+        "dark default Icon color missing after live switch: {dark_colors:?}"
+    );
+    assert!(
+        dark_colors.contains(&muted_dark),
+        "dark muted IconButton color missing after live switch: {dark_colors:?}"
+    );
+    assert!(
+        dark_colors.contains(&EXPLICIT),
+        "explicit dark Icon color missing after live switch: {dark_colors:?}"
+    );
+    assert!(
+        !dark_colors.iter().any(|c| c.0 == 0x00_00_00_ff),
+        "dark icons must not fall back to black: {dark_colors:?}"
+    );
+
+    // Live in-place Dark -> Light switch without remounting.
+    core.set_appearance(Appearance::Light);
+    current.extend(collect_canvas_colors(core.commit()));
+    let switched_back: Vec<Color> = current.values().copied().collect();
+    assert!(
+        switched_back.contains(&text_light),
+        "light default Icon color missing after switching back: {switched_back:?}"
+    );
+    assert!(
+        switched_back.contains(&muted_light),
+        "light muted IconButton color missing after switching back: {switched_back:?}"
+    );
+}

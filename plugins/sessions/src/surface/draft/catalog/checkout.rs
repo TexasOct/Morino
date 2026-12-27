@@ -4,7 +4,6 @@ use std::{
     rc::Rc,
 };
 
-use morino_i18n::message::MessageId;
 use morino_ui_kit::style;
 use morino_ui_surface::plugin::HostBridge;
 use nsh_core::{element::linked_signal, prelude::*};
@@ -157,9 +156,9 @@ impl Controls {
             tr(
                 copy,
                 if mode {
-                    MessageId::WorkspaceDraftFolderWorktree
+                    crate::i18n::SessionsMessage::WorkspaceDraftFolderWorktree
                 } else {
-                    MessageId::WorkspaceDraftFolderProject
+                    crate::i18n::SessionsMessage::WorkspaceDraftFolderProject
                 },
             )
         };
@@ -168,7 +167,12 @@ impl Controls {
             copy,
             PickerSearch::new(),
             move || already_isolated.get() || scope.get().is_none() || origin.get().is_none(),
-            move || tr(copy, MessageId::WorkspaceDraftCheckoutFolder),
+            move || {
+                tr(
+                    copy,
+                    crate::i18n::SessionsMessage::WorkspaceDraftCheckoutFolder,
+                )
+            },
             move || mode_label(already_isolated.get() || isolated.get()),
             move || {
                 [false, true]
@@ -218,7 +222,7 @@ impl Controls {
             copy,
             PickerSearch::new(),
             move || loading.get() || rows.with(Vec::is_empty),
-            move || tr(copy, MessageId::WorkspaceDraftBranchBase),
+            move || tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftBranchBase),
             move || {
                 selected
                     .get()
@@ -227,9 +231,9 @@ impl Controls {
                         tr(
                             copy,
                             if loading.get() {
-                                MessageId::ComposerLoadingChoices
+                                crate::i18n::SessionsMessage::ComposerLoadingChoices
                             } else {
-                                MessageId::WorkspaceDraftCheckoutUnavailable
+                                crate::i18n::SessionsMessage::WorkspaceDraftCheckoutUnavailable
                             },
                         )
                     })

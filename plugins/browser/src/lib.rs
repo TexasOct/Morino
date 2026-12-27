@@ -3,6 +3,7 @@
 mod component;
 pub mod engine;
 pub mod hybrid;
+pub mod i18n;
 pub mod ipc;
 mod surface;
 mod tab;

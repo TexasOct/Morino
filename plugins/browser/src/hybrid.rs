@@ -147,6 +147,7 @@ struct BrowserHybridPlugin {
 impl BrowserHybridPlugin {
     /// Creates a Browser hybrid plugin backend with empty lifecycle and URL state.
     fn new() -> Self {
+        crate::i18n::register();
         Self {
             lifecycle: RefCell::new(HashMap::new()),
             browser_urls: RefCell::new(BTreeMap::new()),

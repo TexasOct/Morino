@@ -124,19 +124,24 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - 双行高密度行（工作区、Git 提交历史、子代理）：`MOBILE_ROW_TALL_HEIGHT`（`60pt`）
   - 文件树与 Git 变更缩进：`MOBILE_TREE_DEPTH`（`18pt`）
 - **排版阶梯**：
-  - 正文 `MOBILE_BODY`（`15.5 / 25.6`）、用户输入 `MOBILE_COMPOSER`（`16 / 24`）
-  - 用户气泡 `MOBILE_USER_MESSAGE`（`15 / 23`）、顶栏标题 `MOBILE_BAR_TITLE`（`16 / 21`）
-  - 列表/行/菜单/弹窗标题 `MOBILE_UI`（`15 / 21`）、分段/按钮标签 `MOBILE_SEGMENT`（`14 / 20`）
+  - 正文 `MOBILE_BODY`（`16 / 24`）、用户输入 `MOBILE_COMPOSER`（`16 / 24`）
+  - 用户气泡 `MOBILE_USER_MESSAGE`（`15 / 23`）、顶栏与 Sheet 标题 `MOBILE_BAR_TITLE`（`17 / 22`）
+  - 列表/行/菜单/弹窗标题 `MOBILE_UI`（`16 / 22`）、分段/按钮标签 `MOBILE_SEGMENT`（`14 / 20`）
   - 行内代码与代码块 `MOBILE_INLINE_CODE` / `MOBILE_CODE`（`13.5 / 21`）
-  - 元信息与副标题 `MOBILE_META` / `MOBILE_BAR_SUBTITLE`（`12.5 / 17` & `12.5 / 16.5`）
+  - 元信息与副标题 `MOBILE_META` / `MOBILE_BAR_SUBTITLE`（`13 / 18`）
+  - 桌面端阅读标题同步收敛：`READING_H1`（`22 / 28`）、`READING_H2`（`18 / 24`）、`READING_H3`（`15.5 / 21`）
+- **核心移动端交互与组件**：
+  - 共享基础组件（`Icon`、`BrandLogo`、`FileIcon`、`FolderIcon`、`Spinner`、`StatusDot`、`Badge`、`Card`、`Button`、`IconButton`、`ListRow`、`ActionSheet`、`Field`）统一由 Rust `morino-ui-kit`（`morino-ui-kit/native`）导出，TSX `@morino/kit` 仅保留薄重导出与复合弹窗/选择器封装。
+  - 移动端菜单、主机切换、工作区/项目操作与标签列表统一使用从下往上弹出的 `ActionSheet`；右侧辅助抽屉在移动端全屏覆盖展示。
+  - 侧栏项目与工作区不再保留独立拖拽图标，改为长按拖动排序。
 - **覆盖范围（可见与不可见页面）**：
   - 可见四页：左抽屉（主机/搜索/视图切换/项目与工作区行/页脚）、主画布（单行顶栏/正文行内代码/回复复制/Composer）、右抽屉 Git（全宽分段 + 独立可横滚工具栏行 + 变更/提交树）、右抽屉 Files（排序胶囊 + 工具栏 + 文件树）
   - 不可见页面：标签页 Sheet & 新建标签页、空工作区居中引导与启动按钮（移动端 `0` 标签不显示桌面草稿 Composer）、Agent/Model/Options Sheet、子代理列表、文件编辑器与查看器、浏览器工具栏与地址栏、设置页、对话框/确认框、弹出菜单与选择器、队列/权限/扩展卡片、空态/加载/错误提示。
-- **移动端间隙与节奏规范（`space::MOBILE_*`，2pt/4pt 网格）**：
-  - 页面与浮层水平外边距：`MOBILE_PAGE_X`（`14pt`，抽屉/Sheet/对话框统一左/右基准线），浮影 Composer 外边距 `MOBILE_COMPOSER_X`（`10pt`）+ 底部呼吸 `MOBILE_COMPOSER_BOTTOM`（`8pt`）
-  - 块级与分组纵向节奏：块间 `MOBILE_SECTION_GAP`（`10pt`，分割线→搜索→工具栏→列表、Sheet 卡片间）、分组间 `MOBILE_GROUP_GAP`（`12pt`，侧栏项目组、设置分区、Git 分组）、相邻列表行间 `MOBILE_LIST_GAP`（`2pt`）
+- **移动端间隙与节奏规范（`space::MOBILE_*`，4pt 基准网格）**：
+  - 页面与浮层水平外边距：`MOBILE_PAGE_X`（`16pt`，抽屉/Sheet/对话框/移动端标题栏统一左/右基准线），浮影 Composer 外边距 `MOBILE_COMPOSER_X`（`10pt`）+ 底部呼吸 `MOBILE_COMPOSER_BOTTOM`（`8pt`）
+  - 块级与分组纵向节奏：块间 `MOBILE_SECTION_GAP`（`12pt`，分割线→搜索→工具栏→列表、Sheet 卡片间）、分组间 `MOBILE_GROUP_GAP`（`24pt`，侧栏项目组、设置分区、Git 分组，确保 ≥ 2× 组内间距）、相邻列表行间 `MOBILE_LIST_GAP`（`4pt`）
   - 行内与卡片内边距：标准行/卡片 `MOBILE_ROW_INSET_X` × `MOBILE_ROW_INSET_Y`（`12 × 8pt`），标题与副标题/元信息行距 `MOBILE_ROW_TEXT_GAP`（`4pt`）
-  - 元信息与操作间距：图标与自身文字 `MOBILE_INLINE_GAP`（`4pt`）、不同元信息片段之间 `MOBILE_META_GAP`（`8pt`，如分支与主机名、耗时与复制）、工具栏/页脚/弹窗按钮间 `MOBILE_TOOLBAR_GAP`（`6pt`）、行卡片外缘与外部伴随操作（`+`、拖拽握柄）间 `MOBILE_ACTION_GAP`（`4pt`）。
+  - 元信息与操作间距：图标与自身文字 `MOBILE_INLINE_GAP`（`4pt`）、不同元信息片段之间 `MOBILE_META_GAP`（`8pt`，如分支与主机名、耗时与复制）、工具栏/页脚/弹窗按钮间 `MOBILE_TOOLBAR_GAP`（`8pt`，确保相邻触控热区间隔）、行卡片外缘与外部伴随操作（`+`）间 `MOBILE_ACTION_GAP`（`4pt`）。
 
 ### 图标规范
 

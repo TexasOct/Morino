@@ -22,7 +22,7 @@ use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{ProjectId, WorkspaceId},
 };
-use morino_i18n::{I18n, message::MessageId};
+use morino_plugin_sdk::i18n::I18n;
 use morino_protocol::{Epoch, Limits, ServerIdentity};
 use morino_transport::Transport;
 use morino_ui_core::{
@@ -1418,17 +1418,17 @@ fn sidebar_sessions_section_projects_open_tucked_draft_and_runtime_states_indepe
     assert!(cap.ids.contains_key("sidebar-open-sessions"));
     assert!(cap.ids.contains_key("sidebar-history-sessions"));
 
-    let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
+    let en = |id: crate::i18n::SessionsMessage| I18n::new(SupportedLocale::EnUs).tr_ref(id, &[]);
     assert!(cap.texts.values().any(|t| t == "Active Session"));
     assert!(cap.texts.values().any(|t| t == "Tucked Session"));
     assert!(cap.texts.values().any(|t| t == "Permission Session"));
     assert!(cap.texts.values().any(|t| t == "History Draft Session"));
     for state in [
-        MessageId::NavigatorSessionStateActive,
-        MessageId::NavigatorSessionStateOpen,
-        MessageId::NavigatorSessionStateTucked,
-        MessageId::NavigatorSessionStateAwaitingPermission,
-        MessageId::NavigatorSessionStateDraft,
+        crate::i18n::SessionsMessage::NavigatorSessionStateActive,
+        crate::i18n::SessionsMessage::NavigatorSessionStateOpen,
+        crate::i18n::SessionsMessage::NavigatorSessionStateTucked,
+        crate::i18n::SessionsMessage::NavigatorSessionStateAwaitingPermission,
+        crate::i18n::SessionsMessage::NavigatorSessionStateDraft,
     ] {
         let label = en(state);
         assert!(
@@ -1584,22 +1584,22 @@ fn sidebar_groups_multi_pane_split_stages_and_displays_spatial_slots() {
         }
     }
 
-    let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
+    let en = |id: crate::i18n::SessionsMessage| I18n::new(SupportedLocale::EnUs).tr_ref(id, &[]);
     assert_eq!(split_groups.len(), 1);
     assert!(
         !texts
             .values()
-            .any(|t| t == &en(MessageId::WorkspacePositionLeft))
+            .any(|t| t == &en(crate::i18n::SessionsMessage::WorkspacePositionLeft))
     );
     assert!(
         !texts
             .values()
-            .any(|t| t == &en(MessageId::WorkspacePositionRight))
+            .any(|t| t == &en(crate::i18n::SessionsMessage::WorkspacePositionRight))
     );
     assert!(
         !texts
             .values()
-            .any(|t| t == &en(MessageId::NavigatorSessionStateActive))
+            .any(|t| t == &en(crate::i18n::SessionsMessage::NavigatorSessionStateActive))
     );
 }
 
@@ -1637,9 +1637,7 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         }
 
         fn tab_sidebar_status(&self) -> Option<Rc<dyn Fn() -> nsh_core::prelude::AnyElement>> {
-            Some(Rc::new(|| {
-                ui_kit::style::icon("terminal").into_element()
-            }))
+            Some(Rc::new(|| ui_kit::style::icon("terminal").into_element()))
         }
 
         fn tab_sidebar_decoration(&self) -> Option<Rc<dyn Fn() -> nsh_core::prelude::AnyElement>> {
@@ -1967,8 +1965,7 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         assert!(status_idx < icon_idx, "status slot must precede icon slot");
         let content_parent = parents[&leading_group];
         assert!(
-            children[&content_parent].len() >= 2
-                && children[&content_parent][0] == leading_group,
+            children[&content_parent].len() >= 2 && children[&content_parent][0] == leading_group,
             "leading chrome container must precede title container"
         );
         if row_id == session_row_id {
@@ -2029,8 +2026,7 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
         "running session row must expand status slot to ICON (16pt)"
     );
     assert_eq!(
-        frames[&session_status_slot].size,
-        frames[&session_icon_slot].size,
+        frames[&session_status_slot].size, frames[&session_icon_slot].size,
         "active status slot and icon slot must occupy the exact same 16x16 footprint"
     );
     assert!(
@@ -2068,16 +2064,16 @@ fn sidebar_lists_open_listed_panels_alongside_sessions_including_split_groups() 
     assert!(texts.values().any(|t| t == "Build Terminal (split-term)"));
     assert!(texts.values().any(|t| t == "Build Terminal (solo-term)"));
 
-    let en = |id| I18n::new(SupportedLocale::EnUs).tr(id, &[]);
+    let en = |id: crate::i18n::SessionsMessage| I18n::new(SupportedLocale::EnUs).tr_ref(id, &[]);
     assert!(
         !texts
             .values()
-            .any(|t| t == &en(MessageId::WorkspacePositionLeft))
+            .any(|t| t == &en(crate::i18n::SessionsMessage::WorkspacePositionLeft))
     );
     assert!(
         !texts
             .values()
-            .any(|t| t == &en(MessageId::WorkspacePositionRight))
+            .any(|t| t == &en(crate::i18n::SessionsMessage::WorkspacePositionRight))
     );
 
     // Clicking the split terminal row focuses that terminal resource in the frame.

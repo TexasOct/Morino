@@ -22,7 +22,6 @@ on:
       - 'crates/**'
       - 'ui/**'
       - 'plugins/**'
-      - 'packages/**'
       - 'agents/**'
       - 'assets/**'
       - 'tsconfig*.json'

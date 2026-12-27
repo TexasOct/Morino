@@ -1,5 +1,6 @@
 import { test } from "nsh/test";
-import { asIconName, CONTROL_SIZE, ICON_SIZE, materialEnabled, RESPONSIVE, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
+import { platform } from "nsh";
+import { asIconName, CONTROL_SIZE, DESKTOP_TYPE, ICON_SIZE, isTouchCompact, materialEnabled, MOBILE_TYPE, RESPONSIVE, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
 import { KitTokens } from "morino-ui-kit/native";
 import { MorinoOcclusion } from "morino-client/native";
 import { collectLeaves } from "@/surface/model";
@@ -149,12 +150,20 @@ test("material policy matches Rust floors and gating", () => {
 
 test("kit typography classes, presets, and icons stay aligned with Rust exports", () => {
   check(THEME_PRESETS.length === 7, "expected 7 theme presets from Rust ui/kit");
-  for (const key of Object.keys(TYPE) as Array<keyof typeof TYPE>) {
+  for (const key of Object.keys(DESKTOP_TYPE) as Array<keyof typeof DESKTOP_TYPE>) {
     const metric = TYPO[key];
     const fmt = (n: number) => String(Number(n.toFixed(4)));
     const expected = `text-[${fmt(metric.size)}px] leading-[${fmt(metric.lineHeight)}px]`;
-    check(TYPE[key] === expected, `TYPE.${key} drifted: ${TYPE[key]} !== ${expected}`);
+    check(DESKTOP_TYPE[key] === expected, `DESKTOP_TYPE.${key} drifted: ${DESKTOP_TYPE[key]} !== ${expected}`);
   }
+  const fmtMetric = (m: { size: number; lineHeight: number }) =>
+    `text-[${String(Number(m.size.toFixed(4)))}px] leading-[${String(Number(m.lineHeight.toFixed(4)))}px]`;
+  check(MOBILE_TYPE.body === fmtMetric(TYPO.mobileBody), `MOBILE_TYPE.body drifted: ${MOBILE_TYPE.body}`);
+  check(MOBILE_TYPE.ui === fmtMetric(TYPO.mobileUi), `MOBILE_TYPE.ui drifted: ${MOBILE_TYPE.ui}`);
+  check(MOBILE_TYPE.mobileUi === fmtMetric(TYPO.mobileUi), `MOBILE_TYPE.mobileUi drifted: ${MOBILE_TYPE.mobileUi}`);
+  check(MOBILE_TYPE.mobileBarTitle === fmtMetric(TYPO.mobileBarTitle), `MOBILE_TYPE.mobileBarTitle drifted: ${MOBILE_TYPE.mobileBarTitle}`);
+  check(MOBILE_TYPE.mobileMeta === fmtMetric(TYPO.mobileMeta), `MOBILE_TYPE.mobileMeta drifted: ${MOBILE_TYPE.mobileMeta}`);
+  check(TYPE === (platform.desktop ? DESKTOP_TYPE : MOBILE_TYPE), "TYPE must match current platform map");
   check(asIconName("stack") === "stack", "stack alias resolves");
   check(asIconName("terminal") === "terminal", "terminal alias resolves");
   check(asIconName("nonexistent-icon-key") === "stack", "unknown icon falls back to stack");
@@ -162,9 +171,22 @@ test("kit typography classes, presets, and icons stay aligned with Rust exports"
   const rustResp = KitTokens.responsive();
   check(RESPONSIVE.iconXs === rustResp.iconXs && RESPONSIVE.mobileIconMd === rustResp.mobileIconMd, "RESPONSIVE matches Rust KitTokens.responsive()");
   check(RESPONSIVE.mobileBrandHeaderLogo === 28, "mobile header brand logo stays 28pt");
-  check(ICON_SIZE.xs() === rustResp.iconXs && ICON_SIZE.md() === rustResp.iconMd, "desktop ICON_SIZE matches Rust exports");
-  check(CONTROL_SIZE.iconButton() === rustResp.iconButtonSm && CONTROL_SIZE.segmentedHeight() === rustResp.segmentHeight, "desktop CONTROL_SIZE matches Rust exports");
-  check(CONTROL_SIZE.rowHeight() === rustResp.rowHeight && CONTROL_SIZE.rowTallHeight() === rustResp.rowTallHeight, "desktop row heights match Rust exports");
+  const compact = isTouchCompact();
+  check(
+    ICON_SIZE.xs() === (compact ? rustResp.mobileIconXs : rustResp.iconXs) &&
+      ICON_SIZE.md() === (compact ? rustResp.mobileIconMd : rustResp.iconMd),
+    "ICON_SIZE matches Rust exports",
+  );
+  check(
+    CONTROL_SIZE.iconButton() === (compact ? rustResp.mobileIconButtonMd : rustResp.iconButtonSm) &&
+      CONTROL_SIZE.segmentedHeight() === (compact ? rustResp.mobileSegmentHeight : rustResp.segmentHeight),
+    "CONTROL_SIZE matches Rust exports",
+  );
+  check(
+    CONTROL_SIZE.rowHeight() === (compact ? rustResp.mobileRowHeight : rustResp.rowHeight) &&
+      CONTROL_SIZE.rowTallHeight() === (compact ? rustResp.mobileRowTallHeight : rustResp.rowTallHeight),
+    "row heights match Rust exports",
+  );
 });
 
 test("Escape resolution prioritizes overlays and main page deterministically", () => {

@@ -30,15 +30,15 @@ use std::{
     rc::Rc,
 };
 
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::{MessageId, UiText};
 use nsh_core::prelude::*;
 use worker::{SharedState, TerminalBinding, shared_state};
 
 use crate::{
     binding::SavedTerminal,
     view::{
-        KIND, PanelFocus, RetainedTerminalHost, TerminalFont, TerminalLeaf,
-        TerminalTab, agent_product_name, close_kind, close_summary_for_count,
+        KIND, PanelFocus, RetainedTerminalHost, TerminalFont, TerminalLeaf, TerminalTab,
+        agent_product_name, close_kind, close_summary_for_count,
     },
 };
 
@@ -169,6 +169,7 @@ pub struct TerminalPlugin {
 
 impl TerminalPlugin {
     pub fn new() -> Self {
+        crate::i18n::register();
         Self::default()
     }
 }
@@ -224,7 +225,7 @@ impl PanelProvider for TerminalProvider {
                 section: AddMenuSection::Primary,
                 order: 10,
                 icon: AddMenuIcon::Named("terminal"),
-                label: UiText::message(MessageId::ShellOpenTerminal),
+                label: UiText::from_ref(crate::i18n::TerminalMessage::ShellOpenTerminal),
                 disabled,
             },
             AddMenuEntry {

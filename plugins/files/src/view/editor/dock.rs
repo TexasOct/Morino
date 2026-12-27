@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use morino_api::WorkspaceKey;
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 use morino_ui_surface::{
     frame::{LeafId, Placements, Projection, RetainedContent, retained_tile_body_with_header},
     plugin::InstanceKey,

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use morino_api::{ServiceId, WorkspaceKey};
 use morino_domain::workspace::WorkspaceFileId;
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_sync::PoisonExt;
 /// Window selection captured when the editor open was prepared.
 ///
@@ -86,7 +86,9 @@ pub fn register_window_navigation() -> WindowNavigationRegistration {
         observed: FileNavigation::observed,
         prepare: |navigation, file| {
             if !navigation.is_current() {
-                return Err(UiText::message(MessageId::ShellFilesUnavailable));
+                return Err(UiText::from_ref(
+                    crate::i18n::FilesMessage::ShellFilesUnavailable,
+                ));
             }
             navigation.prepare(file).map_err(UiText::verbatim)
         },

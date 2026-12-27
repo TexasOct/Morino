@@ -33,8 +33,8 @@ use crate::{
 };
 mod flight;
 
-use morino_i18n::message::MessageId;
-use morino_ui_message::navigation::PublishedProjection;
+use crate::message::navigation::PublishedProjection;
+use morino_plugin_sdk::i18n::message::MessageId;
 use nsh_core::prelude::*;
 
 use super::worker::SessionBinding;
@@ -344,7 +344,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let history_detached = computed(move || {
         history
             .get()
-            .is_some_and(|v| matches!(v.join, morino_ui_message::transcripts::HistoryJoin::Invalid))
+            .is_some_and(|v| matches!(v.join, crate::message::transcripts::HistoryJoin::Invalid))
     });
     let navigation_view = computed(move || history.get().map(|v| v.navigation));
     let projection = computed(move || {
@@ -453,8 +453,10 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     move || copy.with(|i| i.borrow_mut().tr(MessageId::ShellNotConnected, &[])),
                     move || {
                         copy.with(|i| {
-                            i.borrow_mut()
-                                .tr(MessageId::NavigatorHostConnectionClosed, &[])
+                            i.borrow_mut().tr_ref(
+                                crate::i18n::SessionsMessage::NavigatorHostConnectionClosed,
+                                &[],
+                            )
                         })
                     },
                 )
@@ -472,7 +474,10 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                             })
                             .child(text(move || {
                                 copy.with(|i| {
-                                    i.borrow_mut().tr(MessageId::NavigatorPairConnectHost, &[])
+                                    i.borrow_mut().tr_ref(
+                                        crate::i18n::SessionsMessage::NavigatorPairConnectHost,
+                                        &[],
+                                    )
                                 })
                             }))
                     },
@@ -486,15 +491,17 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
             },
             move || {
                 morino_ui_kit::surface::loading_state(move || {
-                    let id = if !connected.get() && link_phase.get().is_recovering() {
-                        link_phase
-                            .get()
-                            .panel_notice_message()
-                            .unwrap_or(MessageId::ShellReconnecting)
-                    } else {
-                        MessageId::SessionReadingLoading
-                    };
-                    copy.with(|i| i.borrow_mut().tr(id, &[]))
+                    let id: morino_plugin_sdk::i18n::message::MessageRef =
+                        if !connected.get() && link_phase.get().is_recovering() {
+                            link_phase
+                                .get()
+                                .panel_notice_message()
+                                .unwrap_or(MessageId::ShellReconnecting)
+                                .into()
+                        } else {
+                            crate::i18n::SessionsMessage::SessionReadingLoading.into()
+                        };
+                    copy.with(|i| i.borrow_mut().tr_ref(id, &[]))
                 })
             },
         ))

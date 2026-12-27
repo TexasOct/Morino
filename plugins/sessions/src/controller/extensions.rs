@@ -13,7 +13,7 @@ use morino_api::{
     snapshots::SessionSnapshot,
 };
 use morino_domain::session::message::{ExtensionMethod, ExtensionRequest};
-use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_plugin_sdk::i18n::message::{UiText, UiValue};
 
 use super::SessionController;
 
@@ -117,7 +117,8 @@ impl ExtensionResponses {
                 Ok(RequestPoll::Pending) => continue,
                 Err(error) if error.code == ErrorCode::Busy => continue,
                 Err(error) => {
-                    let status = UiText::message(MessageId::SessionExtensionUnknown);
+                    let status =
+                        UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionUnknown);
                     if response.status != status {
                         response.status = status;
                         response.blocked = true;
@@ -135,7 +136,8 @@ impl ExtensionResponses {
             match result {
                 Ok(CommandResult::Applied { .. }) if correlated => {
                     response.handle = None;
-                    response.status = UiText::message(MessageId::SessionExtensionAccepted);
+                    response.status =
+                        UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionAccepted);
                 }
                 Err(error)
                     if correlated
@@ -155,18 +157,21 @@ impl ExtensionResponses {
                 {
                     response.handle = None;
                     response.blocked = false;
-                    response.status = UiText::message(MessageId::SessionExtensionRefusedReason)
-                        .with_arg(
-                            "reason",
-                            UiValue::Text(
-                                crate::controller::error_copy::user_facing_error_summary(&error),
-                            ),
-                        );
+                    response.status = UiText::from_ref(
+                        crate::i18n::SessionsMessage::SessionExtensionRefusedReason,
+                    )
+                    .with_arg(
+                        "reason",
+                        UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                            &error,
+                        )),
+                    );
                 }
                 _ => {
                     response.handle = None;
                     response.blocked = true;
-                    response.status = UiText::message(MessageId::SessionExtensionUnknown);
+                    response.status =
+                        UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionUnknown);
                 }
             }
             changed.push(response.target.session.clone());
@@ -239,9 +244,9 @@ impl ExtensionResponses {
             terminal: false,
             blocked: true,
             status: if correlated {
-                UiText::message(MessageId::SessionExtensionPending)
+                UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionPending)
             } else {
-                UiText::message(MessageId::SessionExtensionUnknown)
+                UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionUnknown)
             },
         });
         Ok(())
@@ -371,13 +376,13 @@ impl SessionController {
             .rev()
             .find(|response| response.target == target);
         let status = if snapshot.transition_prepared {
-            UiText::message(MessageId::SessionExtensionTransitionPending)
+            UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionTransitionPending)
         } else if let Some(response) = response {
             response.status.clone()
         } else if ready {
             UiText::verbatim("")
         } else {
-            UiText::message(MessageId::SessionExtensionDisconnected)
+            UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionDisconnected)
         };
         let deadline_remaining_ms =
             snapshot

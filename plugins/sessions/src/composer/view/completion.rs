@@ -31,7 +31,7 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
         (
             current.get().map(|row| row.key.clone()),
             vec![(
-                morino_i18n::message::UiText::verbatim(warning.get()),
+                morino_plugin_sdk::i18n::message::UiText::verbatim(warning.get()),
                 ui_kit::design::FeedbackLevel::Warning,
             )],
         )

@@ -42,6 +42,7 @@ struct TerminalHybridPlugin {
 impl TerminalHybridPlugin {
     /// Creates a Terminal hybrid plugin backend with empty lifecycle counters.
     fn new() -> Self {
+        crate::i18n::register();
         Self {
             lifecycle: RefCell::new(HashMap::new()),
         }

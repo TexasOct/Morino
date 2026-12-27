@@ -69,6 +69,14 @@ function resolve(resource: string) {
 
 function open(action: Extract<HostAction, { type: "OpenPanel" }>) {
   const { kind, resource, placement = "activePane" } = action;
+  if (kind === "settings") {
+    if (action.slot && action.slot !== "mainPage") return false;
+    frame.openMainPage("settings");
+    if (isSidebarFullscreen()) {
+      dismissSidebarOverlay();
+    }
+    return true;
+  }
   const spec = getPanelSpec(kind);
   if (!spec || (action.slot && spec.slot !== action.slot)) return false;
   if (spec.slot === "rightDrawer") return dispatch({ type: "ShowDrawer", drawerId: kind });

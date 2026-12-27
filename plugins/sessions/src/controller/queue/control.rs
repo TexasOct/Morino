@@ -9,7 +9,7 @@ use morino_api::{
     snapshots::SessionSnapshot,
 };
 use morino_domain::RuntimeState;
-use morino_i18n::message::UiText;
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_kit::design::FeedbackLevel;
 
 use crate::controller::drafts::composer::Composers;

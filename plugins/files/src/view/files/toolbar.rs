@@ -5,9 +5,9 @@ use morino_domain::settings::file_tree::{
     FileTreePreferenceChange, FileTreeSortDirection as SortDirection,
     FileTreeSortField as SortField,
 };
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
-    message::{MessageId, UiText, UiValue},
+    message::{UiText, UiValue},
 };
 use morino_ui_kit::{
     self as ui_kit,
@@ -70,21 +70,22 @@ fn sort_arrow(name: &str) -> impl IntoElement {
 }
 
 type CopySignal = ReadSignal<Rc<RefCell<I18n>>>;
-fn label(copy: CopySignal, id: MessageId) -> String {
-    copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
+fn label(copy: CopySignal, id: impl Into<morino_plugin_sdk::i18n::message::MessageRef>) -> String {
+    let id = id.into();
+    copy.with(|i18n| i18n.borrow_mut().tr_ref(id, &[]))
 }
-fn direction_id(direction: SortDirection) -> MessageId {
+fn direction_id(direction: SortDirection) -> crate::i18n::FilesMessage {
     match direction {
-        SortDirection::Ascending => MessageId::FileSortAscending,
-        SortDirection::Descending => MessageId::FileSortDescending,
+        SortDirection::Ascending => crate::i18n::FilesMessage::FileSortAscending,
+        SortDirection::Descending => crate::i18n::FilesMessage::FileSortDescending,
     }
 }
 
-fn field_id(field: SortField) -> MessageId {
+fn field_id(field: SortField) -> crate::i18n::FilesMessage {
     match field {
-        SortField::Name => MessageId::FileSortName,
-        SortField::Type => MessageId::FileSortType,
-        SortField::Modified => MessageId::FileSortModified,
+        SortField::Name => crate::i18n::FilesMessage::FileSortName,
+        SortField::Type => crate::i18n::FilesMessage::FileSortType,
+        SortField::Modified => crate::i18n::FilesMessage::FileSortModified,
     }
 }
 
@@ -151,7 +152,7 @@ pub(super) fn toolbar(
                     };
                     copy.with(|i18n| {
                         i18n.borrow_mut().render(
-                            &UiText::message(MessageId::FileRefreshDirectory)
+                            &UiText::from_ref(crate::i18n::FilesMessage::FileRefreshDirectory)
                                 .with_arg("path", UiValue::Text(path)),
                         )
                     })
@@ -185,7 +186,7 @@ pub(super) fn toolbar(
                                     .label(move || {
                                         format!(
                                             "{}: {}",
-                                            label(copy, MessageId::FileSortField),
+                                            label(copy, crate::i18n::FilesMessage::FileSortField),
                                             label(copy, field_id(preferences().field))
                                         )
                                     })
@@ -264,10 +265,10 @@ pub(super) fn toolbar(
                     .child(view().flex_1().min_w(px(0.0)))
                     .children(
                         [
-                            (FileCreateKind::File, MessageId::FileNewFile, "file-plus"),
+                            (FileCreateKind::File, crate::i18n::FilesMessage::FileNewFile, "file-plus"),
                             (
                                 FileCreateKind::Directory,
-                                MessageId::FileNewFolder,
+                                crate::i18n::FilesMessage::FileNewFolder,
                                 "folder-plus",
                             ),
                         ]
@@ -290,7 +291,7 @@ pub(super) fn toolbar(
                                         format!(
                                             "{} · {}",
                                             label(copy, id),
-                                            label(copy, MessageId::FileCreateDirectoryUnsupported)
+                                            label(copy, crate::i18n::FilesMessage::FileCreateDirectoryUnsupported)
                                         )
                                     }
                                 })
@@ -321,8 +322,8 @@ pub(super) fn toolbar(
                                             })
                                     });
                                     if !current {
-                                        refused(Err(UiText::message(
-                                            MessageId::FileCreateSelectionStale,
+                                        refused(Err(UiText::from_ref(
+                                            crate::i18n::FilesMessage::FileCreateSelectionStale,
                                         )));
                                         return;
                                     }
@@ -336,7 +337,7 @@ pub(super) fn toolbar(
                     .child(
                         tool()
                             .flex_none()
-                            .label(move || label(copy, MessageId::FileShowHidden))
+                            .label(move || label(copy, crate::i18n::FilesMessage::FileShowHidden))
                             .accessibility_state(move || nsh_core::AccessibilityState {
                                 selected: preferences().show_hidden,
                                 ..Default::default()

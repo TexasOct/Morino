@@ -252,9 +252,8 @@ impl Run {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        locator.is_some_and(|locator| {
-            self.reduce(TerminalAgentObservation::ResumeLocator { locator })
-        })
+        locator
+            .is_some_and(|locator| self.reduce(TerminalAgentObservation::ResumeLocator { locator }))
     }
 
     pub(in crate::backend) fn snapshot(&self) -> Arc<TerminalAgentSnapshot> {
@@ -288,8 +287,7 @@ impl Run {
     }
 
     fn reduce(&mut self, observation: TerminalAgentObservation) -> bool {
-        if self.settled()
-            && !matches!(observation, TerminalAgentObservation::ResumeLocator { .. })
+        if self.settled() && !matches!(observation, TerminalAgentObservation::ResumeLocator { .. })
         {
             return false;
         }

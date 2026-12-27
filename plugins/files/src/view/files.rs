@@ -8,7 +8,7 @@
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use morino_domain::workspace::WorkspaceFileId;
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
@@ -17,10 +17,7 @@ use morino_ui_kit::{
     design::FeedbackLevel,
     style::{
         self, ColorRole,
-        dimension::{
-            FILE_TREE_ICON, FILE_TREE_INSET_X, FILE_TREE_ROW_HEIGHT, MOBILE_ICON_MD,
-            MOBILE_ROW_HEIGHT,
-        },
+        dimension::{FILE_TREE_ICON, FILE_TREE_ROW_HEIGHT, MOBILE_ICON_MD, MOBILE_ROW_HEIGHT},
         space,
         weight::SELECTED_ROW,
     },
@@ -34,6 +31,8 @@ use crate::{
     navigator::projection::{TreeProjectionItem, TreeProjectionKind},
     style::dimension::FILE_TREE_HIDDEN_OPACITY,
 };
+
+const FILE_TREE_INSET_X: f32 = 12.75;
 pub(crate) mod icons;
 mod media;
 mod resources;
@@ -233,7 +232,10 @@ fn contents(
             move || loading_root.get(),
             move || {
                 ui_kit::surface::loading_state(move || {
-                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileLoadingFolder, &[]))
+                    copy.with(|i18n| {
+                        i18n.borrow_mut()
+                            .tr_ref(crate::i18n::FilesMessage::FileLoadingFolder, &[])
+                    })
                 })
             },
         ))
@@ -261,74 +263,79 @@ fn contents(
                                 })
                                 .children(root_input)
                                 .child(each(
-                            move || {
-                                tree.with(|tree| {
-                                    tree.as_ref()
-                                        .map(|(scope, root)| project_tree(scope, root))
-                                        .unwrap_or_default()
-                                })
-                            },
-                            |(scope, item, _, _)| (scope.clone(), item.key.clone()),
-                            move |row, _| {
-                                let (scope, item, depth, _) = row.get_untracked();
-                                let rename_scope = scope.clone();
-                                let rename_key = item.key.clone();
-                                let rename_probe = inline_rename.clone();
-                                let is_renaming = computed(move || {
-                                    rename_probe.as_ref().is_some_and(|rename| {
-                                        (rename.active)(&rename_scope, &rename_key)
-                                    })
-                                });
-                                let rename_slot = inline_rename.clone().map(|rename| {
-                                    let slot_scope = scope.clone();
-                                    let slot_key = item.key.clone();
-                                    when(
-                                        move || is_renaming.get(),
-                                        move || {
-                                            (rename.slot)(
-                                                slot_scope.clone(),
-                                                slot_key.clone(),
-                                                row.get().2,
-                                            )
-                                        },
-                                    )
-                                });
-                                let input = inline.as_ref().and_then(|inline| {
-                                    (item.kind == TreeProjectionKind::Directory)
-                                        .then(|| (inline.0)(Some((scope, item.key, depth + 1))))
-                                });
-                                view()
-                                    .flex_col()
-                                    .child(
-                                        view()
-                                            .style_when(move || is_renaming.get(), |s| s.hidden())
-                                            .child(resources::context(
-                                                row_menus.clone(),
-                                                row,
-                                                view().child(tree_row(
-                                                    row,
-                                                    model,
-                                                    submit.clone(),
-                                                    open.clone(),
-                                                    selected_target,
-                                                    refused,
-                                                    copy,
-                                                )),
-                                                model,
-                                                resources::Actions {
-                                                    submit: submit.clone(),
-                                                    open_file: open.clone(),
-                                                    create: row_create.clone(),
-                                                    mutators: row_mutators.clone(),
+                                    move || {
+                                        tree.with(|tree| {
+                                            tree.as_ref()
+                                                .map(|(scope, root)| project_tree(scope, root))
+                                                .unwrap_or_default()
+                                        })
+                                    },
+                                    |(scope, item, _, _)| (scope.clone(), item.key.clone()),
+                                    move |row, _| {
+                                        let (scope, item, depth, _) = row.get_untracked();
+                                        let rename_scope = scope.clone();
+                                        let rename_key = item.key.clone();
+                                        let rename_probe = inline_rename.clone();
+                                        let is_renaming = computed(move || {
+                                            rename_probe.as_ref().is_some_and(|rename| {
+                                                (rename.active)(&rename_scope, &rename_key)
+                                            })
+                                        });
+                                        let rename_slot = inline_rename.clone().map(|rename| {
+                                            let slot_scope = scope.clone();
+                                            let slot_key = item.key.clone();
+                                            when(
+                                                move || is_renaming.get(),
+                                                move || {
+                                                    (rename.slot)(
+                                                        slot_scope.clone(),
+                                                        slot_key.clone(),
+                                                        row.get().2,
+                                                    )
                                                 },
-                                                refused,
-                                                copy,
-                                            )),
-                                    )
-                                    .children(rename_slot)
-                                    .children(input)
-                            },
-                        )))
+                                            )
+                                        });
+                                        let input = inline.as_ref().and_then(|inline| {
+                                            (item.kind == TreeProjectionKind::Directory).then(
+                                                || (inline.0)(Some((scope, item.key, depth + 1))),
+                                            )
+                                        });
+                                        view()
+                                            .flex_col()
+                                            .child(
+                                                view()
+                                                    .style_when(
+                                                        move || is_renaming.get(),
+                                                        |s| s.hidden(),
+                                                    )
+                                                    .child(resources::context(
+                                                        row_menus.clone(),
+                                                        row,
+                                                        view().child(tree_row(
+                                                            row,
+                                                            model,
+                                                            submit.clone(),
+                                                            open.clone(),
+                                                            selected_target,
+                                                            refused,
+                                                            copy,
+                                                        )),
+                                                        model,
+                                                        resources::Actions {
+                                                            submit: submit.clone(),
+                                                            open_file: open.clone(),
+                                                            create: row_create.clone(),
+                                                            mutators: row_mutators.clone(),
+                                                        },
+                                                        refused,
+                                                        copy,
+                                                    )),
+                                            )
+                                            .children(rename_slot)
+                                            .children(input)
+                                    },
+                                )),
+                        )
                         .child(when(
                             move || empty_root.get() && !loading_root.get(),
                             move || {
@@ -336,7 +343,10 @@ fn contents(
                                     "folder",
                                     move || {
                                         copy.with(|i18n| {
-                                            i18n.borrow_mut().tr(MessageId::FileEmptyFolder, &[])
+                                            i18n.borrow_mut().tr_ref(
+                                                crate::i18n::FilesMessage::FileEmptyFolder,
+                                                &[],
+                                            )
                                         })
                                     },
                                     String::new,
@@ -455,27 +465,31 @@ fn row_copy(item: &TreeProjectionItem) -> (UiText, ColorRole) {
         ),
         TreeProjectionKind::File => (UiText::verbatim(item.name.clone()), ColorRole::Body),
         TreeProjectionKind::Loading => (
-            UiText::message(MessageId::FileLoadingFolder),
+            UiText::from_ref(crate::i18n::FilesMessage::FileLoadingFolder),
             ColorRole::Muted,
         ),
         TreeProjectionKind::Error { error } => (
             match error {
-                DirectoryFailure::Denied => UiText::message(MessageId::FileAccessDenied),
-                DirectoryFailure::Missing => UiText::message(MessageId::FileFolderNotFound),
+                DirectoryFailure::Denied => {
+                    UiText::from_ref(crate::i18n::FilesMessage::FileAccessDenied)
+                }
+                DirectoryFailure::Missing => {
+                    UiText::from_ref(crate::i18n::FilesMessage::FileFolderNotFound)
+                }
                 DirectoryFailure::Unreadable(reason) => {
-                    UiText::message(MessageId::FileFolderUnreadable)
+                    UiText::from_ref(crate::i18n::FilesMessage::FileFolderUnreadable)
                         .with_arg("reason", UiValue::Text(reason.clone()))
                 }
             },
             ColorRole::Danger,
         ),
         TreeProjectionKind::UnsupportedFilename { count } => (
-            UiText::message(MessageId::FileUnsupportedFilenames)
+            UiText::from_ref(crate::i18n::FilesMessage::FileUnsupportedFilenames)
                 .with_arg("count", UiValue::Unsigned(*count as u64)),
             ColorRole::Muted,
         ),
         TreeProjectionKind::Sentinel => (
-            UiText::message(MessageId::FileFolderNotLoaded),
+            UiText::from_ref(crate::i18n::FilesMessage::FileFolderNotLoaded),
             ColorRole::Quiet,
         ),
     }
@@ -533,9 +547,9 @@ fn tree_row(
         }
     };
     let toggle = dispatch;
-    let target_label = move |id| {
+    let target_label = move |id: crate::i18n::FilesMessage| {
         copy.with(|i18n| {
-            i18n.borrow_mut().render(&UiText::message(id).with_arg(
+            i18n.borrow_mut().render(&UiText::from_ref(id).with_arg(
                 "path",
                 UiValue::Text(row.get().1.path.as_relative_path().display().to_string()),
             ))
@@ -604,9 +618,9 @@ fn tree_row(
                 .disabled(move || !available.get() || !(directory.get() || file.get()))
                 .label(move || {
                     if directory.get() {
-                        target_label(MessageId::FileToggleDirectory)
+                        target_label(crate::i18n::FilesMessage::FileToggleDirectory)
                     } else if file.get() {
-                        target_label(MessageId::FileOpenPath)
+                        target_label(crate::i18n::FilesMessage::FileOpenPath)
                     } else {
                         copy.with(|i18n| i18n.borrow_mut().render(&row_copy(&row.get().1).0))
                     }

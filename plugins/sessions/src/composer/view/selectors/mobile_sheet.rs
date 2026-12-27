@@ -2,8 +2,9 @@
 //! the composer toolbar's unified model control.
 use std::rc::Rc;
 
+use crate::message::style::typography::TOOL_META;
 use morino_api::snapshots::{SettingChoice, SettingControl};
-use morino_i18n::message::MessageId;
+use morino_plugin_sdk::i18n::message::MessageId;
 use morino_ui_kit::{
     self as ui_kit,
     brand::AgentMark,
@@ -14,7 +15,6 @@ use morino_ui_kit::{
         weight::{self, SELECTED_ROW},
     },
 };
-use morino_ui_message::style::typography::TOOL_META;
 use nsh_base::{SheetEvent, SliderThumbContext, SliderValue};
 use nsh_core::{element::input, prelude::*};
 
@@ -81,7 +81,14 @@ fn options_summary(options: &SettingControl, copy: Translations) -> String {
 
 fn trigger_label(data: &MobileSettings, copy: Translations) -> (bool, String) {
     if data.model.as_ref().is_some_and(|c| c.loading) {
-        return (true, tr(copy, MessageId::ComposerLoadingChoices, &[]));
+        return (
+            true,
+            tr(
+                copy,
+                crate::i18n::SessionsMessage::ComposerLoadingChoices,
+                &[],
+            ),
+        );
     }
     if let Some(model) = &data.model
         && !model.value.trim().is_empty()
@@ -101,7 +108,14 @@ fn trigger_label(data: &MobileSettings, copy: Translations) -> (bool, String) {
     if let Some(options) = &data.options {
         return (false, options_summary(options, copy));
     }
-    (false, tr(copy, MessageId::ComposerAgentSettings, &[]))
+    (
+        false,
+        tr(
+            copy,
+            crate::i18n::SessionsMessage::ComposerAgentSettings,
+            &[],
+        ),
+    )
 }
 
 fn thinking_is_active(thinking: Option<&SettingControl>) -> bool {
@@ -231,7 +245,11 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
         let mark = selected_agent_mark(current.agent.as_ref());
         let (is_loading, display) = trigger_label(&current, copy);
         let has_thinking = thinking_is_active(current.thinking.as_ref());
-        let sheet_title = tr(copy, MessageId::ComposerAgentSettings, &[]);
+        let sheet_title = tr(
+            copy,
+            crate::i18n::SessionsMessage::ComposerAgentSettings,
+            &[],
+        );
         let a11y_label = if display == sheet_title {
             sheet_title
         } else {
@@ -356,7 +374,16 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .shadow(style::popover_shadows_for(dark()))
                 .overflow_hidden()
         })
-        .accessibility_label(move || Some(tr(copy, MessageId::ComposerAgentSettings, &[]).into()))
+        .accessibility_label(move || {
+            Some(
+                tr(
+                    copy,
+                    crate::i18n::SessionsMessage::ComposerAgentSettings,
+                    &[],
+                )
+                .into(),
+            )
+        })
         .on_open_change(move |event: &SheetEvent| {
             if let SheetEvent::OpenChange(next, _) = event {
                 open.set(*next);
@@ -428,14 +455,16 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                         ))
                         .child(
                             text(move || match page.get() {
-                                SheetPage::Overview => {
-                                    tr(copy, MessageId::ComposerAgentSettings, &[])
-                                }
+                                SheetPage::Overview => tr(
+                                    copy,
+                                    crate::i18n::SessionsMessage::ComposerAgentSettings,
+                                    &[],
+                                ),
                                 SheetPage::ChoiceList(ChoiceSlot::Agent) => {
-                                    tr(copy, MessageId::WorkspaceDraftAgent, &[])
+                                    tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftAgent, &[])
                                 }
                                 SheetPage::ChoiceList(ChoiceSlot::Model) => {
-                                    tr(copy, MessageId::WorkspaceDraftModel, &[])
+                                    tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftModel, &[])
                                 }
                                 SheetPage::ChoiceList(ChoiceSlot::OptionGroup(group)) => {
                                     group.unwrap_or_else(|| tr(copy, MessageId::SettingsTitle, &[]))
@@ -451,7 +480,10 @@ pub(super) fn trigger_and_sheet(state: Composer, copy: Translations) -> impl Int
                 .child(
                     style::mobile_close_button("mobile-agent-settings-close")
                         .accessibility_label(move || {
-                            Some(tr(copy, MessageId::SessionListClose, &[]).into())
+                            Some(
+                                tr(copy, crate::i18n::SessionsMessage::SessionListClose, &[])
+                                    .into(),
+                            )
                         })
                         .on_press(move || {
                             open.set(false);
@@ -639,7 +671,9 @@ fn agent_card(
                 s.bg(style::focus_surface())
                     .text_color(style::color(ColorRole::Text))
             })
-            .accessibility_label(move || Some(tr(copy, MessageId::WorkspaceDraftAgent, &[]).into()))
+            .accessibility_label(move || {
+                Some(tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftAgent, &[]).into())
+            })
             .on_press(move || {
                 choice_query.set(String::new());
                 page.set(SheetPage::ChoiceList(ChoiceSlot::Agent));
@@ -652,7 +686,7 @@ fn agent_card(
                     .accessibility_elements_hidden(true),
             )
             .child(
-                text(move || tr(copy, MessageId::WorkspaceDraftAgent, &[]))
+                text(move || tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftAgent, &[]))
                     .flex_none()
                     .modern_type(typography::MOBILE_UI)
                     .font_weight(weight::MEDIUM)
@@ -671,7 +705,11 @@ fn model_card(
     copy: Translations,
 ) -> impl IntoElement {
     let label = if control.loading {
-        tr(copy, MessageId::ComposerLoadingChoices, &[])
+        tr(
+            copy,
+            crate::i18n::SessionsMessage::ComposerLoadingChoices,
+            &[],
+        )
     } else {
         control.value
     };
@@ -729,13 +767,15 @@ fn model_card(
                 s.bg(style::focus_surface())
                     .text_color(style::color(ColorRole::Text))
             })
-            .accessibility_label(move || Some(tr(copy, MessageId::WorkspaceDraftModel, &[]).into()))
+            .accessibility_label(move || {
+                Some(tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftModel, &[]).into())
+            })
             .on_press(move || {
                 choice_query.set(String::new());
                 page.set(SheetPage::ChoiceList(ChoiceSlot::Model));
             })
             .child(
-                text(move || tr(copy, MessageId::WorkspaceDraftModel, &[]))
+                text(move || tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftModel, &[]))
                     .flex_none()
                     .modern_type(typography::MOBILE_UI)
                     .font_weight(weight::MEDIUM)
@@ -798,10 +838,16 @@ fn thinking_card(
                         .accessibility_elements_hidden(true),
                 )
                 .child(
-                    text(move || tr(copy, MessageId::WorkspaceDraftThinking, &[]))
-                        .modern_type(typography::MOBILE_UI)
-                        .font_weight(weight::MEDIUM)
-                        .text_color(style::color(ColorRole::Text)),
+                    text(move || {
+                        tr(
+                            copy,
+                            crate::i18n::SessionsMessage::WorkspaceDraftThinking,
+                            &[],
+                        )
+                    })
+                    .modern_type(typography::MOBILE_UI)
+                    .font_weight(weight::MEDIUM)
+                    .text_color(style::color(ColorRole::Text)),
                 )
                 .child(view().flex_1().min_w(px(0.0)))
                 .child(
@@ -900,7 +946,14 @@ fn thinking_card(
             })
             .disabled(all_disabled)
             .accessibility_label(move || {
-                Some(tr(copy, MessageId::WorkspaceDraftThinking, &[]).into())
+                Some(
+                    tr(
+                        copy,
+                        crate::i18n::SessionsMessage::WorkspaceDraftThinking,
+                        &[],
+                    )
+                    .into(),
+                )
             })
             .track_style(|s| {
                 s.w_full()
@@ -1270,7 +1323,9 @@ fn choice_list_body(
                         .modern_type(typography::UI)
                         .text_color(style::color(ColorRole::Text))
                         .placeholder_color(ui_kit::input::placeholder_quiet)
-                        .placeholder(move || tr(copy, MessageId::SessionModelSearch, &[]))
+                        .placeholder(move || {
+                            tr(copy, crate::i18n::SessionsMessage::SessionModelSearch, &[])
+                        })
                         .bg(style::surface_fill(SurfaceRole::DialogField))
                         .rounded(px(shape::MOBILE_INPUT))
                         .border_curve(style::mobile_border_curve())
@@ -1344,9 +1399,15 @@ fn choice_list_body(
                     .px(px(space::LG))
                     .py(px(space::MD))
                     .child(
-                        text(move || tr(copy, MessageId::SessionModelsNoMatch, &[]))
-                            .modern_type(PICKER_DETAIL)
-                            .text_color(style::color(ColorRole::Muted)),
+                        text(move || {
+                            tr(
+                                copy,
+                                crate::i18n::SessionsMessage::SessionModelsNoMatch,
+                                &[],
+                            )
+                        })
+                        .modern_type(PICKER_DETAIL)
+                        .text_color(style::color(ColorRole::Muted)),
                     )
                     .into_element();
             }

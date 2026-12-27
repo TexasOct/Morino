@@ -185,7 +185,10 @@ mod tests {
     #[test]
     fn strip_osc_title_activity_prefix_removes_spinners_and_preserves_plain_titles() {
         assert_eq!(strip_osc_title_activity_prefix("⠋ Working"), "Working");
-        assert_eq!(strip_osc_title_activity_prefix("⠙⠹ Building"), "⠙⠹ Building");
+        assert_eq!(
+            strip_osc_title_activity_prefix("⠙⠹ Building"),
+            "⠙⠹ Building"
+        );
         assert_eq!(strip_osc_title_activity_prefix("⠋ ⠙ Building"), "Building");
         assert_eq!(strip_osc_title_activity_prefix("◐ Compiling"), "Compiling");
         assert_eq!(strip_osc_title_activity_prefix("◴ Testing"), "Testing");
@@ -196,7 +199,13 @@ mod tests {
         assert_eq!(strip_osc_title_activity_prefix("⠋"), "");
         assert_eq!(strip_osc_title_activity_prefix("✳   "), "");
         assert_eq!(strip_osc_title_activity_prefix("·dot"), "·dot");
-        assert_eq!(strip_osc_title_activity_prefix("pi - Octarium"), "pi - Octarium");
-        assert_eq!(normalize_osc_title("  \x1b✳  Fix relay auth \n"), "Fix relay auth");
+        assert_eq!(
+            strip_osc_title_activity_prefix("pi - Octarium"),
+            "pi - Octarium"
+        );
+        assert_eq!(
+            normalize_osc_title("  \x1b✳  Fix relay auth \n"),
+            "Fix relay auth"
+        );
     }
 }

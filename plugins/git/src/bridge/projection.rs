@@ -14,7 +14,7 @@ use morino_api::{
     },
 };
 use morino_domain::settings::locale::SupportedLocale;
-use morino_i18n::{I18n, format::SystemTimeZone, message::MessageId};
+use morino_plugin_sdk::i18n::{I18n, format::SystemTimeZone, message::MessageId};
 
 use super::types::*;
 use crate::{

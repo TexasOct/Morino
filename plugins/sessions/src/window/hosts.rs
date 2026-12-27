@@ -2,7 +2,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use morino_api::SessionKey;
-use morino_i18n::message::UiText;
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_surface::frame::LeafId;
 use nsh_core::{element::reactive::create_root, prelude::*};
 

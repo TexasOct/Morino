@@ -5,10 +5,7 @@ use morino_api::{
     WorkspaceKey,
     workspace::drafts::{WorkspaceDraftAttachment, WorkspaceDraftContent, validate_content},
 };
-use morino_i18n::{
-    I18n,
-    message::{MessageId, UiText},
-};
+use morino_plugin_sdk::i18n::{I18n, message::UiText};
 use morino_ui_kit::{design::FeedbackLevel, occlusion::Occlusion};
 use morino_ui_surface::plugin::{HostBridge, HostCommand};
 use nsh_core::{
@@ -163,9 +160,10 @@ impl Sources {
     async fn resolve(self) -> Result<Vec<AttachmentSource>, UiText> {
         match self {
             Self::Picker(copy) => Ok(file_dialog()
-                .button_label(
-                    copy.with(|i| i.borrow_mut().tr(MessageId::ComposerAttachmentAdd, &[])),
-                )
+                .button_label(copy.with(|i| {
+                    i.borrow_mut()
+                        .tr_ref(crate::i18n::SessionsMessage::ComposerAttachmentAdd, &[])
+                }))
                 .open_files()
                 .await
                 .map_err(UiText::from)?
@@ -201,11 +199,15 @@ async fn import(
         Ok(draft.payload.attachments)
     })
     .await
-    .unwrap_or_else(|_| Err(UiText::message(MessageId::ComposerAttachmentReaderStopped)))
+    .unwrap_or_else(|_| {
+        Err(UiText::from_ref(
+            crate::i18n::SessionsMessage::ComposerAttachmentReaderStopped,
+        ))
+    })
 }
 
 fn too_large() -> UiText {
-    UiText::message(MessageId::WorkspaceDraftSendAttachmentsTooLarge)
+    UiText::from_ref(crate::i18n::SessionsMessage::WorkspaceDraftSendAttachmentsTooLarge)
 }
 
 #[cfg(test)]

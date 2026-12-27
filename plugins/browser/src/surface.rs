@@ -12,7 +12,7 @@ use std::{
 
 use morino_api::{WorkspaceKey, workspace::BrowserLinksAction};
 use morino_domain::workspace::BrowserTabId;
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_core::ipc::request::WorkspaceRequestLane;
 use morino_ui_kit::design::FeedbackLevel;
 use morino_ui_surface::{
@@ -43,6 +43,7 @@ pub struct BrowserPlugin {
 
 impl BrowserPlugin {
     pub fn new() -> Self {
+        crate::i18n::register();
         Self::default()
     }
 }
@@ -231,7 +232,7 @@ impl PanelProvider for BrowserProvider {
             section: AddMenuSection::Primary,
             order: 20,
             icon: AddMenuIcon::Named("browser"),
-            label: UiText::message(MessageId::ShellOpenBrowser),
+            label: UiText::from_ref(crate::i18n::BrowserMessage::ShellOpenBrowser),
             disabled: live_workspace(host).is_none(),
         }]
     }
@@ -347,7 +348,7 @@ mod tests {
         settings::locale::SupportedLocale,
         workspace::{BrowserTabId, WorkspaceId},
     };
-    use morino_i18n::I18n;
+    use morino_plugin_sdk::i18n::I18n;
     use morino_ui_core::ipc::request::WorkspaceRequestLane;
     use morino_ui_surface::{
         frame::close::CloseKind,

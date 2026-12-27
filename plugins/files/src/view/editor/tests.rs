@@ -9,7 +9,7 @@ use morino_domain::{settings::locale::SupportedLocale, workspace::WorkspaceFileI
 mod modern_tests;
 
 use morino_api::WorkspaceKey;
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 use morino_ui_core::store::{FileViewMode, FileViewState, ScrollOffset};
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
 

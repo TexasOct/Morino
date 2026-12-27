@@ -11,7 +11,7 @@
 | **Workspace** | Project 下的一个工作现场：会话成员、Dock 布局、终端绑定、文件与 Git 视图 | `morino-store/workspaces` |
 | **Session** | 一次 agent 对话：原生会话身份、transcript、队列、设置、运行时 | `morino-sessions` |
 | **Agent** | 提供对话的产品实现（Pi / Codex / ACP），以中性端口被访问 | `morino-agent-protocol` + `agents/*` |
-| **Transcript** | 会话的可读投影：消息、工具结果、压缩、hook、通知、诊断 | `morino-domain` + `ui/message` |
+| **Transcript** | 会话的可读投影：消息、工具结果、压缩、hook、通知、诊断 | `morino-domain` + `plugins/sessions/src/message` |
 | **Runtime** | 一个会话对应的 agent 进程世代，由 `RuntimeLease` 标识 | `morino-sessions/runtime` |
 | **Queue** | 尚未发出的输入条目；有 recovery claim 语义 | `morino-service` |
 | **Permission** | agent 请求的授权决策，需要一个显式响应消费者 | `morino-service` |

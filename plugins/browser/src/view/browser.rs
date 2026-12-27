@@ -6,7 +6,7 @@ use std::{
 };
 
 use morino_domain::workspace::{BrowserTabId, BrowserUrl};
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, button, icon_button},
     design::FeedbackLevel,
@@ -144,8 +144,9 @@ impl BrowserChrome {
         (width - reserve).clamp(HEADER_URL_MIN, HEADER_URL_MAX)
     }
 
-    fn notify(&self, id: MessageId) {
-        (self.feedback)(UiText::message(id), FeedbackLevel::Error);
+    fn notify(&self, id: impl Into<morino_plugin_sdk::i18n::message::MessageRef>) {
+        crate::i18n::register();
+        (self.feedback)(UiText::from_ref(id), FeedbackLevel::Error);
     }
 
     fn with_surface(&self, f: impl FnOnce(Surface)) {
@@ -183,8 +184,8 @@ impl BrowserChrome {
             .bg(style::wash_surface())
             .hover(|s| s.bg(style::wash_surface()))
             .focus(|s| s.bg(style::focus_surface()))
-            .label(move || tr(copy, MessageId::BrowserAddress))
-            .placeholder(move || tr(copy, MessageId::BrowserAddress))
+            .label(move || tr(copy, crate::i18n::BrowserMessage::BrowserAddress))
+            .placeholder(move || tr(copy, crate::i18n::BrowserMessage::BrowserAddress))
             .disabled(blocked)
             .value(move || address.get())
             .on_change(move |value: &str| {
@@ -203,7 +204,7 @@ impl BrowserChrome {
                     return;
                 }
                 let Some(url) = BrowserUrl::parse(value.trim()) else {
-                    submit_state.notify(MessageId::BrowserInvalidAddress);
+                    submit_state.notify(crate::i18n::BrowserMessage::BrowserInvalidAddress);
                     return;
                 };
                 edited.set(false);
@@ -251,9 +252,9 @@ impl BrowserChrome {
                     tr(
                         copy,
                         if nav.with(|n| n.loading) {
-                            MessageId::BrowserStop
+                            crate::i18n::BrowserMessage::BrowserStop
                         } else {
-                            MessageId::BrowserReload
+                            crate::i18n::BrowserMessage::BrowserReload
                         },
                     )
                     .into(),
@@ -312,13 +313,13 @@ impl BrowserChrome {
             .gap(px(if in_header { space::XXS } else { space::XS }))
             .child(
                 make_button("arrow-left")
-                    .accessibility_label(tr(copy, MessageId::BrowserBack))
+                    .accessibility_label(tr(copy, crate::i18n::BrowserMessage::BrowserBack))
                     .disabled(move || blocked_back() || !nav.with(|n| n.can_go_back))
                     .on_press(move || back_web.with_surface(|web| web.go_back())),
             )
             .child(
                 make_button("arrow-right")
-                    .accessibility_label(tr(copy, MessageId::BrowserForward))
+                    .accessibility_label(tr(copy, crate::i18n::BrowserMessage::BrowserForward))
                     .disabled(move || blocked_fwd() || !nav.with(|n| n.can_go_forward))
                     .on_press(move || fwd_web.with_surface(|web| web.go_forward())),
             )
@@ -366,7 +367,7 @@ impl BrowserChrome {
                     let id = links_tab.clone();
                     make_button("link")
                         .element_ref(&links_trigger)
-                        .accessibility_label(tr(copy, MessageId::BrowserLinks))
+                        .accessibility_label(tr(copy, crate::i18n::BrowserMessage::BrowserLinks))
                         .disabled(covered)
                         .on_press(move || {
                             if let Some(links) = links {
@@ -445,17 +446,17 @@ impl BrowserChrome {
         let covered = move || !visible.get() || occlusion.is_some_and(Occlusion::modal);
         let feedback = stored(use_context::<BrowserFeedback>());
         let fallback_feedback = self.feedback.clone();
-        let notify = move |id| {
+        let notify = move |id: crate::i18n::BrowserMessage| {
             let sent = feedback.with(|feedback| {
                 if let Some(feedback) = feedback {
-                    (feedback.0)(UiText::message(id), FeedbackLevel::Error);
+                    (feedback.0)(UiText::from_ref(id), FeedbackLevel::Error);
                     true
                 } else {
                     false
                 }
             });
             if !sent {
-                fallback_feedback(UiText::message(id), FeedbackLevel::Error);
+                fallback_feedback(UiText::from_ref(id), FeedbackLevel::Error);
             }
         };
         let current_for_error = move || visible.get_untracked();
@@ -543,7 +544,7 @@ impl BrowserChrome {
                         .justify_center()
                         .child(dialog::notice(
                             "alert-circle",
-                            move || tr(copy, MessageId::BrowserUnavailable),
+                            move || tr(copy, crate::i18n::BrowserMessage::BrowserUnavailable),
                             ColorRole::Muted,
                         ))
                 },
@@ -573,7 +574,7 @@ impl BrowserChrome {
                                 if available.get_untracked() == Some(true)
                                     && !stopped.get_untracked()
                                 {
-                                    notify(MessageId::BrowserLoadFailed);
+                                    notify(crate::i18n::BrowserMessage::BrowserLoadFailed);
                                 }
                             }
                         },

@@ -11,6 +11,9 @@ and cross-feature file-link contracts.
 | --- | --- |
 | `design`, `style/`, `fonts`, `icons`, `brand`, `native`, `occlusion/`, `viewport` | Material theme identity, design tokens, NSH style adapter, product icons, agent marks, and occlusion regions |
 | `badge`, `button`, `control`, `dialog/`, `input`, `menu`, `row`, `surface` | Shared themed NSH component primitives |
+| `exports/` | Direct `morino-ui-kit/native` exports: design tokens, material policy, icons, and shared native UI components |
+| `tsx/` | `@morino/kit` entry re-exporting `morino-ui-kit/native` plus thin TSX composite wrappers (`Dialog`, `Select`, `SegmentedControl`) |
+| `package.json`, `nsh.json`, `types/` | Publishable `@morino/kit` package manifest and checked-in ambient `morino-ui-kit/native` declarations (synced via `python3 scripts/sync_package_types.py`) |
 | `file_links/` | `FileTarget`, `FileOpenHost`, `FileOpenSink`, `AnchorOpenSink`, and file link/token parsers |
 
 ## Boundaries

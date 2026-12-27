@@ -11,8 +11,8 @@ use unic_langid::LanguageIdentifier;
 
 use super::{
     diagnostics::{Diagnostic, DiagnosticKind, Diagnostics},
-    message::{MessageId, UiText, UiValue},
-    plugin::PluginCatalog,
+    message::{MessageId, MessageRef, UiText, UiValue},
+    plugin::{self, PluginCatalog},
 };
 
 const ENGLISH_RESOURCE: &str = include_str!("../locales/en-US.ftl");
@@ -52,7 +52,7 @@ pub struct Catalog {
     english: FluentBundle<Arc<FluentResource>>,
     chinese: FluentBundle<Arc<FluentResource>>,
     diagnostics: Diagnostics,
-    plugins: HashMap<&'static str, PluginCatalog>,
+    plugins: HashMap<String, Arc<PluginCatalog>>,
 }
 
 impl Default for Catalog {
@@ -75,8 +75,12 @@ impl Catalog {
         }
     }
 
-    pub fn register_plugin_catalog(&mut self, plugin_id: &'static str, catalog: PluginCatalog) {
-        self.plugins.insert(plugin_id, catalog);
+    pub fn register_plugin_catalog(
+        &mut self,
+        plugin_id: impl Into<String>,
+        catalog: PluginCatalog,
+    ) {
+        self.plugins.insert(plugin_id.into(), Arc::new(catalog));
     }
 
     pub fn tr_plugin(
@@ -86,11 +90,60 @@ impl Catalog {
         key: &str,
         args: &[(&str, UiValue)],
     ) -> String {
-        if let Some(catalog) = self.plugins.get_mut(plugin_id) {
-            catalog.tr(locale, key, args)
-        } else {
-            key.to_owned()
+        if let Some(catalog) = self.plugins.get(plugin_id) {
+            return catalog.tr(locale, key, args);
         }
+        if let Some(catalog) = plugin::get_global_plugin(plugin_id) {
+            return catalog.tr(locale, key, args);
+        }
+        key.to_owned()
+    }
+
+    pub fn tr_ref(
+        &mut self,
+        locale: SupportedLocale,
+        msg: MessageRef,
+        args: &[(&str, UiValue)],
+    ) -> String {
+        match msg {
+            MessageRef::Core(id) => self.tr_str_args(locale, id, args),
+            MessageRef::Plugin { plugin, key } => self.tr_plugin(locale, plugin, key, args),
+        }
+    }
+
+    pub fn tr_key(
+        &mut self,
+        locale: SupportedLocale,
+        key: &str,
+        args: &[(&str, UiValue)],
+    ) -> String {
+        if let Some(id) = MessageId::from_key(key) {
+            return self.tr_str_args(locale, id, args);
+        }
+        if let Some((plugin_id, msg_key)) = key.split_once(':') {
+            if let Some(catalog) = self.plugins.get(plugin_id) {
+                return catalog.tr(locale, msg_key, args);
+            }
+            if let Some(catalog) = plugin::get_global_plugin(plugin_id) {
+                return catalog.tr(locale, msg_key, args);
+            }
+        }
+        for catalog in self.plugins.values() {
+            if let Some(text) = catalog.try_tr(locale, key, args) {
+                return text;
+            }
+        }
+        if let Some(text) = plugin::with_global_plugins(|plugins| {
+            for catalog in plugins.values() {
+                if let Some(text) = catalog.try_tr(locale, key, args) {
+                    return Some(text);
+                }
+            }
+            None
+        }) {
+            return text;
+        }
+        key.to_owned()
     }
 
     pub fn diagnostics(&self) -> &[Diagnostic] {
@@ -115,6 +168,15 @@ impl Catalog {
         locale: SupportedLocale,
         id: MessageId,
         args: &[(&'static str, UiValue)],
+    ) -> String {
+        self.tr_str_args(locale, id, args)
+    }
+
+    pub fn tr_str_args(
+        &mut self,
+        locale: SupportedLocale,
+        id: MessageId,
+        args: &[(&str, UiValue)],
     ) -> String {
         let key = id.key();
         let mut values = FluentArgs::new();
@@ -750,8 +812,8 @@ mod tests {
                 (&first.english, &second.english),
                 (&first.chinese, &second.chinese),
             ] {
-                let left = left.get_message("locale-tooltip").unwrap();
-                let right = right.get_message("locale-tooltip").unwrap();
+                let left = left.get_message("locale-system-default").unwrap();
+                let right = right.get_message("locale-system-default").unwrap();
                 assert!(std::ptr::eq(left.value().unwrap(), right.value().unwrap()));
             }
             first.record_timezone_fallback(SupportedLocale::EnUs);
@@ -766,13 +828,13 @@ mod tests {
                     let mut catalog = Catalog::new();
                     let pattern = catalog
                         .english
-                        .get_message("locale-tooltip")
+                        .get_message("locale-system-default")
                         .unwrap()
                         .value()
                         .unwrap() as *const _ as usize;
                     let rendered = catalog.tr(
                         SupportedLocale::EnUs,
-                        MessageId::SessionOperationsCount,
+                        MessageId::CountQueuedMessages,
                         &[("count", UiValue::Unsigned(count))],
                     );
                     catalog.record_timezone_fallback(SupportedLocale::EnUs);
@@ -785,8 +847,8 @@ mod tests {
             let (first_pattern, first_text, first_diagnostics) = first.join().unwrap();
             let (second_pattern, second_text, second_diagnostics) = second.join().unwrap();
             assert_eq!(first_pattern, second_pattern);
-            assert_eq!(first_text, "1 operation");
-            assert_eq!(second_text, "2 operations");
+            assert_eq!(first_text, "1 queued message");
+            assert_eq!(second_text, "2 queued messages");
             assert_eq!(first_diagnostics, second_diagnostics);
             assert_eq!(
                 first_diagnostics.len(),
@@ -816,29 +878,26 @@ mod tests {
         }
 
         #[test]
-        fn workspace_title_and_operation_counts_use_semantic_localized_copy() {
+        fn settings_title_and_queued_counts_use_semantic_localized_copy() {
             let mut catalog = Catalog::new();
             for (locale, title, counts) in [
                 (
                     SupportedLocale::EnUs,
-                    "Workspaces",
-                    ["0 operations", "1 operation", "2 operations"],
+                    "Settings",
+                    ["0 queued messages", "1 queued message", "2 queued messages"],
                 ),
                 (
                     SupportedLocale::ZhCn,
-                    "工作空间",
-                    ["0 个操作", "1 个操作", "2 个操作"],
+                    "设置",
+                    ["已排队 0 条消息", "已排队 1 条消息", "已排队 2 条消息"],
                 ),
             ] {
-                assert_eq!(
-                    catalog.tr(locale, MessageId::NavigatorWorkspaces, &[]),
-                    title
-                );
+                assert_eq!(catalog.tr(locale, MessageId::SettingsTitle, &[]), title);
                 for (count, expected) in counts.into_iter().enumerate() {
                     assert_eq!(
                         catalog.tr(
                             locale,
-                            MessageId::SessionOperationsCount,
+                            MessageId::CountQueuedMessages,
                             &[("count", UiValue::Unsigned(count as u64))],
                         ),
                         expected,
@@ -855,9 +914,8 @@ mod tests {
                 catalog.render(SupportedLocale::ZhCn, &UiText::verbatim(payload)),
                 payload
             );
-            let wrapped = UiText::message(MessageId::CoreReadFailed)
-                .with_arg("path", UiValue::Text(payload.into()))
-                .with_arg("reason", UiValue::Text("ENOENT".into()));
+            let wrapped = UiText::message(MessageId::WorkspaceCloseTabNamed)
+                .with_arg("title", UiValue::Text(payload.into()));
             assert!(
                 catalog
                     .render(SupportedLocale::ZhCn, &wrapped)
@@ -871,23 +929,36 @@ mod tests {
             catalog.chinese = load(SupportedLocale::ZhCn, "", &mut catalog.diagnostics);
             for _ in 0..2 {
                 assert_eq!(
-                    catalog.tr(SupportedLocale::ZhCn, MessageId::LocaleTooltip, &[]),
-                    "Choose language"
+                    catalog.tr(SupportedLocale::ZhCn, MessageId::LocaleSystemDefault, &[]),
+                    "System default"
                 );
             }
             assert_eq!(
                 catalog
                     .diagnostics()
                     .iter()
-                    .filter(|d| d.key == "locale-tooltip")
+                    .filter(|d| d.key == "locale-system-default")
                     .count(),
                 1
             );
         }
 
         #[test]
-        fn task_panel_count_and_disclosure_are_localized() {
+        fn plugin_catalog_localizes_count_and_disclosure_keys() {
             let mut catalog = Catalog::new();
+            catalog.plugins.insert(
+                "fixture-tasks".to_owned(),
+                std::sync::Arc::new(
+                    crate::PluginCatalog::new(
+                        SupportedLocale::EnUs,
+                        "fixture-tasks-count = Tasks · { $count }\nfixture-expand-task = Expand full task\nfixture-collapse-task = Collapse task\nfixture-full-tree = Full tree\n",
+                    )
+                    .with_locale(
+                        SupportedLocale::ZhCn,
+                        "fixture-tasks-count = 任务 · { $count }\nfixture-expand-task = 展开完整任务\nfixture-collapse-task = 收起任务\nfixture-full-tree = 完整树\n",
+                    ),
+                ),
+            );
             for (locale, count, expand, collapse, tree) in [
                 (
                     SupportedLocale::EnUs,
@@ -905,19 +976,23 @@ mod tests {
                 ),
             ] {
                 assert_eq!(
-                    catalog.tr(
+                    catalog.tr_plugin(
                         locale,
-                        MessageId::SubagentsTasksCount,
+                        "fixture-tasks",
+                        "fixture-tasks-count",
                         &[("count", UiValue::Unsigned(7))]
                     ),
                     count
                 );
                 for (key, expected) in [
-                    (MessageId::SubagentsExpandTask, expand),
-                    (MessageId::SubagentsCollapseTask, collapse),
-                    (MessageId::SubagentsFullTree, tree),
+                    ("fixture-expand-task", expand),
+                    ("fixture-collapse-task", collapse),
+                    ("fixture-full-tree", tree),
                 ] {
-                    assert_eq!(catalog.tr(locale, key, &[]), expected);
+                    assert_eq!(
+                        catalog.tr_plugin(locale, "fixture-tasks", key, &[]),
+                        expected
+                    );
                 }
             }
         }

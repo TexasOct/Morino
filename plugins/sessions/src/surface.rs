@@ -42,7 +42,7 @@ pub use draft::{
 };
 use morino_api::{SessionKey, WorkspaceKey};
 use morino_domain::workspace::SessionTabLabel;
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::{MessageId, UiText};
 use nsh_core::prelude::*;
 use worker::{SessionBinding, SharedState, shared_state};
 
@@ -129,6 +129,7 @@ pub struct SessionsPlugin {
 
 impl SessionsPlugin {
     pub fn new() -> Self {
+        crate::i18n::register();
         Self::default()
     }
 
@@ -254,7 +255,7 @@ impl PanelProvider for SessionProvider {
             section: AddMenuSection::Primary,
             order: 0,
             icon: AddMenuIcon::Named("message-square"),
-            label: UiText::message(MessageId::ShellCreateSession),
+            label: UiText::from_ref(crate::i18n::SessionsMessage::ShellCreateSession),
             disabled,
         }]
     }

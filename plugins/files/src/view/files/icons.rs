@@ -131,11 +131,31 @@ mod tests {
             original!("latte", "_folder_open")
         );
         for (name, closed, open) in [
-            ("apps", original!("latte", "folder_app"), original!("mocha", "folder_app_open")),
-            ("crates", original!("latte", "folder_packages"), original!("mocha", "folder_packages_open")),
-            ("docs", original!("latte", "folder_docs"), original!("mocha", "folder_docs_open")),
-            ("scripts", original!("latte", "folder_scripts"), original!("mocha", "folder_scripts_open")),
-            ("ui", original!("latte", "_folder"), original!("mocha", "_folder_open")),
+            (
+                "apps",
+                original!("latte", "folder_app"),
+                original!("mocha", "folder_app_open"),
+            ),
+            (
+                "crates",
+                original!("latte", "folder_packages"),
+                original!("mocha", "folder_packages_open"),
+            ),
+            (
+                "docs",
+                original!("latte", "folder_docs"),
+                original!("mocha", "folder_docs_open"),
+            ),
+            (
+                "scripts",
+                original!("latte", "folder_scripts"),
+                original!("mocha", "folder_scripts_open"),
+            ),
+            (
+                "ui",
+                original!("latte", "_folder"),
+                original!("mocha", "_folder_open"),
+            ),
         ] {
             assert_eq!(
                 tree_icon(&Directory, name, false, false).markup(false),

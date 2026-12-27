@@ -1,6 +1,0 @@
-{
-  "name": "@morino/sdk",
-  "exports": {
-    "@morino/sdk": "src/index.ts"
-  }
-}

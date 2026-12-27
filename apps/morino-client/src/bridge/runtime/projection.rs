@@ -84,56 +84,7 @@ pub struct RuntimeInfo {
     pub tsx_enabled: bool,
 }
 
-/// One daemon host row projected for the TSX sidebar and selector.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
-pub struct HostSummary {
-    /// Stable host row key (`:primary`, `:attached`, or profile id).
-    pub key: String,
-    /// User-facing host display label.
-    pub label: String,
-    /// Whether this is the primary local daemon.
-    pub primary: bool,
-    /// Whether this host is currently connected.
-    pub connected: bool,
-    /// Whether this host is currently dialing or reconnecting.
-    pub connecting: bool,
-    /// Optional hostname reported by handshake.
-    pub hostname: Option<String>,
-    /// Optional connection error message.
-    pub error: Option<String>,
-    /// Normalized per-host connection phase.
-    pub phase: String,
-    /// Endpoint kind (`local`, `remote`, `pairedTls`).
-    pub endpoint_kind: String,
-    /// Endpoint display address.
-    pub endpoint_address: String,
-    /// Whether this host can be edited/removed.
-    pub can_manage_host: bool,
-    /// Whether this host supports pairing management.
-    pub can_manage_pairing: bool,
-    /// Whether a reconnect loop is active.
-    pub reconnect_active: bool,
-    /// Number of paired devices reported for this host.
-    pub paired_device_count: u32,
-    /// Optional profile id when backed by a saved remote profile.
-    pub profile_id: Option<String>,
-    /// Stable palette index matching Rust's host dot color ordering.
-    pub host_index: u32,
-    /// Whether this row is the primary local daemon row.
-    pub is_local: bool,
-    /// Whether this row is the attached daemon row.
-    pub is_attached: bool,
-    /// Paired TLS device id identifying the current client device on this host.
-    pub current_device_id: Option<String>,
-    /// Whether host/project rename and archive mutations can be sent now.
-    pub can_edit_host_name: bool,
-    /// Whether the connected daemon's member activity feed is currently stale.
-    pub activity_stale: Option<bool>,
-    /// Latest measured daemon control-lane round-trip time in milliseconds, when connected.
-    pub latency_ms: Option<u32>,
-    /// Whether this host connects through a relay server (`PairedTls` with `port == 0`).
-    pub is_relay: Option<bool>,
-}
+pub use morino_plugin_sdk::contracts::{HostSummary, ProjectSummary, WorkspaceSummary};
 
 /// One host chip projected for the Archive modal filter bar.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
@@ -165,60 +116,6 @@ pub struct ArchivedEntrySummary {
     pub host_name: String,
     /// Whether the owning host is currently online.
     pub host_online: bool,
-}
-
-/// One project group projected for the TSX sidebar.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
-pub struct ProjectSummary {
-    /// Stable identifier combining host key and project path.
-    pub id: String,
-    /// Owning host row key.
-    pub host_key: String,
-    /// Display title of the project.
-    pub title: String,
-    /// Whether the project is archived.
-    pub archived: bool,
-    /// Number of archived workspaces owned by this project.
-    pub archived_workspace_count: u32,
-}
-
-/// One workspace entry projected for the TSX sidebar.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
-pub struct WorkspaceSummary {
-    /// Serialized `WorkspaceKey` used to select this workspace.
-    pub key: String,
-    /// Owning host row key.
-    pub host_key: String,
-    /// Owning project summary id.
-    pub project_id: String,
-    /// Display title of the workspace.
-    pub title: String,
-    /// Display title of the parent project.
-    pub project_title: String,
-    /// Absolute root path of the workspace checkout.
-    pub root_path: String,
-    /// Aggregated activity state (`idle`, `active`, `attention`, `completed`, `error`).
-    pub activity: String,
-    /// Optional owning host display label for sidebar metadata rows.
-    pub host_label: Option<String>,
-    /// Whether this workspace is currently selected.
-    pub selected: bool,
-    /// Whether an active or waiting turn is observed.
-    pub waiting: bool,
-    /// Whether a one-shot completed/error verdict is unread.
-    pub unread: bool,
-    /// Whether a member needs attention.
-    pub attention: bool,
-    /// Whether the workspace belongs to an archived project.
-    pub archived: bool,
-    /// Observed git branch, when available.
-    pub branch: Option<String>,
-    /// Observed worktree path, when available.
-    pub worktree: Option<String>,
-    /// Whether the workspace checkout is a linked git worktree.
-    pub linked_worktree: bool,
-    /// Resolved 4-state sidebar status light (`normal`, `running`, `done`, `error`).
-    pub status_light: String,
 }
 
 /// Reactive snapshot of the daemon connection and workspace registry.

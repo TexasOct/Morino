@@ -12,7 +12,7 @@ use morino_domain::{
     ConversationDrafts,
     session::{DraftMode, PromptFile, PromptImage, prompt::PromptInputPolicy},
 };
-use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_plugin_sdk::i18n::message::{UiText, UiValue};
 use morino_ui_text::image::Resolution;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -353,13 +353,18 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
         AttachmentSource::Path(path) => {
             // Reject symlinks/devices/FIFOs before open; O_NONBLOCK and O_NOFOLLOW
             // close the replacement race on Unix. Recheck the opened descriptor.
-            let metadata = std::fs::symlink_metadata(&path)
-                .map_err(|_| UiText::message(MessageId::ComposerAttachmentReadFailed))?;
+            let metadata = std::fs::symlink_metadata(&path).map_err(|_| {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentReadFailed)
+            })?;
             if !metadata.is_file() {
-                return Err(UiText::message(MessageId::ComposerAttachmentRegularFile));
+                return Err(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentRegularFile,
+                ));
             }
             if metadata.len() > MAX_FILE_BYTES as u64 {
-                return Err(UiText::message(MessageId::ComposerAttachmentFileLimit));
+                return Err(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentFileLimit,
+                ));
             }
             let mut options = OpenOptions::new();
             options.read(true);
@@ -368,41 +373,57 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
                 use std::os::unix::fs::OpenOptionsExt;
                 options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
             }
-            let file = options
-                .open(path)
-                .map_err(|_| UiText::message(MessageId::ComposerAttachmentReadFailed))?;
-            let metadata = file
-                .metadata()
-                .map_err(|_| UiText::message(MessageId::ComposerAttachmentReadFailed))?;
+            let file = options.open(path).map_err(|_| {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentReadFailed)
+            })?;
+            let metadata = file.metadata().map_err(|_| {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentReadFailed)
+            })?;
             if !metadata.is_file() {
-                return Err(UiText::message(MessageId::ComposerAttachmentRegularFile));
+                return Err(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentRegularFile,
+                ));
             }
             if metadata.len() > MAX_FILE_BYTES as u64 {
-                return Err(UiText::message(MessageId::ComposerAttachmentFileLimit));
+                return Err(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentFileLimit,
+                ));
             }
             let mut bytes = Vec::new();
             file.take((MAX_FILE_BYTES + 1) as u64)
                 .read_to_end(&mut bytes)
-                .map_err(|_| UiText::message(MessageId::ComposerAttachmentReadFailed))?;
+                .map_err(|_| {
+                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentReadFailed)
+                })?;
             if bytes.len() > MAX_FILE_BYTES {
-                return Err(UiText::message(MessageId::ComposerAttachmentFileLimit));
+                return Err(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentFileLimit,
+                ));
             }
             bytes
         }
         AttachmentSource::ClipboardImage(uri) => {
             if uri.len() > MAX_FILE_BYTES * 4 / 3 + 256 {
-                return Err(UiText::message(MessageId::ComposerAttachmentFileLimit));
+                return Err(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentFileLimit,
+                ));
             }
-            let (_, data) = uri
-                .split_once(";base64,")
-                .ok_or_else(|| UiText::message(MessageId::ComposerAttachmentClipboardEncoding))?;
+            let (_, data) = uri.split_once(";base64,").ok_or_else(|| {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentClipboardEncoding)
+            })?;
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(data)
-                .map_err(|_| UiText::message(MessageId::ComposerAttachmentClipboardEncoding))?;
+                .map_err(|_| {
+                    UiText::from_ref(
+                        crate::i18n::SessionsMessage::ComposerAttachmentClipboardEncoding,
+                    )
+                })?;
             // The URI preflight includes header/padding allowance; only the
             // decoded length proves the same per-source bound as path imports.
             if bytes.len() > MAX_FILE_BYTES {
-                return Err(UiText::message(MessageId::ComposerAttachmentFileLimit));
+                return Err(UiText::from_ref(
+                    crate::i18n::SessionsMessage::ComposerAttachmentFileLimit,
+                ));
             }
             bytes
         }
@@ -415,7 +436,7 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
         use image::ImageEncoder as _;
         let raster =
             morino_ui_text::image::prepare(&bytes, Resolution::Full).map_err(|reason| {
-                UiText::message(MessageId::ComposerAttachmentImageDecodeFailed)
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentImageDecodeFailed)
                     .with_arg("reason", UiValue::Text(reason))
             })?;
         let mut png = Vec::new();
@@ -426,9 +447,13 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
                 raster.height(),
                 image::ExtendedColorType::Rgba8,
             )
-            .map_err(|_| UiText::message(MessageId::ComposerAttachmentClipboardEncoding))?;
+            .map_err(|_| {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentClipboardEncoding)
+            })?;
         if png.len() > MAX_FILE_BYTES {
-            return Err(UiText::message(MessageId::ComposerAttachmentFileLimit));
+            return Err(UiText::from_ref(
+                crate::i18n::SessionsMessage::ComposerAttachmentFileLimit,
+            ));
         }
         bytes = png;
     }
@@ -446,7 +471,7 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
     if let Some(mime) = mime {
         // Bounded image decoder verifies dimensions/content off the native thread.
         morino_ui_text::image::prepare(&bytes, Resolution::Thumbnail).map_err(|reason| {
-            UiText::message(MessageId::ComposerAttachmentImageDecodeFailed)
+            UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentImageDecodeFailed)
                 .with_arg("reason", UiValue::Text(reason))
         })?;
         return Ok(AttachmentContent::Image(PromptImage {
@@ -458,8 +483,8 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
         }));
     }
     if clipboard {
-        return Err(UiText::message(
-            MessageId::ComposerAttachmentClipboardUnsupported,
+        return Err(UiText::from_ref(
+            crate::i18n::SessionsMessage::ComposerAttachmentClipboardUnsupported,
         ));
     }
     if bytes.starts_with(b"%PDF-")
@@ -467,12 +492,13 @@ pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText
             .iter()
             .any(|byte| *byte < 0x20 && !matches!(*byte, b'\n' | b'\r' | b'\t'))
     {
-        return Err(UiText::message(
-            MessageId::ComposerAttachmentBinaryUnsupported,
+        return Err(UiText::from_ref(
+            crate::i18n::SessionsMessage::ComposerAttachmentBinaryUnsupported,
         ));
     }
-    let text = String::from_utf8(bytes)
-        .map_err(|_| UiText::message(MessageId::ComposerAttachmentTextEncoding))?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentTextEncoding)
+    })?;
     Ok(AttachmentContent::Text(PromptFile {
         name: label,
         text: Arc::from(text),
@@ -510,7 +536,7 @@ fn thumbnail(bytes: &[u8]) -> Option<Arc<str>> {
 
 #[cfg(test)]
 mod tests {
-    use morino_i18n::I18n;
+    use morino_plugin_sdk::i18n::I18n;
     use morino_ui_text::image::Resolution;
 
     use super::*;
@@ -577,7 +603,9 @@ mod tests {
             } else {
                 assert_eq!(
                     result,
-                    Err(UiText::message(MessageId::ComposerAttachmentFileLimit)),
+                    Err(UiText::from_ref(
+                        crate::i18n::SessionsMessage::ComposerAttachmentFileLimit
+                    )),
                     "{length}"
                 );
             }
@@ -589,7 +617,7 @@ mod tests {
         let error = load(AttachmentSource::ClipboardImage("invalid".into())).unwrap_err();
         assert_eq!(
             error,
-            UiText::message(MessageId::ComposerAttachmentClipboardEncoding)
+            UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentClipboardEncoding)
         );
         let mut i18n = I18n::new(SupportedLocale::EnUs);
         assert!(i18n.render(&error).contains("encoding"));

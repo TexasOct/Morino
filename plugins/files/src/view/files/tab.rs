@@ -5,7 +5,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use morino_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
@@ -172,7 +172,7 @@ pub fn close_summary(snapshot: &CloseSnapshot) -> Option<ClosePromptItem> {
     let count = snapshot.documents.iter().filter(|dirty| **dirty).count();
     (count > 0).then(|| {
         ClosePromptItem::new(
-            UiText::message(MessageId::WorkspaceCloseCountFiles)
+            UiText::from_ref(crate::i18n::FilesMessage::WorkspaceCloseCountFiles)
                 .with_arg("count", UiValue::Unsigned(count as u64)),
             30,
         )
@@ -197,15 +197,17 @@ pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {
         UiText::message(MessageId::WorkspaceCloseTabNamed)
             .with_arg("title", UiValue::Text(name.to_owned()))
     } else {
-        UiText::message(MessageId::FileConfirmCloseTitle)
+        UiText::from_ref(crate::i18n::FilesMessage::FileConfirmCloseTitle)
             .with_arg("title", UiValue::Text(name.to_owned()))
     };
     ClosePrompt::new(
         title,
-        UiText::message(MessageId::FileClose),
-        UiText::message(MessageId::WindowCloseCancel),
+        UiText::from_ref(crate::i18n::FilesMessage::FileClose),
+        UiText::message(MessageId::CommonCancel),
     )
-    .with_detail(UiText::message(MessageId::FileConfirmCloseDetail))
+    .with_detail(UiText::from_ref(
+        crate::i18n::FilesMessage::FileConfirmCloseDetail,
+    ))
 }
 
 #[cfg(test)]
@@ -213,7 +215,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use morino_domain::settings::locale::SupportedLocale;
-    use morino_i18n::I18n;
+    use morino_plugin_sdk::i18n::I18n;
     use nsh_core::element::reactive::Runtime;
 
     use super::*;

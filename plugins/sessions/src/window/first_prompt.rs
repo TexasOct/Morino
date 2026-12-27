@@ -4,9 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::message::rows::RowPresentation;
 use morino_api::{ServiceId, SessionKey, WorkspaceKey};
 use morino_sync::PoisonExt;
-use morino_ui_message::rows::RowPresentation;
 use morino_ui_surface::frame::LeafId;
 
 use crate::{controller::creation::FirstPromptReceipt, reading::row::SessionRow};

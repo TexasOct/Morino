@@ -10,8 +10,8 @@ use std::{
     rc::Rc,
 };
 
+use crate::message::view::SendFlightHost;
 use morino_api::{SessionKey, commands::PromptMode};
-use morino_ui_message::view::SendFlightHost;
 use nsh_core::prelude::*;
 
 use crate::window::SessionComposerHost;

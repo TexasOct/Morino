@@ -13,6 +13,8 @@
 pub mod composer;
 pub mod controller;
 pub mod hybrid;
+pub mod i18n;
+pub mod message;
 mod panel_kind;
 pub mod plugin;
 pub mod reading;

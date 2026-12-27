@@ -40,11 +40,11 @@ export const shellCommands: CommandContribution[] = [
       void dispatch({ type: "CloseLeaf", leaf: getFocusedLeafId() });
     }
   } },
-  { id: "shell.save", get title() { return t("file-save"); }, shortcut: platform.os === "macos" ? "cmd+s" : "ctrl+s", run: () => {
+  { id: "shell.save", get title() { return t("common-save"); }, shortcut: platform.os === "macos" ? "cmd+s" : "ctrl+s", run: () => {
     const panel = activePanel();
     if (panel && !getMainPageId()) void dispatch({ type: "SendToPanel", resource: panel.id, action: "save" });
   } },
-  { id: "shell.escape", get title() { return t("file-cancel"); }, shortcut: "escape", run: () => {
+  { id: "shell.escape", get title() { return t("common-cancel"); }, shortcut: "escape", run: () => {
     const resolution = resolveEscape();
     applyEscapeResolution(resolution, {
       cancelClosePanel,
@@ -77,7 +77,7 @@ export function bindCommands() {
   effect(() => {
     const bound = new Set<string>();
     const unbind = getHostContext().commands.list().flatMap(({ id, shortcut }) => {
-      const stroke = effectiveShortcut(id, shortcut);
+      const stroke = effectiveShortcut(id, shortcut ?? undefined);
       if (!stroke || bound.has(stroke)) return [];
       bound.add(stroke);
       return [keymap.bind(stroke, () => {

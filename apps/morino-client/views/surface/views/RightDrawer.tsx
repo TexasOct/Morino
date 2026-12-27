@@ -39,7 +39,7 @@ import { isSurfaceBlocked } from "@/surface/guards/gates";
 
 function connectionPhaseLabel(): string {
   const phase = workspace().linkPhase;
-  if (workspace().connected) return t("terminal-agent-connected");
+  if (workspace().connected) return t("shell-status-live");
   if (phase === "connecting" || phase === "reconnecting") return t("shell-reconnecting");
   if (phase === "syncing") return t("shell-syncing");
   if (phase === "disconnected" || phase === "unsupported") return t("shell-not-connected");
@@ -174,7 +174,11 @@ export function RightDrawer() {
       >
         <View
           class="flex-row flex-1 min-h-0 items-center"
-          style={{ paddingLeft: 10, paddingRight: 10, gap: 6 }}
+          style={{
+            paddingLeft: isCompactLayout() ? 16 : 10,
+            paddingRight: isCompactLayout() ? 16 : 10,
+            gap: isCompactLayout() ? 8 : 6,
+          }}
         >
           <View
             class={`flex-1 flex-row items-stretch min-w-0 ${GLASS_CLASS.track}`}

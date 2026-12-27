@@ -586,14 +586,16 @@ mod tests {
         assert!(codec.decode(stale).is_empty());
         assert!(codec.decode(state("first", "s1", 3, false)).is_empty());
         // A reloaded extension starts a fresh sequence cleanly.
-        assert!(codec.decode(state("reloaded", "s2", 1, false)).contains(
-            &Observation::State {
-                working: false,
-                input: vec![],
-                permission: vec![],
-                last_turn: AgentTurn::Unknown,
-            }
-        ));
+        assert!(
+            codec
+                .decode(state("reloaded", "s2", 1, false))
+                .contains(&Observation::State {
+                    working: false,
+                    input: vec![],
+                    permission: vec![],
+                    last_turn: AgentTurn::Unknown,
+                })
+        );
         assert!(codec.decode(state("first", "s1", 11, true)).is_empty());
     }
 

@@ -83,7 +83,7 @@ pub fn add_menu_rows_with_placement(
     } else {
         for (descriptor, resource) in state.tiling_launch_items() {
             let label_text = locale.with(|i| match descriptor.label {
-                Some(id) => i.borrow_mut().tr(id, &[]),
+                Some(id) => i.borrow_mut().tr_ref(id, &[]),
                 None => descriptor.kind.to_owned(),
             });
             let icon = descriptor.icon.unwrap_or("plus");

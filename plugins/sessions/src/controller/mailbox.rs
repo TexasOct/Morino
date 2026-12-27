@@ -24,14 +24,7 @@ use std::{
     time::Instant,
 };
 
-use morino_api::{
-    BackendHandle, ErrorCode, ServiceId, SessionKey, Wake, WorkspaceKey,
-    snapshots::{SessionSnapshot, ViewportSource},
-};
-use morino_domain::{session::DraftMode, settings::locale::SupportedLocale, workspace::ProjectId};
-use morino_logging::Logger;
-use morino_sync::PoisonExt;
-use morino_ui_message::{
+use crate::message::{
     navigation::{
         MAX_VIEWPORT_ROWS, Navigation, NavigationIntent, NavigationView, ViewportAnchor,
         ViewportSample,
@@ -39,6 +32,13 @@ use morino_ui_message::{
     rows::TranscriptRow,
     transcripts::{CapturedViewport, HistoryJoin, ProseLocation},
 };
+use morino_api::{
+    BackendHandle, ErrorCode, ServiceId, SessionKey, Wake, WorkspaceKey,
+    snapshots::{SessionSnapshot, ViewportSource},
+};
+use morino_domain::{session::DraftMode, settings::locale::SupportedLocale, workspace::ProjectId};
+use morino_logging::Logger;
+use morino_sync::PoisonExt;
 
 use super::{
     AgentIntent, CreatedSession, DecisionIntent, DiscoveryIntent, ExtensionIntent,
@@ -1587,6 +1587,9 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use crate::message::navigation::{
+        Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
+    };
     use morino_api::{
         self as api, Backend, BackendError, Cancellation, Capabilities, CommandResult, DraftScope,
         ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, SessionDraft,
@@ -1605,9 +1608,6 @@ mod tests {
             message::{ContentBlock, MessageRole, NormalizedMessage},
             queue::{QueuePauseReason, QueueState},
         },
-    };
-    use morino_ui_message::navigation::{
-        Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
     };
     use serde_json::json;
 

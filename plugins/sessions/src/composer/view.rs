@@ -6,9 +6,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use morino_domain::settings::shortcuts::ShortcutPreferences;
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
-    message::{MessageId, UiText, UiValue},
+    message::{UiText, UiValue},
 };
 use morino_ui_kit::design::FeedbackLevel;
 
@@ -119,6 +119,11 @@ pub struct ComposerOptions {
 /// The app's existing locale signal; presentation never creates a second locale owner.
 type Translations = nsh_core::prelude::ReadSignal<Rc<RefCell<I18n>>>;
 
-fn tr(copy: Translations, id: MessageId, args: &[(&'static str, UiValue)]) -> String {
-    copy.with(|i18n| i18n.borrow_mut().tr(id, args))
+fn tr(
+    copy: Translations,
+    id: impl Into<morino_plugin_sdk::i18n::message::MessageRef>,
+    args: &[(&'static str, UiValue)],
+) -> String {
+    let id = id.into();
+    copy.with(|i18n| i18n.borrow_mut().tr_ref(id, args))
 }

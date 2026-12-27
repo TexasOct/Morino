@@ -21,7 +21,7 @@ use morino_api::{
     identity::QueueItemId,
 };
 use morino_domain::{session::DraftMode, settings::locale::SupportedLocale};
-use morino_i18n::message::UiText;
+use morino_plugin_sdk::i18n::message::UiText;
 use nsh_core::prelude::*;
 
 use super::{
@@ -241,14 +241,14 @@ pub struct Composer {
 }
 
 thread_local! {
-    static FALLBACK_COPY: std::cell::RefCell<Option<morino_i18n::I18n>> =
+    static FALLBACK_COPY: std::cell::RefCell<Option<morino_plugin_sdk::i18n::I18n>> =
         const { std::cell::RefCell::new(None) };
 }
 
 fn fallback_render(text: &UiText) -> String {
     FALLBACK_COPY.with(|slot| {
         slot.borrow_mut()
-            .get_or_insert_with(|| morino_i18n::I18n::new(SupportedLocale::default()))
+            .get_or_insert_with(|| morino_plugin_sdk::i18n::I18n::new(SupportedLocale::default()))
             .render(text)
     })
 }
@@ -1828,7 +1828,7 @@ mod tests {
 
     use morino_api::BackendId;
     use morino_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
-    use morino_i18n::I18n;
+    use morino_plugin_sdk::i18n::I18n;
     use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root};
 
     use super::{

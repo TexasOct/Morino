@@ -4,7 +4,7 @@
 输入路径、transcript 投影、历史读取、权限和关闭。agent 适配细节见 [agents.md](agents.md)。
 
 相关 crate：`morino-domain/session`、`morino-api`、`morino-sessions`、
-`morino-service`、`morino-wire`、`ui/sessions`、`ui/message`。
+`morino-service`、`morino-wire`、`plugins/sessions`（含 `src/message`）。
 
 ## 两个正交的状态
 
@@ -128,7 +128,7 @@ agent 的输出被归一化为 `TimelineItem`：
 | `Diagnostic` | 带来源的诊断文本 |
 | `Unknown` | 未识别的原生条目，保留而不是丢弃 |
 
-投影归 `morino-ui-message`：来源对应、工具配对、完成交接只有一个 owner，父会话和子会话
+投影归 `plugins/sessions/src/message`：来源对应、工具配对、完成交接只有一个 owner，父会话和子会话
 共用同一套行 DTO。滚动、分页与跟随属于 `morino-ui-sessions`。
 
 ## 历史读取
@@ -230,5 +230,5 @@ daemon 重启持久保留）：创建或显式打开会话时写入，仅显式 
 cargo nextest run -p morino-sessions --lib
 cargo nextest run -p morino-service --lib
 cargo nextest run -p morino-ui-sessions --lib
-cargo nextest run -p morino-ui-message --lib
+cargo nextest run -p morino-ui-sessions --lib
 ```

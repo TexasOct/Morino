@@ -485,7 +485,8 @@ export function TransportSubpage(props: {
               readonly={directManagedByEnv() || props.saving()}
               placeholder={t("navigator-transport-advertise-placeholder")}
               onChange={({ value }) => draftAdvertise.set(value)}
-              class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+              class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground placeholder:text-muted-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
             <Text class={`${TYPE.caption} text-muted-foreground`}>
               {directManagedByEnv()
@@ -556,7 +557,8 @@ export function TransportSubpage(props: {
                   readonly={relayManagedByEnv() || props.saving()}
                   placeholder={t("navigator-transport-relay-url-placeholder")}
                   onChange={({ value }) => draftUrl.set(value)}
-                  class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+                  class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground placeholder:text-muted-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
                 />
               </View>
               <View class="flex-col gap-1.5">
@@ -574,7 +576,8 @@ export function TransportSubpage(props: {
                       : t("navigator-transport-relay-secret-placeholder")
                   }
                   onChange={({ value }) => draftSecret.set(value)}
-                  class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+                  class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground placeholder:text-muted-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
                 />
               </View>
               <If when={relayManagedByEnv()}>

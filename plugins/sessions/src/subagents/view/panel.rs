@@ -10,8 +10,8 @@ use morino_domain::session::subagents::{
 #[cfg(test)]
 use morino_domain::settings::locale::SupportedLocale;
 #[cfg(test)]
-use morino_i18n::I18n;
-use morino_i18n::message::{MessageId, UiValue};
+use morino_plugin_sdk::i18n::I18n;
+use morino_plugin_sdk::i18n::message::UiValue;
 use morino_ui_kit::{
     self as ui_kit,
     style::{
@@ -82,7 +82,7 @@ impl NativeRow {
         if let Some(elapsed) = row.elapsed {
             facts.push(args(
                 copy,
-                MessageId::SubagentsReportedElapsed,
+                crate::i18n::SessionsMessage::SubagentsReportedElapsed,
                 &[(
                     "duration",
                     UiValue::Text(format!("{:.1}", elapsed.as_secs_f64())),
@@ -92,7 +92,7 @@ impl NativeRow {
         if let Some(updated) = row.updated_at {
             facts.push(args(
                 copy,
-                MessageId::SubagentsUpdatedAt,
+                crate::i18n::SessionsMessage::SubagentsUpdatedAt,
                 &[("value", UiValue::Text(updated.to_string()))],
             ));
         }
@@ -100,42 +100,42 @@ impl NativeRow {
             if let Some(state) = activity.state {
                 facts.push(args(
                     copy,
-                    MessageId::SubagentsActivity,
+                    crate::i18n::SessionsMessage::SubagentsActivity,
                     &[("state", UiValue::Text(state))],
                 ));
             }
             if let Some(tool) = activity.current_tool {
                 facts.push(args(
                     copy,
-                    MessageId::SessionToolTitle,
+                    crate::i18n::SessionsMessage::SessionToolTitle,
                     &[("name", UiValue::Text(tool))],
                 ));
             }
             if let Some(turns) = activity.turn_count {
                 facts.push(args(
                     copy,
-                    MessageId::SubagentsTurns,
+                    crate::i18n::SessionsMessage::SubagentsTurns,
                     &[("count", UiValue::Unsigned(turns))],
                 ));
             }
             if let Some(tools) = activity.tool_count {
                 facts.push(args(
                     copy,
-                    MessageId::SubagentsTools,
+                    crate::i18n::SessionsMessage::SubagentsTools,
                     &[("count", UiValue::Unsigned(tools))],
                 ));
             }
             if let Some(time) = activity.last_activity_at {
                 facts.push(args(
                     copy,
-                    MessageId::SubagentsLastActivity,
+                    crate::i18n::SessionsMessage::SubagentsLastActivity,
                     &[("value", UiValue::Text(time.to_string()))],
                 ));
             }
             if let Some(time) = activity.current_tool_started_at {
                 facts.push(args(
                     copy,
-                    MessageId::SubagentsToolStarted,
+                    crate::i18n::SessionsMessage::SubagentsToolStarted,
                     &[("value", UiValue::Text(time.to_string()))],
                 ));
             }
@@ -143,7 +143,7 @@ impl NativeRow {
         if let Some(host) = row.host {
             facts.push(args(
                 copy,
-                MessageId::SubagentsHost,
+                crate::i18n::SessionsMessage::SubagentsHost,
                 &[("kind", UiValue::Text(format!("{host:?}")))],
             ));
         }
@@ -358,8 +358,8 @@ impl Panel {
         let details = details::Details::bind(self.source, self.selected, copy);
         let empty_copy = computed(move || {
             (
-                tr(copy, MessageId::SubagentsEmptyTitle),
-                tr(copy, MessageId::SubagentsEmptyDetail),
+                tr(copy, crate::i18n::SessionsMessage::SubagentsEmptyTitle),
+                tr(copy, crate::i18n::SessionsMessage::SubagentsEmptyDetail),
             )
         });
         view()
@@ -475,9 +475,9 @@ impl Panel {
                         args(
                             copy,
                             if expanded.get() {
-                                MessageId::SubagentsCollapse
+                                crate::i18n::SessionsMessage::SubagentsCollapse
                             } else {
-                                MessageId::SubagentsExpand
+                                crate::i18n::SessionsMessage::SubagentsExpand
                             },
                             &[("name", UiValue::Text(row.get().label))],
                         )
@@ -617,7 +617,7 @@ impl Panel {
             .child(
                 ui_kit::button::disclosure_view(
                     move || expanded.get(),
-                    move || tr(copy, MessageId::SubagentsObservation),
+                    move || tr(copy, crate::i18n::SessionsMessage::SubagentsObservation),
                     move || {
                         if !composing.get_untracked() {
                             expanded.update(|value| *value = !*value);
@@ -656,33 +656,39 @@ fn state_tone(state: SubagentState, attention: bool) -> ColorRole {
     }
 }
 
-fn freshness_label(freshness: Option<ObservationFreshness>) -> Option<MessageId> {
+fn freshness_label(
+    freshness: Option<ObservationFreshness>,
+) -> Option<crate::i18n::SessionsMessage> {
     match freshness {
-        Some(ObservationFreshness::Disconnected) => Some(MessageId::SubagentsDisconnected),
-        Some(ObservationFreshness::LastKnown) => Some(MessageId::SubagentsLastKnown),
+        Some(ObservationFreshness::Disconnected) => {
+            Some(crate::i18n::SessionsMessage::SubagentsDisconnected)
+        }
+        Some(ObservationFreshness::LastKnown) => {
+            Some(crate::i18n::SessionsMessage::SubagentsLastKnown)
+        }
         _ => None,
     }
 }
 
 // Narrow availability facts stay above the collapsible technical metadata.
 // Do not advertise a healthy empty inventory when observation is unavailable.
-fn availability(source: Option<&Source>) -> Vec<MessageId> {
+fn availability(source: Option<&Source>) -> Vec<crate::i18n::SessionsMessage> {
     let Some(source) = source else {
-        return vec![MessageId::SubagentsOwnerUnavailable];
+        return vec![crate::i18n::SessionsMessage::SubagentsOwnerUnavailable];
     };
     let view = &source.view;
     let mut states = Vec::new();
     if !source.connected || !view.connected {
-        states.push(MessageId::SubagentsDisconnected);
+        states.push(crate::i18n::SessionsMessage::SubagentsDisconnected);
     }
     if view.observed.is_none() {
-        states.push(MessageId::SubagentsSnapshotUnavailable);
+        states.push(crate::i18n::SessionsMessage::SubagentsSnapshotUnavailable);
     }
     if view.status_uncertain {
-        states.push(MessageId::SubagentsStale);
+        states.push(crate::i18n::SessionsMessage::SubagentsStale);
     }
     if view.protocol_error.is_some() {
-        states.push(MessageId::SubagentsProtocolUnavailable);
+        states.push(crate::i18n::SessionsMessage::SubagentsProtocolUnavailable);
     }
     if view.history_error.is_some()
         || view
@@ -690,36 +696,48 @@ fn availability(source: Option<&Source>) -> Vec<MessageId> {
             .as_ref()
             .is_some_and(|snapshot| snapshot.history_error.is_some())
     {
-        states.push(MessageId::SubagentsHistoryUnavailable);
+        states.push(crate::i18n::SessionsMessage::SubagentsHistoryUnavailable);
     }
     if view
         .observed
         .as_ref()
         .is_some_and(|snapshot| !snapshot.coverage.complete)
     {
-        states.push(MessageId::SubagentsPartialCoverage);
+        states.push(crate::i18n::SessionsMessage::SubagentsPartialCoverage);
     }
     states
 }
 
 fn status(copy: SubagentsCopy, source: Option<&Source>) -> String {
     let Some(source) = source else {
-        return tr(copy, MessageId::SubagentsOwnerUnavailable);
+        return tr(
+            copy,
+            crate::i18n::SessionsMessage::SubagentsOwnerUnavailable,
+        );
     };
     let view = &source.view;
     let mut facts = Vec::new();
     if !source.connected || !view.connected {
-        facts.push(tr(copy, MessageId::SubagentsDisconnected));
+        facts.push(tr(
+            copy,
+            crate::i18n::SessionsMessage::SubagentsDisconnected,
+        ));
     }
     match view.observed.as_deref() {
-        None => facts.push(tr(copy, MessageId::SubagentsSnapshotUnavailable)),
+        None => facts.push(tr(
+            copy,
+            crate::i18n::SessionsMessage::SubagentsSnapshotUnavailable,
+        )),
         Some(snapshot) => {
             if !snapshot.coverage.complete {
-                facts.push(tr(copy, MessageId::SubagentsPartialCoverage));
+                facts.push(tr(
+                    copy,
+                    crate::i18n::SessionsMessage::SubagentsPartialCoverage,
+                ));
             }
             facts.push(args(
                 copy,
-                MessageId::SubagentsObservationSummary,
+                crate::i18n::SessionsMessage::SubagentsObservationSummary,
                 &[
                     ("id", UiValue::Text(snapshot.revision.to_string())),
                     ("kind", UiValue::Text(snapshot.coverage.modes.join(", "))),
@@ -731,7 +749,7 @@ fn status(copy: SubagentsCopy, source: Option<&Source>) -> String {
             ));
             facts.push(args(
                 copy,
-                MessageId::SubagentsObservationOmitted,
+                crate::i18n::SessionsMessage::SubagentsObservationOmitted,
                 &[
                     ("runs", UiValue::Unsigned(snapshot.omitted.roots)),
                     ("children", UiValue::Unsigned(snapshot.omitted.nodes)),
@@ -742,7 +760,10 @@ fn status(copy: SubagentsCopy, source: Option<&Source>) -> String {
             if let Some(error) = &snapshot.history_error {
                 facts.push(format!(
                     "{}\n{error}",
-                    tr(copy, MessageId::SubagentsHistoryUnavailable)
+                    tr(
+                        copy,
+                        crate::i18n::SessionsMessage::SubagentsHistoryUnavailable
+                    )
                 ));
             }
         }
@@ -750,57 +771,75 @@ fn status(copy: SubagentsCopy, source: Option<&Source>) -> String {
     if let Some(inventory) = &view.inventory {
         facts.push(args(
             copy,
-            MessageId::SubagentsOmitted,
+            crate::i18n::SessionsMessage::SubagentsOmitted,
             &[
                 ("runs", UiValue::Unsigned(inventory.omitted.runs)),
                 ("children", UiValue::Unsigned(inventory.omitted.children)),
             ],
         ));
         if inventory.omitted.byte_limit_exceeded {
-            facts.push(tr(copy, MessageId::SubagentsTruncated));
+            facts.push(tr(copy, crate::i18n::SessionsMessage::SubagentsTruncated));
         }
     }
     if view.status_uncertain {
-        facts.push(tr(copy, MessageId::SubagentsStale));
+        facts.push(tr(copy, crate::i18n::SessionsMessage::SubagentsStale));
     }
     if let Some(error) = &view.protocol_error {
         facts.push(args(
             copy,
-            MessageId::SubagentsUnavailable,
+            crate::i18n::SessionsMessage::SubagentsUnavailable,
             &[("reason", UiValue::Text(error.clone()))],
         ));
     }
     if let Some(error) = &view.history_error {
         facts.push(format!(
             "{}\n{error}",
-            tr(copy, MessageId::SubagentsHistoryUnavailable)
+            tr(
+                copy,
+                crate::i18n::SessionsMessage::SubagentsHistoryUnavailable
+            )
         ));
     }
     facts.join("\n")
 }
 
-pub(super) fn kind_label(kind: SubagentNodeKind) -> MessageId {
+pub(super) fn kind_label(kind: SubagentNodeKind) -> crate::i18n::SessionsMessage {
     match kind {
-        SubagentNodeKind::Subagent => MessageId::SubagentsKindSubagent,
-        SubagentNodeKind::Workflow => MessageId::SubagentsKindWorkflow,
-        SubagentNodeKind::Step => MessageId::SubagentsKindStep,
-        SubagentNodeKind::HostStep => MessageId::SubagentsKindHost,
+        SubagentNodeKind::Subagent => crate::i18n::SessionsMessage::SubagentsKindSubagent,
+        SubagentNodeKind::Workflow => crate::i18n::SessionsMessage::SubagentsKindWorkflow,
+        SubagentNodeKind::Step => crate::i18n::SessionsMessage::SubagentsKindStep,
+        SubagentNodeKind::HostStep => crate::i18n::SessionsMessage::SubagentsKindHost,
     }
 }
 
-pub(super) fn state_label(state: SubagentState, attention: bool) -> (MessageId, &'static str) {
+pub(super) fn state_label(
+    state: SubagentState,
+    attention: bool,
+) -> (crate::i18n::SessionsMessage, &'static str) {
     if attention {
-        return (MessageId::SubagentsNeedsAttention, "triangle-alert");
+        return (
+            crate::i18n::SessionsMessage::SubagentsNeedsAttention,
+            "triangle-alert",
+        );
     }
     match state {
-        SubagentState::Queued => (MessageId::SubagentsQueued, "clock"),
-        SubagentState::Running => (MessageId::SubagentsRunning, "loader-circle"),
-        SubagentState::Complete => (MessageId::SubagentsComplete, "circle-check"),
-        SubagentState::Failed => (MessageId::SubagentsFailed, "circle-x"),
-        SubagentState::Partial => (MessageId::SubagentsPartial, "triangle-alert"),
-        SubagentState::Paused => (MessageId::SubagentsPaused, "pause"),
-        SubagentState::Stopped => (MessageId::SubagentsStopped, "square"),
-        SubagentState::Rejected => (MessageId::SubagentsRejected, "circle-x"),
+        SubagentState::Queued => (crate::i18n::SessionsMessage::SubagentsQueued, "clock"),
+        SubagentState::Running => (
+            crate::i18n::SessionsMessage::SubagentsRunning,
+            "loader-circle",
+        ),
+        SubagentState::Complete => (
+            crate::i18n::SessionsMessage::SubagentsComplete,
+            "circle-check",
+        ),
+        SubagentState::Failed => (crate::i18n::SessionsMessage::SubagentsFailed, "circle-x"),
+        SubagentState::Partial => (
+            crate::i18n::SessionsMessage::SubagentsPartial,
+            "triangle-alert",
+        ),
+        SubagentState::Paused => (crate::i18n::SessionsMessage::SubagentsPaused, "pause"),
+        SubagentState::Stopped => (crate::i18n::SessionsMessage::SubagentsStopped, "square"),
+        SubagentState::Rejected => (crate::i18n::SessionsMessage::SubagentsRejected, "circle-x"),
     }
 }
 
@@ -1197,7 +1236,7 @@ mod tests {
         let mut i18n = I18n::new(SupportedLocale::EnUs);
         assert_eq!(ui.states[&ui.target("Diagnostics")].expanded, Some(false));
         ui.update(|| change_source(|source| source.connected = false));
-        assert!(ui.has(&i18n.tr(MessageId::SubagentsDisconnected, &[])));
+        assert!(ui.has(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsDisconnected, &[])));
         ui.update(|| {
             change_source(|source| {
                 source.connected = true;
@@ -1207,16 +1246,19 @@ mod tests {
             })
         });
         for id in [
-            MessageId::SubagentsSnapshotUnavailable,
-            MessageId::SubagentsProtocolUnavailable,
-            MessageId::SubagentsHistoryUnavailable,
+            crate::i18n::SessionsMessage::SubagentsSnapshotUnavailable,
+            crate::i18n::SessionsMessage::SubagentsProtocolUnavailable,
+            crate::i18n::SessionsMessage::SubagentsHistoryUnavailable,
         ] {
-            assert!(ui.has(&i18n.tr(id, &[])));
+            assert!(ui.has(&i18n.tr_ref(id, &[])));
         }
-        assert!(!ui.has(&i18n.tr(MessageId::SubagentsEmptyTitle, &[])));
+        assert!(!ui.has(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsEmptyTitle, &[])));
         ui.update(|| SOURCE.with(|slot| slot.borrow().unwrap().set(Some(source()))));
-        assert!(!ui.has(&i18n.tr(MessageId::SubagentsProtocolUnavailable, &[])));
-        assert!(!ui.has(&i18n.tr(MessageId::SubagentsDisconnected, &[])));
+        assert!(!ui.has(&i18n.tr_ref(
+            crate::i18n::SessionsMessage::SubagentsProtocolUnavailable,
+            &[]
+        )));
+        assert!(!ui.has(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsDisconnected, &[])));
         assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
     }
 
@@ -1224,7 +1266,7 @@ mod tests {
     fn known_healthy_empty_is_distinct_from_unknown_and_failed_observation() {
         assert_eq!(
             availability(None),
-            vec![MessageId::SubagentsOwnerUnavailable]
+            vec![crate::i18n::SessionsMessage::SubagentsOwnerUnavailable]
         );
         let mut known = source();
         Arc::make_mut(known.view.observed.as_mut().unwrap())
@@ -1232,12 +1274,15 @@ mod tests {
             .complete = true;
         assert!(availability(Some(&known)).is_empty());
         known.view.status_uncertain = true;
-        assert_eq!(availability(Some(&known)), vec![MessageId::SubagentsStale]);
+        assert_eq!(
+            availability(Some(&known)),
+            vec![crate::i18n::SessionsMessage::SubagentsStale]
+        );
         known.view.status_uncertain = false;
         Arc::make_mut(known.view.observed.as_mut().unwrap()).history_error = Some("failure".into());
         assert_eq!(
             availability(Some(&known)),
-            vec![MessageId::SubagentsHistoryUnavailable]
+            vec![crate::i18n::SessionsMessage::SubagentsHistoryUnavailable]
         );
     }
 
@@ -1258,10 +1303,10 @@ mod tests {
             });
         });
         let mut i18n = I18n::new(SupportedLocale::ZhCn);
-        assert!(ui.has(&i18n.tr(MessageId::SubagentsRunning, &[])));
+        assert!(ui.has(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsRunning, &[])));
         ui.update(|| SOURCE.with(|slot| slot.borrow().unwrap().set(None)));
-        assert!(ui.has(&i18n.tr(MessageId::SubagentsOwnerUnavailable, &[])));
-        assert!(!ui.has(&i18n.tr(MessageId::SubagentsEmptyTitle, &[])));
+        assert!(ui.has(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsOwnerUnavailable, &[])));
+        assert!(!ui.has(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsEmptyTitle, &[])));
     }
 
     #[test]
@@ -1278,7 +1323,8 @@ mod tests {
         assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
         ui.update(|| COMPOSING.with(|slot| slot.borrow().unwrap().set(false)));
         ui.press(&child);
-        let inspect = I18n::new(SupportedLocale::EnUs).tr(MessageId::SubagentsInspect, &[]);
+        let inspect = I18n::new(SupportedLocale::EnUs)
+            .tr_ref(crate::i18n::SessionsMessage::SubagentsInspect, &[]);
         ui.update(|| change_source(|source| source.connected = false));
         ui.press(&inspect);
         assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
@@ -1308,15 +1354,15 @@ mod tests {
         });
         assert!(ui.has("exact facts"));
         let mut i18n = I18n::new(SupportedLocale::EnUs);
-        ui.press(&i18n.tr(MessageId::SubagentsTask, &[]));
+        ui.press(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsTask, &[]));
         assert!(ui.has("exact task"));
-        ui.press(&i18n.tr(MessageId::SubagentsOutput, &[]));
+        ui.press(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsOutput, &[]));
         assert!(ui.has("exact output"));
-        ui.press(&i18n.tr(MessageId::SubagentsRaw, &[]));
-        assert!(ui.has(&i18n.tr(MessageId::SubagentsDisplayTruncated, &[])));
+        ui.press(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsRaw, &[]));
+        assert!(ui.has(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsDisplayTruncated, &[])));
         let raw = ui.texts.values().find(|text| text.contains('界')).unwrap();
         assert_eq!(raw.chars().filter(|c| *c == '界').count(), 16_384);
-        ui.press(&i18n.tr(MessageId::SubagentsRefresh, &[]));
+        ui.press(&i18n.tr_ref(crate::i18n::SessionsMessage::SubagentsRefresh, &[]));
         assert_eq!(INTENTS.with(|slot| slot.borrow().len()), 2);
         ui.update(|| change_source(|source| source.scope.request += 1));
         assert!(ui.states[&ui.target(&inspect)].disabled);
@@ -1436,7 +1482,8 @@ mod tests {
         assert_ne!(ui.target("Child · Step · Running"), old_child);
         assert!(!ui.labels.contains_key(&old_child));
         // Resolve the catalog rather than relying on a literal control label.
-        let inspect = I18n::new(SupportedLocale::EnUs).tr(MessageId::SubagentsInspect, &[]);
+        let inspect = I18n::new(SupportedLocale::EnUs)
+            .tr_ref(crate::i18n::SessionsMessage::SubagentsInspect, &[]);
         assert!(ui.states[&ui.target(&inspect)].disabled);
         ui.press(&inspect);
         assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
@@ -1464,11 +1511,11 @@ mod tests {
                 SubagentState::Stopped,
                 SubagentState::Rejected,
             ] {
-                assert!(!i18n.tr(state_label(state, false).0, &[]).is_empty());
+                assert!(!i18n.tr_ref(state_label(state, false).0, &[]).is_empty());
             }
             assert!(
                 !i18n
-                    .tr(state_label(SubagentState::Running, true).0, &[])
+                    .tr_ref(state_label(SubagentState::Running, true).0, &[])
                     .is_empty()
             );
             for kind in [
@@ -1477,7 +1524,7 @@ mod tests {
                 SubagentNodeKind::Step,
                 SubagentNodeKind::HostStep,
             ] {
-                assert!(!i18n.tr(kind_label(kind), &[]).is_empty());
+                assert!(!i18n.tr_ref(kind_label(kind), &[]).is_empty());
             }
         }
     }

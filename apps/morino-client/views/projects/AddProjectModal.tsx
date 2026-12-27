@@ -1,4 +1,4 @@
-import { Button, Dialog, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE, asIconName } from "@morino/kit";
+import { Button, Dialog, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, ICON_SIZE, isTouchCompact, MOTION_CLASS, Spinner, TYPE, asIconName } from "@morino/kit";
 import { cleanup, computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { MorinoRuntime, type HostSummary } from "morino-client/native";
@@ -10,7 +10,7 @@ import {
   closeAddProjectDialog,
   closeArchivesDialog,
 } from "@/shell/dialogs";
-import { getHostFilter, t, uiTypeStyle, workspace } from "@/state";
+import { getHostFilter, t, uiInputStyle, uiTypeStyle, workspace } from "@/state";
 import { animateDisclosure } from "@/surface/motion";
 import { deriveRepoFolder, expandPreviewPath, resolveTypedPath } from "./lifecycle";
 
@@ -325,6 +325,7 @@ function AddProjectHostPicker() {
     if (isLocalHost(workspace(), host.key)) return t("add-project-host-local");
     return host.endpointAddress || t("navigator-host-remote");
   };
+  const compact = () => isTouchCompact();
   return (
     <If when={hosts().length > 0}>
       <If
@@ -332,7 +333,7 @@ function AddProjectHostPicker() {
         else={
           <View
             testID="add-project-host-picker"
-            class="h-7 max-w-[176px] flex-row items-center gap-1.5 rounded-full border border-border/55 bg-inset/80 px-2.5"
+            class={`${compact() ? "h-9 px-3" : "h-7 px-2.5"} max-w-[176px] flex-row items-center gap-1.5 rounded-full border border-border/55 bg-inset/80`}
           >
             <View
               class="flex-none rounded-full"
@@ -360,7 +361,8 @@ function AddProjectHostPicker() {
             <View
               testID="add-project-host-picker"
               accessibilityLabel={t("navigator-host-menu-title")}
-              class={`h-7 max-w-[176px] flex-row items-center gap-1.5 px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+              hitSlop={compact() ? { top: 4, bottom: 4, left: 4, right: 4 } : undefined}
+              class={`${compact() ? "h-9 px-3" : "h-7 px-2.5"} max-w-[176px] flex-row items-center gap-1.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
               style={{ boxShadow: glassShadow() }}
             >
               <View
@@ -402,7 +404,7 @@ function AddProjectHostPicker() {
                     resetBrowseState();
                     requestBrowse(addPath(), 0);
                   }}
-                  class={`flex-row items-center gap-2.5 rounded-[9px] px-2.5 py-2 ${MOTION_CLASS.row} ${
+                  class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-2 ${MOTION_CLASS.row} ${
                     selected() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/8 focus:bg-foreground/8"
                   }`}
                 >
@@ -519,7 +521,7 @@ function AddProjectModalBody() {
       <If when={addMode() === "existing"}>
         <View class="gap-2.5">
           <View class="flex-row items-center gap-2">
-            <View class="flex-1 min-w-0 h-9 flex-row items-center gap-2 rounded-full border border-input bg-composer px-3 focus-within:border-foreground/30">
+            <View class={`flex-1 min-w-0 ${isTouchCompact() ? "h-11" : "h-9"} flex-row items-center gap-2 rounded-full border border-input bg-composer px-3 focus-within:border-foreground/30`}>
               <Icon name="search" size={14} tintColor={token("muted-foreground")} />
               <Input
                 testID="add-project-path"
@@ -535,8 +537,8 @@ function AddProjectModalBody() {
                     requestBrowse(value, BROWSE_DEBOUNCE_MS);
                   }
                 }}
-                class={`flex-1 min-w-0 h-full bg-transparent ${TYPE.bodySmall} text-foreground`}
-                style={uiTypeStyle("bodySmall")}
+                class={`flex-1 min-w-0 h-full bg-transparent ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={uiInputStyle("bodySmall")}
               />
               <If when={addPath().length > 0}>
                 <BaseButton
@@ -569,7 +571,7 @@ function AddProjectModalBody() {
 
           <View
             testID="add-project-dir-list"
-            class="h-[340px] rounded-[12px] border border-border/45 bg-inset/55 overflow-hidden"
+            class={`${isTouchCompact() ? "h-[260px]" : "h-[340px]"} rounded-[12px] bg-inset/65 overflow-hidden`}
           >
             <If
               when={browseLoading() && browseEntries().length === 0}
@@ -597,13 +599,13 @@ function AddProjectModalBody() {
                         </View>
                       }
                     >
-                      <Scroll class="flex-1 min-h-0" contentClass="flex-col p-1.5 gap-0.5" scrollbar={false}>
+                      <Scroll class="flex-1 min-h-0" contentClass="flex-col p-1 gap-0.5" scrollbar={false}>
                         <Each of={browseEntries()} key={(entry) => entry.path}>
                           {(entry, idx) => {
                             const selected = () => selectedIdx() === idx();
                             return (
                               <View
-                                class={`flex-row items-center gap-1 rounded-[9px] ${MOTION_CLASS.row} ${
+                                class={`flex-row items-center gap-1 rounded-[8px] ${MOTION_CLASS.row} ${
                                   selected() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/6"
                                 }`}
                               >
@@ -614,12 +616,12 @@ function AddProjectModalBody() {
                                     selectedIdx.set(idx());
                                     registerPathAndClose(entry().path, effectiveHostKey());
                                   }}
-                                  class="flex-1 min-w-0 flex-row items-center gap-2.5 pl-2.5 pr-1 py-2"
+                                  class={`flex-1 min-w-0 flex-row items-center gap-2.5 pl-2.5 pr-1 ${isTouchCompact() ? "min-h-[52px] py-2.5" : "py-2"}`}
                                 >
-                                  <View class="w-[18px] h-[18px] items-center justify-center flex-none">
+                                  <View class="w-[20px] h-[20px] items-center justify-center flex-none">
                                     <Icon
                                       name={entry().isGitRepo ? "git-branch" : "folder"}
-                                      size={14}
+                                      size={ICON_SIZE.md()}
                                       tintColor={token(entry().isGitRepo ? "primary" : "muted-foreground")}
                                     />
                                   </View>
@@ -690,8 +692,8 @@ function AddProjectModalBody() {
               placeholder={t("add-project-clone-url-placeholder")}
               accessibilityLabel={t("add-project-clone-url")}
               onChange={({ value }) => addUrl.set(value)}
-              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
-              style={uiTypeStyle("bodySmall")}
+              class={`${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+              style={uiInputStyle("bodySmall")}
             />
           </View>
           <View class="gap-1">
@@ -705,8 +707,8 @@ function AddProjectModalBody() {
                 placeholder={t("add-project-parent-folder")}
                 accessibilityLabel={t("add-project-parent-folder")}
                 onChange={({ value }) => addParent.set(value)}
-                class={`flex-1 min-w-0 h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
-                style={uiTypeStyle("bodySmall")}
+                class={`flex-1 min-w-0 ${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={uiInputStyle("bodySmall")}
               />
               <If when={platform.desktop && localHost()}>
                 <BaseButton
@@ -733,8 +735,8 @@ function AddProjectModalBody() {
               placeholder={deriveRepoFolder(addUrl()) ?? t("add-project-folder-name-placeholder")}
               accessibilityLabel={t("add-project-folder-name-optional")}
               onChange={({ value }) => addName.set(value)}
-              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
-              style={uiTypeStyle("bodySmall")}
+              class={`${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+              style={uiInputStyle("bodySmall")}
             />
           </View>
         </View>
@@ -753,8 +755,8 @@ function AddProjectModalBody() {
                 placeholder={t("add-project-parent-folder")}
                 accessibilityLabel={t("add-project-parent-folder")}
                 onChange={({ value }) => addParent.set(value)}
-                class={`flex-1 min-w-0 h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
-                style={uiTypeStyle("bodySmall")}
+                class={`flex-1 min-w-0 ${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+                style={uiInputStyle("bodySmall")}
               />
               <If when={platform.desktop && localHost()}>
                 <BaseButton
@@ -781,8 +783,8 @@ function AddProjectModalBody() {
               placeholder={t("add-project-folder-name-placeholder")}
               accessibilityLabel={t("add-project-folder-name")}
               onChange={({ value }) => addName.set(value)}
-              class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
-              style={uiTypeStyle("bodySmall")}
+              class={`${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+              style={uiInputStyle("bodySmall")}
             />
           </View>
         </View>
@@ -869,13 +871,13 @@ export function AddProjectModal() {
               </View>
             </View>
           </If>
-          <View class="flex-row gap-2">
+          <View class={`flex-row ${isTouchCompact() ? "gap-2.5" : "gap-2"}`}>
             <Button
               testID="add-project-cancel"
               variant="secondary"
               size="sm"
               disabled={addBusy()}
-              label={t("navigator-cancel")}
+              label={t("common-cancel")}
               onPress={close}
             />
             <Button

@@ -3,7 +3,7 @@ import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { dispatch } from "@/host/actions";
 import { closeProjectActionDialog, projectActionDialog, type ProjectActionDialog } from "@/shell/dialogs";
-import { t, uiTypeStyle, workspace } from "@/state";
+import { t, uiInputStyle, uiTypeStyle, workspace } from "@/state";
 import { validateRegistryName, validateWorkspaceName } from "./lifecycle";
 
 const actionValue = signal("");
@@ -107,7 +107,7 @@ export function ProjectActionModal() {
             variant="secondary"
             size="sm"
             disabled={submitting()}
-            label={t("navigator-cancel")}
+            label={t("common-cancel")}
             onPress={closeProjectActionDialog}
           />
           <Button
@@ -115,7 +115,7 @@ export function ProjectActionModal() {
             variant={action()?.kind === "remove-project" ? "destructive" : "primary"}
             size="sm"
             disabled={submitting()}
-            label={action()?.kind === "remove-project" ? t("navigator-remove-project") : t("navigator-save")}
+            label={action()?.kind === "remove-project" ? t("navigator-remove-project") : t("common-save")}
             onPress={() => void submitAction()}
           />
         </View>
@@ -140,8 +140,8 @@ export function ProjectActionModal() {
                 void submitAction();
               }
             }}
-            class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground`}
-            style={uiTypeStyle("bodySmall")}
+            class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+            style={uiInputStyle("bodySmall")}
           />
         </If>
         <If when={actionError().length > 0}>

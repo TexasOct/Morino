@@ -757,12 +757,7 @@ impl Grid {
         }
         let (_, width, height) = self.metrics();
         let (rows, columns) = self.content().size(width, height);
-        let size = (
-            rows,
-            columns,
-            width.ceil() as u16,
-            height.ceil() as u16,
-        );
+        let size = (rows, columns, width.ceil() as u16, height.ceil() as u16);
         if protocol::valid_size(size.0, size.1, size.2, size.3)
             && self.ivars().emitted_size.get() != Some(size)
         {

@@ -1303,24 +1303,23 @@ fn animated_status_light_collapses_when_normal_and_expands_when_active() {
     let mut current_width = initial_w;
     assert_eq!(current_width, Some(0.0));
 
-    let width_after = |core: &mut Core<ApproxTextEngine>,
-                       btn: NodeId,
-                       current_width: &mut Option<f32>| {
-        assert!(core.component_event(btn, EventKind::Press, &EventPayload::None));
-        for _ in 0..6 {
-            core.run_component_tasks();
-            if let Some(batch) = core.commit() {
-                for item in batch.items {
-                    if let MountItem::Frame { id, frame } = item
-                        && id == slot_id
-                    {
-                        *current_width = Some(frame.size.width.0);
+    let width_after =
+        |core: &mut Core<ApproxTextEngine>, btn: NodeId, current_width: &mut Option<f32>| {
+            assert!(core.component_event(btn, EventKind::Press, &EventPayload::None));
+            for _ in 0..6 {
+                core.run_component_tasks();
+                if let Some(batch) = core.commit() {
+                    for item in batch.items {
+                        if let MountItem::Frame { id, frame } = item
+                            && id == slot_id
+                        {
+                            *current_width = Some(frame.size.width.0);
+                        }
                     }
                 }
             }
-        }
-        *current_width
-    };
+            *current_width
+        };
 
     assert_eq!(
         width_after(&mut core, labels["Set running"], &mut current_width),

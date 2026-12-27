@@ -38,10 +38,10 @@ test("single registry unifies hybrid, pure-Rust, and pure-TSX plugins from manif
   installBuiltinPlugins();
   try {
     const summaries = getRegisteredPlugins();
-    check(summaries.length === 8, `expected 8 built-in plugins, got ${summaries.length}`);
+    check(summaries.length === 7, `expected 7 built-in plugins, got ${summaries.length}`);
     check(
-      summaries.filter((entry) => entry.kind === "hybrid").length === 6,
-      "expected 6 hybrid plugins",
+      summaries.filter((entry) => entry.kind === "hybrid").length === 5,
+      "expected 5 hybrid plugins",
     );
     check(
       summaries.filter((entry) => entry.kind === "rust").length === 1,
@@ -50,6 +50,10 @@ test("single registry unifies hybrid, pure-Rust, and pure-TSX plugins from manif
     check(
       summaries.filter((entry) => entry.kind === "tsx").length === 1,
       "expected 1 pure-TSX plugin",
+    );
+    check(
+      !summaries.some((entry) => entry.id === "settings"),
+      "settings is a core capability and must not be registered as a plugin",
     );
     check(
       summaries.some(

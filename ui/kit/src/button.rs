@@ -72,7 +72,7 @@ impl ButtonSize {
     const fn typography(self) -> TypeRole {
         match self {
             Self::Compact => typography::SECONDARY,
-            Self::Dense => typography::SETTINGS_NOTE,
+            Self::Dense => typography::SECONDARY,
             Self::Medium => typography::TAB,
             Self::Default | Self::Touch => typography::UI,
         }

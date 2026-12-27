@@ -8,10 +8,7 @@ use std::{
 
 use morino_api::WorkspaceKey;
 use morino_domain::workspace::WorkspaceFileId;
-use morino_i18n::{
-    I18n,
-    message::{MessageId, UiText},
-};
+use morino_plugin_sdk::i18n::{I18n, message::UiText};
 use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
@@ -122,11 +119,14 @@ impl FileHeaderState {
         let state = self.clone();
         let copy = self.copy;
         let composing = self.composing;
-        let header_icon = move |icon: &'static str, label: MessageId| {
+        let header_icon = move |icon: &'static str, label: crate::i18n::FilesMessage| {
             ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Compact, icon)
                 .h(px(dimension::DENSE_CONTROL_HEIGHT))
                 .accessibility_label(move || {
-                    Some(copy.with(|i18n| i18n.borrow_mut().tr(label, &[])).into())
+                    Some(
+                        copy.with(|i18n| i18n.borrow_mut().tr_ref(label, &[]))
+                            .into(),
+                    )
                 })
         };
         when(
@@ -260,11 +260,13 @@ impl FileHeaderState {
                                 .justify_center()
                                 .tooltip(ui_kit::menu::tooltip(move || {
                                     copy.with(|i18n| {
-                                        i18n.borrow_mut().tr(
+                                        i18n.borrow_mut().tr_ref(
                                             if saved_flash.get() {
-                                                MessageId::FileStatusSaved
+                                                morino_plugin_sdk::i18n::message::MessageRef::from(
+                                                    crate::i18n::FilesMessage::FileStatusSaved,
+                                                )
                                             } else {
-                                                MessageId::FileSave
+                                                crate::i18n::FilesMessage::FileSave.into()
                                             },
                                             &[],
                                         )
@@ -283,11 +285,13 @@ impl FileHeaderState {
                                 .accessibility_label(move || {
                                     Some(
                                         copy.with(|i18n| {
-                                            i18n.borrow_mut().tr(
+                                            i18n.borrow_mut().tr_ref(
                                                 if saved_flash.get() {
-                                                    MessageId::FileStatusSaved
+                                                    morino_plugin_sdk::i18n::message::MessageRef::from(
+                                                        crate::i18n::FilesMessage::FileStatusSaved,
+                                                    )
                                                 } else {
-                                                    MessageId::FileSave
+                                                    crate::i18n::FilesMessage::FileSave.into()
                                                 },
                                                 &[],
                                             )
@@ -322,7 +326,7 @@ impl FileHeaderState {
                     .child({
                         let disabled_check = check_state.clone();
                         let style_check = check_state;
-                        header_icon("refresh-cw", MessageId::FileCheckDisk)
+                        header_icon("refresh-cw", crate::i18n::FilesMessage::FileCheckDisk)
                             .disabled_style(move |s| {
                                 s.opacity(move || {
                                     style::availability_opacity(
@@ -345,7 +349,7 @@ impl FileHeaderState {
                             let disabled_check = retry_state.clone();
                             let style_check = retry_state.clone();
                             let press = retry_press.clone();
-                            header_icon("refresh-cw", MessageId::FileRetryOpen)
+                            header_icon("refresh-cw", crate::i18n::FilesMessage::FileRetryOpen)
                                 .disabled_style(move |s| {
                                     s.opacity(move || {
                                         style::availability_opacity(
@@ -382,7 +386,7 @@ impl FileHeaderState {
                                         let press = source_press.clone();
                                         let disabled_check = source_disabled.clone();
                                         let style_check = source_style.clone();
-                                        header_icon("code", MessageId::FileShowSource)
+                                        header_icon("code", crate::i18n::FilesMessage::FileShowSource)
                                             .disabled_style(move |st| {
                                                 st.opacity(move || {
                                                     style::availability_opacity(
@@ -403,7 +407,7 @@ impl FileHeaderState {
                                         let press = preview_press.clone();
                                         let disabled_check = preview_disabled.clone();
                                         let style_check = preview_style.clone();
-                                        header_icon("eye", MessageId::FileShowPreview)
+                                        header_icon("eye", crate::i18n::FilesMessage::FileShowPreview)
                                             .disabled_style(move |st| {
                                                 st.opacity(move || {
                                                     style::availability_opacity(
@@ -517,8 +521,8 @@ pub fn editor_body(
         copy.with(|i18n| {
             let mut i18n = i18n.borrow_mut();
             (
-                i18n.tr(MessageId::FileEditorEmptyTitle, &[]),
-                i18n.tr(MessageId::FileEditorEmptyHint, &[]),
+                i18n.tr_ref(crate::i18n::FilesMessage::FileEditorEmptyTitle, &[]),
+                i18n.tr_ref(crate::i18n::FilesMessage::FileEditorEmptyHint, &[]),
             )
         })
     });
@@ -642,8 +646,8 @@ pub fn single_file_body(
         copy.with(|i18n| {
             let mut i18n = i18n.borrow_mut();
             (
-                i18n.tr(MessageId::FileEditorEmptyTitle, &[]),
-                i18n.tr(MessageId::FileEditorEmptyHint, &[]),
+                i18n.tr_ref(crate::i18n::FilesMessage::FileEditorEmptyTitle, &[]),
+                i18n.tr_ref(crate::i18n::FilesMessage::FileEditorEmptyHint, &[]),
             )
         })
     });
@@ -743,24 +747,32 @@ pub(super) fn format_mode_metadata(
         let mut i18n = i18n.borrow_mut();
         if document.image.is_some() {
             let kind = image_mime_for_path(document.file.as_path());
-            return format!("{} · {}", kind, i18n.tr(MessageId::FileSourceReadOnly, &[]));
+            return format!(
+                "{} · {}",
+                kind,
+                i18n.tr_ref(crate::i18n::FilesMessage::FileSourceReadOnly, &[])
+            );
         }
         let language = detected
             .map(str::to_owned)
-            .unwrap_or_else(|| i18n.tr(MessageId::SyntaxPlainText, &[]));
+            .unwrap_or_else(|| i18n.tr_ref(crate::i18n::FilesMessage::SyntaxPlainText, &[]));
         if showing_preview {
-            return format!("{} · {}", language, i18n.tr(MessageId::FileUtf8, &[]));
+            return format!(
+                "{} · {}",
+                language,
+                i18n.tr_ref(crate::i18n::FilesMessage::FileUtf8, &[])
+            );
         }
         let state = if document.editable {
-            MessageId::FileSourceEditable
+            crate::i18n::FilesMessage::FileSourceEditable
         } else {
-            MessageId::FileSourceReadOnly
+            crate::i18n::FilesMessage::FileSourceReadOnly
         };
         format!(
             "{} · {} · {}",
             language,
-            i18n.tr(MessageId::FileUtf8, &[]),
-            i18n.tr(state, &[])
+            i18n.tr_ref(crate::i18n::FilesMessage::FileUtf8, &[]),
+            i18n.tr_ref(state, &[])
         )
     })
 }
@@ -803,23 +815,26 @@ pub(super) fn mode_bar(
         .child(when(
             move || row.with(|document| document.image.is_none()),
             move || {
-                button(UiText::message(MessageId::FileSave), EditorAction::Save)
-                    .disabled_style(move |s| {
-                        s.opacity(move || {
-                            style::availability_opacity(
-                                !row.get().dirty || row.get().saving || !current(),
-                                1.0,
-                            )
-                        })
+                button(
+                    UiText::from_ref(crate::i18n::FilesMessage::FileSave),
+                    EditorAction::Save,
+                )
+                .disabled_style(move |s| {
+                    s.opacity(move || {
+                        style::availability_opacity(
+                            !row.get().dirty || row.get().saving || !current(),
+                            1.0,
+                        )
                     })
-                    .disabled(move || {
-                        composing.get() || !row.get().dirty || row.get().saving || !current()
-                    })
+                })
+                .disabled(move || {
+                    composing.get() || !row.get().dirty || row.get().saving || !current()
+                })
             },
         ))
         .child(
             button(
-                UiText::message(MessageId::FileCheckDisk),
+                UiText::from_ref(crate::i18n::FilesMessage::FileCheckDisk),
                 EditorAction::CheckDisk,
             )
             .disabled_style(move |s| {
@@ -831,7 +846,7 @@ pub(super) fn mode_bar(
             move || !row.get().editable,
             move || {
                 button(
-                    UiText::message(MessageId::FileRetryOpen),
+                    UiText::from_ref(crate::i18n::FilesMessage::FileRetryOpen),
                     EditorAction::RetryLoad,
                 )
                 .disabled_style(move |s| {
@@ -846,10 +861,13 @@ pub(super) fn mode_bar(
         .children([when(
             move || preview_available.get(),
             move || {
-                let toggle = move |icon: &'static str, target: MessageId| {
+                let toggle = move |icon: &'static str, target: crate::i18n::FilesMessage| {
                     ui_kit::button::icon_button(ButtonTone::Ghost, ButtonSize::Default, icon)
                         .accessibility_label(move || {
-                            Some(copy.with(|i18n| i18n.borrow_mut().tr(target, &[])).into())
+                            Some(
+                                copy.with(|i18n| i18n.borrow_mut().tr_ref(target, &[]))
+                                    .into(),
+                            )
                         })
                         .disabled_style(move |s| {
                             s.opacity(move || style::availability_opacity(!current(), 1.0))
@@ -877,11 +895,11 @@ pub(super) fn mode_bar(
                     .gap(px(FILE_MODE_GAP))
                     .child(when(
                         move || showing_preview.get(),
-                        move || toggle("code", MessageId::FileShowSource),
+                        move || toggle("code", crate::i18n::FilesMessage::FileShowSource),
                     ))
                     .child(when(
                         move || !showing_preview.get(),
-                        move || toggle("eye", MessageId::FileShowPreview),
+                        move || toggle("eye", crate::i18n::FilesMessage::FileShowPreview),
                     ))
             },
         )])

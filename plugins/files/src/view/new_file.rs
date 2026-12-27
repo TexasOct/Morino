@@ -2,7 +2,7 @@
 use std::{cell::Cell, time::Instant};
 
 use morino_api::BackendError;
-use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_plugin_sdk::i18n::message::{UiText, UiValue};
 use morino_ui_kit::{design::FeedbackLevel, style::ColorRole};
 
 use super::FileCopy;
@@ -37,7 +37,7 @@ pub(crate) fn create_feedback(
 ) -> Option<(UiText, FeedbackLevel)> {
     let failed = |reason: &str| {
         (
-            UiText::message(MessageId::FileCreateFailed)
+            UiText::from_ref(crate::i18n::FilesMessage::FileCreateFailed)
                 .with_arg("reason", UiValue::Text(reason.into())),
             FeedbackLevel::Error,
         )
@@ -47,7 +47,7 @@ pub(crate) fn create_feedback(
             Settlement::Succeeded => None,
             Settlement::Refused(detail) => Some(failed(detail)),
             Settlement::Unconfirmed => Some((
-                UiText::message(MessageId::FileCreateUnknown),
+                UiText::from_ref(crate::i18n::FilesMessage::FileCreateUnknown),
                 FeedbackLevel::Warning,
             )),
         };
@@ -57,7 +57,7 @@ pub(crate) fn create_feedback(
     }
     if finished {
         return Some((
-            UiText::message(MessageId::FileCreateUnavailable),
+            UiText::from_ref(crate::i18n::FilesMessage::FileCreateUnavailable),
             FeedbackLevel::Warning,
         ));
     }
@@ -72,9 +72,12 @@ pub(crate) fn create_status(
     _finished: bool,
     _settlement: Option<Settlement<'_>>,
 ) -> (String, ColorRole) {
-    let tr = |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let tr = |id| copy.with(|i| i.borrow_mut().tr_ref(id, &[]));
     if editable && !name.is_empty() && !valid_name(name) {
-        return (tr(MessageId::FileCreateInvalid), ColorRole::Danger);
+        return (
+            tr(crate::i18n::FilesMessage::FileCreateInvalid),
+            ColorRole::Danger,
+        );
     }
     (String::new(), ColorRole::Muted)
 }

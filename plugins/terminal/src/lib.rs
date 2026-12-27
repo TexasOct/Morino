@@ -26,6 +26,7 @@ pub mod daemon;
 pub mod focus;
 pub mod frame;
 pub mod hybrid;
+pub mod i18n;
 pub mod image_paste;
 pub mod images;
 pub mod input;

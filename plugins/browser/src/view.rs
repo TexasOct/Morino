@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::{MessageRef, UiText};
 use morino_ui_kit::design::FeedbackLevel;
 
 use crate::tab::TabCopy;
@@ -15,8 +15,9 @@ mod surface;
 #[derive(Clone)]
 pub struct BrowserFeedback(pub Rc<dyn Fn(UiText, FeedbackLevel)>);
 
-pub(crate) fn tr(copy: TabCopy, id: MessageId) -> String {
-    copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
+pub(crate) fn tr(copy: TabCopy, id: impl Into<MessageRef>) -> String {
+    crate::i18n::register();
+    copy.with(|i18n| i18n.borrow_mut().tr_ref(id, &[]))
 }
 
 #[cfg(test)]

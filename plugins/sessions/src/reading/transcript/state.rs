@@ -2,7 +2,7 @@
 //! data, native composer custody or scroll geometry restoration.
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-use morino_ui_message::{
+use crate::message::{
     rows::{RowId, TranscriptRow, find_row},
     view::Disclosures,
 };
@@ -140,9 +140,9 @@ mod tests {
         time::Duration,
     };
 
+    use crate::message::rows;
     use morino_api::{BackendId, SessionKey, WorkspaceKey};
     use morino_domain::{SessionId, session::message::MessageRole, workspace::WorkspaceId};
-    use morino_ui_message::rows;
     use nsh_core::element::reactive::{Runtime, create_root};
 
     use super::*;

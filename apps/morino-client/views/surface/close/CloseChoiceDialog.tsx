@@ -27,7 +27,7 @@ export function CloseChoiceDialog() {
             testID="close-choice-cancel"
             variant="secondary"
             size="sm"
-            label={t("window-close-cancel")}
+            label={t("common-cancel")}
             onPress={closeCloseChoice}
           />
           <Button

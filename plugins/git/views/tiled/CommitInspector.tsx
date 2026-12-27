@@ -143,7 +143,8 @@ export function CommitInspector(props: CommitInspectorProps) {
               value={props.inspectorQuery()}
               placeholder={tr(props.host, "git-filter-files")}
               onChange={({ value }) => props.onSetQuery(value)}
-              class="h-[26px] rounded-[7px] bg-inset px-2 text-[12px] text-foreground border border-border/50"
+              class="h-[26px] rounded-[7px] bg-inset px-2 text-[12px] text-foreground placeholder:text-muted-foreground border border-border/50"
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
         </If>

@@ -1,7 +1,7 @@
+use crate::message::transcripts::HistoryJoin;
 use morino_api::ServiceId;
 use morino_domain::session::message::MessageRole;
 use morino_sync::PoisonExt;
-use morino_ui_message::transcripts::HistoryJoin;
 use nsh_core::element::reactive::Runtime;
 
 use super::*;

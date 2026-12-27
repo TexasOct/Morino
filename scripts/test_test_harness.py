@@ -71,7 +71,7 @@ class GlobAndRoutingTest(unittest.TestCase):
     def test_tsx_contract_bridge_adds_architecture_guard(self):
         plan = harness.compute_plan(
             self.config,
-            ["packages/sdk/src/actions.ts"],
+            ["plugins/plugin-sdk/tsx/actions.ts"],
             host_platform="macos",
         )
         ids = all_ids(plan)

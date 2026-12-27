@@ -2,7 +2,7 @@
 use std::{cell::RefCell, collections::HashSet, hash::Hash, path::PathBuf};
 
 use morino_domain::session::DraftMode;
-use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_plugin_sdk::i18n::message::{MessageId, UiText, UiValue};
 use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
@@ -138,7 +138,7 @@ pub(super) fn tray(state: Composer, copy: Translations) -> impl IntoElement {
                                 .source
                                 .as_ref()
                                 .ok_or_else(|| {
-                                    tr(copy, MessageId::ComposerAttachmentSourceUnavailable, &[])
+                                    tr(copy, crate::i18n::SessionsMessage::ComposerAttachmentSourceUnavailable, &[])
                                 })
                                 .and_then(|source| {
                                     remove.remove_attachment(source, remove_capture.intent.clone())
@@ -148,8 +148,10 @@ pub(super) fn tray(state: Composer, copy: Translations) -> impl IntoElement {
                                     &remove,
                                     notify.as_ref(),
                                     copy,
-                                    UiText::message(MessageId::ComposerAttachmentFailed)
-                                        .with_arg("reason", UiValue::Text(error)),
+                                    UiText::from_ref(
+                                        crate::i18n::SessionsMessage::ComposerAttachmentFailed,
+                                    )
+                                    .with_arg("reason", UiValue::Text(error)),
                                 );
                             }
                         },
@@ -205,7 +207,7 @@ fn attachment_tile(
         let attachment = attachment();
         tr(
             copy,
-            MessageId::ComposerAttachmentMetadata,
+            crate::i18n::SessionsMessage::ComposerAttachmentMetadata,
             &[
                 ("name", UiValue::Text(attachment.name)),
                 ("type", UiValue::Text(attachment.mime_type)),
@@ -286,7 +288,7 @@ fn attachment_tile(
                             Some(
                                 tr(
                                     copy,
-                                    MessageId::ComposerAttachmentRemove,
+                                    crate::i18n::SessionsMessage::ComposerAttachmentRemove,
                                     &[("name", UiValue::Text(attachment().name))],
                                 )
                                 .into(),
@@ -322,37 +324,45 @@ fn preview(
             format!("draft-image-{}", attachment.occurrence),
             ImageRequest::new(bytes, attachment.mime_type, attachment.name),
             move || ImageLabels {
-                open: tr(copy, MessageId::SessionImageOpen, &[]),
-                preview: tr(copy, MessageId::SessionImagePreview, &[]),
-                copy: tr(copy, MessageId::SessionImageCopy, &[]),
-                close: tr(copy, MessageId::SessionImageClose, &[]),
-                loading: tr(copy, MessageId::SessionImageLoading, &[]),
-                unavailable: tr(copy, MessageId::SessionImageReadFailed, &[]),
-                zoom_in: tr(copy, MessageId::SessionImageZoomIn, &[]),
-                zoom_out: tr(copy, MessageId::SessionImageZoomOut, &[]),
-                fit: tr(copy, MessageId::SessionImageFit, &[]),
-                actual_size: tr(copy, MessageId::SessionImageActualSize, &[]),
-                controls_hint: tr(copy, MessageId::SessionImageControlsHint, &[]),
+                open: tr(copy, MessageId::MediaImageOpen, &[]),
+                preview: tr(copy, MessageId::MediaImagePreview, &[]),
+                copy: tr(copy, MessageId::MediaImageCopy, &[]),
+                close: tr(copy, MessageId::MediaImageClose, &[]),
+                loading: tr(copy, MessageId::MediaImageLoading, &[]),
+                unavailable: tr(copy, MessageId::MediaImageReadFailed, &[]),
+                zoom_in: tr(copy, MessageId::MediaImageZoomIn, &[]),
+                zoom_out: tr(copy, MessageId::MediaImageZoomOut, &[]),
+                fit: tr(copy, MessageId::MediaImageFit, &[]),
+                actual_size: tr(copy, MessageId::MediaImageActualSize, &[]),
+                controls_hint: tr(copy, MessageId::MediaImageControlsHint, &[]),
             },
             close,
         );
     }
     let content = match attachment.content {
-        AttachmentContent::Image(_) => {
-            text(move || tr(copy, MessageId::ComposerAttachmentSourceUnavailable, &[]))
-                .text_color(style::color(style::ColorRole::Muted))
-                .into_element()
-        }
+        AttachmentContent::Image(_) => text(move || {
+            tr(
+                copy,
+                crate::i18n::SessionsMessage::ComposerAttachmentSourceUnavailable,
+                &[],
+            )
+        })
+        .text_color(style::color(style::ColorRole::Muted))
+        .into_element(),
         AttachmentContent::Text(file) => text(file.text.to_string())
             .selectable(true)
             .w_full()
             .text_color(style::color(style::ColorRole::Body))
             .into_element(),
-        AttachmentContent::Loading => {
-            text(move || tr(copy, MessageId::ComposerAttachmentLoading, &[]))
-                .text_color(style::color(style::ColorRole::Muted))
-                .into_element()
-        }
+        AttachmentContent::Loading => text(move || {
+            tr(
+                copy,
+                crate::i18n::SessionsMessage::ComposerAttachmentLoading,
+                &[],
+            )
+        })
+        .text_color(style::color(style::ColorRole::Muted))
+        .into_element(),
         AttachmentContent::Failed(_) => style::icon("triangle-alert")
             .text_color(style::color(style::ColorRole::Danger))
             .into_element(),
@@ -383,7 +393,11 @@ fn preview(
                     )
                     .on_press(close)
                     .child(text(move || {
-                        tr(copy, MessageId::ComposerAttachmentClosePreview, &[])
+                        tr(
+                            copy,
+                            crate::i18n::SessionsMessage::ComposerAttachmentClosePreview,
+                            &[],
+                        )
                     })),
                 )
                 .child(
@@ -398,7 +412,7 @@ fn preview(
 
 pub(super) fn add_button(
     copy: Translations,
-    label: MessageId,
+    label: crate::i18n::SessionsMessage,
     unavailable: Memo<bool>,
 ) -> ButtonElement {
     ui_kit::button::with_availability(crate::style::composer_attach_action(), unavailable)
@@ -414,60 +428,68 @@ pub(super) fn add(state: Composer, copy: Translations) -> impl IntoElement {
         busy.get() || (skin.attachment_add_disabled() && !skin.ordinary_edit_transient_for_add())
     });
     let notify = use_context::<ComposerFeedback>();
-    add_button(copy, MessageId::ComposerAttachmentAdd, unavailable)
-        .disabled(move || {
-            #[cfg(test)]
-            super::probes::attachment();
-            disabled.get()
-        })
-        .on_press(move || {
-            let Some(source) = state.attachment_add_source() else {
-                return;
-            };
-            let request = state.model().with(|model| model.request());
-            let state = state.clone();
-            let notify = notify.clone();
-            busy.set(true);
-            spawn(async move {
-                let result = file_dialog()
-                    .button_label(tr(copy, MessageId::ComposerAttachmentAdd, &[]))
-                    .open_files()
-                    .await;
-                let result = match result {
-                    Ok(paths)
-                        if !paths.is_empty()
-                            && state.model().with(|model| model.request()) == request =>
-                    {
-                        state.import_attachments(
-                            &source,
-                            paths.into_iter().map(AttachmentSource::Path).collect(),
-                        )
-                    }
-                    Ok(paths)
-                        if paths.is_empty()
-                            && state.model().with(|model| model.request()) == request =>
-                    {
-                        Ok(())
-                    }
-                    Ok(_) => Err(tr(
-                        copy,
-                        MessageId::ComposerAttachmentSourceUnavailable,
-                        &[],
-                    )),
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = result {
-                    feedback(
-                        &state,
-                        notify.as_ref(),
-                        copy,
-                        UiText::message(MessageId::ComposerAttachmentFailed)
-                            .with_arg("reason", UiValue::Text(error)),
-                    );
+    add_button(
+        copy,
+        crate::i18n::SessionsMessage::ComposerAttachmentAdd,
+        unavailable,
+    )
+    .disabled(move || {
+        #[cfg(test)]
+        super::probes::attachment();
+        disabled.get()
+    })
+    .on_press(move || {
+        let Some(source) = state.attachment_add_source() else {
+            return;
+        };
+        let request = state.model().with(|model| model.request());
+        let state = state.clone();
+        let notify = notify.clone();
+        busy.set(true);
+        spawn(async move {
+            let result = file_dialog()
+                .button_label(tr(
+                    copy,
+                    crate::i18n::SessionsMessage::ComposerAttachmentAdd,
+                    &[],
+                ))
+                .open_files()
+                .await;
+            let result = match result {
+                Ok(paths)
+                    if !paths.is_empty()
+                        && state.model().with(|model| model.request()) == request =>
+                {
+                    state.import_attachments(
+                        &source,
+                        paths.into_iter().map(AttachmentSource::Path).collect(),
+                    )
                 }
-                busy.try_set(false);
-            });
-        })
+                Ok(paths)
+                    if paths.is_empty()
+                        && state.model().with(|model| model.request()) == request =>
+                {
+                    Ok(())
+                }
+                Ok(_) => Err(tr(
+                    copy,
+                    crate::i18n::SessionsMessage::ComposerAttachmentSourceUnavailable,
+                    &[],
+                )),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                feedback(
+                    &state,
+                    notify.as_ref(),
+                    copy,
+                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentFailed)
+                        .with_arg("reason", UiValue::Text(error)),
+                );
+            }
+            busy.try_set(false);
+        });
+    })
 }
 
 fn feedback(
@@ -500,8 +522,8 @@ pub(super) fn pasted(
                 .map_err(attachment_error)
         })
     } else {
-        Err(UiText::message(
-            MessageId::ComposerAttachmentSourceUnavailable,
+        Err(UiText::from_ref(
+            crate::i18n::SessionsMessage::ComposerAttachmentSourceUnavailable,
         ))
     };
     if let Err(error) = result {
@@ -514,9 +536,11 @@ pub fn attachment_paste_sources(paste: AttachmentPaste) -> Result<Vec<Attachment
     use crate::composer::protocol::PasteFailure;
 
     if let Some(failure) = paste.failure {
-        return Err(UiText::message(match failure {
-            PasteFailure::TooLarge => MessageId::ComposerAttachmentFileLimit,
-            PasteFailure::Unsupported => MessageId::ComposerAttachmentClipboardUnsupported,
+        return Err(UiText::from_ref(match failure {
+            PasteFailure::TooLarge => crate::i18n::SessionsMessage::ComposerAttachmentFileLimit,
+            PasteFailure::Unsupported => {
+                crate::i18n::SessionsMessage::ComposerAttachmentClipboardUnsupported
+            }
         }));
     }
     if !paste.files.is_empty() {
@@ -533,11 +557,14 @@ pub fn attachment_paste_sources(paste: AttachmentPaste) -> Result<Vec<Attachment
     paste
         .image
         .map(|image| vec![AttachmentSource::ClipboardImage(image)])
-        .ok_or_else(|| UiText::message(MessageId::ComposerAttachmentClipboardEmpty))
+        .ok_or_else(|| {
+            UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentClipboardEmpty)
+        })
 }
 
 fn attachment_error(reason: String) -> UiText {
-    UiText::message(MessageId::ComposerAttachmentFailed).with_arg("reason", UiValue::Text(reason))
+    UiText::from_ref(crate::i18n::SessionsMessage::ComposerAttachmentFailed)
+        .with_arg("reason", UiValue::Text(reason))
 }
 
 // Only local absolute file URLs returned by the native clipboard are accepted.

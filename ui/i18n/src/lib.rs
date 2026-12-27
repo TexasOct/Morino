@@ -11,9 +11,11 @@ pub mod plugin;
 mod test_support;
 
 use catalog::Catalog;
-use message::{MessageId, UiText, UiValue};
+use message::{MessageId, MessageRef, PluginMessage, UiText, UiValue};
 use morino_domain::settings::locale::SupportedLocale;
-pub use plugin::PluginCatalog;
+pub use plugin::{
+    PluginCatalog, has_plugin, register_plugin, unregister_plugin, validate_plugin_ftl,
+};
 
 pub struct I18n {
     locale: SupportedLocale,
@@ -41,14 +43,36 @@ impl I18n {
         self.catalog.tr(self.locale, id, args)
     }
 
-    /// Registers an isolated plugin localization catalog (must define at least one language).
-    pub fn register_plugin_catalog(&mut self, plugin_id: &'static str, catalog: PluginCatalog) {
+    /// Registers an isolated plugin localization catalog on this instance
+    /// (overrides any global registration with the same `plugin_id`).
+    pub fn register_plugin_catalog(
+        &mut self,
+        plugin_id: impl Into<String>,
+        catalog: PluginCatalog,
+    ) {
         self.catalog.register_plugin_catalog(plugin_id, catalog);
     }
 
     /// Formats a message key from a registered plugin catalog for the active locale.
     pub fn tr_plugin(&mut self, plugin_id: &str, key: &str, args: &[(&str, UiValue)]) -> String {
         self.catalog.tr_plugin(self.locale, plugin_id, key, args)
+    }
+
+    /// Formats either a core [`MessageId`] or a plugin-owned [`MessageRef`].
+    pub fn tr_ref(&mut self, msg: impl Into<MessageRef>, args: &[(&str, UiValue)]) -> String {
+        self.catalog.tr_ref(self.locale, msg.into(), args)
+    }
+
+    /// Formats a typed plugin message defined with [`plugin_messages!`].
+    pub fn tr_plugin_msg<M: PluginMessage>(&mut self, msg: M, args: &[(&str, UiValue)]) -> String {
+        self.catalog
+            .tr_plugin(self.locale, M::PLUGIN_ID, msg.key(), args)
+    }
+
+    /// Formats a string key by checking core messages, optional `plugin:key`
+    /// namespaces, and finally registered plugin catalogs (both Rust and TS).
+    pub fn tr_key(&mut self, key: &str, args: &[(&str, UiValue)]) -> String {
+        self.catalog.tr_key(self.locale, key, args)
     }
 
     pub fn render(&mut self, text: &UiText) -> String {

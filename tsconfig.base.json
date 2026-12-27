@@ -14,7 +14,7 @@
         "./apps/morino-client/views/*"
       ],
       "@morino/kit": [
-        "./packages/kit/src/index.ts"
+        "./ui/kit/tsx/index.ts"
       ],
       "@morino/plugin-browser": [
         "./plugins/browser/tsx/index.tsx"
@@ -28,14 +28,11 @@
       "@morino/plugin-sessions": [
         "./plugins/sessions/tsx/index.tsx"
       ],
-      "@morino/plugin-settings": [
-        "./plugins/settings/tsx/index.tsx"
-      ],
       "@morino/plugin-terminal": [
         "./plugins/terminal/tsx/index.tsx"
       ],
       "@morino/sdk": [
-        "./packages/sdk/src/index.ts"
+        "./plugins/plugin-sdk/tsx/index.ts"
       ],
       "@morino/plugin-pure-tsx": [
         "./plugins/pure-tsx/tsx/index.tsx"

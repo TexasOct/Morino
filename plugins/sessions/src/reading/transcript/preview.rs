@@ -1,8 +1,7 @@
 //! Passive first paint of a previously visible, verified excerpt.
 use std::{cell::Cell, sync::Arc};
 
-use morino_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
-use morino_ui_message::{
+use crate::message::{
     style::{
         dimension::{
             MOBILE_REPLY_GAP, REPLY_GAP, USER_MESSAGE_FRACTION, USER_MESSAGE_INSET_X,
@@ -12,6 +11,7 @@ use morino_ui_message::{
     },
     transcripts::{CapturedViewport, ProseSpeaker},
 };
+use morino_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
 use nsh_core::prelude::*;
 
 pub fn captured_reading(
@@ -63,7 +63,7 @@ pub fn captured_reading(
                                     column.child(
                                         text(block.text.to_string())
                                             .modern_type(if user {
-                                                morino_ui_message::style::typography::USER_MESSAGE
+                                                crate::message::style::typography::USER_MESSAGE
                                             } else {
                                                 typography::BODY
                                             })
@@ -71,8 +71,8 @@ pub fn captured_reading(
                                                 move || user,
                                                 |s| {
                                                     s.font_weight(
-                                                    morino_ui_message::style::weight::USER_MESSAGE,
-                                                )
+                                                        crate::message::style::weight::USER_MESSAGE,
+                                                    )
                                                 },
                                             )
                                             .text_color(style::color(if user {

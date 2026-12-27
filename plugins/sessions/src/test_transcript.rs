@@ -1,5 +1,4 @@
-use morino_domain::session::message::MessageRole;
-use morino_ui_message::{
+use crate::message::{
     groups::ActivityGroups,
     input::{TranscriptRead, TranscriptRevision},
     locale::SessionLocale,
@@ -7,6 +6,7 @@ use morino_ui_message::{
     rows,
     rows::TranscriptRow,
 };
+use morino_domain::session::message::MessageRole;
 use serde_json::Value;
 
 pub(crate) fn projected_with_roles(

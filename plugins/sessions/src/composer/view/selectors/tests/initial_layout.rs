@@ -2,7 +2,7 @@
 use std::{cell::RefCell, collections::HashMap};
 
 use morino_domain::settings::locale::SupportedLocale;
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 use nsh_core::{EventKind, EventPayload, Size};
 
 use super::*;

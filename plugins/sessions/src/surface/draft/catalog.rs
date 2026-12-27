@@ -15,7 +15,7 @@ use morino_api::{
     snapshots::ProjectAgentSettings,
     workspace::drafts::WorkspaceDraftTarget,
 };
-use morino_i18n::{I18n, message::MessageId};
+use morino_plugin_sdk::i18n::I18n;
 use morino_ui_kit::{self as ui_kit, design::FeedbackLevel, style};
 use morino_ui_surface::plugin::{FailureDisposition, HostBridge, HostCommand, RequestKind};
 use nsh_core::prelude::*;
@@ -46,8 +46,9 @@ pub struct DraftCatalog {
     pub branches: Rc<Branches>,
 }
 type Locale = ReadSignal<Rc<RefCell<I18n>>>;
-fn tr(copy: Locale, id: MessageId) -> String {
-    copy.with(|i| i.borrow_mut().tr(id, &[]))
+fn tr(copy: Locale, id: impl Into<morino_plugin_sdk::i18n::message::MessageRef>) -> String {
+    let id = id.into();
+    copy.with(|i| i.borrow_mut().tr_ref(id, &[]))
 }
 
 #[derive(Clone)]
@@ -386,12 +387,14 @@ impl Controls {
         let copy = self.copy;
         let note = computed(move || match self.discovery.get() {
             Discovery::Failed(_) => None,
-            Discovery::Ready(_) if self.target.get().is_none() => {
-                Some(tr(copy, MessageId::WorkspaceDraftUnavailable))
-            }
-            Discovery::Ready(_) if images.get() && self.initial(true).is_none() => {
-                Some(tr(copy, MessageId::WorkspaceDraftSendImageModel))
-            }
+            Discovery::Ready(_) if self.target.get().is_none() => Some(tr(
+                copy,
+                crate::i18n::SessionsMessage::WorkspaceDraftUnavailable,
+            )),
+            Discovery::Ready(_) if images.get() && self.initial(true).is_none() => Some(tr(
+                copy,
+                crate::i18n::SessionsMessage::WorkspaceDraftSendImageModel,
+            )),
             _ => None,
         });
         when(
@@ -463,15 +466,17 @@ impl Controls {
                 copy,
                 PickerSearch::new(),
                 move || loading() || unavailable(),
-                move || tr(copy, MessageId::WorkspaceDraftAgent),
+                move || tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftAgent),
                 move || {
                     if loading() {
-                        tr(copy, MessageId::ComposerLoadingChoices)
+                        tr(copy, crate::i18n::SessionsMessage::ComposerLoadingChoices)
                     } else {
                         target
                             .get()
                             .map(|t| agent_label(&t.agent))
-                            .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftAgent))
+                            .unwrap_or_else(|| {
+                                tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftAgent)
+                            })
                     }
                 },
                 move || agent_choices(discovery, &self, copy),
@@ -498,10 +503,10 @@ impl Controls {
                 ComposerPickerKind::Agent => target
                     .get()
                     .map(|t| agent_label(&t.agent))
-                    .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftAgent)),
+                    .unwrap_or_else(|| tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftAgent)),
                 ComposerPickerKind::Model => discovery
                     .with(|d| model_value(d, target.get().as_ref()))
-                    .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftModel)),
+                    .unwrap_or_else(|| tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftModel)),
                 ComposerPickerKind::Options => discovery
                     .with(|d| options_value(d, target.get().as_ref()))
                     .unwrap_or_default(),
@@ -509,7 +514,9 @@ impl Controls {
                     .get()
                     .and_then(|t| t.settings.thinking)
                     .map(|s| ThinkingChoice(s).display_label().to_owned())
-                    .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftThinking)),
+                    .unwrap_or_else(|| {
+                        tr(copy, crate::i18n::SessionsMessage::WorkspaceDraftThinking)
+                    }),
             },
             move || match kind {
                 ComposerPickerKind::Agent => agent_choices(discovery, &self, copy),

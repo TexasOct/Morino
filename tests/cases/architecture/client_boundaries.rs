@@ -18,7 +18,7 @@ fn tsx_host_actions_cover_rust_host_commands() {
 
     let root = client_root().join("../..");
     let rust = source(&root.join("ui/surface/src/plugin/command.rs"));
-    let sdk = source(&root.join("packages/sdk/src/actions.ts"));
+    let sdk = source(&root.join("plugins/plugin-sdk/tsx/actions.ts"));
     let dispatcher = source(&client_root().join("views/host/defaults.ts"));
     let shell = source(&client_root().join("views/host/shellDefaults.ts"));
     let variants = rust
@@ -447,8 +447,8 @@ fn sessions_console_uses_shared_core_and_generic_bridge_only() {
             surface.push_str(&source(&file));
         }
     }
-    let sdk_services = source(&root.join("packages/sdk/src/services.ts"));
-    let sdk_actions = source(&root.join("packages/sdk/src/actions.ts"));
+    let sdk_services = source(&root.join("plugins/plugin-sdk/tsx/services.ts"));
+    let sdk_actions = source(&root.join("plugins/plugin-sdk/tsx/actions.ts"));
     assert!(
         tsx.contains("CorePanelHost"),
         "sessions panel must mount the generic core host"
@@ -468,8 +468,9 @@ fn sessions_console_uses_shared_core_and_generic_bridge_only() {
     assert!(core.contains("SurfaceCore") && core.contains("ClientCore"));
     assert!(surface.contains("FrameLayoutDocument") && surface.contains("close_queue"));
     assert!(
-        sdk_services.contains("from \"morino-client/native\""),
-        "SDK workspace snapshot definitions must bind from Rust"
+        sdk_services.contains("from \"morino-plugin-sdk/native\"")
+            && !sdk_services.contains("from \"morino-client/native\""),
+        "SDK workspace snapshot definitions must bind from morino-plugin-sdk/native without depending on morino-client/native"
     );
     assert!(sdk_actions.contains("from \"morino-plugin-sdk/native\""));
 }
@@ -489,7 +490,7 @@ fn tsx_frontend_state_uses_one_root_store_and_shared_rust_contracts() {
     assert!(frame_store.contains("defineFrontendSlice(\"surface\""));
     assert!(defaults.contains("dispatchFrontendAction"));
     let root = client_root().join("../..");
-    let sdk_actions = source(&root.join("packages/sdk/src/actions.ts"));
+    let sdk_actions = source(&root.join("plugins/plugin-sdk/tsx/actions.ts"));
     assert!(
         sdk_actions.contains("ActionKind")
             && sdk_actions.contains("from \"morino-plugin-sdk/native\""),
@@ -500,27 +501,79 @@ fn tsx_frontend_state_uses_one_root_store_and_shared_rust_contracts() {
 #[test]
 fn ts_kit_and_sdk_export_directly_from_rust_crates() {
     let root = client_root().join("../..");
-    for rel in [
-        "packages/kit/src/tokens.ts",
-        "packages/kit/src/material.ts",
-        "packages/kit/src/Icon.tsx",
+    assert!(
+        !root.join("packages").exists(),
+        "standalone packages/ directory must stay retired; co-locate under ui/kit/tsx and plugins/plugin-sdk/tsx"
+    );
+    let kit_index = source(&root.join("ui/kit/tsx/index.ts"));
+    assert!(
+        kit_index.contains("from \"morino-ui-kit/native\""),
+        "ui/kit/tsx/index.ts must re-export components from morino-ui-kit/native"
+    );
+    for component in [
+        "ActionSheet",
+        "Badge",
+        "BrandLogo",
+        "Button",
+        "Card",
+        "Field",
+        "FileIcon",
+        "FolderIcon",
+        "Icon",
+        "IconButton",
+        "ListRow",
+        "Spinner",
+        "StatusDot",
     ] {
-        let text = source(&root.join(rel));
         assert!(
-            text.contains("from \"morino-ui-kit/native\""),
-            "{rel} must export directly from morino-ui-kit/native"
+            kit_index.contains(component),
+            "ui/kit/tsx/index.ts must export {component}"
+        );
+    }
+    let kit_tokens = source(&root.join("ui/kit/tsx/tokens.ts"));
+    assert!(
+        kit_tokens.contains("from \"morino-ui-kit/native\""),
+        "ui/kit/tsx/tokens.ts must export directly from morino-ui-kit/native"
+    );
+    for retired in [
+        "ui/kit/tsx/ActionSheet.tsx",
+        "ui/kit/tsx/Badge.tsx",
+        "ui/kit/tsx/Button.tsx",
+        "ui/kit/tsx/Card.tsx",
+        "ui/kit/tsx/Field.tsx",
+        "ui/kit/tsx/Icon.tsx",
+        "ui/kit/tsx/IconButton.tsx",
+        "ui/kit/tsx/SectionHeader.tsx",
+        "ui/kit/tsx/Spinner.tsx",
+        "ui/kit/tsx/Switch.tsx",
+        "ui/kit/tsx/material.ts",
+        "ui/kit/tsx/responsive.ts",
+    ] {
+        assert!(
+            !root.join(retired).exists(),
+            "{retired} must stay retired; use morino-ui-kit/native"
         );
     }
     for rel in [
-        "packages/sdk/src/actions.ts",
-        "packages/sdk/src/context.ts",
-        "packages/sdk/src/contributions.ts",
-        "packages/sdk/src/lifecycle.ts",
+        "plugins/plugin-sdk/tsx/actions.ts",
+        "plugins/plugin-sdk/tsx/services.ts",
+        "plugins/plugin-sdk/tsx/plugin.ts",
+        "plugins/plugin-sdk/tsx/index.ts",
     ] {
         let text = source(&root.join(rel));
         assert!(
             text.contains("from \"morino-plugin-sdk/native\""),
             "{rel} must export directly from morino-plugin-sdk/native"
+        );
+    }
+    for retired in [
+        "plugins/plugin-sdk/tsx/context.ts",
+        "plugins/plugin-sdk/tsx/contributions.ts",
+        "plugins/plugin-sdk/tsx/lifecycle.ts",
+    ] {
+        assert!(
+            !root.join(retired).exists(),
+            "{retired} must stay retired; consolidated into plugin.ts and morino-plugin-sdk/native"
         );
     }
     assert!(
@@ -531,6 +584,79 @@ fn ts_kit_and_sdk_export_directly_from_rust_crates() {
         !client_root().join("views/ui/Icon.tsx").exists(),
         "client Icon shim must stay retired; use @morino/kit"
     );
+
+    let cargo_toml = source(&root.join("Cargo.toml"));
+    let workspace_version = cargo_toml
+        .split_once("[workspace.package]")
+        .and_then(|(_, rest)| {
+            rest.lines()
+                .find_map(|line| line.trim().strip_prefix("version"))
+        })
+        .and_then(|rest| rest.trim().strip_prefix('='))
+        .map(|value| value.trim().trim_matches('"'))
+        .expect("[workspace.package].version in Cargo.toml");
+
+    for (dir, pkg_name, specifier) in [
+        ("ui/kit", "@morino/kit", "morino-ui-kit/native"),
+        (
+            "plugins/plugin-sdk",
+            "@morino/sdk",
+            "morino-plugin-sdk/native",
+        ),
+    ] {
+        let pkg_dir = root.join(dir);
+        let pkg_json: serde_json::Value =
+            serde_json::from_str(&source(&pkg_dir.join("package.json")))
+                .unwrap_or_else(|err| panic!("valid {dir}/package.json: {err}"));
+        assert_eq!(pkg_json["name"].as_str(), Some(pkg_name));
+        assert_ne!(
+            pkg_json["private"].as_bool(),
+            Some(true),
+            "{dir}/package.json must stay publishable (not private: true)"
+        );
+        assert_eq!(
+            pkg_json["version"].as_str(),
+            Some(workspace_version),
+            "{dir}/package.json version must match [workspace.package].version"
+        );
+        assert_eq!(
+            pkg_json["exports"]["."]["default"].as_str(),
+            Some("./tsx/index.ts")
+        );
+        assert_eq!(
+            pkg_json["exports"]["."]["types"].as_str(),
+            Some("./types/index.d.ts")
+        );
+        let files: Vec<&str> = pkg_json["files"]
+            .as_array()
+            .expect("package.json files array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        for required in ["tsx", "types", "nsh.json", "README.md"] {
+            assert!(
+                files.contains(&required),
+                "{dir}/package.json files must include {required}"
+            );
+        }
+
+        let nsh_json: serde_json::Value = serde_json::from_str(&source(&pkg_dir.join("nsh.json")))
+            .unwrap_or_else(|err| panic!("valid {dir}/nsh.json: {err}"));
+        assert_eq!(nsh_json["name"].as_str(), Some(pkg_name));
+        assert_eq!(nsh_json["exports"][pkg_name].as_str(), Some("tsx/index.ts"));
+
+        let types_index = source(&pkg_dir.join("types/index.d.ts"));
+        assert!(
+            types_index.contains("./native.d.ts") && types_index.contains("../tsx/index"),
+            "{dir}/types/index.d.ts must reference ./native.d.ts and re-export ../tsx/index"
+        );
+
+        let types_native = source(&pkg_dir.join("types/native.d.ts"));
+        assert!(
+            types_native.contains(&format!("declare module \"{specifier}\"")),
+            "{dir}/types/native.d.ts must declare module \"{specifier}\""
+        );
+    }
 }
 
 fn production_files_with_suffix(root: &Path, suffixes: &[&str]) -> Vec<PathBuf> {

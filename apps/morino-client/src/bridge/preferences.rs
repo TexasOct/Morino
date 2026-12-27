@@ -176,45 +176,45 @@ impl MorinoPreferences {
     /// Persists appearance mode (`system`, `light`, or `dark`) and updates the NSH color scheme.
     pub fn set_appearance(appearance: String, cx: &mut ModuleCx) -> PreferencesSnapshot {
         let parsed = parse_appearance(&appearance);
-        let (core, settings) = settings_core();
+        let (_core, settings) = settings_core();
         settings.select_appearance(parsed);
         cx.set_color_scheme(match parsed {
             AppearancePreference::System => Appearance::System,
             AppearancePreference::Light => Appearance::Light,
             AppearancePreference::Dark => Appearance::Dark,
         });
-        to_snapshot(&current_preferences(&core))
+        to_snapshot(&settings.preference_snapshot())
     }
 
     /// Persists the Dia theme preset and updates live NSH design tokens.
     pub fn set_preset(preset: String, _cx: &mut ModuleCx) -> PreferencesSnapshot {
         let parsed = parse_preset(&preset);
-        let (core, settings) = settings_core();
+        let (_core, settings) = settings_core();
         settings.select_preset(parsed);
         nsh_core::element::set_tokens(style::tokens_for_preset(Some(parsed)));
-        to_snapshot(&current_preferences(&core))
+        to_snapshot(&settings.preference_snapshot())
     }
 
     /// Persists locale preference (`system`, `en-US`, or `zh-CN`) and refreshes `MorinoI18n`.
     pub fn set_locale(locale: String, _cx: &mut ModuleCx) -> PreferencesSnapshot {
         let parsed = parse_locale_preference(&locale);
-        let (core, settings) = settings_core();
+        let (_core, settings) = settings_core();
         settings.select_locale(parsed);
         i18n::set_active_locale_preference(parsed);
-        to_snapshot(&current_preferences(&core))
+        to_snapshot(&settings.preference_snapshot())
     }
 
     /// Persists window vibrancy material toggle and tint intensity (`0`..=`100`).
     pub fn set_material(enabled: bool, intensity: u32, _cx: &mut ModuleCx) -> PreferencesSnapshot {
         let clamped = intensity.min(100) as u8;
-        let (core, settings) = settings_core();
+        let (_core, settings) = settings_core();
         let materials = MaterialPreferences {
             enabled,
             intensity: MaterialIntensity::new(clamped).unwrap_or_default(),
         };
         settings.select_material_enabled(enabled);
         settings.select_material_intensity(materials.intensity);
-        to_snapshot(&current_preferences(&core))
+        to_snapshot(&settings.preference_snapshot())
     }
 
     /// Persists UI and monospace font families and sizes.
@@ -225,7 +225,7 @@ impl MorinoPreferences {
         mono_size: f64,
         _cx: &mut ModuleCx,
     ) -> PreferencesSnapshot {
-        let (core, settings) = settings_core();
+        let (_core, settings) = settings_core();
         let ui_clean = ui_family.trim();
         let mono_clean = mono_family.trim();
         let ui = (!ui_clean.is_empty() && ui_clean != "system-ui").then(|| ui_clean.to_owned());
@@ -238,7 +238,7 @@ impl MorinoPreferences {
         settings.select_font_size(FontTarget::Ui, Some(ui_size_value));
         settings.select_font_size(FontTarget::Terminal, Some(mono_clamped));
         settings.select_font_size(FontTarget::File, Some(mono_clamped));
-        to_snapshot(&current_preferences(&core))
+        to_snapshot(&settings.preference_snapshot())
     }
 
     /// Validates and persists global shortcut overrides; returns None on invalid/conflicting strokes.
@@ -346,12 +346,12 @@ impl MorinoPreferences {
         dark: String,
         _cx: &mut ModuleCx,
     ) -> PreferencesSnapshot {
-        let (core, settings) = settings_core();
+        let (_core, settings) = settings_core();
         let light_opt = (!light.trim().is_empty()).then(|| light.trim().to_owned());
         let dark_opt = (!dark.trim().is_empty()).then(|| dark.trim().to_owned());
         settings.select_syntax(false, light_opt);
         settings.select_syntax(true, dark_opt);
-        to_snapshot(&current_preferences(&core))
+        to_snapshot(&settings.preference_snapshot())
     }
 }
 

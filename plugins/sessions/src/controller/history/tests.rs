@@ -617,10 +617,10 @@ fn reaching_the_live_tail_keeps_the_paged_window() {
         pager
             .navigate(
                 &key,
-                morino_ui_message::navigation::NavigationIntent {
+                crate::message::navigation::NavigationIntent {
                     namespace: 0,
                     sequence,
-                    action: morino_ui_message::navigation::Navigation::Follow(true),
+                    action: crate::message::navigation::Navigation::Follow(true),
                 },
             )
             .unwrap()
@@ -647,10 +647,10 @@ fn reaching_the_live_tail_keeps_the_paged_window() {
         pager
             .navigate(
                 &key,
-                morino_ui_message::navigation::NavigationIntent {
+                crate::message::navigation::NavigationIntent {
                     namespace: 0,
                     sequence: 3,
-                    action: morino_ui_message::navigation::Navigation::JumpLatest,
+                    action: crate::message::navigation::Navigation::JumpLatest,
                 }
             )
             .unwrap()
@@ -677,10 +677,10 @@ fn jump_latest_preserves_committed_entries_when_pages_are_unsupported_and_unpage
         pager
             .navigate(
                 &key,
-                morino_ui_message::navigation::NavigationIntent {
+                crate::message::navigation::NavigationIntent {
                     namespace: 0,
                     sequence: 9,
-                    action: morino_ui_message::navigation::Navigation::JumpLatest,
+                    action: crate::message::navigation::Navigation::JumpLatest,
                 }
             )
             .unwrap()

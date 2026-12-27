@@ -10,20 +10,24 @@ use nsh_core::{element::Registry, prelude::*};
 
 pub mod context;
 pub mod contracts;
+pub mod i18n;
 pub mod native;
 
 pub use context::RustHostContext;
 pub use contracts::{
-    ActionKind, AddMenuSection, CloseChoice, LifecycleEvent, PaneHeaderDividerMode,
-    PanelDragPolicy, PanelMountMode, PanelSlot, PanelStatus, PreferenceAppearance,
-    SettingsCategoryKind, SplitEdge, ToastLevel, WindowCloseKind,
+    ActionKind, AddMenuSection, CloseChoice, HostSummary, LifecycleEvent, PaneHeaderDividerMode,
+    PanelDragPolicy, PanelMountMode, PanelSlot, PanelStatus, PreferenceAppearance, ProjectSummary,
+    SettingsCategoryKind, SplitEdge, ToastLevel, WindowCloseKind, WorkspaceSnapshot,
+    WorkspaceSummary,
 };
+pub use morino_i18n::plugin_messages;
 pub use native::NativeComponentRegistrar;
 
 /// Shared plugin SDK contracts exported as `morino-plugin-sdk/native`.
 #[nsh_core::prelude::native_module("morino-plugin-sdk/native")]
 pub fn native(registry: &mut Registry) {
     contracts::register(registry);
+    i18n::register(registry);
 }
 
 /// Minimal backend capability descriptor exposed to TSX for optional Rust validation.

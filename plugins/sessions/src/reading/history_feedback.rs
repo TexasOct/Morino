@@ -2,14 +2,13 @@
 
 use std::time::Duration;
 
-use morino_i18n::message::MessageId;
+use crate::message::style::typography::TOOL_META;
 use morino_ui_kit::{
     self as ui_kit,
     badge::BadgeTone,
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, space},
 };
-use morino_ui_message::style::typography::TOOL_META;
 use nsh_core::{element::timer, prelude::*};
 
 use crate::reading::transcript::{HistoryLoad, PagingFeedback};
@@ -62,7 +61,10 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                             .role(AccessibilityRole::Progressbar)
                             .label(move || {
                                 copy.with(|i18n| {
-                                    i18n.borrow_mut().tr(MessageId::SessionHistoryLoading, &[])
+                                    i18n.borrow_mut().tr_ref(
+                                        crate::i18n::SessionsMessage::SessionHistoryLoading,
+                                        &[],
+                                    )
                                 })
                             })
                             .child(
@@ -113,7 +115,8 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                     .child(
                         text(move || {
                             copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::SessionHistoryFailed, &[])
+                                i18n.borrow_mut()
+                                    .tr_ref(crate::i18n::SessionsMessage::SessionHistoryFailed, &[])
                             })
                         })
                         .modern_type(TOOL_META)
@@ -141,7 +144,10 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                         ui_kit::badge::pill(BadgeTone::Warning).child(
                             text(move || {
                                 copy.with(|i18n| {
-                                    i18n.borrow_mut().tr(MessageId::SessionHistoryGap, &[])
+                                    i18n.borrow_mut().tr_ref(
+                                        crate::i18n::SessionsMessage::SessionHistoryGap,
+                                        &[],
+                                    )
                                 })
                             })
                             .text_color(style::color(ColorRole::Body))

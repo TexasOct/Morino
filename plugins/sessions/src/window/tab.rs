@@ -5,7 +5,7 @@
 //! shows: an observed row wins once it is not loading history, a saved label
 //! carries a cold or still-loading session.
 use morino_api::{Command, ServiceId, SessionKey, WorkspaceKey};
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
@@ -120,9 +120,10 @@ impl SessionTab {
         let raw = self.close_title();
         if raw.trim().is_empty() || raw == "Untitled session" {
             match self.copy {
-                Some(copy) => {
-                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionsUntitled, &[]))
-                }
+                Some(copy) => copy.with(|i18n| {
+                    i18n.borrow_mut()
+                        .tr_ref(crate::i18n::SessionsMessage::SessionsUntitled, &[])
+                }),
                 None => raw,
             }
         } else {
@@ -156,15 +157,15 @@ impl SessionTab {
                 self.copy.map(|copy| {
                     copy.with(|i18n| {
                         i18n.borrow_mut()
-                            .tr(morino_ui_message::locale::runtime(state), &[])
+                            .tr_ref(crate::message::locale::runtime(state), &[])
                     })
                 })
             })
             .unwrap_or_default();
         match self.copy {
             Some(copy) => copy.with(|i18n| {
-                i18n.borrow_mut().tr(
-                    MessageId::SessionsOpen,
+                i18n.borrow_mut().tr_ref(
+                    crate::i18n::SessionsMessage::SessionsOpen,
                     &[
                         ("title", UiValue::Text(title)),
                         ("state", UiValue::Text(status)),
@@ -200,7 +201,7 @@ pub fn validate_session_title(name: &str) -> Result<(), RenameError> {
 pub fn close_summary(count: usize) -> Option<ClosePromptItem> {
     (count > 0).then(|| ClosePromptItem {
         weight: 10,
-        label: UiText::message(MessageId::WorkspaceCloseCountSessions)
+        label: UiText::from_ref(crate::i18n::SessionsMessage::WorkspaceCloseCountSessions)
             .with_arg("count", UiValue::Unsigned(count as u64)),
     })
 }
@@ -252,12 +253,14 @@ impl RenameCapture {
 /// Confirmation copy for stopping a running session.
 pub fn session_close_prompt(title: &str) -> ClosePrompt {
     ClosePrompt::new(
-        UiText::message(MessageId::SessionConfirmCloseTitle)
+        UiText::from_ref(crate::i18n::SessionsMessage::SessionConfirmCloseTitle)
             .with_arg("title", UiValue::Text(title.to_owned())),
-        UiText::message(MessageId::NoticeStopAndClose),
-        UiText::message(MessageId::WindowCloseCancel),
+        UiText::from_ref(crate::i18n::SessionsMessage::NoticeStopAndClose),
+        UiText::message(MessageId::CommonCancel),
     )
-    .with_detail(UiText::message(MessageId::SessionConfirmCloseDetail))
+    .with_detail(UiText::from_ref(
+        crate::i18n::SessionsMessage::SessionConfirmCloseDetail,
+    ))
 }
 
 #[cfg(test)]

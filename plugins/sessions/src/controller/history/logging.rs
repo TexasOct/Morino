@@ -3,11 +3,11 @@
 //! Events carry only structural counts, reviewed labels and opaque identity
 //! references. Bodies, cursors, views and error text never enter a field.
 
+use crate::message::transcripts::HistoryJoin;
 use morino_api::{ErrorCode, ServiceId, SessionKey};
 use morino_logging::{
     EventFields, EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger,
 };
-use morino_ui_message::transcripts::HistoryJoin;
 
 use super::ProjectionSummary;
 
@@ -500,6 +500,10 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use crate::message::{
+        navigation::{Navigation, NavigationIntent, NavigationView},
+        rows::TranscriptRow,
+    };
     use morino_api::{
         Backend, BackendError, BackendHandle, BackendId, Cancellation, Capabilities, Command,
         CommandResult, ErrorCode, LocalLifetimePolicy, MessageKey, Query, QueryResult,
@@ -521,10 +525,6 @@ mod tests {
         workspace::WorkspaceId,
     };
     use morino_logging::{Level, Logger, LoggingGuard, LoggingOptions};
-    use morino_ui_message::{
-        navigation::{Navigation, NavigationIntent, NavigationView},
-        rows::TranscriptRow,
-    };
     use serde_json::{Value, json};
 
     use super::{

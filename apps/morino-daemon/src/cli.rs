@@ -265,7 +265,11 @@ fn resolve(
                             let provider = relay.provider.trim().to_ascii_lowercase();
                             if !matches!(
                                 provider.as_str(),
-                                "morino" | "relay" | "cloudflare" | "cloudflare_worker" | "tailscale"
+                                "morino"
+                                    | "relay"
+                                    | "cloudflare"
+                                    | "cloudflare_worker"
+                                    | "tailscale"
                             ) {
                                 bail!(
                                     "unsupported relay provider `{}`; expected `morino` or `tailscale`",

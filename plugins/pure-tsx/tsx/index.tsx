@@ -48,7 +48,7 @@ function SampleNotesPanel(props: { ctx: PanelRenderContext }) {
           label="Scratchpad Note (HostContext.storage)"
           value={note()}
           placeholder="Write a note with zero Rust code..."
-          onChange={note.set}
+          onChange={(e) => note.set(e.value)}
           onSubmit={saveNote}
         />
         <View class="flex-row items-center justify-between">

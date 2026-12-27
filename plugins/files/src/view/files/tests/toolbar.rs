@@ -2,7 +2,7 @@ use morino_domain::settings::file_tree::{
     FileTreePreferenceChange, FileTreeSortDirection as SortDirection,
     FileTreeSortField as SortField,
 };
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 
 use super::*;
 
@@ -120,8 +120,11 @@ fn unsupported_folder_reason_tracks_locale_on_the_same_disabled_control() {
     let mut chinese_copy = I18n::new(SupportedLocale::ZhCn);
     let chinese = format!(
         "{} · {}",
-        chinese_copy.tr(MessageId::FileNewFolder, &[]),
-        chinese_copy.tr(MessageId::FileCreateDirectoryUnsupported, &[])
+        chinese_copy.tr_ref(crate::i18n::FilesMessage::FileNewFolder, &[]),
+        chinese_copy.tr_ref(
+            crate::i18n::FilesMessage::FileCreateDirectoryUnsupported,
+            &[]
+        )
     );
     assert_eq!(ui.target(&chinese), folder);
     assert!(chinese.contains("暂不支持"));
@@ -269,9 +272,9 @@ fn public_new_file_captures_root_folder_and_clicked_file_lexical_parent() {
     CREATED.with(|s| assert_eq!(s.borrow().len(), 3));
     FEEDBACK.with(|s| {
         assert!(
-            s.borrow()
-                .iter()
-                .any(|t| t == &UiText::message(MessageId::FileCreateSelectionStale))
+            s.borrow().iter().any(
+                |t| t == &UiText::from_ref(crate::i18n::FilesMessage::FileCreateSelectionStale)
+            )
         )
     });
     INTENTS.with(|s| {

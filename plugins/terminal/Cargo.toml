@@ -14,7 +14,6 @@ base64.workspace             = true
 image.workspace              = true
 morino-api.workspace         = true
 morino-domain.workspace      = true
-morino-i18n.workspace        = true
 morino-logging.workspace     = true
 morino-paths.workspace       = true
 morino-plugin-sdk.workspace  = true

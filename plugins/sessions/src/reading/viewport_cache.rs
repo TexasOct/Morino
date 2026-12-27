@@ -16,9 +16,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use crate::message::{navigation::ViewportAnchor, transcripts::CapturedViewport};
 use morino_api::{SessionKey, snapshots::ViewportSource};
 use morino_ui_core::store::private::{PrivateBlobStore, hex_digest};
-use morino_ui_message::{navigation::ViewportAnchor, transcripts::CapturedViewport};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 
@@ -307,7 +307,7 @@ fn trim(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) -> Vec<u8> {
 
 #[cfg(test)]
 fn fixture_preview(key: SessionKey, service: morino_api::ServiceId, since: Instant) -> Preview {
-    use morino_ui_message::transcripts::{CapturedProse, CapturedRow, ProseLocation, ProseSpeaker};
+    use crate::message::transcripts::{CapturedProse, CapturedRow, ProseLocation, ProseSpeaker};
     let anchor = ProseLocation {
         entry_id: "cached-entry".into(),
         block_index: 0,

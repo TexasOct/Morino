@@ -2,7 +2,7 @@
 use std::rc::Rc;
 
 use morino_api::SessionKey;
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::{MessageId, UiText};
 use morino_ui_kit::{
     design::FeedbackLevel,
     menu::{fit_menu_body, fit_menu_popup_style, reactive_menu_item_with_leading},
@@ -87,7 +87,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
     let scope = state.scope;
     let store = state.window.store;
     let copy = host.snapshot.locale;
-    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let tr = move |id: crate::i18n::SessionsMessage| copy.with(|i| i.borrow_mut().tr_ref(id, &[]));
     let feedback = host.clone();
     let error = computed(move || store.with(|s| s.error.clone()));
     effect(move || {
@@ -153,7 +153,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
                 })
                 .trigger(
                     style::disclosure_action("chevron-down")
-                        .label(move || tr(MessageId::ShellChooseSession))
+                        .label(move || tr(crate::i18n::SessionsMessage::ShellChooseSession))
                         .disabled_style(move |s| {
                             s.opacity(move || {
                                 style::availability_opacity(choices.with(Vec::is_empty), 1.0)

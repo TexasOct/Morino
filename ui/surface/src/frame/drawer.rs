@@ -1,7 +1,7 @@
 //! The right drawer: segments from the catalog, width from the active spec,
 //! and the docked / overlay / bottom-sheet presentation.
 
-use morino_i18n::message::MessageId;
+use morino_i18n::message::MessageRef;
 use morino_ui_kit::design::{breakpoint::DRAWER_DOCK, dimension::WORKSPACE_MIN};
 
 use crate::{
@@ -30,7 +30,7 @@ impl DrawerLayoutMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawerSegment {
     pub id: &'static str,
-    pub title: MessageId,
+    pub title: MessageRef,
     pub icon: &'static str,
     pub order: i32,
     pub active: bool,

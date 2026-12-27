@@ -1,8 +1,8 @@
 //! Exact-target inspector facts, producer steps and retained child evidence.
 use std::{cell::RefCell, collections::HashSet};
 
+use crate::message::style::typography::TOOL_COMMAND;
 use morino_domain::session::subagents::{SubagentActivity, SubagentNodeKind, SubagentState};
-use morino_i18n::message::MessageId;
 use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
@@ -15,7 +15,6 @@ use morino_ui_kit::{
         weight::MEDIUM,
     },
 };
-use morino_ui_message::style::typography::TOOL_COMMAND;
 use nsh_core::prelude::*;
 
 use super::{
@@ -284,7 +283,7 @@ impl Details {
                         .get()
                         .map_or_else(String::new, |current| current.label)
                 })
-                .modern_type(typography::AGENT_DETAIL_HEADING)
+                .modern_type(crate::style::typography::AGENT_DETAIL_HEADING)
                 .font_weight(MEDIUM)
                 .text_color(style::color(ColorRole::Text)),
             )
@@ -306,20 +305,20 @@ impl Details {
                     .py(px(XS))
                     .bg(style::wash_surface())
                     .rounded(px(DRAWER_GROUP))
-                    .child(self.fact(copy, MessageId::SubagentsDetailRole))
-                    .child(self.fact(copy, MessageId::SubagentsDetailSource))
-                    .child(self.fact(copy, MessageId::SubagentsDetailModel))
-                    .child(self.fact(copy, MessageId::SubagentsDetailProvider))
-                    .child(self.fact(copy, MessageId::SubagentsDetailThinking))
-                    .child(self.fact(copy, MessageId::SubagentsDetailContext)),
+                    .child(self.fact(copy, crate::i18n::SessionsMessage::SubagentsDetailRole))
+                    .child(self.fact(copy, crate::i18n::SessionsMessage::SubagentsDetailSource))
+                    .child(self.fact(copy, crate::i18n::SessionsMessage::SubagentsDetailModel))
+                    .child(self.fact(copy, crate::i18n::SessionsMessage::SubagentsDetailProvider))
+                    .child(self.fact(copy, crate::i18n::SessionsMessage::SubagentsDetailThinking))
+                    .child(self.fact(copy, crate::i18n::SessionsMessage::SubagentsDetailContext)),
             )
             .child(
-                text(move || tr(copy, MessageId::SubagentsProgress))
-                    .modern_type(typography::AGENT_DETAIL_HEADING)
+                text(move || tr(copy, crate::i18n::SessionsMessage::SubagentsProgress))
+                    .modern_type(crate::style::typography::AGENT_DETAIL_HEADING)
                     .font_weight(MEDIUM),
             )
             .child(
-                text(move || tr(copy, MessageId::SubagentsNoSteps))
+                text(move || tr(copy, crate::i18n::SessionsMessage::SubagentsNoSteps))
                     .modern_type(AGENT_STEP)
                     .text_color(style::color(ColorRole::Muted))
                     .style_when(move || !steps.get().is_empty(), |style| style.hidden()),
@@ -395,7 +394,7 @@ impl Details {
                                 composing,
                                 self.tab,
                                 Tab::Details,
-                                MessageId::SessionStructuredDetails,
+                                crate::i18n::SessionsMessage::SessionStructuredDetails,
                                 "info",
                             ))
                             .child(segment(
@@ -403,7 +402,7 @@ impl Details {
                                 composing,
                                 self.tab,
                                 Tab::Task,
-                                MessageId::SubagentsTask,
+                                crate::i18n::SessionsMessage::SubagentsTask,
                                 "file-text",
                             ))
                             .child(segment(
@@ -411,7 +410,7 @@ impl Details {
                                 composing,
                                 self.tab,
                                 Tab::Transcript,
-                                MessageId::SubagentsTranscript,
+                                crate::i18n::SessionsMessage::SubagentsTranscript,
                                 "message-square",
                             ))
                             .child(segment(
@@ -419,7 +418,7 @@ impl Details {
                                 composing,
                                 self.tab,
                                 Tab::Output,
-                                MessageId::SubagentsOutput,
+                                crate::i18n::SessionsMessage::SubagentsOutput,
                                 "file-text",
                             ))
                             .child(segment(
@@ -427,7 +426,7 @@ impl Details {
                                 composing,
                                 self.tab,
                                 Tab::Raw,
-                                MessageId::SubagentsRaw,
+                                crate::i18n::SessionsMessage::SubagentsRaw,
                                 "code",
                             )),
                     ),
@@ -474,7 +473,7 @@ impl Details {
             )
     }
 
-    fn fact(self, copy: SubagentsCopy, label: MessageId) -> impl IntoElement {
+    fn fact(self, copy: SubagentsCopy, label: crate::i18n::SessionsMessage) -> impl IntoElement {
         ui_kit::row::key_value_row(
             move || tr(copy, label),
             move || {
@@ -510,35 +509,42 @@ impl Details {
             return inspection.status.clone();
         }
         if !inspection_available(&source, &selected) {
-            tr(copy, MessageId::SubagentsSnapshotUnavailable)
+            tr(
+                copy,
+                crate::i18n::SessionsMessage::SubagentsSnapshotUnavailable,
+            )
         } else {
             String::new()
         }
     }
 }
 
-fn fact_value(copy: SubagentsCopy, current: &Current, label: MessageId) -> String {
+fn fact_value(
+    copy: SubagentsCopy,
+    current: &Current,
+    label: crate::i18n::SessionsMessage,
+) -> String {
     match label {
-        MessageId::SubagentsDetailRole => tr(copy, kind_label(current.kind)),
-        MessageId::SubagentsDetailSource => current
+        crate::i18n::SessionsMessage::SubagentsDetailRole => tr(copy, kind_label(current.kind)),
+        crate::i18n::SessionsMessage::SubagentsDetailSource => current
             .selected
             .target
             .as_ref()
             .map(|target| target.identity.provider_id.clone())
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| tr(copy, MessageId::SubagentsNoData)),
-        _ => tr(copy, MessageId::SubagentsNoData),
+            .unwrap_or_else(|| tr(copy, crate::i18n::SessionsMessage::SubagentsNoData)),
+        _ => tr(copy, crate::i18n::SessionsMessage::SubagentsNoData),
     }
 }
 
-fn inspect_label(current: Option<&Current>) -> MessageId {
+fn inspect_label(current: Option<&Current>) -> crate::i18n::SessionsMessage {
     if current.is_some_and(|current| {
         current.selected.target.is_some()
             && current.source.view.inspection.target == current.selected.target
     }) {
-        MessageId::SubagentsRefresh
+        crate::i18n::SessionsMessage::SubagentsRefresh
     } else {
-        MessageId::SubagentsInspect
+        crate::i18n::SessionsMessage::SubagentsInspect
     }
 }
 
@@ -547,7 +553,7 @@ fn segment(
     composing: Memo<bool>,
     selected: Signal<Tab>,
     value: Tab,
-    label: MessageId,
+    label: crate::i18n::SessionsMessage,
     icon: &'static str,
 ) -> impl IntoElement {
     style::segmented_option(icon)
@@ -578,7 +584,7 @@ fn evidence_text(copy: SubagentsCopy, source: &Source, selected: &Identity, tab:
         };
         return format!(
             "{}\n\n{}",
-            tr(copy, MessageId::SubagentsEvidenceNotice),
+            tr(copy, crate::i18n::SessionsMessage::SubagentsEvidenceNotice),
             bounded(copy, payload)
         );
     }
@@ -595,19 +601,19 @@ fn evidence_text(copy: SubagentsCopy, source: &Source, selected: &Identity, tab:
         };
         return format!(
             "{}\n{}\n\n{}",
-            tr(copy, MessageId::SubagentsSavedNotice),
+            tr(copy, crate::i18n::SessionsMessage::SubagentsSavedNotice),
             if saved.truncated {
-                tr(copy, MessageId::SubagentsTruncated)
+                tr(copy, crate::i18n::SessionsMessage::SubagentsTruncated)
             } else {
                 String::new()
             },
             payload.map_or_else(
-                || tr(copy, MessageId::SubagentsAbsent),
+                || tr(copy, crate::i18n::SessionsMessage::SubagentsAbsent),
                 |payload| bounded(copy, payload)
             )
         );
     }
-    tr(copy, MessageId::SubagentsAbsent)
+    tr(copy, crate::i18n::SessionsMessage::SubagentsAbsent)
 }
 
 fn bounded(copy: SubagentsCopy, value: &str) -> String {
@@ -617,7 +623,10 @@ fn bounded(copy: SubagentsCopy, value: &str) -> String {
     if chars.next().is_some() {
         result.push_str(&format!(
             "\n[{}]",
-            tr(copy, MessageId::SubagentsDisplayTruncated)
+            tr(
+                copy,
+                crate::i18n::SessionsMessage::SubagentsDisplayTruncated
+            )
         ));
     }
     result

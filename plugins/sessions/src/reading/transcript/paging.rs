@@ -5,9 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::message::rows::{RowId, TranscriptRow};
 use morino_api::ErrorCode;
 use morino_ui_kit::style::space;
-use morino_ui_message::rows::{RowId, TranscriptRow};
 use nsh_core::prelude::{Points, Size};
 
 use super::HistoryLoad;
@@ -710,16 +710,16 @@ mod tests {
 
     #[test]
     fn resolve_anchor_index_falls_back_through_sources_and_next_row() {
-        use morino_domain::{
-            ConversationState,
-            session::message::{ContentBlock, MessageRole, NormalizedMessage},
-        };
-        use morino_ui_message::{
+        use crate::message::{
             groups::ActivityGroups,
             input::{TranscriptRead, TranscriptRevision},
             locale::SessionLocale,
             presentation::Presentation,
             rows,
+        };
+        use morino_domain::{
+            ConversationState,
+            session::message::{ContentBlock, MessageRole, NormalizedMessage},
         };
 
         let mut conversation = ConversationState::default();

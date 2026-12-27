@@ -512,7 +512,7 @@ impl CreateFields {
 
 use std::rc::Rc;
 
-use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_plugin_sdk::i18n::message::{MessageId, UiText, UiValue};
 use morino_ui_kit::style::ColorRole;
 use morino_ui_surface::frame::{InlineNamingOptions, NamingForm, inline_naming, tab_inline_naming};
 
@@ -546,16 +546,20 @@ pub fn create_form(form: CreateForm, depth: usize, copy: FileCopy) -> impl IntoE
         actions,
     } = form;
     let directory = kind == FileCreateKind::Directory;
-    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let tr = move |id: morino_plugin_sdk::i18n::message::MessageRef| {
+        copy.with(|i| i.borrow_mut().tr_ref(id, &[]))
+    };
     let create_copy = create_copy(kind);
     inline_naming(
         NamingForm {
             value,
             composing,
-            title: Rc::new(move || tr(create_copy.title)),
-            confirm_label: Rc::new(move || tr(MessageId::FileCreateConfirm)),
-            dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
-            check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
+            title: Rc::new(move || tr(create_copy.title.into())),
+            confirm_label: Rc::new(move || tr(crate::i18n::FilesMessage::FileCreateConfirm.into())),
+            dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss.into())),
+            check_label: Rc::new(
+                move || tr(crate::i18n::FilesMessage::NavigatorRenameCheck.into()),
+            ),
             editable,
             confirmable: computed(move || {
                 crate::view::new_file::can_confirm(editable.get(), composing.get(), &value.get())
@@ -570,7 +574,7 @@ pub fn create_form(form: CreateForm, depth: usize, copy: FileCopy) -> impl IntoE
             check: Rc::new(|| {}),
             status,
         },
-        move || tr(create_copy.placeholder),
+        move || tr(create_copy.placeholder.into()),
         if directory {
             "folder-plus"
         } else {
@@ -595,10 +599,12 @@ pub fn rename_form(form: RenameForm, surface: RenameSurface, copy: FileCopy) -> 
         is_directory,
         actions,
     } = form;
-    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let tr = move |id: morino_plugin_sdk::i18n::message::MessageRef| {
+        copy.with(|i| i.borrow_mut().tr_ref(id, &[]))
+    };
     super::super::observe_error_text(move || {
         error.get().map(|reason| {
-            UiText::message(MessageId::FileResourceRenameFailed)
+            UiText::from_ref(crate::i18n::FilesMessage::FileResourceRenameFailed)
                 .with_arg("reason", UiValue::Text(reason))
         })
     });
@@ -614,10 +620,10 @@ pub fn rename_form(form: RenameForm, surface: RenameSurface, copy: FileCopy) -> 
     let form = NamingForm {
         value,
         composing,
-        title: Rc::new(move || tr(MessageId::FileResourceRename)),
-        confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
-        dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
-        check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
+        title: Rc::new(move || tr(crate::i18n::FilesMessage::FileResourceRename.into())),
+        confirm_label: Rc::new(move || tr(MessageId::CommonSave.into())),
+        dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss.into())),
+        check_label: Rc::new(move || tr(crate::i18n::FilesMessage::NavigatorRenameCheck.into())),
         editable: computed(move || !pending.get()),
         confirmable: computed(move || !composing.get() && !pending.get() && valid.get()),
         cancellable: computed(move || !composing.get() && !pending.get()),
@@ -641,16 +647,20 @@ pub fn rename_form(form: RenameForm, surface: RenameSurface, copy: FileCopy) -> 
                 candidate: &value.get(),
             };
             match draft.status(pending.get(), error.get().as_deref()) {
-                RenameStatus::Pending => {
-                    (tr(MessageId::FileResourceRenamePending), ColorRole::Muted)
-                }
+                RenameStatus::Pending => (
+                    tr(crate::i18n::FilesMessage::FileResourceRenamePending.into()),
+                    ColorRole::Muted,
+                ),
                 RenameStatus::Failed(_) => (String::new(), ColorRole::Muted),
-                RenameStatus::Invalid => (tr(MessageId::FileCreateInvalid), ColorRole::Danger),
+                RenameStatus::Invalid => (
+                    tr(crate::i18n::FilesMessage::FileCreateInvalid.into()),
+                    ColorRole::Danger,
+                ),
                 RenameStatus::Idle => (String::new(), ColorRole::Muted),
             }
         }),
     };
-    let label = move || tr(MessageId::NavigatorRenameNewName);
+    let label = move || tr(MessageId::NavigatorRenameNewName.into());
     match surface {
         RenameSurface::Tree(depth) => inline_naming(
             form,
@@ -689,10 +699,12 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
     } = form;
     use morino_ui_kit::style;
 
-    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    let tr = move |id: morino_plugin_sdk::i18n::message::MessageRef| {
+        copy.with(|i| i.borrow_mut().tr_ref(id, &[]))
+    };
     super::super::observe_error_text(move || {
         error.get().map(|reason| {
-            UiText::message(MessageId::FileResourceDeleteFailed)
+            UiText::from_ref(crate::i18n::FilesMessage::FileResourceDeleteFailed)
                 .with_arg("reason", UiValue::Text(reason))
         })
     });
@@ -725,7 +737,7 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
     let status_line = when(
         move || pending.get(),
         move || {
-            text(move || tr(MessageId::FileResourceDeletePending))
+            text(move || tr(crate::i18n::FilesMessage::FileResourceDeletePending.into()))
                 .text_color(style::color(ColorRole::Muted))
         },
     )
@@ -739,22 +751,22 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
         55,
         "file-delete-dialog",
         "trash",
-        move || tr(title_id),
+        move || tr(title_id.into()),
         {
             let entry_name = entry_name.clone();
             move || {
                 copy.with(|i| {
                     i.borrow_mut()
-                        .tr(confirm_id, &[("name", UiValue::Text(entry_name.clone()))])
+                        .tr_ref(confirm_id, &[("name", UiValue::Text(entry_name.clone()))])
                 })
             }
         },
-        move || tr(MessageId::NavigatorCancel),
+        move || tr(MessageId::CommonCancel.into()),
         move || {
             tr(if pending.get() {
-                MessageId::FileResourceDeletePending
+                crate::i18n::FilesMessage::FileResourceDeletePending.into()
             } else {
-                MessageId::FileResourceDelete
+                crate::i18n::FilesMessage::FileResourceDelete.into()
             })
         },
         Some("file-delete-confirm"),

@@ -11,7 +11,7 @@ use std::{
 };
 
 use morino_api::SessionKey;
-use morino_i18n::message::MessageId;
+use morino_plugin_sdk::i18n::message::MessageId;
 use morino_ui_kit::{
     button::toolbar_icon_button,
     design::FeedbackLevel,
@@ -306,8 +306,11 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
             .disabled(move || blocked.get() || !has_entries.get())
             .accessibility_label(move || {
                 Some(
-                    copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorAddTab, &[]))
-                        .into(),
+                    copy.with(|i| {
+                        i.borrow_mut()
+                            .tr_ref(crate::i18n::SessionsMessage::NavigatorAddTab, &[])
+                    })
+                    .into(),
                 )
             });
         popup
@@ -331,8 +334,8 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                 fit_menu_popup_style(
                     s,
                     height,
-                    dimension::COMPOSER_POPUP_MAX,
-                    dimension::COMPOSER_POPUP_MAX,
+                    crate::style::dimension::COMPOSER_POPUP_MAX,
+                    crate::style::dimension::COMPOSER_POPUP_MAX,
                 )
             })
             .trigger(trigger)
@@ -349,7 +352,10 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
     } else {
         view()
             .tooltip(tooltip(move || {
-                copy.with(|i| i.borrow_mut().tr(MessageId::ShellCreateSession, &[]))
+                copy.with(|i| {
+                    i.borrow_mut()
+                        .tr_ref(crate::i18n::SessionsMessage::ShellCreateSession, &[])
+                })
             }))
             .child(
                 toolbar_icon_button("plus", dimension::SIDEBAR_ROW_ACTION)
@@ -363,8 +369,11 @@ pub(super) fn section(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement
                     .disabled(move || create_disabled.get())
                     .accessibility_label(move || {
                         Some(
-                            copy.with(|i| i.borrow_mut().tr(MessageId::ShellCreateSession, &[]))
-                                .into(),
+                            copy.with(|i| {
+                                i.borrow_mut()
+                                    .tr_ref(crate::i18n::SessionsMessage::ShellCreateSession, &[])
+                            })
+                            .into(),
                         )
                     })
                     .on_press(move || {
@@ -723,8 +732,10 @@ fn session_row(
         let mut parts = vec![title.get()];
         if awaiting_perm.get() {
             parts.push(copy.with(|i| {
-                i.borrow_mut()
-                    .tr(MessageId::NavigatorSessionStateAwaitingPermission, &[])
+                i.borrow_mut().tr_ref(
+                    crate::i18n::SessionsMessage::NavigatorSessionStateAwaitingPermission,
+                    &[],
+                )
             }));
         } else {
             let s = status.get();
@@ -734,12 +745,14 @@ fn session_row(
         }
         if has_draft.get() {
             parts.push(copy.with(|i| {
-                i.borrow_mut()
-                    .tr(MessageId::NavigatorSessionStateDraft, &[])
+                i.borrow_mut().tr_ref(
+                    crate::i18n::SessionsMessage::NavigatorSessionStateDraft,
+                    &[],
+                )
             }));
         }
         if let Some(place_msg) = placement_label(placement.get()) {
-            parts.push(copy.with(|i| i.borrow_mut().tr(place_msg, &[])));
+            parts.push(copy.with(|i| i.borrow_mut().tr_ref(place_msg, &[])));
         }
         parts.join(" · ")
     });
@@ -875,9 +888,7 @@ fn external_panel_row(
             .justify_center()
             .child(dynamic(move || render()))
             .into_element()
-    } else if !renders_status
-        && let Some(status) = status
-    {
+    } else if !renders_status && let Some(status) = status {
         style::animated_status_light(status, dimension::ICON, space::XS)
             .test_id("sidebar-row-status-slot")
             .into_element()
@@ -904,7 +915,7 @@ fn external_panel_row(
             }
         }
         if let Some(place_msg) = placement_label(placement.get()) {
-            parts.push(copy.with(|i| i.borrow_mut().tr(place_msg, &[])));
+            parts.push(copy.with(|i| i.borrow_mut().tr_ref(place_msg, &[])));
         }
         parts.join(" · ")
     });
@@ -1069,11 +1080,11 @@ fn sidebar_open_row_button(
     }
 }
 
-fn placement_label(placement: SessionPlacement) -> Option<MessageId> {
+fn placement_label(placement: SessionPlacement) -> Option<crate::i18n::SessionsMessage> {
     match placement {
-        SessionPlacement::Active => Some(MessageId::NavigatorSessionStateActive),
-        SessionPlacement::Open => Some(MessageId::NavigatorSessionStateOpen),
-        SessionPlacement::Tucked => Some(MessageId::NavigatorSessionStateTucked),
+        SessionPlacement::Active => Some(crate::i18n::SessionsMessage::NavigatorSessionStateActive),
+        SessionPlacement::Open => Some(crate::i18n::SessionsMessage::NavigatorSessionStateOpen),
+        SessionPlacement::Tucked => Some(crate::i18n::SessionsMessage::NavigatorSessionStateTucked),
         SessionPlacement::History => None,
     }
 }

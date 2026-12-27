@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use morino_api::{BackendId, WorkspaceKey, git::GitCommitTarget};
 use morino_domain::workspace::WorkspaceId;
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_surface::{
     frame::close::{CloseJob, CloseKind},
     plugin::{
@@ -41,6 +41,7 @@ pub struct GitPlugin {
 
 impl GitPlugin {
     pub fn new() -> Self {
+        crate::i18n::register();
         Self::default()
     }
 }
@@ -73,7 +74,7 @@ impl PanelProvider for GitDrawerProvider {
             .with_drawer(
                 DrawerSpec::new(
                     GIT_DRAWER_KIND,
-                    MessageId::ShellInspectorGit,
+                    crate::i18n::GitMessage::GitDrawerTitle,
                     "git",
                     20,
                 )

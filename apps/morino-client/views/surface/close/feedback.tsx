@@ -339,14 +339,14 @@ export function FrameworkFeedback() {
               testID="feedback-modal-cancel"
               variant="secondary"
               size="sm"
-              label={activeConfirmation()?.cancelLabel ?? t("file-cancel")}
+              label={activeConfirmation()?.cancelLabel ?? t("common-cancel")}
               onPress={() => settleConfirmation(false)}
             />
             <Button
               testID="feedback-modal-confirm"
               variant="primary"
               size="sm"
-              label={activeConfirmation()?.confirmLabel ?? t("session-confirm")}
+              label={activeConfirmation()?.confirmLabel ?? t("common-confirm")}
               onPress={() => settleConfirmation(true)}
             />
           </View>

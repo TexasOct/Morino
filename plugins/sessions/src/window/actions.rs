@@ -1,8 +1,8 @@
 //! Session actions admitted against the accepted workspace publication.
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::message::navigation::{Navigation, NavigationIntent};
 use morino_api::{ErrorCode, SessionKey, WorkspaceKey};
-use morino_ui_message::navigation::{Navigation, NavigationIntent};
 use nsh_core::prelude::Signal;
 
 use crate::{

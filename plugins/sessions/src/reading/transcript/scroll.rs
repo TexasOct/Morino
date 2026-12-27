@@ -1112,8 +1112,8 @@ pub(super) fn disclosure_scroll_target(actual: f32, pending: f32, delta: f32) ->
 
 #[cfg(test)]
 mod tests {
+    use crate::message::rows::RowId;
     use morino_domain::session::message::MessageRole;
-    use morino_ui_message::rows::RowId;
     use nsh_core::prelude::*;
 
     use super::*;

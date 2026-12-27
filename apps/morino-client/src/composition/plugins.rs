@@ -13,7 +13,6 @@ use morino_ui_browser::BrowserPlugin;
 use morino_ui_files::surface::FilesPlugin;
 use morino_ui_git::surface::GitPlugin;
 use morino_ui_sessions::surface::SessionsPlugin;
-use morino_ui_settings::{surface::SettingsPlugin, view::panel::SettingsPanel};
 use morino_ui_surface::{
     frame::FrameServices,
     plugin::{DrawerWidthContext, MountMode, PluginRegistry, RegistryError, SurfaceSlot},
@@ -82,14 +81,14 @@ pub(crate) struct ClientPluginInstall<'a> {
     pub(crate) backends: &'a mut RustPluginRegistry,
     pub(crate) surface: &'a mut PluginRegistry,
     pub(crate) services: &'a FrameServices,
-    pub(crate) settings: SettingsPanel,
 }
 
 /// One row of the generated unified built-in client plugin table.
 pub(crate) struct ClientPluginEntry {
     pub(crate) manifest: &'static ClientPluginManifest,
     pub(crate) backend: Option<fn() -> Box<dyn MorinoRustPlugin>>,
-    pub(crate) surface_install: Option<fn(&mut ClientPluginInstall<'_>) -> Result<(), RegistryError>>,
+    pub(crate) surface_install:
+        Option<fn(&mut ClientPluginInstall<'_>) -> Result<(), RegistryError>>,
 }
 
 /// Returns the generated built-in client plugin manifest table.
@@ -134,10 +133,6 @@ fn install_terminal_surface(ctx: &mut ClientPluginInstall<'_>) -> Result<(), Reg
 fn install_browser_surface(ctx: &mut ClientPluginInstall<'_>) -> Result<(), RegistryError> {
     let browser = BrowserPlugin::new();
     ctx.surface.install(&browser)
-}
-
-fn install_settings_surface(ctx: &mut ClientPluginInstall<'_>) -> Result<(), RegistryError> {
-    ctx.surface.install(&SettingsPlugin::new(ctx.settings.clone()))
 }
 
 fn slot_str(slot: SurfaceSlot) -> &'static str {
@@ -243,14 +238,12 @@ fn validate_surface_against_manifest(
     surface: &PluginRegistry,
 ) -> Result<(), String> {
     for contract in manifest.panels {
-        let descriptor = surface
-            .descriptor(contract.surface_kind)
-            .ok_or_else(|| {
-                format!(
-                    "plugin '{}': missing Surface provider for panel '{}'",
-                    manifest.id, contract.surface_kind
-                )
-            })?;
+        let descriptor = surface.descriptor(contract.surface_kind).ok_or_else(|| {
+            format!(
+                "plugin '{}': missing Surface provider for panel '{}'",
+                manifest.id, contract.surface_kind
+            )
+        })?;
         if descriptor.slot != contract.slot {
             return Err(format!(
                 "plugin '{}': panel '{}' slot {:?} != manifest {:?}",
@@ -337,14 +330,12 @@ fn validate_surface_against_manifest(
 
     let width_ctx = DrawerWidthContext::new(1280.0, false, |_| false);
     for contract in manifest.drawers {
-        let descriptor = surface
-            .descriptor(contract.surface_kind)
-            .ok_or_else(|| {
-                format!(
-                    "plugin '{}': missing Surface provider for drawer '{}'",
-                    manifest.id, contract.surface_kind
-                )
-            })?;
+        let descriptor = surface.descriptor(contract.surface_kind).ok_or_else(|| {
+            format!(
+                "plugin '{}': missing Surface provider for drawer '{}'",
+                manifest.id, contract.surface_kind
+            )
+        })?;
         if descriptor.slot != SurfaceSlot::RightDrawer {
             return Err(format!(
                 "plugin '{}': drawer '{}' slot {:?} != RightDrawer",
@@ -390,10 +381,7 @@ fn validate_surface_against_manifest(
     Ok(())
 }
 
-fn install_and_validate_backend(
-    entry: &ClientPluginEntry,
-    registry: &mut RustPluginRegistry,
-) {
+fn install_and_validate_backend(entry: &ClientPluginEntry, registry: &mut RustPluginRegistry) {
     let Some(factory) = entry.backend else {
         return;
     };

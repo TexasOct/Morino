@@ -4,6 +4,8 @@ import type { DiffContentDto, GitChangeSide, HeadDto } from "./types";
 
 export function tr(host: HostContext, key: string): string {
   if (gitI18n.has(key)) {
+    const native = host.i18n.trPlugin?.("git", key);
+    if (native && native !== key) return native;
     return gitI18n.t(host.i18n.locale(), key);
   }
   return host.i18n.tr(key);
@@ -15,6 +17,8 @@ export function trArgs(
   args: Record<string, string | number>,
 ): string {
   if (gitI18n.has(key)) {
+    const native = host.i18n.trPlugin?.("git", key, args);
+    if (native && native !== key) return native;
     return gitI18n.t(host.i18n.locale(), key, args);
   }
   if (host.i18n.trArgs) {

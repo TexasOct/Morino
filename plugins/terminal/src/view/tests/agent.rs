@@ -109,7 +109,10 @@ mod tests {
         let mut agent = snapshot();
         agent.coverage = TerminalAgentCoverage::Healthy;
         agent.work = TerminalAgentWork::WaitingForPermission;
-        assert_eq!(title(TerminalState::Running, Some(&agent), "shell"), "shell");
+        assert_eq!(
+            title(TerminalState::Running, Some(&agent), "shell"),
+            "shell"
+        );
         assert_eq!(
             state(TerminalState::Running, Some(&agent), None),
             "Waiting for permission"

@@ -23,7 +23,7 @@ use morino_ui_kit::{
     design::breakpoint::{COMPACT, MOBILE_TYPING_KEYBOARD, SINGLE_PANE},
     occlusion::Occlusion,
 };
-use morino_ui_settings::view::panel::SettingsPanel;
+use morino_ui_settings::{surface::SettingsPlugin, view::panel::SettingsPanel};
 use morino_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
     plugin::{HostSnapshot, LinkPhase, PluginRegistry, start_workers},
@@ -172,11 +172,13 @@ impl AppHost {
         let services = FrameServices::default();
         Occlusion::install();
         super::preferences::provide(&settings);
+        registry
+            .install(&SettingsPlugin::new(settings))
+            .expect("the core settings plugin is installed once");
         let mut install_ctx = ClientPluginInstall {
             backends: &mut rust_plugins,
             surface: &mut registry,
             services: &services,
-            settings,
         };
         install_builtin_client_plugins(&mut install_ctx);
         (Self { registry, services }, rust_plugins)

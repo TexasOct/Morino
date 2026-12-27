@@ -1,11 +1,11 @@
-import { Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, Spinner, TYPE } from "@morino/kit";
-import { computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
+import { Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, ICON_SIZE, isTouchCompact, Spinner, TYPE } from "@morino/kit";
+import { computed, effect, platform, safeArea, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog, Input } from "nsh/base";
 import { MorinoRuntime } from "morino-client/native";
 import { dispatch } from "@/host/actions";
 import { hostDotClass } from "@/hosts/model";
 import { archiveHostFilter, archiveQuery, archivesDialogOpen, closeAddProjectDialog, closeArchivesDialog } from "@/shell/dialogs";
-import { t, workspace } from "@/state";
+import { t, uiInputStyle, workspace } from "@/state";
 import { useOcclusion } from "@/surface/guards/occlusion";
 import { archiveProjection } from "./lifecycle";
 
@@ -69,6 +69,7 @@ export function ArchiveModal() {
       cancelled = true;
     };
   });
+  const compact = () => isTouchCompact();
   return (
     <ModalDialog
       testID="archive-dialog"
@@ -79,12 +80,16 @@ export function ArchiveModal() {
       }}
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/20" : "bg-black/40"}
-      class="m-auto flex-col w-[620px] max-w-full max-h-[600px] overflow-hidden rounded-[16px] border border-border/70 bg-popover shadow-lg"
+      class={
+        compact()
+          ? "mt-auto mx-0 flex-col w-full max-w-full max-h-[85%] overflow-hidden rounded-t-[24px] rounded-b-none border-t border-border/60 bg-popover shadow-xl"
+          : "m-auto flex-col w-[620px] max-w-full max-h-[600px] overflow-hidden rounded-[16px] border border-border/70 bg-popover shadow-lg"
+      }
     >
-      <View class="flex-col w-full max-h-[600px] min-h-0">
+      <View class={`flex-col w-full min-h-0 ${compact() ? "max-h-full" : "max-h-[600px]"}`}>
         {/* Header: inbox marker + title + localized subtitle + top-right close button */}
-        <View class="flex-row flex-none items-center gap-3 px-5 py-4 border-b border-border/40">
-          <View class="h-9 w-9 flex-none items-center justify-center rounded-[10px] bg-inset border border-border/50">
+        <View class={`flex-row flex-none items-center gap-3 ${compact() ? "px-4" : "px-5"} py-4 border-b border-border/40`}>
+          <View class="h-9 w-9 flex-none items-center justify-center rounded-[10px] bg-inset">
             <Icon name="inbox" size={16} tintColor={token("muted-foreground")} />
           </View>
           <View class="flex-col flex-1 min-w-0 gap-0.5">
@@ -98,7 +103,7 @@ export function ArchiveModal() {
           <BaseButton
             testID="archive-dialog-close"
             disabled={archiveRestoringKey() !== null || archiveSearchComposing()}
-            accessibilityLabel={t("session-list-close")}
+            accessibilityLabel={t("common-close")}
             onPress={dismiss}
             class={`flex-none items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${platform.desktop ? "h-7 w-7" : "h-10 w-10"}`}
           >
@@ -107,7 +112,7 @@ export function ArchiveModal() {
         </View>
 
         {/* Controls: search input with leading search icon + scrollable host filter pills */}
-        <View class="flex-col flex-none gap-2.5 px-5 py-3">
+        <View class={`flex-col flex-none gap-2.5 ${compact() ? "px-4" : "px-5"} py-3`}>
           <View class={`flex-row items-center gap-2 rounded-full border border-input bg-composer px-3.5 ${platform.desktop ? "h-9" : "h-11"}`}>
             <Icon name="search" size={14} tintColor={token("muted-foreground")} />
             <Input
@@ -117,7 +122,8 @@ export function ArchiveModal() {
               accessibilityLabel={t("navigator-archive-search-placeholder")}
               onChange={({ value }) => { if (archiveQuery() !== value) archiveQuery.set(value); }}
               onBlur={() => archiveSearchComposing.set(false)}
-              class={`flex-1 min-w-0 h-full bg-transparent ${TYPE.bodySmall} text-foreground`}
+              class={`flex-1 min-w-0 h-full bg-transparent ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+              style={uiInputStyle("bodySmall")}
             />
           </View>
           <Scroll horizontal scrollbar={false} class="w-full" contentClass="flex-row items-center gap-1.5">
@@ -125,7 +131,7 @@ export function ArchiveModal() {
               testID="archive-host-chip-all"
               accessibilityLabel={t("navigator-host-all")}
               onPress={() => archiveHostFilter.set(null)}
-              class={`flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] ${platform.desktop ? "h-7 px-2.5" : "h-9 px-3.5"} ${archiveHostFilter() === null ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
+              class={`flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] ${compact() ? "h-9 px-3.5" : "h-7 px-2.5"} ${archiveHostFilter() === null ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
               style={{ boxShadow: archiveHostFilter() === null ? glassLiftedShadow() : glassShadow() }}
             >
               <Text class={`${TYPE.workspaceMetadata} ${archiveHostFilter() === null ? "text-foreground font-medium" : "text-muted-foreground"}`}>
@@ -138,7 +144,7 @@ export function ArchiveModal() {
                   testID={`archive-host-chip-${chip().key}`}
                   accessibilityLabel={chip().label}
                   onPress={() => archiveHostFilter.set(chip().key)}
-                  class={`h-7 flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] px-2.5 ${archiveHostFilter() === chip().key ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
+                  class={`flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] ${compact() ? "h-9 px-3.5" : "h-7 px-2.5"} ${archiveHostFilter() === chip().key ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
                   style={{ boxShadow: archiveHostFilter() === chip().key ? glassLiftedShadow() : glassShadow() }}
                 >
                   <ArchiveHostDot idx={chip().idx} online={chip().connected} />
@@ -152,7 +158,11 @@ export function ArchiveModal() {
         </View>
 
         {/* Results list */}
-        <Scroll class="flex-1 min-h-0 max-h-[380px]" contentClass="flex-col gap-2 px-5 pb-5 pt-1">
+        <Scroll
+          class={`flex-1 min-h-0 ${compact() ? "" : "max-h-[380px]"}`}
+          contentClass={`flex-col gap-2 ${compact() ? "px-4" : "px-5"} pt-1`}
+          contentStyle={{ paddingBottom: compact() ? Math.max(20, safeArea().bottom + 12) : 20 }}
+        >
           <View testID="archive-dialog-list" class="flex-col gap-2">
             <If when={projection().error !== null}>
               <View testID="archive-dialog-error" class="flex-row items-center justify-between gap-2 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3 py-2.5">
@@ -198,7 +208,7 @@ export function ArchiveModal() {
                 >
                   <Each of={projection().entries} key={(entry) => entry.key}>
                     {(entry) => (
-                      <View class="flex-row items-center justify-between gap-3 rounded-[12px] bg-inset/60 border border-border/35 px-3.5 py-3">
+                      <View class="flex-row items-center justify-between gap-3 rounded-[12px] bg-inset/65 px-3.5 py-3">
                         <View class="flex-col gap-1 flex-1 min-w-0">
                           <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
                             {entry().title}
@@ -216,11 +226,12 @@ export function ArchiveModal() {
                         <BaseButton
                           testID={`archive-restore-${entry().key}`}
                           disabled={!entry().online || archiveRestoringKey() !== null}
+                          hitSlop={compact() ? { top: 4, right: 4, bottom: 4, left: 4 } : undefined}
                           onPress={() => void restore(entry().key)}
-                          class={`h-7 flex-none flex-row items-center gap-1.5 px-3 ${GLASS_CLASS.pill} ${!entry().online || archiveRestoringKey() !== null ? "opacity-45" : ""}`}
+                          class={`${compact() ? "h-9 px-3.5" : "h-7 px-3"} flex-none flex-row items-center gap-1.5 ${GLASS_CLASS.pill} ${!entry().online || archiveRestoringKey() !== null ? "opacity-45" : ""}`}
                           style={{ boxShadow: glassShadow() }}
                         >
-                          <Icon name="undo-2" size={12} tintColor={token("foreground")} />
+                          <Icon name="undo-2" size={ICON_SIZE.xs()} tintColor={token("foreground")} />
                           <Text class={`${TYPE.secondary} font-medium text-foreground`}>
                             {entry().online ? t("navigator-restore-workspace") : t("navigator-host-offline")}
                           </Text>

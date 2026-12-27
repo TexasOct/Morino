@@ -1,4 +1,5 @@
 import type { ShellAction } from "@morino/sdk";
+import { colorScheme } from "nsh";
 import { MorinoPreferences, MorinoRuntime } from "morino-client/native";
 import {
   cancelClosePanel,
@@ -74,7 +75,7 @@ export async function executeShellAction(action: ShellAction, source?: string): 
     case "ToggleQuickAppearance":
       return dispatch({
         type: "SetAppearance",
-        appearance: app.getPreferences().appearance === "dark" ? "light" : "dark",
+        appearance: colorScheme() === "dark" ? "light" : "dark",
       }, source);
     case "RequestAddProject":
       openAddProjectDialog();

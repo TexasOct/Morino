@@ -262,7 +262,7 @@ impl SurfaceCore {
         let prompt = ClosePrompt::new(
             UiText::message(title),
             UiText::message(confirm),
-            UiText::message(morino_i18n::message::MessageId::WindowCloseCancel),
+            UiText::message(morino_i18n::message::MessageId::CommonCancel),
         )
         .with_detail(UiText::message(detail));
         let result = {

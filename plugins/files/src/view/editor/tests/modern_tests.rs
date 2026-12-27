@@ -11,7 +11,7 @@ use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
 use tokio::runtime::Builder;
 
@@ -463,24 +463,45 @@ fn preview_mode_follows_file_kind_and_the_accepted_syntax_detection() {
 fn localized_status_prioritizes_in_flight_and_decision_states() {
     let (editor, _) = crate::editor::tests::mounted_editor();
     let mut document = editor.view().documents[0].clone();
-    assert_eq!(status_key(&document, false), MessageId::FileStatusSaved);
-    assert_eq!(status_key(&document, true), MessageId::FileStatusDirty);
+    assert_eq!(
+        status_key(&document, false),
+        crate::i18n::FilesMessage::FileStatusSaved
+    );
+    assert_eq!(
+        status_key(&document, true),
+        crate::i18n::FilesMessage::FileStatusDirty
+    );
     document.dirty = true;
     document.conflict = true;
-    assert_eq!(status_key(&document, true), MessageId::FileStatusConflict);
+    assert_eq!(
+        status_key(&document, true),
+        crate::i18n::FilesMessage::FileStatusConflict
+    );
     document.saving = true;
-    assert_eq!(status_key(&document, true), MessageId::FileStatusSaving);
+    assert_eq!(
+        status_key(&document, true),
+        crate::i18n::FilesMessage::FileStatusSaving
+    );
     document.saving = false;
     document.conflict = false;
     document.deleted = true;
-    assert_eq!(status_key(&document, true), MessageId::FileStatusDeleted);
+    assert_eq!(
+        status_key(&document, true),
+        crate::i18n::FilesMessage::FileStatusDeleted
+    );
     document.deleted = false;
     document.error = Some("scripted source failure".into());
-    assert_eq!(status_key(&document, false), MessageId::FileStatusFailed);
+    assert_eq!(
+        status_key(&document, false),
+        crate::i18n::FilesMessage::FileStatusFailed
+    );
     document.error = None;
     document.dirty = false;
     document.editable = false;
-    assert_eq!(status_key(&document, false), MessageId::FileSourceReadOnly);
+    assert_eq!(
+        status_key(&document, false),
+        crate::i18n::FilesMessage::FileSourceReadOnly
+    );
 }
 
 #[test]

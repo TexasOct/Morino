@@ -101,7 +101,7 @@ export function PaneCard(props: { leafId: string }) {
 
   return (
     <Card
-      viewRef={target}
+      ref={target}
       testID={previewing() ? undefined : `pane-leaf-${props.leafId}`}
       surface="pane"
       style={{ opacity: draggedAway() || previewing() ? 0 : 1, pointerEvents: draggedAway() ? "none" : "auto" }}

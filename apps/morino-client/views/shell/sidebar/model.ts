@@ -247,7 +247,7 @@ export function searchSidebarResults(
         id: panel.id,
         title: panel.title,
         subtitle: panel.kind,
-        workspaceKey: panel.workspaceKey,
+        workspaceKey: panel.workspaceKey ?? null,
         panelId: panel.id,
       });
     }

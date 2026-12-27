@@ -5,7 +5,7 @@ use std::{
 };
 
 use morino_api::commands::ModelChoice;
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 use morino_ui_kit::style::MobileSurface;
 use nsh_core::{ApproxTextEngine, Core, MountItem, Points, element::Root};
 

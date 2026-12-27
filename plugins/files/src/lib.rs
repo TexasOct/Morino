@@ -16,6 +16,7 @@ pub mod create;
 pub mod editor;
 mod file_access;
 pub mod hybrid;
+pub mod i18n;
 #[cfg(any(test, feature = "test-support"))]
 pub use file_access::FileAccess;
 pub mod mutate;

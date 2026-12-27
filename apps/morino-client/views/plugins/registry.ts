@@ -13,6 +13,8 @@
  * `unregisterPlugin`.
  */
 import {
+  registerPluginI18n,
+  unregisterPluginI18n,
   validatePluginI18n,
   type ActionHandler,
   type ActionType,
@@ -160,6 +162,7 @@ let addMenuIndex: AddMenuEntry[] = [];
 const blockingDiagnostics = new Map<string, PluginDiagnostic[]>();
 const version = signal(0);
 const activePlugins = new Map<string, MorinoPlugin>();
+const registeredI18nPlugins = new Set<string>();
 const unregisterActions: (() => void)[] = [];
 
 function allPlugins(): Map<string, MorinoPlugin> {
@@ -566,6 +569,7 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
   const nextDiagnostics: PluginDiagnostic[] = [];
   const nextAddMenu: AddMenuEntry[] = [];
   const nextSummaries: RegisteredPluginSummary[] = [];
+  const nextI18nPlugins = new Set<string>();
 
   for (const [pluginId, entry] of plugins.entries()) {
     const plugin = entry.plugin;
@@ -608,6 +612,10 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
       const i18nError = validatePluginI18n(plugin.i18n);
       if (i18nError) {
         pushError(errors, pluginId, i18nError);
+      } else if (errors.length === 0) {
+        if (registerPluginI18n(plugin.id, plugin.i18n)) {
+          nextI18nPlugins.add(plugin.id);
+        }
       }
     }
     nextSummaries.push({
@@ -701,6 +709,16 @@ function rebuildCatalog(nextBackends: RustBackendDescriptor[]) {
     if (sa !== sb) return sa - sb;
     return a.order - b.order;
   });
+
+  for (const oldId of [...registeredI18nPlugins]) {
+    if (!nextI18nPlugins.has(oldId)) {
+      unregisterPluginI18n(oldId);
+      registeredI18nPlugins.delete(oldId);
+    }
+  }
+  for (const nextId of nextI18nPlugins) {
+    registeredI18nPlugins.add(nextId);
+  }
 
   backends = nextBackends;
   pluginSummaries = nextSummaries;

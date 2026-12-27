@@ -30,7 +30,7 @@
 | A0 基线 | 无 | 设计负责人更新 `DESIGN.md`、预览索引、动效清单，留存原客户端对照图 |
 | A1 主题和控件 | A0 | 共享 UI 负责人改 `ui/kit` 与宿主材质适配 |
 | A2 外壳和面板 | A1 | 外壳负责人改 `nsh/shell/titlebar.rs`、`nsh/sidebar/` 与 `ui/surface` 的视图样式 |
-| A3 阅读和输入 | A1 | 会话负责人改 `ui/message`、`ui/sessions`，含子代理内容 |
+| A3 阅读和输入 | A1 | 会话负责人改 `plugins/sessions`（含 `src/message`）与子代理内容 |
 | A4 工具内容 | A1 | 工具负责人改 `ui/files`、`ui/git` 的抽屉内容，核对终端与浏览器边界 |
 | **A 验收** | A2、A3、A4 | 集成负责人在现有分栏上完成明暗主题和原生交互验收，记录可回退的版本 |
 | B1 几何与状态 | A 验收通过 | 布局负责人改 `ui/surface/src/frame/`，先加测试，再统一可见性与尺寸计算 |
@@ -69,7 +69,7 @@
 
 **A2 外壳。** 沿用现有标题栏、侧栏、标签和分栏命令，整理主机、工作区、添加、工具入口的视觉主次。项目树和当前会话通过间距与选中态区分。保留已有分支、工作树、归档、设置和活动入口。面板头、分隔条、抽屉分段控件与弹层共用一套边距和交互状态。此时不改变打开第三个会话的行为、保存格式或宽度策略。
 
-**A3 阅读与 Composer。** 从 [Message](../ui/message/README.md) 和 [Sessions](../plugins/sessions/README.md) 入手。共用消息行覆盖主会话和子代理。保留历史分页、选区、阅读锚点、跟随末尾与「回到最新」。以 `surface/conversation.rs`、`surface/draft.rs` 和 `composer/view/` 的真实能力组成以下层次。
+**A3 阅读与 Composer。** 从 [Sessions](../plugins/sessions/README.md)（含 `src/message/`）入手。共用消息行覆盖主会话和子代理。保留历史分页、选区、阅读锚点、跟随末尾与「回到最新」。以 `surface/conversation.rs`、`surface/draft.rs` 和 `composer/view/` 的真实能力组成以下层次。
 
 | 从上到下 | 内容与边界 |
 | --- | --- |

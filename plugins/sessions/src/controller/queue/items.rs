@@ -14,7 +14,7 @@ use morino_domain::{
     RuntimeState,
     session::queue::{QueuePauseReason, QueueState},
 };
-use morino_i18n::message::{MessageId, UiText, UiValue};
+use morino_plugin_sdk::i18n::message::{UiText, UiValue};
 
 use super::control::{StopTarget, valid_request};
 use crate::controller::drafts::composer::Composers;
@@ -291,7 +291,7 @@ impl Items {
             submitted_cursor: cursor_revision,
             submitted_queue: snapshot.queue.clone(),
             submitted_queue_state: snapshot.queue_state,
-            status: UiText::message(MessageId::SessionQueuePending),
+            status: UiText::from_ref(crate::i18n::SessionsMessage::SessionQueuePending),
         });
         Ok(())
     }
@@ -305,8 +305,9 @@ impl Items {
                 Ok(RequestPoll::Pending) => continue,
                 Err(e) if e.code == ErrorCode::Busy => continue,
                 Err(e) => {
-                    let status = UiText::message(MessageId::SessionQueueUnknown)
-                        .with_arg("reason", UiValue::Text(e.to_string()));
+                    let status =
+                        UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueUnknown)
+                            .with_arg("reason", UiValue::Text(e.to_string()));
                     changed |= status != o.status;
                     o.status = status;
                     continue;
@@ -329,13 +330,13 @@ impl Items {
                         super::control::uncertain(e.code) || e.code == ErrorCode::InvalidInput
                     });
                     o.status = match &r.error {
-                        Some(e) => UiText::message(if o.blocked {
-                            MessageId::SessionQueueUnknown
+                        Some(e) => UiText::from_ref(if o.blocked {
+                            crate::i18n::SessionsMessage::SessionQueueUnknown
                         } else {
-                            MessageId::SessionQueueRefused
+                            crate::i18n::SessionsMessage::SessionQueueRefused
                         })
                         .with_arg("reason", UiValue::Text(e.to_string())),
-                        None => UiText::message(MessageId::SessionQueueApplied),
+                        None => UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueApplied),
                     };
                     o.restored = r.recovery.is_empty();
                     o.receipt = Some(r);
@@ -345,15 +346,16 @@ impl Items {
                         || (super::control::uncertain(e.code) || e.code == ErrorCode::InvalidInput);
                     o.restored = true;
                     o.revision = 0; // Pre-admission refusal changed no queue inventory.
-                    o.status = UiText::message(if o.blocked {
-                        MessageId::SessionQueueUnknown
+                    o.status = UiText::from_ref(if o.blocked {
+                        crate::i18n::SessionsMessage::SessionQueueUnknown
                     } else {
-                        MessageId::SessionQueueRefused
+                        crate::i18n::SessionsMessage::SessionQueueRefused
                     })
                     .with_arg("reason", UiValue::Text(e.to_string()));
                 }
                 _ => {
-                    o.status = UiText::message(MessageId::SessionQueueMalformed);
+                    o.status =
+                        UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueMalformed);
                 }
             }
         }

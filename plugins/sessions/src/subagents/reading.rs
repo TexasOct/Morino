@@ -1,26 +1,26 @@
 //! Canonical child conversation reading over the shared presentation owner.
 //!
 //! [`crate::subagents::stream`] decides the canonical ancestry replay and the producer live
-//! tail; `morino_ui_message::presentation` decides rows, tool pairing and
-//! disclosure identity, and `morino_ui_message::rows` is the one row DTO.
+//! tail; `crate::message::presentation` decides rows, tool pairing and
+//! disclosure identity, and `crate::message::rows` is the one row DTO.
 //! There is no second matching algorithm and no fabricated parent
 //! conversation. Bounded producer evidence stays the fallback whenever the
 //! canonical reading is unavailable.
 
 use std::sync::Arc;
 
-use morino_domain::{
-    session::subagents::observation::{
-        ObservationInspection, ObservationStreamMessage, ObservationStreamPhase, ObservationTarget,
-    },
-    settings::locale::SupportedLocale,
-};
-use morino_ui_message::{
+use crate::message::{
     groups::ActivityGroups,
     input::{LiveMessage, TranscriptRead, TranscriptRevision},
     locale::SessionLocale,
     presentation::Presentation,
     rows::{self, TranscriptRow},
+};
+use morino_domain::{
+    session::subagents::observation::{
+        ObservationInspection, ObservationStreamMessage, ObservationStreamPhase, ObservationTarget,
+    },
+    settings::locale::SupportedLocale,
 };
 
 use crate::subagents::stream::{ChildConversation, ChildReadingGap, ChildReadingKind};
@@ -380,7 +380,7 @@ mod tests {
         let reading = reader.reading().unwrap();
         assert_eq!(
             reading.rows[0].sent_at,
-            morino_i18n::format::SentAt::parse("2026-11-12T23:05:00Z")
+            morino_plugin_sdk::i18n::format::SentAt::parse("2026-11-12T23:05:00Z")
         );
         assert!(reading.rows[1..].iter().all(|row| row.sent_at.is_none()));
     }

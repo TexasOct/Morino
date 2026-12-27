@@ -2,7 +2,7 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use morino_api::SessionKey;
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::{MessageId, UiText};
 use morino_ui_kit::{design::FeedbackLevel, style::ColorRole};
 use morino_ui_surface::{
     frame::{NamingForm, navigation_blocked, tab_inline_naming},
@@ -135,14 +135,18 @@ impl SessionNaming {
                 if !was_visible {
                     let _ = self.form.try_set(None);
                     form.host.dispatch(HostCommand::ShowToast {
-                        message: UiText::message(MessageId::NavigatorRenameUnknown),
+                        message: UiText::from_ref(
+                            crate::i18n::SessionsMessage::NavigatorRenameUnknown,
+                        ),
                         level: FeedbackLevel::Warning,
                     });
                     false
                 } else {
                     if phase_changed {
                         form.host.dispatch(HostCommand::ShowToast {
-                            message: UiText::message(MessageId::NavigatorRenameUnknown),
+                            message: UiText::from_ref(
+                                crate::i18n::SessionsMessage::NavigatorRenameUnknown,
+                            ),
                             level: FeedbackLevel::Warning,
                         });
                     }
@@ -463,23 +467,29 @@ pub(super) fn tab_editor(
                 Some(RenamePhase::Pending | RenamePhase::Unknown(_) | RenamePhase::Completed)
             )
         });
-        let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+        let tr = move |id: morino_plugin_sdk::i18n::message::MessageRef| {
+            copy.with(|i| i.borrow_mut().tr_ref(id, &[]))
+        };
         let enter_state = state.clone();
         let toast_host = host.clone();
         tab_inline_naming(
             NamingForm {
                 value,
                 composing,
-                title: Rc::new(move || tr(MessageId::NavigatorRenameSession)),
-                confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
+                title: Rc::new(move || {
+                    tr(crate::i18n::SessionsMessage::NavigatorRenameSession.into())
+                }),
+                confirm_label: Rc::new(move || tr(MessageId::CommonSave.into())),
                 dismiss_label: Rc::new(move || {
                     tr(if busy.get() {
-                        MessageId::NoticeDismiss
+                        MessageId::NoticeDismiss.into()
                     } else {
-                        MessageId::NavigatorCancel
+                        MessageId::CommonCancel.into()
                     })
                 }),
-                check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheckResult)),
+                check_label: Rc::new(move || {
+                    tr(crate::i18n::SessionsMessage::NavigatorRenameCheckResult.into())
+                }),
                 editable: computed(move || !busy.get() && available.get()),
                 confirmable: computed(move || {
                     !composing.get() && !busy.get() && valid.get() && available.get()
@@ -513,13 +523,17 @@ pub(super) fn tab_editor(
                         Ok(()) => confirm(&enter_state),
                         Err(err) => {
                             submitted_invalid_name.set(true);
-                            let msg = match err {
-                                ValidationError::Empty => MessageId::NavigatorRenameEmpty,
-                                ValidationError::Invalid => MessageId::NavigatorRenameInvalid,
-                                ValidationError::TooLong => MessageId::NavigatorRenameTooLong,
+                            let msg: morino_plugin_sdk::i18n::message::MessageRef = match err {
+                                ValidationError::Empty => MessageId::NavigatorRenameEmpty.into(),
+                                ValidationError::Invalid => {
+                                    MessageId::NavigatorRenameInvalid.into()
+                                }
+                                ValidationError::TooLong => {
+                                    crate::i18n::SessionsMessage::NavigatorRenameTooLong.into()
+                                }
                             };
                             toast_host.dispatch(HostCommand::ShowToast {
-                                message: UiText::message(msg),
+                                message: UiText::from_ref(msg),
                                 level: FeedbackLevel::Error,
                             });
                         }
@@ -528,34 +542,46 @@ pub(super) fn tab_editor(
                 dismiss: Rc::new(move || naming.dismiss()),
                 check: Rc::new(move || naming.check()),
                 status: Rc::new(move || {
-                    let (message, role) = match phase.get() {
-                        Some(RenamePhase::Pending) => {
-                            (MessageId::NavigatorRenamePending, ColorRole::Muted)
-                        }
-                        Some(RenamePhase::Unknown(_)) => {
-                            (MessageId::NavigatorRenameUnknown, ColorRole::Warning)
-                        }
-                        _ if !available.get() => {
-                            (MessageId::NavigatorRenameUnavailable, ColorRole::Muted)
-                        }
-                        Some(RenamePhase::Failed(_)) => {
-                            return (String::new(), ColorRole::Muted);
-                        }
-                        _ if submitted_invalid_name.get() && !composing.get() => {
-                            let message = match validate_trimmed_title(value.get().trim()) {
-                                Ok(()) => return (String::new(), ColorRole::Muted),
-                                Err(ValidationError::Empty) => MessageId::NavigatorRenameEmpty,
-                                Err(ValidationError::Invalid) => MessageId::NavigatorRenameInvalid,
-                                Err(ValidationError::TooLong) => MessageId::NavigatorRenameTooLong,
-                            };
-                            (message, ColorRole::Danger)
-                        }
-                        _ => return (String::new(), ColorRole::Muted),
-                    };
+                    let (message, role): (morino_plugin_sdk::i18n::message::MessageRef, _) =
+                        match phase.get() {
+                            Some(RenamePhase::Pending) => (
+                                crate::i18n::SessionsMessage::NavigatorRenamePending.into(),
+                                ColorRole::Muted,
+                            ),
+                            Some(RenamePhase::Unknown(_)) => (
+                                crate::i18n::SessionsMessage::NavigatorRenameUnknown.into(),
+                                ColorRole::Warning,
+                            ),
+                            _ if !available.get() => (
+                                MessageId::NavigatorRenameUnavailable.into(),
+                                ColorRole::Muted,
+                            ),
+                            Some(RenamePhase::Failed(_)) => {
+                                return (String::new(), ColorRole::Muted);
+                            }
+                            _ if submitted_invalid_name.get() && !composing.get() => {
+                                let message: morino_plugin_sdk::i18n::message::MessageRef =
+                                    match validate_trimmed_title(value.get().trim()) {
+                                        Ok(()) => return (String::new(), ColorRole::Muted),
+                                        Err(ValidationError::Empty) => {
+                                            MessageId::NavigatorRenameEmpty.into()
+                                        }
+                                        Err(ValidationError::Invalid) => {
+                                            MessageId::NavigatorRenameInvalid.into()
+                                        }
+                                        Err(ValidationError::TooLong) => {
+                                            crate::i18n::SessionsMessage::NavigatorRenameTooLong
+                                                .into()
+                                        }
+                                    };
+                                (message, ColorRole::Danger)
+                            }
+                            _ => return (String::new(), ColorRole::Muted),
+                        };
                     (tr(message), role)
                 }),
             },
-            move || tr(MessageId::NavigatorRenameNewName),
+            move || tr(MessageId::NavigatorRenameNewName.into()),
             None,
         )
         .into_element()

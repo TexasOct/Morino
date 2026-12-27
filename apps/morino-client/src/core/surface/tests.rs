@@ -611,7 +611,7 @@ fn right_drawer_does_not_leak_into_panels_and_close_disposes_instance() {
             PanelDescriptor::new("morino.files", SurfaceSlot::RightDrawer, MountMode::Inline)
                 .with_drawer(morino_ui_surface::plugin::DrawerSpec::new(
                     "morino.files",
-                    morino_i18n::message::MessageId::FilePanelHeading,
+                    morino_i18n::message::MessageId::WorkspacePanelOptions,
                     "files",
                     10,
                 ))
@@ -718,7 +718,7 @@ fn switching_workspace_layout_bumps_drawer_version_and_restores_active_drawer() 
             PanelDescriptor::new(self.kind, SurfaceSlot::RightDrawer, MountMode::Inline)
                 .with_drawer(DrawerSpec::new(
                     self.kind,
-                    morino_i18n::message::MessageId::ShellInspectorGit,
+                    morino_i18n::message::MessageId::WorkspacePanelOptions,
                     "files",
                     self.order,
                 ))

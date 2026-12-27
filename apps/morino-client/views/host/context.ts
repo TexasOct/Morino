@@ -1,4 +1,11 @@
-import type { CommandInfo, HostContext } from "@morino/sdk";
+import {
+  registerPluginFtl,
+  registerPluginI18n,
+  trPlugin,
+  unregisterPluginI18n,
+  type CommandInfo,
+  type HostContext,
+} from "@morino/sdk";
 import { MorinoI18n, MorinoRuntime, MorinoStorage } from "morino-client/native";
 import { signal } from "nsh";
 import { collectLeaves } from "@/surface/model";
@@ -161,6 +168,16 @@ export function getHostContext(): HostContext {
       trArgs: (key: string, args: Record<string, string | number>) => {
         localeVersion();
         return MorinoI18n.trArgs(key, JSON.stringify(args));
+      },
+      trPlugin: (pluginId: string, key: string, args?: Record<string, string | number>) => {
+        localeVersion();
+        return trPlugin(MorinoI18n.currentLocale(), pluginId, key, args);
+      },
+      register: (pluginId, definition) => registerPluginI18n(pluginId, definition),
+      registerFtl: (pluginId, defaultLocale, localesFtl) =>
+        registerPluginFtl(pluginId, defaultLocale, localesFtl),
+      unregister: (pluginId) => {
+        unregisterPluginI18n(pluginId);
       },
     },
     events: {

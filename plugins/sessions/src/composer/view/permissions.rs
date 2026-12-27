@@ -1,19 +1,19 @@
 //! Explicit request choices; the original worker remains the receipt/no-replay owner.
+use crate::message::style::typography::TOOL_COMMAND;
 use morino_domain::session::permission::{
     PermissionDecision, PermissionOptionKind, PermissionRequest,
 };
-use morino_i18n::message::{MessageId, UiValue};
+use morino_plugin_sdk::i18n::message::UiValue;
 use morino_ui_kit::{
     self as ui_kit,
     button::ButtonTone,
     style::{
         self, ColorRole, ModernStyled, dimension,
-        shape::{CONTROL, MOBILE_CARD, SHELF_CARD},
+        shape::{CONTROL, MOBILE_CARD},
         space, typography,
         weight::MEDIUM,
     },
 };
-use morino_ui_message::style::typography::TOOL_COMMAND;
 use nsh_core::prelude::*;
 
 use super::{Translations, tr};
@@ -22,6 +22,7 @@ use crate::{
     controller::{DecisionIntent, PermissionTarget, PermissionView},
     style::{
         dimension::COMPOSER_INSET_X,
+        shape::SHELF_CARD,
         typography::{COMPOSER_HINT, COMPOSER_PICKER},
     },
 };
@@ -118,7 +119,7 @@ impl Choices {
             .ok_or_else(|| {
                 tr(
                     self.copy,
-                    MessageId::ComposerPermissionSequenceExhausted,
+                    crate::i18n::SessionsMessage::ComposerPermissionSequenceExhausted,
                     &[],
                 )
             })
@@ -156,7 +157,7 @@ impl Choices {
             if let Some(admission) = custody.immediate.as_ref().filter(matches) {
                 return tr(
                     self.copy,
-                    MessageId::ComposerPermissionResponse,
+                    crate::i18n::SessionsMessage::ComposerPermissionResponse,
                     &[
                         ("number", UiValue::Unsigned(admission.submission)),
                         (
@@ -167,7 +168,11 @@ impl Choices {
                 );
             }
             if custody.pending.as_ref().filter(matches).is_some() {
-                return tr(self.copy, MessageId::ComposerPermissionQueued, &[]);
+                return tr(
+                    self.copy,
+                    crate::i18n::SessionsMessage::ComposerPermissionQueued,
+                    &[],
+                );
             }
             captured.permission.status.clone()
         })
@@ -388,12 +393,18 @@ fn operation(
                             .accessibility_elements_hidden(true),
                         )
                         .child(
-                            text(move || tr(copy, MessageId::ComposerPermissionTitle, &[]))
-                                .modern_type(COMPOSER_PICKER)
-                                .style_when(style::is_touch_layout, |s| {
-                                    s.modern_type(typography::MOBILE_SEGMENT)
-                                })
-                                .font_weight(MEDIUM),
+                            text(move || {
+                                tr(
+                                    copy,
+                                    crate::i18n::SessionsMessage::ComposerPermissionTitle,
+                                    &[],
+                                )
+                            })
+                            .modern_type(COMPOSER_PICKER)
+                            .style_when(style::is_touch_layout, |s| {
+                                s.modern_type(typography::MOBILE_SEGMENT)
+                            })
+                            .font_weight(MEDIUM),
                         )
                         .text_color(style::color(ColorRole::Muted)),
                 )
@@ -425,7 +436,7 @@ fn operation(
                     let title = title.clone();
                     move || {
                         style::quiet_scroll()
-                            .max_h(px(dimension::COMPOSER_POPUP_MAX))
+                            .max_h(px(crate::style::dimension::COMPOSER_POPUP_MAX))
                             .min_h(px(0.0))
                             .child(command_text(title.clone()).selectable(true))
                     }
@@ -458,9 +469,9 @@ fn fold_toggle(expanded: Signal<bool>, copy: Translations) -> impl IntoElement {
         tr(
             copy,
             if expanded.get() {
-                MessageId::ComposerPermissionCollapse
+                crate::i18n::SessionsMessage::ComposerPermissionCollapse
             } else {
-                MessageId::ComposerPermissionExpand
+                crate::i18n::SessionsMessage::ComposerPermissionExpand
             },
             &[],
         )

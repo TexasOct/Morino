@@ -62,7 +62,7 @@ fn terminal_tab_label_keeps_intent_only_before_running_and_without_osc_title() {
     for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
         let mut copy = I18n::new(locale);
         let fallback = terminal_tab_label(&mut copy, TerminalTabState::NotStarted, None, None);
-        let status = copy.tr(MessageId::TerminalNotStarted, &[]);
+        let status = copy.tr_ref(crate::i18n::TerminalMessage::TerminalNotStarted, &[]);
         assert_eq!(fallback.title, "Terminal");
         assert!(fallback.close_title.is_empty());
         assert_eq!(fallback.agent, None);
@@ -80,7 +80,10 @@ fn terminal_tab_label_keeps_intent_only_before_running_and_without_osc_title() {
     assert_eq!(intended.agent, agent_mark("pi"));
     assert_eq!(
         intended.accessibility,
-        format!("Pi · {}", copy.tr(MessageId::TerminalStarting, &[]))
+        format!(
+            "Pi · {}",
+            copy.tr_ref(crate::i18n::TerminalMessage::TerminalStarting, &[])
+        )
     );
 
     let running_no_osc = label_with_program_and_title(
@@ -103,17 +106,17 @@ fn terminal_tab_label_keeps_intent_only_before_running_and_without_osc_title() {
         (
             TerminalTabState::Failed,
             TerminalAgentLifecycle::StartFailed,
-            MessageId::TerminalAgentStartFailed,
+            crate::i18n::TerminalMessage::TerminalAgentStartFailed,
         ),
         (
             TerminalTabState::Exited,
             TerminalAgentLifecycle::Exited,
-            MessageId::TerminalAgentExited,
+            crate::i18n::TerminalMessage::TerminalAgentExited,
         ),
         (
             TerminalTabState::Running,
             TerminalAgentLifecycle::Alive,
-            MessageId::TerminalAgentUnknown,
+            crate::i18n::TerminalMessage::TerminalAgentUnknown,
         ),
     ] {
         agent.lifecycle = lifecycle;
@@ -124,9 +127,9 @@ fn terminal_tab_label_keeps_intent_only_before_running_and_without_osc_title() {
             observed.accessibility,
             format!(
                 "Terminal · {} · {} · {}",
-                copy.tr(status, &[]),
-                copy.tr(MessageId::TerminalAgentDisconnected, &[]),
-                copy.tr(MessageId::TerminalAgentTurnFailed, &[]),
+                crate::i18n::tr(&mut copy, status, &[]),
+                copy.tr_ref(crate::i18n::TerminalMessage::TerminalAgentDisconnected, &[]),
+                copy.tr_ref(crate::i18n::TerminalMessage::TerminalAgentTurnFailed, &[]),
             )
         );
     }
@@ -150,7 +153,7 @@ fn a_plain_terminal_tab_uses_its_osc_title_like_iterm2() {
         titled.accessibility,
         format!(
             "user@host: ~/project · {}",
-            copy.tr(MessageId::TerminalRunning, &[])
+            copy.tr_ref(crate::i18n::TerminalMessage::TerminalRunning, &[])
         )
     );
 
@@ -258,15 +261,15 @@ fn a_terminal_without_a_binding_asks_with_the_generic_copy() {
     let mut copy = I18n::new(SupportedLocale::EnUs);
     assert_eq!(
         copy.render(&prompt.title),
-        copy.tr(MessageId::TerminalConfirmCloseTitle, &[])
+        copy.tr_ref(crate::i18n::TerminalMessage::TerminalConfirmCloseTitle, &[])
     );
     assert_eq!(
         copy.render(&prompt.confirm_label),
-        copy.tr(MessageId::TerminalCloseAction, &[])
+        copy.tr_ref(crate::i18n::TerminalMessage::TerminalCloseAction, &[])
     );
     assert_eq!(
         copy.render(&prompt.cancel_label),
-        copy.tr(MessageId::WindowCloseCancel, &[])
+        copy.tr(MessageId::CommonCancel, &[])
     );
     assert!(prompt.detail.is_some());
 }

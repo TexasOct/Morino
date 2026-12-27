@@ -42,6 +42,7 @@ struct FilesHybridPlugin {
 impl FilesHybridPlugin {
     /// Creates a Files hybrid plugin backend with empty lifecycle counters.
     fn new() -> Self {
+        crate::i18n::register();
         Self {
             lifecycle: RefCell::new(HashMap::new()),
         }

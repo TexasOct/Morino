@@ -246,6 +246,25 @@ fn agent_adapters_depend_only_on_l0_and_l1() {
 }
 
 #[test]
+fn plugin_crates_access_i18n_through_plugin_sdk() {
+    let graph = graph();
+    for plugin in [
+        "morino-ui-browser",
+        "morino-ui-files",
+        "morino-ui-git",
+        "morino-ui-sessions",
+        "morino-ui-terminal",
+        "morino-ui-rust-demo",
+    ] {
+        let deps = graph.direct_workspace_deps(plugin);
+        assert!(
+            !deps.contains("morino-i18n"),
+            "plugin crate {plugin} must access localization through morino-plugin-sdk::i18n, not depend directly on morino-i18n"
+        );
+    }
+}
+
+#[test]
 fn supervisor_stays_minimal() {
     let graph = graph();
     let allowed: BTreeSet<&str> = ["process-supervisor"].into_iter().collect();
@@ -324,7 +343,6 @@ fn layered_crates_depend_strictly_downward() {
         ("morino-ui-syntax", 3),
         ("morino-ui-text", 3),
         ("morino-ui-surface", 3),
-        ("morino-ui-message", 3),
         ("morino-ui-core", 3),
         ("morino-ui-browser", 3),
         ("morino-ui-files", 3),

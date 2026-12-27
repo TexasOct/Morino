@@ -1,9 +1,10 @@
 //! Compact authoritative queue stack. Keys/receipts and commands stay worker-owned.
 use std::cell::RefCell;
 
+use crate::message::style::dimension::USER_MESSAGE_METADATA_HEIGHT;
 use morino_api::{SessionKey, commands::QueueItemAction, identity::QueueItemId};
 use morino_domain::session::queue::QueuePauseReason;
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone, button},
@@ -11,12 +12,11 @@ use morino_ui_kit::{
     input::{text_field, yield_keyboard_on_focus},
     style::{
         self, ColorRole, ModernStyled, dimension,
-        shape::{CONTROL, MOBILE_CARD, SHELF_CARD},
+        shape::{CONTROL, MOBILE_CARD},
         space, typography, weight,
     },
     surface::spinner,
 };
-use morino_ui_message::style::dimension::USER_MESSAGE_METADATA_HEIGHT;
 use nsh_base::ButtonElement;
 use nsh_core::element::reactive::{LinkedSignal, linked_signal};
 use nsh_core::prelude::*;
@@ -30,6 +30,7 @@ use crate::{
         dimension::{
             COMPOSER_NARROW_COMPACT, COMPOSER_PICKER_ICON, COMPOSER_TOOLBAR_INSET_X, QUEUE_MAX,
         },
+        shape::SHELF_CARD,
         typography::{COMPOSER_HINT, COMPOSER_PICKER},
     },
 };
@@ -44,14 +45,22 @@ struct Capture {
     mutating: bool,
 }
 
-fn pause_message(reason: Option<QueuePauseReason>) -> MessageId {
+fn pause_message(reason: Option<QueuePauseReason>) -> crate::i18n::SessionsMessage {
     match reason {
-        Some(QueuePauseReason::TurnFailed) => MessageId::SessionQueuePausedFailed,
-        Some(QueuePauseReason::SettingsChanged) => MessageId::SessionQueuePausedSettingsChanged,
-        Some(QueuePauseReason::Cancelled) => MessageId::SessionQueuePausedCancelled,
-        Some(QueuePauseReason::InputRefused) => MessageId::SessionQueuePausedRefused,
-        Some(QueuePauseReason::Stopped) => MessageId::SessionQueuePausedStopped,
-        None => MessageId::SessionQueuePaused,
+        Some(QueuePauseReason::TurnFailed) => {
+            crate::i18n::SessionsMessage::SessionQueuePausedFailed
+        }
+        Some(QueuePauseReason::SettingsChanged) => {
+            crate::i18n::SessionsMessage::SessionQueuePausedSettingsChanged
+        }
+        Some(QueuePauseReason::Cancelled) => {
+            crate::i18n::SessionsMessage::SessionQueuePausedCancelled
+        }
+        Some(QueuePauseReason::InputRefused) => {
+            crate::i18n::SessionsMessage::SessionQueuePausedRefused
+        }
+        Some(QueuePauseReason::Stopped) => crate::i18n::SessionsMessage::SessionQueuePausedStopped,
+        None => crate::i18n::SessionsMessage::SessionQueuePaused,
     }
 }
 
@@ -73,14 +82,22 @@ fn diagnostics(row: &SessionRow) -> Vec<Notice> {
     // Pause state is rendered inline inside the queue card with actionable
     // Resume/Clear controls, so it never double-fires a toast.
     let queue_level = match &row.queue.status {
-        UiText::Message {
-            id: MessageId::SessionQueueRefused,
+        UiText::Plugin {
+            plugin: "sessions",
+            key,
             ..
-        } => Some(FeedbackLevel::Error),
-        UiText::Message {
-            id: MessageId::SessionQueueUnknown | MessageId::SessionQueueMalformed,
+        } if *key == crate::i18n::SessionsMessage::SessionQueueRefused.key() => {
+            Some(FeedbackLevel::Error)
+        }
+        UiText::Plugin {
+            plugin: "sessions",
+            key,
             ..
-        } => Some(FeedbackLevel::Warning),
+        } if *key == crate::i18n::SessionsMessage::SessionQueueUnknown.key()
+            || *key == crate::i18n::SessionsMessage::SessionQueueMalformed.key() =>
+        {
+            Some(FeedbackLevel::Warning)
+        }
         _ => None,
     };
     if let Some(level) = queue_level {
@@ -204,7 +221,14 @@ pub(super) fn status(
             .px(px(space::XS))
             .gap(px(space::XXS))
             .accessibility_label(move || {
-                Some(tr(copy, MessageId::SessionQueueClearAccessibility, &[]).into())
+                Some(
+                    tr(
+                        copy,
+                        crate::i18n::SessionsMessage::SessionQueueClearAccessibility,
+                        &[],
+                    )
+                    .into(),
+                )
             })
             .disabled_style(move |s| {
                 let avail_gate = avail_gate.clone();
@@ -238,7 +262,7 @@ pub(super) fn status(
                     .accessibility_elements_hidden(true),
             )
             .child(
-                text(move || tr(copy, MessageId::SessionQueueClear, &[]))
+                text(move || tr(copy, crate::i18n::SessionsMessage::SessionQueueClear, &[]))
                     .modern_type(COMPOSER_HINT)
                     .style_when(style::is_touch_layout, |s| {
                         s.modern_type(typography::MOBILE_META)
@@ -333,7 +357,7 @@ pub(super) fn status(
                                         .px(px(space::SM))
                                         .gap(px(space::XXS))
                                         .accessibility_label(move || {
-                                            Some(tr(copy, MessageId::SessionQueueResume, &[]).into())
+                                            Some(tr(copy, crate::i18n::SessionsMessage::SessionQueueResume, &[]).into())
                                         })
                                         .disabled_style(move |s| {
                                             let resume_avail = resume_avail.clone();
@@ -380,7 +404,7 @@ pub(super) fn status(
                                         )
                                         .child(
                                             text(move || {
-                                                tr(copy, MessageId::SessionQueueResume, &[])
+                                                tr(copy, crate::i18n::SessionsMessage::SessionQueueResume, &[])
                                             })
                                             .modern_type(COMPOSER_HINT)
                                             .style_when(style::is_touch_layout, |s| {
@@ -487,7 +511,7 @@ pub(super) fn status(
                                                 .flex_none()
                                                 .mr(px(space::XS))
                                                 .tooltip(ui_kit::menu::tooltip(move || {
-                                                    tr(copy, MessageId::SessionQueueTitle, &[])
+                                                    tr(copy, crate::i18n::SessionsMessage::SessionQueueTitle, &[])
                                                 }))
                                                 .child(style::adaptive_icon(
                                                     "clock", dimension::COMPACT_ICON, dimension::MOBILE_ICON_SM,
@@ -522,7 +546,7 @@ pub(super) fn status(
                                                 .bg(style::tint(ColorRole::Accent, 0.14))
                                                 .child(
                                                     text(move || {
-                                                        tr(copy, MessageId::SessionSteer, &[])
+                                                        tr(copy, crate::i18n::SessionsMessage::SessionSteer, &[])
                                                     })
                                                     .modern_type(COMPOSER_HINT)
                                                     .text_color(style::color(ColorRole::Accent)),
@@ -536,9 +560,9 @@ pub(super) fn status(
                                                 tr(
                                                     copy,
                                                     if is_expanded.get() {
-                                                        MessageId::SessionQueueCollapse
+                                                        crate::i18n::SessionsMessage::SessionQueueCollapse
                                                     } else {
-                                                        MessageId::SessionQueueExpand
+                                                        crate::i18n::SessionsMessage::SessionQueueExpand
                                                     },
                                                     &[],
                                                 )
@@ -574,7 +598,7 @@ pub(super) fn status(
                                                         .accessibility_label(move || {
                                                             Some(format!(
                                                                 "{} · {} · {}",
-                                                                tr(copy, MessageId::SessionQueueTitle, &[]),
+                                                                tr(copy, crate::i18n::SessionsMessage::SessionQueueTitle, &[]),
                                                                 capture.get().card.text,
                                                                 expand_label()
                                                             ).into())
@@ -667,7 +691,7 @@ pub(super) fn status(
                                                         row_render.clone(),
                                                         initial.clone(),
                                                         QueueItemAction::SendNow,
-                                                        MessageId::SessionQueueSteerNow,
+                                                        crate::i18n::SessionsMessage::SessionQueueSteerNow,
                                                         copy,
                                                     )
                                                     .style_when(
@@ -683,7 +707,7 @@ pub(super) fn status(
                                                         row_render.clone(),
                                                         initial.clone(),
                                                         QueueItemAction::MoveUp,
-                                                        MessageId::SessionQueueMoveUp,
+                                                        crate::i18n::SessionsMessage::SessionQueueMoveUp,
                                                         copy,
                                                     )
                                                     .style_when(
@@ -699,7 +723,7 @@ pub(super) fn status(
                                                         row_render.clone(),
                                                         initial.clone(),
                                                         QueueItemAction::MoveDown,
-                                                        MessageId::SessionQueueMoveDown,
+                                                        crate::i18n::SessionsMessage::SessionQueueMoveDown,
                                                         copy,
                                                     )
                                                     .style_when(
@@ -718,7 +742,7 @@ pub(super) fn status(
                                                             move || {
                                                                 tr(
                                                                     copy,
-                                                                    MessageId::SessionQueueEdit,
+                                                                    crate::i18n::SessionsMessage::SessionQueueEdit,
                                                                     &[],
                                                                 )
                                                             },
@@ -729,7 +753,7 @@ pub(super) fn status(
                                                                 Some(
                                                                     tr(
                                                                         copy,
-                                                                        MessageId::SessionQueueEdit,
+                                                                        crate::i18n::SessionsMessage::SessionQueueEdit,
                                                                         &[],
                                                                     )
                                                                     .into(),
@@ -770,7 +794,7 @@ pub(super) fn status(
                                                     row_render.clone(),
                                                     initial.clone(),
                                                     QueueItemAction::Delete,
-                                                    MessageId::SessionQueueDelete,
+                                                    crate::i18n::SessionsMessage::SessionQueueDelete,
                                                     copy,
                                                 ))
                                         },
@@ -868,7 +892,7 @@ pub(super) fn status(
                                                             .placeholder(move || {
                                                                 tr(
                                                                     copy,
-                                                                    MessageId::SessionQueueEditPlaceholder,
+                                                                    crate::i18n::SessionsMessage::SessionQueueEditPlaceholder,
                                                                     &[],
                                                                 )
                                                             })
@@ -929,7 +953,7 @@ pub(super) fn status(
                                                         Some(
                                                             tr(
                                                                 copy,
-                                                                MessageId::SessionQueueEditSave,
+                                                                crate::i18n::SessionsMessage::SessionQueueEditSave,
                                                                 &[],
                                                             )
                                                             .into(),
@@ -976,7 +1000,7 @@ pub(super) fn status(
                                                         Some(
                                                             tr(
                                                                 copy,
-                                                                MessageId::SessionQueueEditCancel,
+                                                                crate::i18n::SessionsMessage::SessionQueueEditCancel,
                                                                 &[],
                                                             )
                                                             .into(),
@@ -1016,7 +1040,7 @@ fn action(
     state: Composer,
     capture: Capture,
     action: QueueItemAction,
-    label: MessageId,
+    label: crate::i18n::SessionsMessage,
     copy: Translations,
 ) -> nsh_core::element::View {
     let gate = state.clone();
@@ -1094,7 +1118,7 @@ mod tests {
         identity::{QueueItemId, RuntimeLease},
     };
     use morino_domain::{RuntimeState, SessionId, session::DraftMode, workspace::WorkspaceId};
-    use morino_i18n::I18n;
+    use morino_plugin_sdk::i18n::I18n;
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, element::Root,
     };
@@ -1203,7 +1227,7 @@ mod tests {
         //! Count production property callbacks and assert live control behavior together.
         use std::collections::HashMap;
 
-        use morino_i18n::{I18n, message::UiText};
+        use morino_plugin_sdk::i18n::{I18n, message::UiText};
 
         use super::*;
         use crate::composer::NATIVE_COMPONENT;
@@ -1304,19 +1328,26 @@ mod tests {
             }
             fn find_control(
                 &self,
-                label: MessageId,
+                label: impl Into<morino_plugin_sdk::i18n::message::MessageRef>,
             ) -> Option<(nsh_core::NodeId, &nsh_core::ViewProps)> {
-                let label = I18n::new(Default::default()).tr(label, &[]);
+                let label = I18n::new(Default::default()).tr_ref(label, &[]);
                 self.props
                     .iter()
                     .find(|(_, props)| props.accessibility.label.as_deref() == Some(label.as_str()))
                     .map(|(id, props)| (*id, props))
             }
-            fn control(&self, label: MessageId) -> (nsh_core::NodeId, &nsh_core::ViewProps) {
+            fn control(
+                &self,
+                label: impl Into<morino_plugin_sdk::i18n::message::MessageRef>,
+            ) -> (nsh_core::NodeId, &nsh_core::ViewProps) {
+                let label = label.into();
                 self.find_control(label)
                     .unwrap_or_else(|| panic!("missing control {label:?}"))
             }
-            fn disabled(&self, label: MessageId) -> bool {
+            fn disabled(
+                &self,
+                label: impl Into<morino_plugin_sdk::i18n::message::MessageRef>,
+            ) -> bool {
                 self.control(label).1.accessibility.state.disabled
             }
         }
@@ -1327,7 +1358,7 @@ mod tests {
             let (composer, model, port) = FIXTURE.take().unwrap();
             *port.2.borrow_mut() = Some(Vec::new());
             *port.3.borrow_mut() = Some(Vec::new());
-            let label = MessageId::SessionSendAccessibility;
+            let label = crate::i18n::SessionsMessage::SessionSendAccessibility;
             panel.action(move || {
                 model.update(|m| {
                     let draft = &mut m.sessions[0].composer;
@@ -1401,10 +1432,14 @@ mod tests {
                 false,
                 12,
             );
-            let send = panel.control(MessageId::SessionSendAccessibility).0;
-            let add = panel.control(MessageId::ComposerAttachmentAdd).0;
-            assert!(!panel.disabled(MessageId::SessionSendAccessibility));
-            assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
+            let send = panel
+                .control(crate::i18n::SessionsMessage::SessionSendAccessibility)
+                .0;
+            let add = panel
+                .control(crate::i18n::SessionsMessage::ComposerAttachmentAdd)
+                .0;
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::SessionSendAccessibility));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::ComposerAttachmentAdd));
             panel.editor(
                 &composer,
                 protocol::EventKind::Changed,
@@ -1412,8 +1447,8 @@ mod tests {
                 true,
                 13,
             );
-            assert!(!panel.disabled(MessageId::SessionSendAccessibility));
-            assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::SessionSendAccessibility));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::ComposerAttachmentAdd));
             super::super::super::probes::take();
             for (text, head) in [
                 ("unsent draft候选", 14),
@@ -1429,8 +1464,8 @@ mod tests {
                 (0, 0),
                 "stable marked-input controls recomputed: {counts:?}"
             );
-            assert!(!panel.disabled(MessageId::SessionSendAccessibility));
-            assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::SessionSendAccessibility));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::ComposerAttachmentAdd));
             panel.editor(
                 &composer,
                 protocol::EventKind::Changed,
@@ -1439,7 +1474,7 @@ mod tests {
                 12,
             );
             assert!(
-                !panel.disabled(MessageId::SessionSendAccessibility),
+                !panel.disabled(crate::i18n::SessionsMessage::SessionSendAccessibility),
                 "committed text can be submitted before its worker ACK"
             );
             super::super::super::probes::take();
@@ -1453,13 +1488,13 @@ mod tests {
                         m.sessions[0].composer.edit_version = ack.version;
                         m.sessions[0].composer.sendable = false;
                         m.sessions[0].composer.status =
-                            UiText::message(MessageId::ComposerSavingDraft);
+                            UiText::from_ref(crate::i18n::SessionsMessage::ComposerSavingDraft);
                     });
                     c.retire_applied_edits(vec![ack]);
                 })
             });
             assert!(
-                !panel.disabled(MessageId::SessionSendAccessibility),
+                !panel.disabled(crate::i18n::SessionsMessage::SessionSendAccessibility),
                 "edit ACK must not withdraw Send while the draft is still saving"
             );
             panel.editor(
@@ -1480,9 +1515,19 @@ mod tests {
                 0,
                 "ACK and save must not republish Send props"
             );
-            assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
-            assert_eq!(panel.control(MessageId::SessionSendAccessibility).0, send);
-            assert_eq!(panel.control(MessageId::ComposerAttachmentAdd).0, add);
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::ComposerAttachmentAdd));
+            assert_eq!(
+                panel
+                    .control(crate::i18n::SessionsMessage::SessionSendAccessibility)
+                    .0,
+                send
+            );
+            assert_eq!(
+                panel
+                    .control(crate::i18n::SessionsMessage::ComposerAttachmentAdd)
+                    .0,
+                add
+            );
             super::super::super::probes::take();
             for head in [11, 12, 11, 12] {
                 panel.editor(
@@ -1501,7 +1546,7 @@ mod tests {
 
             assert!(
                 panel
-                    .find_control(MessageId::SessionStopAccessibility)
+                    .find_control(crate::i18n::SessionsMessage::SessionStopAccessibility)
                     .is_none()
             );
 
@@ -1516,10 +1561,15 @@ mod tests {
                     m.sessions[0].composer.mode = Some(PromptMode::FollowUp);
                 })
             });
-            assert!(panel.disabled(MessageId::SessionQueueAdd));
-            assert!(panel.disabled(MessageId::ComposerAttachmentAdd));
-            assert!(!panel.disabled(MessageId::SessionStopAccessibility));
-            assert_eq!(panel.control(MessageId::SessionQueueAdd).0, send);
+            assert!(panel.disabled(crate::i18n::SessionsMessage::SessionQueueAdd));
+            assert!(panel.disabled(crate::i18n::SessionsMessage::ComposerAttachmentAdd));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::SessionStopAccessibility));
+            assert_eq!(
+                panel
+                    .control(crate::i18n::SessionsMessage::SessionQueueAdd)
+                    .0,
+                send
+            );
             panel.action(move || {
                 model.update(|m| {
                     m.sessions[0].composer.sendable = true;
@@ -1528,19 +1578,19 @@ mod tests {
                     m.sessions[0].composer.mode = Some(PromptMode::Prompt);
                 })
             });
-            assert!(!panel.disabled(MessageId::SessionSendAccessibility));
-            assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
-            assert!(panel.disabled(MessageId::SessionStopAccessibility));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::SessionSendAccessibility));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::ComposerAttachmentAdd));
+            assert!(panel.disabled(crate::i18n::SessionsMessage::SessionStopAccessibility));
 
             let selected = SELECTED.take().unwrap();
             panel.action(move || selected.set(None));
             assert!(
                 panel
-                    .find_control(MessageId::SessionStopAccessibility)
+                    .find_control(crate::i18n::SessionsMessage::SessionStopAccessibility)
                     .is_none()
             );
-            assert!(panel.disabled(MessageId::SessionSendAccessibility));
-            assert!(panel.disabled(MessageId::ComposerAttachmentAdd));
+            assert!(panel.disabled(crate::i18n::SessionsMessage::SessionSendAccessibility));
+            assert!(panel.disabled(crate::i18n::SessionsMessage::ComposerAttachmentAdd));
             // Complete the real revocation before asking the native host to adopt the
             // selected source again; selection alone never acknowledges a proposal.
             panel.editor(
@@ -1558,8 +1608,8 @@ mod tests {
                 false,
                 12,
             );
-            assert!(!panel.disabled(MessageId::SessionSendAccessibility));
-            assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::SessionSendAccessibility));
+            assert!(!panel.disabled(crate::i18n::SessionsMessage::ComposerAttachmentAdd));
         }
     }
 
@@ -2598,12 +2648,12 @@ mod tests {
         TOASTS.with(|toasts| toasts.borrow_mut().clear());
         for _ in 0..2 {
             for id in [
-                MessageId::SessionQueuePending,
-                MessageId::SessionQueueApplied,
+                crate::i18n::SessionsMessage::SessionQueuePending,
+                crate::i18n::SessionsMessage::SessionQueueApplied,
             ] {
                 action(&mut core, mount.host, move || {
                     model.update(|m| {
-                        m.sessions[0].queue.status = UiText::message(id);
+                        m.sessions[0].queue.status = UiText::from_ref(id);
                     })
                 });
                 mount.collect(&mut core);
@@ -2614,13 +2664,13 @@ mod tests {
             "normal submission and receipt progress must not interrupt the user"
         );
         for id in [
-            MessageId::SessionQueueUnknown,
-            MessageId::SessionQueueMalformed,
-            MessageId::SessionQueueRefused,
+            crate::i18n::SessionsMessage::SessionQueueUnknown,
+            crate::i18n::SessionsMessage::SessionQueueMalformed,
+            crate::i18n::SessionsMessage::SessionQueueRefused,
         ] {
             action(&mut core, mount.host, move || {
                 model.update(|m| {
-                    m.sessions[0].queue.status = UiText::message(id);
+                    m.sessions[0].queue.status = UiText::from_ref(id);
                 })
             });
             mount.collect(&mut core);
@@ -2629,15 +2679,15 @@ mod tests {
             TOASTS.with(|toasts| toasts.borrow().clone()),
             vec![
                 (
-                    UiText::message(MessageId::SessionQueueUnknown),
+                    UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueUnknown),
                     FeedbackLevel::Warning
                 ),
                 (
-                    UiText::message(MessageId::SessionQueueMalformed),
+                    UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueMalformed),
                     FeedbackLevel::Warning
                 ),
                 (
-                    UiText::message(MessageId::SessionQueueRefused),
+                    UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueRefused),
                     FeedbackLevel::Error
                 ),
             ]
@@ -2670,7 +2720,8 @@ mod tests {
             model.update(|m| {
                 m.sessions[0].queue.cards.clear();
                 m.sessions[0].queue.paused = false;
-                m.sessions[0].queue.status = UiText::message(MessageId::SessionQueueMalformed);
+                m.sessions[0].queue.status =
+                    UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueMalformed);
             })
         })));
         core.component_event(mount.host, EventKind::Press, &EventPayload::None);
@@ -2678,7 +2729,7 @@ mod tests {
         assert_eq!(
             TOASTS.with(|toasts| toasts.borrow().clone()),
             vec![(
-                UiText::message(MessageId::SessionQueueMalformed),
+                UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueMalformed),
                 FeedbackLevel::Warning
             )]
         );
@@ -2716,7 +2767,7 @@ mod tests {
             TOASTS.with(|toasts| toasts.borrow().clone()),
             vec![
                 (
-                    UiText::message(MessageId::SessionQueueMalformed),
+                    UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueMalformed),
                     FeedbackLevel::Warning
                 ),
                 (UiText::verbatim("recovery receipt"), FeedbackLevel::Info),
@@ -2742,7 +2793,8 @@ mod tests {
         mount.collect(&mut core);
         ACTION.set(Some(Box::new(move || {
             model.update(|m| {
-                m.sessions[0].queue.status = UiText::message(MessageId::SessionQueueMalformed);
+                m.sessions[0].queue.status =
+                    UiText::from_ref(crate::i18n::SessionsMessage::SessionQueueMalformed);
             })
         })));
         core.component_event(mount.host, EventKind::Press, &EventPayload::None);
@@ -2822,8 +2874,8 @@ mod tests {
                     name: "bad.pdf".into(),
                     mime_type: String::new(),
                     encoded_bytes: 0,
-                    content: AttachmentContent::Failed(UiText::message(
-                        MessageId::ComposerAttachmentBinaryUnsupported,
+                    content: AttachmentContent::Failed(UiText::from_ref(
+                        crate::i18n::SessionsMessage::ComposerAttachmentBinaryUnsupported,
                     )),
                     preview: None,
                     thumbnail: None,
@@ -2865,7 +2917,8 @@ mod tests {
                 _ => {}
             }
         }
-        let add = I18n::new(Default::default()).tr(MessageId::ComposerAttachmentAdd, &[]);
+        let add = I18n::new(Default::default())
+            .tr_ref(crate::i18n::SessionsMessage::ComposerAttachmentAdd, &[]);
         assert_eq!(
             labels.iter().filter(|label| *label == &add).count(),
             1,
@@ -2926,8 +2979,8 @@ mod tests {
                     name: "bad.pdf".into(),
                     mime_type: String::new(),
                     encoded_bytes: 0,
-                    content: AttachmentContent::Failed(UiText::message(
-                        MessageId::ComposerAttachmentBinaryUnsupported,
+                    content: AttachmentContent::Failed(UiText::from_ref(
+                        crate::i18n::SessionsMessage::ComposerAttachmentBinaryUnsupported,
                     )),
                     preview: None,
                     thumbnail: None,

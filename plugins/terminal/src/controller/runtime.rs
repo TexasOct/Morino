@@ -245,9 +245,7 @@ impl Runtime {
         terminal: WorkspaceTerminalId,
         size: TerminalSize,
         images: Arc<Store>,
-        termini: Option<
-            Arc<crate::termini::Stream>,
-        >,
+        termini: Option<Arc<crate::termini::Stream>>,
     ) -> Result<Arc<Self>, TerminalStartError> {
         let (queue, receive) = mpsc::channel(INPUT_QUEUE);
         let (clear, clear_receive) = mpsc::channel(INPUT_QUEUE);

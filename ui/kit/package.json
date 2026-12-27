@@ -1,0 +1,32 @@
+{
+  "name": "@morino/kit",
+  "version": "0.1.0",
+  "type": "module",
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TexasOct/Morino.git",
+    "directory": "ui/kit"
+  },
+  "main": "./tsx/index.ts",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./tsx/index.ts"
+    },
+    "./native": {
+      "types": "./types/native.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "tsx",
+    "types",
+    "nsh.json",
+    "README.md"
+  ]
+}

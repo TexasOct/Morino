@@ -5,7 +5,6 @@ import browserPlugin from "@morino/plugin-browser";
 import filesPlugin from "@morino/plugin-files";
 import gitPlugin from "@morino/plugin-git";
 import sessionsPlugin from "@morino/plugin-sessions";
-import settingsPlugin from "@morino/plugin-settings";
 import terminalPlugin from "@morino/plugin-terminal";
 import samplePureTsxPlugin from "@morino/plugin-pure-tsx";
 
@@ -141,34 +140,6 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     ],
     drawers: [],
     ui: sessionsPlugin,
-  },
-  {
-    id: "settings",
-    name: "Settings",
-    kind: "hybrid",
-    capabilities: ["preferences-store", "i18n-catalog"],
-    panels: [
-      {
-        kind: "settings",
-        surfaceKind: "morino.settings",
-        slot: "mainPage",
-        mountMode: "inline",
-        persisted: false,
-        requiresBackend: false,
-        occludesNative: true,
-        primaryCandidate: false,
-        singleton: true,
-        listedInSidebar: false,
-        closeOrderWeight: 100,
-        headerDivider: "hairline",
-        dragPolicy: "movable",
-        minWidth: 320,
-        minHeight: 180,
-        icon: "settings",
-      },
-    ],
-    drawers: [],
-    ui: settingsPlugin,
   },
   {
     id: "terminal",

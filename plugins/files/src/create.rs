@@ -7,7 +7,7 @@ use std::{
 };
 
 use morino_api::{BackendError, ErrorCode, ServiceId, files::operations::FileCreateKind};
-use morino_i18n::message::UiText;
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_kit::{design::FeedbackLevel, style::ColorRole};
 use nsh_core::prelude::*;
 

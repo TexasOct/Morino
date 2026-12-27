@@ -803,10 +803,7 @@ mod tests {
                         "deselect explicitly",
                         status,
                         json!({"agent_state":"initializing", "conversation_id":""}),
-                        [
-                            Observation::SessionSelected,
-                            Observation::Lost,
-                        ],
+                        [Observation::SessionSelected, Observation::Lost],
                     ),
                 ]
             }

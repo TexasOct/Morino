@@ -6,6 +6,7 @@ pub(crate) mod bridge;
 pub(crate) mod changes;
 pub(crate) mod graph;
 pub mod hybrid;
+pub mod i18n;
 pub mod ipc;
 pub mod local_summary;
 pub mod overview;

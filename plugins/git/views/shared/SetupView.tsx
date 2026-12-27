@@ -177,6 +177,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="main"
               onChange={({ value }) => branchEdit.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="gap-1">
@@ -188,6 +189,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="Your Name"
               onChange={({ value }) => authorNameEdit.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="gap-1">
@@ -199,6 +201,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="you@example.com"
               onChange={({ value }) => authorEmailEdit.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="flex-row items-center justify-between pt-1">
@@ -244,6 +247,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="Your Name"
               onChange={({ value }) => authorNameEdit.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="gap-1">
@@ -255,6 +259,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="you@example.com"
               onChange={({ value }) => authorEmailEdit.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="flex-row justify-end pt-1">
@@ -294,6 +299,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="Initial commit"
               onChange={({ value }) => message.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <If when={props.snapshot().setup.commitPathsCount === 0}>
@@ -337,6 +343,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="/path/to/worktree"
               onChange={({ value }) => wtPathEdit.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="gap-1">
@@ -348,6 +355,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="feature-wt"
               onChange={({ value }) => wtBranchEdit.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="flex-row items-center justify-end gap-2 pt-1">
@@ -406,6 +414,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="origin"
               onChange={({ value }) => remoteName.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="gap-1">
@@ -417,6 +426,7 @@ export function SetupView(props: SetupViewProps) {
               placeholder="https://..."
               onChange={({ value }) => remoteUrl.set(value)}
               class={inputClass()}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
           </View>
           <View class="flex-row items-center justify-end gap-2 pt-1">

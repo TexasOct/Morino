@@ -19,7 +19,7 @@ use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{TerminalAgentKind, WorkspaceId, WorkspaceTerminalId},
 };
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 use morino_ui_core::runtime::scope::ScopeStamp;
 use morino_ui_surface::{
     frame::{

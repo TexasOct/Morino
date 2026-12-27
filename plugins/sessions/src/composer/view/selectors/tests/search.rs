@@ -7,7 +7,7 @@ use morino_domain::{
     session::DraftMode,
     workspace::{ProjectId, WorkspaceId},
 };
-use morino_i18n::I18n;
+use morino_plugin_sdk::i18n::I18n;
 
 use super::*;
 use crate::{
@@ -166,14 +166,18 @@ fn SearchFixture() -> impl IntoElement {
         composer: composer.clone(),
         model,
         port,
-        search_label: tr(copy, MessageId::SessionModelSearch, &[]),
+        search_label: tr(copy, crate::i18n::SessionsMessage::SessionModelSearch, &[]),
         trigger_label: tr(
             copy,
-            MessageId::SessionModelSelect,
+            crate::i18n::SessionsMessage::SessionModelSelect,
             &[("model", UiValue::Text("Advertised model 0".into()))],
         ),
-        no_match: tr(copy, MessageId::SessionModelsNoMatch, &[]),
-        hint: tr(copy, MessageId::SessionModelKeys, &[]),
+        no_match: tr(
+            copy,
+            crate::i18n::SessionsMessage::SessionModelsNoMatch,
+            &[],
+        ),
+        hint: tr(copy, crate::i18n::SessionsMessage::SessionModelKeys, &[]),
     }));
     // Reported on every render so a test can see what the composer owns.
     let query = composer.picker_search().query();

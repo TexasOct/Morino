@@ -2,6 +2,7 @@ import {
   ActionSheet,
   BrandLogo,
   GLASS_CLASS,
+  glassLiftedShadow,
   glassShadow,
   Icon,
   LAYOUT,
@@ -10,12 +11,14 @@ import {
   RESPONSIVE,
   StatusDot,
   TYPE,
+  TYPO,
   type IconName,
   type StatusTone,
 } from "@morino/kit";
 import { computed, effect, platform, reduceMotion, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar as titleBarArea } from "nsh/desktop";
+import { CorePanelLeading } from "morino-client/native";
 import { getAddMenuEntries, getPanelSpec } from "@/plugins/registry";
 import { asIconName } from "@morino/kit";
 import { ADD_MENU_POPUP_CLASS, AddMenuContent, AddMenuSheetContent } from "@/surface/views/AddMenuContent";
@@ -155,9 +158,9 @@ export function HostPill() {
         </BaseButton>
         <ActionSheet
           testID="host-menu-sheet"
-          open={hostSheetOpen}
+          open={hostSheetOpen()}
           onClose={() => hostSheetOpen.set(false)}
-          title={() => t("navigator-host-menu-title")}
+          title={t("navigator-host-menu-title")}
           closeLabel={t("workspace-close-tab")}
           footer={
             <BaseButton
@@ -168,7 +171,7 @@ export function HostPill() {
                 hostSheetOpen.set(false);
                 void dispatch({ type: "RequestManageHosts" });
               }}
-              class={`min-h-[50px] w-full flex-row items-center gap-3 rounded-[14px] px-3.5 hover:bg-foreground/6 active:bg-foreground/10 ${MOTION_CLASS.row}`}
+              class={`min-h-[50px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 hover:bg-foreground/6 active:bg-foreground/10 ${MOTION_CLASS.row}`}
             >
               <View class="w-[20px] h-[20px] items-center justify-center flex-none">
                 <Icon name="settings-2" size={17} tintColor={token("muted-foreground")} />
@@ -188,7 +191,7 @@ export function HostPill() {
               hostSheetOpen.set(false);
               void dispatch({ type: "SetHostFilter", hostKey: null });
             }}
-            class={`min-h-[54px] w-full flex-row items-center gap-3 rounded-[14px] px-3.5 py-2.5 ${MOTION_CLASS.row} ${
+            class={`min-h-[54px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 py-2.5 ${MOTION_CLASS.row} ${
               allSelected()
                 ? "bg-selected-row border-[0.5px] border-glass-edge"
                 : "hover:bg-foreground/6 active:bg-foreground/10"
@@ -248,7 +251,7 @@ export function HostPill() {
                     hostSheetOpen.set(false);
                     void dispatch({ type: "SetHostFilter", hostKey: host().key });
                   }}
-                  class={`min-h-[54px] w-full flex-row items-center gap-3 rounded-[14px] px-3.5 py-2.5 ${MOTION_CLASS.row} ${
+                  class={`min-h-[54px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 py-2.5 ${MOTION_CLASS.row} ${
                     isSelected()
                       ? "bg-selected-row border-[0.5px] border-glass-edge"
                       : "hover:bg-foreground/6 active:bg-foreground/10"
@@ -325,7 +328,7 @@ export function HostPill() {
           if (isSurfaceBlocked()) return;
           void dispatch({ type: "SetHostFilter", hostKey: null });
         }}
-        class={`flex-row items-center gap-[10px] rounded-[9px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
+        class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
           allSelected()
             ? "bg-selected-row shadow-sm"
             : "hover:bg-foreground/6 focus:bg-foreground/6"
@@ -386,7 +389,7 @@ export function HostPill() {
                 if (isSurfaceBlocked()) return;
                 void dispatch({ type: "SetHostFilter", hostKey: host().key });
               }}
-              class={`flex-row items-center gap-[10px] rounded-[9px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
+              class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} ${
                 isSelected()
                   ? "bg-selected-row shadow-sm"
                   : "hover:bg-foreground/6 focus:bg-foreground/6"
@@ -431,7 +434,7 @@ export function HostPill() {
         onSelect={() => {
           if (!isSurfaceBlocked()) void dispatch({ type: "RequestManageHosts" });
         }}
-        class={`flex-row items-center gap-[10px] rounded-[9px] px-[10px] py-[7px] ${MOTION_CLASS.row} hover:bg-foreground/8 focus:bg-foreground/8`}
+        class={`flex-row items-center gap-[10px] rounded-[8px] px-[10px] py-[7px] ${MOTION_CLASS.row} hover:bg-foreground/8 focus:bg-foreground/8`}
       >
         <View class="w-[16px] h-[16px] items-center justify-center flex-none">
           <Icon name="settings-2" size={14} tintColor={token("muted-foreground")} />
@@ -610,6 +613,7 @@ function MobileTitlebar() {
   const hasWorkspace = () => workspace().selectedWorkspaceKey !== null;
   const tabSheetOpen = signal(false);
   const addSheetOpen = signal(false);
+  const addSheetFromTabs = signal(false);
   const title = () => {
     if (page() === "settings") return t("settings-title");
     const key = workspace().selectedWorkspaceKey;
@@ -641,13 +645,13 @@ function MobileTitlebar() {
   return (
     <View
       testID="shell-titlebar-mobile"
-      class={`flex-1 flex-row items-center gap-1 min-w-0 ${usesCustomWindowControls() ? "pl-3 pr-1" : "pl-2.5 pr-2"}`}
+      class={`flex-1 flex-row items-center gap-1 min-w-0 ${usesCustomWindowControls() ? "pl-4 pr-1" : "pl-4 pr-2"}`}
     >
       <BaseButton
         testID="mobile-workspace-trigger"
         accessibilityLabel={t("navigator-current-workspace-sessions")}
         onPress={() => void runCommand(isSettings() ? "shell.close" : "shell.sidebar")}
-        class={`flex-1 flex-row items-center gap-2 min-w-0 min-h-[44px] rounded-[12px] px-2 py-1 hover:bg-glass-fill-hover ${MOTION_CLASS.button}`}
+        class={`flex-1 flex-row items-center gap-2 min-w-0 min-h-[44px] rounded-[12px] ${usesCustomWindowControls() ? "px-2" : "pl-0 pr-2"} py-1 hover:bg-glass-fill-hover ${MOTION_CLASS.button}`}
       >
         <If
           when={isSettings()}
@@ -668,7 +672,12 @@ function MobileTitlebar() {
           <Text
             testID="mobile-titlebar-title"
             class="text-foreground"
-            style={{ numberOfLines: 1, fontSize: 17, lineHeight: 22, fontWeight: 600 }}
+            style={{
+              numberOfLines: 1,
+              fontSize: TYPO.mobileBarTitle.size,
+              lineHeight: TYPO.mobileBarTitle.lineHeight,
+              fontWeight: 600,
+            }}
           >
             {title()}
           </Text>
@@ -716,10 +725,31 @@ function MobileTitlebar() {
           </BaseButton>
           <ActionSheet
             testID="mobile-tabs-sheet"
-            open={tabSheetOpen}
+            open={tabSheetOpen()}
             onClose={() => tabSheetOpen.set(false)}
-            title={() => t("navigator-current-workspace-sessions")}
+            title={t("navigator-current-workspace-sessions")}
             closeLabel={t("workspace-close-tab")}
+            footer={
+              <BaseButton
+                testID="mobile-tabs-sheet-new-tab"
+                disabled={isSurfaceBlocked()}
+                onPress={() => {
+                  if (isSurfaceBlocked()) return;
+                  tabSheetOpen.set(false);
+                  addSheetFromTabs.set(true);
+                  addSheetOpen.set(true);
+                }}
+                class={`min-h-[50px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 hover:bg-foreground/6 active:bg-foreground/10 ${MOTION_CLASS.row}`}
+              >
+                <View class="w-[20px] h-[20px] items-center justify-center flex-none">
+                  <Icon name="plus" size={17} tintColor={token("muted-foreground")} />
+                </View>
+                <Text class={`flex-1 min-w-0 ${TYPE.ui} font-medium text-popover-foreground`}>
+                  {t("workspace-new-pane")}
+                </Text>
+                <Icon name="chevron-right" size={16} tintColor={token("muted-foreground")} />
+              </BaseButton>
+            }
           >
             <If
               when={openTabs().length > 0}
@@ -738,10 +768,10 @@ function MobileTitlebar() {
                     tab().status === "error" ? "error" : tab().status === "done" ? "done" : "running";
                   return (
                     <View
-                      class={`flex-row items-center gap-1 min-h-[54px] rounded-[14px] pl-3.5 pr-2 ${
+                      class={`flex-row items-center gap-1 min-h-[54px] rounded-[12px] pl-3.5 pr-2 ${
                         selected() ? "border-[0.5px] border-glass-edge bg-selected-row" : "hover:bg-glass-fill"
                       }`}
-                      style={{ boxShadow: selected() ? glassShadow() : undefined }}
+                      style={{ boxShadow: selected() ? glassLiftedShadow() : undefined }}
                     >
                       <BaseButton
                         testID={`mobile-tab-item-${tab().id}`}
@@ -751,29 +781,35 @@ function MobileTitlebar() {
                         }}
                         class="flex-1 min-w-0 flex-row items-center gap-2.5 py-2.5 pr-1"
                       >
-                        <View class="w-[18px] h-[18px] items-center justify-center flex-none">
-                          <If
-                            when={tab().status !== "idle"}
-                            else={
+                        <If
+                          when={tab().nativeChrome}
+                          else={
+                            <View class="flex-row items-center gap-1.5 flex-none">
                               <Icon
-                                name={tabIconName(tab().kind, tab().icon)}
+                                name={tabIconName(tab().kind, tab().icon ?? undefined)}
                                 size={17}
                                 tintColor={token(selected() ? "foreground" : "muted-foreground")}
                               />
-                            }
+                              <If when={tab().status !== "idle"}>
+                                <StatusDot tone={statusTone()} size={7} />
+                              </If>
+                            </View>
+                          }
+                        >
+                          <View
+                            class={`flex-row items-center flex-none ${
+                              selected() ? "text-foreground" : "text-muted-foreground"
+                            }`}
                           >
-                            <StatusDot tone={statusTone()} size={7} />
-                          </If>
-                        </View>
+                            <CorePanelLeading panelId={tab().id} />
+                          </View>
+                        </If>
                         <Text
                           class={`flex-1 min-w-0 truncate ${TYPE.ui} ${selected() ? "font-semibold text-foreground" : "text-popover-foreground"}`}
                           style={{ numberOfLines: 1 }}
                         >
                           {tab().title}
                         </Text>
-                        <If when={selected()}>
-                          <Icon name="check" size={16} tintColor={token("foreground")} />
-                        </If>
                       </BaseButton>
                       <BaseButton
                         testID={`mobile-tab-close-${tab().id}`}
@@ -797,7 +833,10 @@ function MobileTitlebar() {
             testID="mobile-add-tab-trigger"
             accessibilityLabel={t("workspace-new-pane")}
             onPress={() => {
-              if (!isSurfaceBlocked()) addSheetOpen.set(true);
+              if (!isSurfaceBlocked()) {
+                addSheetFromTabs.set(false);
+                addSheetOpen.set(true);
+              }
             }}
             class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton}`}
           >
@@ -805,16 +844,29 @@ function MobileTitlebar() {
           </BaseButton>
           <ActionSheet
             testID="mobile-add-sheet"
-            open={addSheetOpen}
-            onClose={() => addSheetOpen.set(false)}
-            title={() => t("workspace-new-pane")}
+            open={addSheetOpen()}
+            showBack={addSheetFromTabs()}
+            backLabel={t("navigator-host-back")}
+            onBack={() => {
+              addSheetOpen.set(false);
+              addSheetFromTabs.set(false);
+              tabSheetOpen.set(true);
+            }}
+            onClose={() => {
+              addSheetOpen.set(false);
+              addSheetFromTabs.set(false);
+            }}
+            title={t("workspace-new-pane")}
             closeLabel={t("workspace-close-tab")}
           >
             <AddMenuSheetContent
               entries={addMenuEntries}
               placement="newStage"
               testIdPrefix="mobile-add"
-              onSelect={() => addSheetOpen.set(false)}
+              onSelect={() => {
+                addSheetOpen.set(false);
+                addSheetFromTabs.set(false);
+              }}
             />
           </ActionSheet>
           <BaseButton

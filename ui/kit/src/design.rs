@@ -87,7 +87,6 @@ pub enum ColorRole {
     OnDanger,
     DangerSurface,
     DangerWash,
-    StopMark,
     /// Git change tint: added or untracked content.
     GitAdded,
     /// Git change tint: modified content.
@@ -131,16 +130,15 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::Body
         | ColorRole::InlineCode
         | ColorRole::ReplyActionHover
-        | ColorRole::SecondaryControl
-        | ColorRole::StopMark => (0x242729, 0xeef4f7),
+        | ColorRole::SecondaryControl => (0x242729, 0xeef4f7),
         ColorRole::Muted
         | ColorRole::ReplyAction
         | ColorRole::TabInactive
-        | ColorRole::SidebarGroup => (0x59646b, 0xb1bfc8),
-        ColorRole::Quiet => (0x647781, 0xa0b7c6),
+        | ColorRole::SidebarGroup => (0x525d64, 0xcad6de),
+        ColorRole::Quiet => (0x4d5a63, 0xc2d0d9),
         ColorRole::Border | ColorRole::SoftBorder | ColorRole::InputBorder => (0x183245, 0xd3ebff),
-        ColorRole::Accent => (0x338fc6, 0x56aaff),
-        ColorRole::AccentHover => (0x1677af, 0x72b9ff),
+        ColorRole::Accent => (0x1f6fa3, 0x56aaff),
+        ColorRole::AccentHover => (0x155785, 0x72b9ff),
         ColorRole::Link => (0x096a9b, 0x91d3fa),
         ColorRole::OnAccent => (0xffffff, 0x0f1f2b),
         ColorRole::Selection => (0xe2eff9, 0x2a4559),
@@ -191,14 +189,13 @@ pub const fn opacity(role: ColorRole) -> [f32; 2] {
         ColorRole::TabInactive => [0.86, 0.74],
         ColorRole::SidebarGroup => [0.92, 0.76],
         ColorRole::Muted => [1.0, 1.0],
-        ColorRole::Quiet => [0.86, 0.80],
+        ColorRole::Quiet => [0.94, 0.92],
         ColorRole::Border | ColorRole::SoftBorder => [0.09, 0.13],
         ColorRole::InputBorder => [0.13, 0.16],
         ColorRole::UserMessage => [1.0, 1.0],
         ColorRole::UserMessageBorder => [0.08, 0.12],
         ColorRole::SecondaryControl => [1.0, 0.90],
         ColorRole::AttachmentRemove => [0.84, 0.84],
-        ColorRole::StopMark => [1.0, 0.92],
         _ => [1.0, 1.0],
     }
 }
@@ -748,17 +745,17 @@ pub mod space {
     pub const MD: f32 = 12.0;
     pub const LG: f32 = 16.0;
     pub const XL: f32 = 24.0;
-    /// Unified mobile spacing & rhythm tokens (4pt/2pt base grid).
-    pub const MOBILE_PAGE_X: f32 = 14.0;
-    pub const MOBILE_SECTION_GAP: f32 = 10.0;
-    pub const MOBILE_GROUP_GAP: f32 = 12.0;
-    pub const MOBILE_LIST_GAP: f32 = 2.0;
+    /// Unified mobile spacing & rhythm tokens (4pt base grid).
+    pub const MOBILE_PAGE_X: f32 = 16.0;
+    pub const MOBILE_SECTION_GAP: f32 = 12.0;
+    pub const MOBILE_GROUP_GAP: f32 = 24.0;
+    pub const MOBILE_LIST_GAP: f32 = 4.0;
     pub const MOBILE_ROW_INSET_X: f32 = 12.0;
     pub const MOBILE_ROW_INSET_Y: f32 = 8.0;
     pub const MOBILE_ROW_TEXT_GAP: f32 = 4.0;
     pub const MOBILE_INLINE_GAP: f32 = 4.0;
     pub const MOBILE_META_GAP: f32 = 8.0;
-    pub const MOBILE_TOOLBAR_GAP: f32 = 6.0;
+    pub const MOBILE_TOOLBAR_GAP: f32 = 8.0;
     pub const MOBILE_ACTION_GAP: f32 = 4.0;
 }
 
@@ -800,7 +797,6 @@ pub mod shape {
     pub const DRAWER_GROUP: f32 = 12.0;
     pub const COMPLETION: f32 = 14.0;
     pub const PICKER_SEARCH: f32 = 9.0;
-    pub const SHELF_CARD: f32 = 13.0;
     pub const DRAG_GHOST: f32 = 16.0;
     /// Completion row highlight, distinct from the search field's radius.
     pub const PICKER_OPTION: f32 = 8.0;
@@ -861,16 +857,16 @@ pub mod typography {
         line_height: 23.2,
     };
     pub const MOBILE_BODY: TypeRole = TypeRole {
-        size: 15.5,
-        line_height: 25.575,
+        size: 16.0,
+        line_height: 24.0,
     };
     pub const MOBILE_UI: TypeRole = TypeRole {
-        size: 15.0,
-        line_height: 21.0,
+        size: 16.0,
+        line_height: 22.0,
     };
     pub const MOBILE_META: TypeRole = TypeRole {
-        size: 12.5,
-        line_height: 17.0,
+        size: 13.0,
+        line_height: 18.0,
     };
     pub const MOBILE_HEADER_BADGE: TypeRole = TypeRole {
         size: 10.5,
@@ -926,28 +922,28 @@ pub mod typography {
         line_height: 17.6175,
     };
     pub const MOBILE_BAR_TITLE: TypeRole = TypeRole {
-        size: 16.0,
-        line_height: 21.0,
+        size: 17.0,
+        line_height: 22.0,
     };
     pub const MOBILE_BAR_SUBTITLE: TypeRole = TypeRole {
-        size: 12.5,
-        line_height: 16.5,
+        size: 13.0,
+        line_height: 18.0,
     };
     pub const MOBILE_HOST: TypeRole = TypeRole {
         size: 18.0,
         line_height: 24.0,
     };
     pub const READING_H1: TypeRole = TypeRole {
-        size: 22.5,
-        line_height: 32.625,
+        size: 22.0,
+        line_height: 28.0,
     };
     pub const READING_H2: TypeRole = TypeRole {
-        size: 15.9,
-        line_height: 29.415,
+        size: 18.0,
+        line_height: 24.0,
     };
     pub const READING_H3: TypeRole = TypeRole {
         size: 15.5,
-        line_height: 23.5,
+        line_height: 21.0,
     };
     pub const INLINE_CODE: TypeRole = TypeRole {
         size: 11.8,
@@ -984,33 +980,9 @@ pub mod typography {
         size: 11.25,
         line_height: 18.0,
     };
-    pub const AGENT_DETAIL_HEADING: TypeRole = TypeRole {
-        size: 13.5,
-        line_height: 24.3,
-    };
     pub const AGENT_FACT: TypeRole = TypeRole {
         size: 11.7,
         line_height: 18.0,
-    };
-    pub const SETTINGS_TITLE: TypeRole = TypeRole {
-        size: 14.0,
-        line_height: 21.0,
-    };
-    pub const SETTINGS_NAV: TypeRole = TypeRole {
-        size: 13.5,
-        line_height: 20.0,
-    };
-    pub const SETTINGS_ROW: TypeRole = TypeRole {
-        size: 12.0,
-        line_height: 18.0,
-    };
-    pub const SETTINGS_NOTE: TypeRole = TypeRole {
-        size: 11.0,
-        line_height: 18.7,
-    };
-    pub const SWATCH_LABEL: TypeRole = TypeRole {
-        size: 10.0,
-        line_height: 16.0,
     };
     pub const MENU: TypeRole = TypeRole {
         size: 12.9,
@@ -1285,21 +1257,9 @@ pub mod dimension {
     pub const SIDEBAR_FOOTER_BUTTON_INSET_X: f32 = 1.5;
     pub const SIDEBAR_FOOTER_GAP: f32 = 10.5;
     pub const TABS_GAP: f32 = 2.25;
-    pub const READING_HEADING_GAP: f32 = 30.0;
-    pub const READING_H1_AFTER: f32 = 13.5;
-    pub const READING_H2_AFTER: f32 = 12.75;
-    pub const READING_H2_MARK_WIDTH: f32 = 3.0;
-    pub const READING_H2_MARK_HEIGHT: f32 = 15.105;
-    pub const READING_H2_MARK_RADIUS: f32 = 2.0;
-    pub const READING_H2_MARK_GAP: f32 = 8.25;
-    pub const READING_QUOTE_MARGIN: f32 = 21.0;
-    pub const READING_QUOTE_INSET_Y: f32 = 2.25;
-    pub const READING_QUOTE_INSET_X: f32 = 15.0;
-    pub const READING_H3_AFTER: f32 = 9.0;
     /// Reserves a stable trailing elapsed-time column (including minute values).
     /// A single expanded tool detail grows to this ceiling, then scrolls.
     /// Groups aggregate several children and get the taller ceiling below.
-    pub const COMPOSER_POPUP_MAX: f32 = 225.0;
     /// The most the Agent and Model pickers' row lists grow before they scroll
     /// under Model's pinned search field and key hint.
     /// Share of the window height those row lists may take, so a short window
@@ -1324,7 +1284,6 @@ pub mod dimension {
     pub const SEGMENTED_GROUP_GAP: f32 = 2.25;
     pub const SEGMENTED_TRACK_INSET: f32 = 3.0;
     pub const SEGMENTED_ICON: f32 = 15.0;
-    pub const FILE_TREE_INSET_X: f32 = 12.75;
     /// Compact Files-content geometry; the inspector shell stays Modern.
     pub const FILE_TREE_ROW_HEIGHT: f32 = 26.0;
     pub const FILE_TREE_ROW_INSET_X: f32 = 7.0;
@@ -1393,7 +1352,6 @@ pub mod breakpoint {
     pub const SHORT_HEIGHT: f32 = 600.0;
     pub const MOBILE_SHORT_HEIGHT: f32 = 520.0;
     pub const MOBILE_TYPING_KEYBOARD: f32 = 100.0;
-    pub const SETTINGS_STACK_WINDOW: f32 = 900.0;
 }
 
 pub mod state {
@@ -1543,9 +1501,9 @@ mod tests {
         };
         assert_eq!(
             [Text, Body, Muted, Quiet].map(|role| opacity(role)[1]),
-            [1.0, 0.94, 1.0, 0.80]
+            [1.0, 0.94, 1.0, 0.92]
         );
-        assert_eq!(opacity(Quiet)[0], 0.86);
+        assert_eq!(opacity(Quiet)[0], 0.94);
         assert_eq!(opacity(SoftBorder), [0.09, 0.13]);
         for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
             let modal = palette(mode, SurfaceRole::Popover, 0.72);
@@ -1622,14 +1580,12 @@ mod tests {
         assert_eq!(dimension::READING, 620.0);
         assert_eq!(dimension::INSPECTOR_OVERLAY_WIDTH, 285.0);
         assert_eq!(dimension::COMPACT_NAVIGATION_WIDTH, 1.0);
-        assert_eq!(dimension::COMPOSER_POPUP_MAX, 225.0);
         assert_eq!(shape::CONTROL, 8.0);
         assert_eq!(shape::CARD, 12.0);
         assert_eq!(shape::TAB, 8.0);
         assert_eq!(shape::SEGMENTED_TRACK, 11.0);
         assert_eq!(shape::COMPOSER_CONTROL, 8.0);
         assert_eq!(shape::PICKER_SEARCH, 9.0);
-        assert_eq!(shape::SHELF_CARD, 13.0);
         assert_eq!(shape::PANE, shape::CARD);
         assert_eq!(super::motion::FEEDBACK_MS, 130.0);
         assert_eq!(super::motion::INSTANT_MS, super::motion::FEEDBACK_MS);
@@ -1775,7 +1731,7 @@ mod tests {
         ] {
             assert_eq!(step % 2.0, 0.0, "{step} is off the two-pixel grid");
         }
-        assert!(space::MOBILE_LIST_GAP < space::MOBILE_ROW_TEXT_GAP);
+        assert!(space::MOBILE_LIST_GAP <= space::MOBILE_ROW_TEXT_GAP);
         assert!(space::MOBILE_ROW_TEXT_GAP < space::MOBILE_TOOLBAR_GAP);
         assert!(space::MOBILE_TOOLBAR_GAP < space::MOBILE_SECTION_GAP);
         assert!(space::MOBILE_SECTION_GAP < space::MOBILE_GROUP_GAP);
@@ -1872,6 +1828,14 @@ mod tests {
             };
             0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
         }
+        fn blend(fg: u32, bg: u32, alpha: f32) -> u32 {
+            let mix = |shift: u32| {
+                let f = ((fg >> shift) & 0xff) as f32;
+                let b = ((bg >> shift) & 0xff) as f32;
+                ((f * alpha + b * (1.0 - alpha)).round() as u32).min(255)
+            };
+            (mix(16) << 16) | (mix(8) << 8) | mix(0)
+        }
         fn contrast(a: u32, b: u32) -> f32 {
             let (a, b) = (luminance(a), luminance(b));
             (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -1920,6 +1884,33 @@ mod tests {
             assert!(
                 contrast(color(ColorRole::Muted).dark, surfaces.shell.dark) >= 5.5,
                 "{preset:?} dark muted-on-shell contrast too low"
+            );
+            assert!(
+                contrast(color(ColorRole::Muted).dark, surfaces.selected_row.dark) >= 4.5,
+                "{preset:?} dark muted-on-selected-row contrast too low"
+            );
+            let [quiet_l_a, quiet_d_a] = super::opacity(ColorRole::Quiet);
+            for (name, bg) in [
+                ("pane", surfaces.pane.light),
+                ("card", surfaces.card.light),
+                ("shell", surfaces.shell.light),
+            ] {
+                let eff = blend(color(ColorRole::Quiet).light, bg, quiet_l_a);
+                assert!(
+                    contrast(eff, bg) >= 4.5,
+                    "{preset:?} light quiet-on-{name} contrast too low"
+                );
+            }
+            for (name, bg) in [("pane", surfaces.pane.dark), ("card", surfaces.card.dark)] {
+                let eff = blend(color(ColorRole::Quiet).dark, bg, quiet_d_a);
+                assert!(
+                    contrast(eff, bg) >= 4.5,
+                    "{preset:?} dark quiet-on-{name} contrast too low"
+                );
+            }
+            assert!(
+                contrast(color(ColorRole::Accent).light, surfaces.pane.light) >= 4.5,
+                "{preset:?} light fallback accent-on-pane contrast too low"
             );
             assert!(
                 contrast(color(ColorRole::Text).light, surfaces.user_message.light) >= 8.0,

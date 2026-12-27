@@ -11,10 +11,10 @@ use std::{
     },
 };
 
+use crate::message::rows::TranscriptRow;
 use morino_api::{BackendError, SessionKey, snapshots::SessionSnapshot};
 use morino_domain::RuntimeState;
-use morino_i18n::message::{MessageId, UiText};
-use morino_ui_message::rows::TranscriptRow;
+use morino_plugin_sdk::i18n::message::UiText;
 
 use crate::{
     controller::{
@@ -155,7 +155,8 @@ impl SessionRow {
         }
         if let Some(extension) = &mut row.extension {
             extension.enabled = false;
-            extension.status = UiText::message(MessageId::SessionExtensionDisconnected);
+            extension.status =
+                UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionDisconnected);
         }
     }
 }

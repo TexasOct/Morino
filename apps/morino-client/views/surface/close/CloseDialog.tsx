@@ -19,15 +19,15 @@ export function CloseDialog() {
       description={pending()?.detail ?? pending()?.prompt ?? t("workspace-close-explanation")}
       footer={
         <View class="flex-row gap-2">
-          <Button testID="cancel-close-panel" variant="secondary" size="sm" label={pending()?.cancelLabel ?? (pending()?.needsDecision ? t("file-keep-open") : t("file-cancel"))} onPress={cancelClosePanel} />
+          <Button testID="cancel-close-panel" variant="secondary" size="sm" label={pending()?.cancelLabel ?? (pending()?.needsDecision ? t("workspace-close-keep-open") : t("common-cancel"))} onPress={cancelClosePanel} />
           <If when={pending()?.needsDecision}>
-            <Button testID="discard-close-panel" variant="destructive" size="sm" label={t("file-discard-and-close")} onPress={() => confirmClosePanel("discard")} />
+            <Button testID="discard-close-panel" variant="destructive" size="sm" label={t("workspace-close-discard")} onPress={() => confirmClosePanel("discard")} />
           </If>
           <Button
             testID="confirm-close-panel"
             variant={pending()?.needsDecision ? "primary" : "destructive"}
             size="sm"
-            label={pending()?.confirmLabel ?? (pending()?.needsDecision ? t("file-save-and-close") : t("workspace-close-pane-confirm"))}
+            label={pending()?.confirmLabel ?? (pending()?.needsDecision ? t("workspace-close-save-and-close") : t("workspace-close-pane-confirm"))}
             onPress={() => confirmClosePanel()}
           />
         </View>

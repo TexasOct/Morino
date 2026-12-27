@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
@@ -285,14 +285,14 @@ fn retained_document_surface(
                         text(move || {
                             let message = row.with(|document| {
                                 if document.loading {
-                                    MessageId::FileLoading
+                                    crate::i18n::FilesMessage::FileLoading
                                 } else if document.deleted {
-                                    MessageId::FileOpenMissing
+                                    crate::i18n::FilesMessage::FileOpenMissing
                                 } else {
-                                    MessageId::FileOpenFailed
+                                    crate::i18n::FilesMessage::FileOpenFailed
                                 }
                             });
-                            copy.with(|i18n| i18n.borrow_mut().tr(message, &[]))
+                            copy.with(|i18n| i18n.borrow_mut().tr_ref(message, &[]))
                         })
                         .modern_type(typography::HEADING)
                         .text_color(style::color(ColorRole::Text))
@@ -304,7 +304,8 @@ fn retained_document_surface(
                             let retry = retry.clone();
                             let label = move || {
                                 copy.with(|i18n| {
-                                    i18n.borrow_mut().tr(MessageId::FileRetryOpen, &[])
+                                    i18n.borrow_mut()
+                                        .tr_ref(crate::i18n::FilesMessage::FileRetryOpen, &[])
                                 })
                             };
                             ui_kit::button::labeled_button(
@@ -639,8 +640,10 @@ fn loaded_document_surface(
                         .child(
                             text(move || {
                                 copy.with(|i18n| {
-                                    i18n.borrow_mut()
-                                        .tr(status_key(&row.get(), pending.get().is_some()), &[])
+                                    i18n.borrow_mut().tr_ref(
+                                        status_key(&row.get(), pending.get().is_some()),
+                                        &[],
+                                    )
                                 })
                             })
                             .modern_secondary(),
@@ -653,7 +656,8 @@ fn loaded_document_surface(
                             .accessibility_label(move || {
                                 Some(
                                     copy.with(|i18n| {
-                                        i18n.borrow_mut().tr(MessageId::FileShowSource, &[])
+                                        i18n.borrow_mut()
+                                            .tr_ref(crate::i18n::FilesMessage::FileShowSource, &[])
                                     })
                                     .into(),
                                 )
@@ -680,7 +684,8 @@ fn loaded_document_surface(
                             .accessibility_label(move || {
                                 Some(
                                     copy.with(|i18n| {
-                                        i18n.borrow_mut().tr(MessageId::FileShowPreview, &[])
+                                        i18n.borrow_mut()
+                                            .tr_ref(crate::i18n::FilesMessage::FileShowPreview, &[])
                                     })
                                     .into(),
                                 )
@@ -705,22 +710,25 @@ fn loaded_document_surface(
                     },
                 ))
                 .child(
-                    button(UiText::message(MessageId::FileSave), EditorAction::Save)
-                        .disabled_style(move |s| {
-                            s.opacity(move || {
-                                style::availability_opacity(
-                                    !row.get().dirty || row.get().saving || !current(),
-                                    1.0,
-                                )
-                            })
+                    button(
+                        UiText::from_ref(crate::i18n::FilesMessage::FileSave),
+                        EditorAction::Save,
+                    )
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(
+                                !row.get().dirty || row.get().saving || !current(),
+                                1.0,
+                            )
                         })
-                        .disabled(move || {
-                            composing.get() || !row.get().dirty || row.get().saving || !current()
-                        }),
+                    })
+                    .disabled(move || {
+                        composing.get() || !row.get().dirty || row.get().saving || !current()
+                    }),
                 )
                 .child(
                     button(
-                        UiText::message(MessageId::FileCheckDisk),
+                        UiText::from_ref(crate::i18n::FilesMessage::FileCheckDisk),
                         EditorAction::CheckDisk,
                     )
                     .disabled_style(move |s| {
@@ -732,7 +740,7 @@ fn loaded_document_surface(
                 )
                 .child(
                     button(
-                        UiText::message(MessageId::FileRetryOpen),
+                        UiText::from_ref(crate::i18n::FilesMessage::FileRetryOpen),
                         EditorAction::RetryLoad,
                     )
                     .disabled_style(move |s| {
@@ -748,11 +756,14 @@ fn loaded_document_surface(
                     }),
                 )
                 .child(
-                    button(UiText::message(MessageId::FileClose), EditorAction::Close)
-                        .disabled_style(move |s| {
-                            s.opacity(move || style::availability_opacity(!current(), 1.0))
-                        })
-                        .disabled(move || composing.get() || !current()),
+                    button(
+                        UiText::from_ref(crate::i18n::FilesMessage::FileClose),
+                        EditorAction::Close,
+                    )
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(!current(), 1.0))
+                    })
+                    .disabled(move || composing.get() || !current()),
                 )
         }))
         .children((modern && !has_header).then(|| {
@@ -775,14 +786,17 @@ fn loaded_document_surface(
             move || row.get().conflict,
             move || {
                 ui_kit::surface::banner_strip(move || {
-                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileConflictPrompt, &[]))
+                    copy.with(|i18n| {
+                        i18n.borrow_mut()
+                            .tr_ref(crate::i18n::FilesMessage::FileConflictPrompt, &[])
+                    })
                 })
                 .child(button(
-                    UiText::message(MessageId::FileReload),
+                    UiText::from_ref(crate::i18n::FilesMessage::FileReload),
                     EditorAction::ReloadConflict,
                 ))
                 .child(button(
-                    UiText::message(MessageId::FileOverwrite),
+                    UiText::from_ref(crate::i18n::FilesMessage::FileOverwrite),
                     EditorAction::OverwriteConflict,
                 ))
             },
@@ -791,10 +805,13 @@ fn loaded_document_surface(
             move || row.get().deleted,
             move || {
                 ui_kit::surface::banner_strip(move || {
-                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileDeletedPrompt, &[]))
+                    copy.with(|i18n| {
+                        i18n.borrow_mut()
+                            .tr_ref(crate::i18n::FilesMessage::FileDeletedPrompt, &[])
+                    })
                 })
                 .child(button(
-                    UiText::message(MessageId::FileRecreate),
+                    UiText::from_ref(crate::i18n::FilesMessage::FileRecreate),
                     EditorAction::Recreate,
                 ))
             },
@@ -803,18 +820,21 @@ fn loaded_document_surface(
             move || row.get().close_requested,
             move || {
                 ui_kit::surface::banner_strip(move || {
-                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileClosePrompt, &[]))
+                    copy.with(|i18n| {
+                        i18n.borrow_mut()
+                            .tr_ref(crate::i18n::FilesMessage::FileClosePrompt, &[])
+                    })
                 })
                 .child(button(
-                    UiText::message(MessageId::FileSaveAndClose),
+                    UiText::message(MessageId::WorkspaceCloseSaveAndClose),
                     EditorAction::SaveAndClose,
                 ))
                 .child(button(
-                    UiText::message(MessageId::FileDiscardAndClose),
+                    UiText::message(MessageId::WorkspaceCloseDiscard),
                     EditorAction::DiscardAndClose,
                 ))
                 .child(button(
-                    UiText::message(MessageId::FileKeepOpen),
+                    UiText::message(MessageId::WorkspaceCloseKeepOpen),
                     EditorAction::CancelClose,
                 ))
             },
@@ -923,7 +943,7 @@ fn loaded_document_surface(
                 .accessibility_label(move || {
                     Some(SharedString::from(copy.with(|i18n| {
                         i18n.borrow_mut().render(
-                            &UiText::message(MessageId::FileContentsPath)
+                            &UiText::from_ref(crate::i18n::FilesMessage::FileContentsPath)
                                 .with_arg("path", UiValue::Text(row.get().file.to_string())),
                         )
                     })))
@@ -1000,7 +1020,7 @@ fn loaded_document_surface(
                     text(move || {
                         copy.with(|i18n| {
                             i18n.borrow_mut()
-                                .tr(status_key(&row.get(), pending.get().is_some()), &[])
+                                .tr_ref(status_key(&row.get(), pending.get().is_some()), &[])
                         })
                     })
                     .modern_secondary(),
@@ -1010,11 +1030,11 @@ fn loaded_document_surface(
                     move || {
                         text(move || {
                             copy.with(|i18n| {
-                                i18n.borrow_mut().tr(
+                                i18n.borrow_mut().tr_ref(
                                     if row.get().editable {
-                                        MessageId::FileSourceEditable
+                                        crate::i18n::FilesMessage::FileSourceEditable
                                     } else {
-                                        MessageId::FileSourceReadOnly
+                                        crate::i18n::FilesMessage::FileSourceReadOnly
                                     },
                                     &[],
                                 )
@@ -1087,17 +1107,17 @@ fn image_document_surface(
         copy.with(|i18n| {
             let mut i18n = i18n.borrow_mut();
             ImageLabels {
-                open: i18n.tr(MessageId::SessionImageOpen, &[]),
-                preview: i18n.tr(MessageId::SessionImagePreview, &[]),
-                copy: i18n.tr(MessageId::SessionImageCopy, &[]),
-                close: i18n.tr(MessageId::SessionImageClose, &[]),
-                loading: i18n.tr(MessageId::SessionImageLoading, &[]),
-                unavailable: i18n.tr(MessageId::SessionImageReadFailed, &[]),
-                zoom_in: i18n.tr(MessageId::SessionImageZoomIn, &[]),
-                zoom_out: i18n.tr(MessageId::SessionImageZoomOut, &[]),
-                fit: i18n.tr(MessageId::SessionImageFit, &[]),
-                actual_size: i18n.tr(MessageId::SessionImageActualSize, &[]),
-                controls_hint: i18n.tr(MessageId::SessionImageControlsHint, &[]),
+                open: i18n.tr(MessageId::MediaImageOpen, &[]),
+                preview: i18n.tr(MessageId::MediaImagePreview, &[]),
+                copy: i18n.tr(MessageId::MediaImageCopy, &[]),
+                close: i18n.tr(MessageId::MediaImageClose, &[]),
+                loading: i18n.tr(MessageId::MediaImageLoading, &[]),
+                unavailable: i18n.tr(MessageId::MediaImageReadFailed, &[]),
+                zoom_in: i18n.tr(MessageId::MediaImageZoomIn, &[]),
+                zoom_out: i18n.tr(MessageId::MediaImageZoomOut, &[]),
+                fit: i18n.tr(MessageId::MediaImageFit, &[]),
+                actual_size: i18n.tr(MessageId::MediaImageActualSize, &[]),
+                controls_hint: i18n.tr(MessageId::MediaImageControlsHint, &[]),
             }
         })
     };
@@ -1166,7 +1186,7 @@ fn image_document_surface(
                 )
                 .child(
                     button(
-                        UiText::message(MessageId::FileCheckDisk),
+                        UiText::from_ref(crate::i18n::FilesMessage::FileCheckDisk),
                         EditorAction::CheckDisk,
                     )
                     .disabled_style(move |s| {
@@ -1177,11 +1197,14 @@ fn image_document_surface(
                     .disabled(move || composing.get() || row.get().saving || !current()),
                 )
                 .child(
-                    button(UiText::message(MessageId::FileClose), EditorAction::Close)
-                        .disabled_style(move |s| {
-                            s.opacity(move || style::availability_opacity(!current(), 1.0))
-                        })
-                        .disabled(move || composing.get() || !current()),
+                    button(
+                        UiText::from_ref(crate::i18n::FilesMessage::FileClose),
+                        EditorAction::Close,
+                    )
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(!current(), 1.0))
+                    })
+                    .disabled(move || composing.get() || !current()),
                 )
         }))
         .children((modern && !has_header).then(|| {
@@ -1204,7 +1227,10 @@ fn image_document_surface(
             move || row.get().deleted,
             move || {
                 ui_kit::surface::banner_strip(move || {
-                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileOpenMissing, &[]))
+                    copy.with(|i18n| {
+                        i18n.borrow_mut()
+                            .tr_ref(crate::i18n::FilesMessage::FileOpenMissing, &[])
+                    })
                 })
             },
         ))
@@ -1272,23 +1298,23 @@ pub(super) fn image_mime_for_path(path: &Path) -> &'static str {
 
 /// Project the actor's flags into typed copy; the actor's English status string
 /// is diagnostic data, never a user-facing localization key.
-fn status_key(document: &DocumentView, pending: bool) -> MessageId {
+fn status_key(document: &DocumentView, pending: bool) -> crate::i18n::FilesMessage {
     if document.saving {
-        MessageId::FileStatusSaving
+        crate::i18n::FilesMessage::FileStatusSaving
     } else if document.conflict {
-        MessageId::FileStatusConflict
+        crate::i18n::FilesMessage::FileStatusConflict
     } else if document.deleted {
-        MessageId::FileStatusDeleted
+        crate::i18n::FilesMessage::FileStatusDeleted
     } else if document.error.is_some() {
-        MessageId::FileStatusFailed
+        crate::i18n::FilesMessage::FileStatusFailed
     } else if pending || document.dirty {
-        MessageId::FileStatusDirty
+        crate::i18n::FilesMessage::FileStatusDirty
     } else if !document.editable {
         // Noneditable also covers readonly resources and retiring documents;
         // it cannot truthfully be projected as a loading flag.
-        MessageId::FileSourceReadOnly
+        crate::i18n::FilesMessage::FileSourceReadOnly
     } else {
-        MessageId::FileStatusSaved
+        crate::i18n::FilesMessage::FileStatusSaved
     }
 }
 

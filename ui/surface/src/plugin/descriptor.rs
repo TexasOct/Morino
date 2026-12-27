@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use morino_i18n::message::MessageId;
 use morino_ui_kit::design::dimension::{PANE_MIN_HEIGHT, WORKSPACE_MIN};
 
 /// Where a panel may appear.
@@ -73,7 +72,7 @@ pub type WidthPolicy = Rc<dyn Fn(&DrawerWidthContext) -> DrawerWidthRange>;
 #[derive(Clone)]
 pub struct DrawerSpec {
     pub id: &'static str,
-    pub title: MessageId,
+    pub title: morino_i18n::message::MessageRef,
     pub icon: &'static str,
     /// Segments and close aggregation sort by this.
     pub order: i32,
@@ -81,10 +80,15 @@ pub struct DrawerSpec {
 }
 
 impl DrawerSpec {
-    pub fn new(id: &'static str, title: MessageId, icon: &'static str, order: i32) -> Self {
+    pub fn new(
+        id: &'static str,
+        title: impl Into<morino_i18n::message::MessageRef>,
+        icon: &'static str,
+        order: i32,
+    ) -> Self {
         Self {
             id,
-            title,
+            title: title.into(),
             icon,
             order,
             width_policy: None,
@@ -139,7 +143,7 @@ pub struct PanelDescriptor {
     pub listed_in_sidebar: bool,
     /// Minimum width and height this panel requests when visible in a split tree.
     pub min_size: PaneSizeConstraints,
-    pub label: Option<MessageId>,
+    pub label: Option<morino_i18n::message::MessageRef>,
     pub icon: Option<&'static str>,
     pub drawer: Option<DrawerSpec>,
 }
@@ -163,8 +167,12 @@ impl PanelDescriptor {
         }
     }
 
-    pub fn with_launcher(mut self, label: MessageId, icon: &'static str) -> Self {
-        self.label = Some(label);
+    pub fn with_launcher(
+        mut self,
+        label: impl Into<morino_i18n::message::MessageRef>,
+        icon: &'static str,
+    ) -> Self {
+        self.label = Some(label.into());
         self.icon = Some(icon);
         self
     }

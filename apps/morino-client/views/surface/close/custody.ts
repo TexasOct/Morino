@@ -349,7 +349,7 @@ function windowCloseCopy(kind: WindowCloseKind) {
       title: t("window-confirm-quit-title"),
       detail: t("window-confirm-quit-detail"),
       action: t("window-confirm-quit-action"),
-      cancel: t("window-close-cancel"),
+      cancel: t("common-cancel"),
     };
   }
   if (kind === "quitService") {
@@ -357,14 +357,14 @@ function windowCloseCopy(kind: WindowCloseKind) {
       title: t("window-confirm-quit-service-title"),
       detail: t("window-confirm-quit-service-detail"),
       action: t("window-confirm-quit-service-action"),
-      cancel: t("window-close-cancel"),
+      cancel: t("common-cancel"),
     };
   }
   return {
     title: t("window-confirm-close-title"),
     detail: t("window-confirm-close-detail"),
     action: t("window-confirm-close-action"),
-    cancel: t("window-close-cancel"),
+    cancel: t("common-cancel"),
   };
 }
 

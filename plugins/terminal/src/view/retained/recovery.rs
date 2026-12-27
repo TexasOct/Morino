@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
-use morino_i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_kit::design::FeedbackLevel;
 use nsh_core::prelude::*;
 
@@ -67,10 +67,14 @@ impl Kind {
                     id,
                     RecoveryToast {
                         level: FeedbackLevel::Error,
-                        message: UiText::message(MessageId::TerminalInputPaused),
+                        message: UiText::from_ref(
+                            crate::i18n::TerminalMessage::TerminalInputPaused,
+                        ),
                         detail: Some(UiText::Verbatim(failure.message)),
                         action: Some(RecoveryToastAction {
-                            label: UiText::message(MessageId::TerminalResumeAction),
+                            label: UiText::from_ref(
+                                crate::i18n::TerminalMessage::TerminalResumeAction,
+                            ),
                             enabled: enabled.clone(),
                             invoke: Rc::new(move || {
                                 if enabled() {

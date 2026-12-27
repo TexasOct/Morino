@@ -2,10 +2,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use morino_domain::workspace::WorkspaceFileId;
-use morino_i18n::{
-    I18n,
-    message::{MessageId, UiText},
-};
+use morino_plugin_sdk::i18n::{I18n, message::UiText};
 use morino_ui_kit::{
     occlusion::{ExitState, Occlusion, Popup, PopupExit},
     style::{self, ModernStyled},
@@ -142,18 +139,18 @@ impl Action {
         Self::Copy,
         Self::Paste,
     ];
-    fn label(self) -> MessageId {
+    fn label(self) -> crate::i18n::FilesMessage {
         match self {
-            Self::NewFile => MessageId::FileNewFile,
-            Self::NewFolder => MessageId::FileNewFolder,
-            Self::Open => MessageId::FileResourceOpen,
-            Self::Refresh => MessageId::FileResourceRefresh,
-            Self::Absolute => MessageId::FileCopyAbsolutePath,
-            Self::Relative => MessageId::FileCopyRelativePath,
-            Self::Rename => MessageId::FileResourceRename,
-            Self::Delete => MessageId::FileResourceDelete,
-            Self::Copy => MessageId::FileResourceCopy,
-            Self::Paste => MessageId::FileResourcePaste,
+            Self::NewFile => crate::i18n::FilesMessage::FileNewFile,
+            Self::NewFolder => crate::i18n::FilesMessage::FileNewFolder,
+            Self::Open => crate::i18n::FilesMessage::FileResourceOpen,
+            Self::Refresh => crate::i18n::FilesMessage::FileResourceRefresh,
+            Self::Absolute => crate::i18n::FilesMessage::FileCopyAbsolutePath,
+            Self::Relative => crate::i18n::FilesMessage::FileCopyRelativePath,
+            Self::Rename => crate::i18n::FilesMessage::FileResourceRename,
+            Self::Delete => crate::i18n::FilesMessage::FileResourceDelete,
+            Self::Copy => crate::i18n::FilesMessage::FileResourceCopy,
+            Self::Paste => crate::i18n::FilesMessage::FileResourcePaste,
         }
     }
     fn icon(self) -> &'static str {
@@ -174,18 +171,18 @@ fn path_text(
     target: &ResourceTarget,
     action: Action,
     model: &FilesModel,
-) -> Result<String, MessageId> {
+) -> Result<String, crate::i18n::FilesMessage> {
     match action {
         Action::Absolute => {
             let root = model
                 .files()
                 .workspace_root
                 .as_ref()
-                .ok_or(MessageId::FileResourceRootUnavailable)?
+                .ok_or(crate::i18n::FilesMessage::FileResourceRootUnavailable)?
                 .to_str()
-                .ok_or(MessageId::FileResourcePathEncoding)?;
+                .ok_or(crate::i18n::FilesMessage::FileResourcePathEncoding)?;
             if !morino_paths::remote::is_remote_absolute(root) {
-                return Err(MessageId::FileResourceRootUnavailable);
+                return Err(crate::i18n::FilesMessage::FileResourceRootUnavailable);
             }
             if target.path == FilesTreePath::Root {
                 let sep = morino_paths::remote::separator_for(root);
@@ -199,7 +196,7 @@ fn path_text(
                 .path
                 .as_relative_path()
                 .to_str()
-                .ok_or(MessageId::FileResourcePathEncoding)?;
+                .ok_or(crate::i18n::FilesMessage::FileResourcePathEncoding)?;
             Ok(morino_paths::remote::remote_join(root, relative))
         }
         _ if target.path == FilesTreePath::Root => Ok(".".to_owned()),
@@ -208,7 +205,7 @@ fn path_text(
             .as_relative_path()
             .to_str()
             .map(str::to_owned)
-            .ok_or(MessageId::FileResourcePathEncoding),
+            .ok_or(crate::i18n::FilesMessage::FileResourcePathEncoding),
     }
 }
 fn reason(
@@ -216,25 +213,29 @@ fn reason(
     action: Action,
     model: &FilesModel,
     has_mutators: bool,
-) -> Option<MessageId> {
+) -> Option<crate::i18n::FilesMessage> {
     let unavailable = match action {
-        Action::Rename if !has_mutators => Some(MessageId::FileResourceRenameUnavailable),
-        Action::Delete if !has_mutators => Some(MessageId::FileResourceDeleteUnavailable),
-        Action::Copy => Some(MessageId::FileResourceCopyUnavailable),
-        Action::Paste => Some(MessageId::FileResourcePasteUnavailable),
+        Action::Rename if !has_mutators => {
+            Some(crate::i18n::FilesMessage::FileResourceRenameUnavailable)
+        }
+        Action::Delete if !has_mutators => {
+            Some(crate::i18n::FilesMessage::FileResourceDeleteUnavailable)
+        }
+        Action::Copy => Some(crate::i18n::FilesMessage::FileResourceCopyUnavailable),
+        Action::Paste => Some(crate::i18n::FilesMessage::FileResourcePasteUnavailable),
         _ => None,
     };
     if unavailable.is_some() {
         return unavailable;
     }
     let Some(target) = target.filter(|target| target.present(model)) else {
-        return Some(MessageId::FileResourceStale);
+        return Some(crate::i18n::FilesMessage::FileResourceStale);
     };
     if matches!(action, Action::Rename | Action::Delete) && target.path == FilesTreePath::Root {
-        return Some(MessageId::FileResourceStale);
+        return Some(crate::i18n::FilesMessage::FileResourceStale);
     }
     if matches!(action, Action::NewFolder) && !model.files().can_create_directory {
-        return Some(MessageId::FileCreateDirectoryUnsupported);
+        return Some(crate::i18n::FilesMessage::FileCreateDirectoryUnsupported);
     }
     if matches!(action, Action::Absolute | Action::Relative) {
         return path_text(target, action, model).err();
@@ -251,7 +252,7 @@ fn invoke(
     clipboard: &dyn Fn(String),
 ) -> Result<(), UiText> {
     if let Some(reason) = reason(target, action, model, false) {
-        return Err(UiText::message(reason));
+        return Err(UiText::from_ref(reason));
     }
     let target = target.expect("admitted resource target");
     match action {
@@ -269,7 +270,7 @@ fn invoke(
             .map_err(|error| UiText::verbatim(error.to_string()))
             .and_then(|file| open(target.scope.clone(), file)),
         Action::Absolute | Action::Relative => {
-            clipboard(path_text(target, action, model).map_err(UiText::message)?);
+            clipboard(path_text(target, action, model).map_err(UiText::from_ref)?);
             // NSH's ambient clipboard setter returns (), not an OS acknowledgement.
             Ok(())
         }
@@ -400,12 +401,12 @@ fn inventory(
             let label = move || {
                 copy.with(|i18n| {
                     let mut i18n = i18n.borrow_mut();
-                    let label = i18n.tr(action.label(), &[]);
+                    let label = i18n.tr_ref(action.label(), &[]);
                     let reason = model.with(|model| {
                         target.with(|target| reason(target.as_ref(), action, model, has_mutators))
                     });
                     match reason {
-                        Some(reason) => format!("{label} · {}", i18n.tr(reason, &[])),
+                        Some(reason) => format!("{label} · {}", i18n.tr_ref(reason, &[])),
                         None => label,
                     }
                 })
@@ -584,7 +585,7 @@ mod tests {
     use std::cell::RefCell;
 
     use morino_domain::workspace::WorkspaceFileId;
-    use morino_i18n::I18n;
+    use morino_plugin_sdk::i18n::I18n;
 
     use super::{
         super::tests::{Model, model},
@@ -619,7 +620,7 @@ mod tests {
         model.files.tree.as_mut().unwrap().children[0].is_symlink = false;
         assert_eq!(
             reason(Some(&target), Action::Open, &model, false),
-            Some(MessageId::FileResourceStale)
+            Some(crate::i18n::FilesMessage::FileResourceStale)
         );
     }
 
@@ -650,7 +651,7 @@ mod tests {
             for action in [Action::Open, Action::Absolute, Action::Relative] {
                 assert_eq!(
                     reason(Some(&target), action, &stale, false),
-                    Some(MessageId::FileResourceStale)
+                    Some(crate::i18n::FilesMessage::FileResourceStale)
                 );
                 let submit: Submit = Rc::new(|_| panic!("stale intent"));
                 let open: Open = Rc::new(|_, _| panic!("stale open"));
@@ -675,7 +676,7 @@ mod tests {
         model.files.tree.as_mut().unwrap().name = "/misleading/display".into();
         assert_eq!(
             reason(Some(&target), Action::Absolute, &model, false),
-            Some(MessageId::FileResourceRootUnavailable)
+            Some(crate::i18n::FilesMessage::FileResourceRootUnavailable)
         );
         model.files.workspace_root = Some("/typed/root".into());
         assert_eq!(
@@ -697,7 +698,7 @@ mod tests {
         );
         assert_eq!(
             reason(Some(&target), Action::Absolute, &model, false),
-            Some(MessageId::FileResourcePathEncoding)
+            Some(crate::i18n::FilesMessage::FileResourcePathEncoding)
         );
         assert_eq!(path_text(&target, Action::Relative, &model).unwrap(), "src");
     }
@@ -742,11 +743,11 @@ mod tests {
         for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
             let mut copy = I18n::new(locale);
             for action in Action::ALL {
-                assert!(!copy.tr(action.label(), &[]).is_empty());
+                assert!(!copy.tr_ref(action.label(), &[]).is_empty());
             }
             for action in [Action::Rename, Action::Delete, Action::Copy, Action::Paste] {
                 let id = reason(None, action, &model, false).unwrap();
-                let text = copy.tr(id, &[]);
+                let text = copy.tr_ref(id, &[]);
                 assert!(!text.is_empty() && text != id.key());
             }
         }
@@ -762,7 +763,7 @@ mod tests {
         for action in [Action::Rename, Action::Delete] {
             assert_eq!(
                 reason(Some(&root_target), action, &model, true),
-                Some(MessageId::FileResourceStale)
+                Some(crate::i18n::FilesMessage::FileResourceStale)
             );
             assert_eq!(reason(Some(&child_target), action, &model, true), None);
         }

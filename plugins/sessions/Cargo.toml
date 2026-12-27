@@ -10,19 +10,18 @@ test-support = []
 [dependencies]
 base64.workspace            = true
 image.workspace             = true
+markdown.workspace          = true
 morino-api.workspace        = true
 morino-domain.workspace     = true
-morino-i18n.workspace       = true
 morino-logging.workspace    = true
 morino-plugin-sdk.workspace = true
 morino-sync.workspace       = true
 morino-ui-core.workspace    = true
 morino-ui-kit.workspace     = true
-morino-ui-message.workspace = true
 morino-ui-surface.workspace = true
 morino-ui-text.workspace    = true
 morino-wire.workspace       = true
-nsh-base.workspace          = true
+nsh-base                    = { workspace = true, features = ["highlight"] }
 nsh-core.workspace          = true
 serde.workspace             = true
 serde_json.workspace        = true

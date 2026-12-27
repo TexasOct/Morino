@@ -30,6 +30,7 @@ import {
   sidebarWidth,
   t,
   toggleQuickAppearance,
+  uiInputStyle,
   uiTypeStyle,
   workspace,
 } from "@/state";
@@ -185,7 +186,7 @@ export function Sidebar() {
     >
       {/* Row 1: Full-width search bar */}
       <If when={!isSettingsOpen()}>
-      <View class="px-[10px] pt-0 pb-2.5">
+      <View class={`${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pt-0 pb-2.5`}>
         <View
           testID="sidebar-search-bar"
           class={`w-full flex-row items-center gap-2 ${isSidebarFullscreen() ? "h-10" : "h-8"} ${GLASS_CLASS.track} px-3 transition-colors duration-[130ms] ease-out focus-within:border-glass-edge focus-within:bg-glass-fill-hover`}
@@ -209,8 +210,8 @@ export function Sidebar() {
               else if (e.key === "Enter") { e.preventDefault?.(); confirmSearchSelection(); }
               else if (e.key === "Escape") { e.preventDefault?.(); void dispatch({ type: "SetSidebarSearch", query: "" }); }
             }}
-            class={`flex-1 min-w-0 bg-transparent ${TYPE.workspace} text-foreground`}
-            style={uiTypeStyle("workspace")}
+            class={`flex-1 min-w-0 bg-transparent ${TYPE.workspace} text-foreground placeholder:text-muted-foreground`}
+            style={uiInputStyle("workspace")}
           />
           <If when={getSidebarSearch().length > 0}>
             <BaseButton
@@ -228,7 +229,7 @@ export function Sidebar() {
 
       {/* Row 2: View switcher + Add Project button (hidden while searching) */}
       <If when={!queryActive()}>
-      <View class="flex-row items-center justify-between gap-1.5 px-[10px] pb-1.5">
+      <View class={`flex-row items-center justify-between gap-1.5 ${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pb-1.5`}>
         <ViewSwitcher />
         <BaseButton
           testID="sidebar-add-project"
@@ -245,7 +246,7 @@ export function Sidebar() {
       </View>
       </If>
 
-      <Scroll class="flex-1 min-w-0 min-h-0" contentClass="px-[10px] pb-2.5" scrollbar={false} scrollable={!isSidebarOrderDragging()}>
+      <Scroll class="flex-1 min-w-0 min-h-0" contentClass={`${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pb-2.5`} scrollbar={false} scrollable={!isSidebarOrderDragging()}>
         <If
           when={queryActive()}
           else={
@@ -460,7 +461,7 @@ export function Sidebar() {
       <View class="flex-col flex-none">
         <View class="h-px bg-border/45" />
         <View
-          class="flex-col gap-2 px-[10px] pt-[9px]"
+          class={`flex-col gap-2 ${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pt-[9px]`}
           style={{ paddingBottom: isSidebarFullscreen() ? Math.max(9, safeArea().bottom + 4) : 9 }}
         >
           <If when={!workspace().connected && workspace().linkPhase !== "connecting" && workspace().linkPhase !== "syncing"}>
@@ -476,7 +477,7 @@ export function Sidebar() {
               </Text>
             </BaseButton>
           </If>
-          <View class="flex-row items-center justify-start gap-1.5">
+          <View class={`flex-row items-center justify-start ${isSidebarFullscreen() ? "gap-2" : "gap-1.5"}`}>
             <BaseButton
               testID="open-settings"
               selected={isSettingsOpen()}
@@ -491,8 +492,8 @@ export function Sidebar() {
                   : footerHover() === "settings" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
               }`}
               style={{
-                width: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
-                height: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+                width: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
+                height: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
                 boxShadow: isSettingsOpen() ? glassLiftedShadow() : undefined,
               }}
             >
@@ -517,8 +518,8 @@ export function Sidebar() {
                   : footerHover() === "archive" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
               }`}
               style={{
-                width: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
-                height: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+                width: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
+                height: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
                 boxShadow: archivesDialogOpen() ? glassLiftedShadow() : undefined,
               }}
             >
@@ -536,8 +537,8 @@ export function Sidebar() {
                 footerHover() === "theme" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
               }`}
               style={{
-                width: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
-                height: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+                width: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
+                height: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
               }}
             >
               <Icon

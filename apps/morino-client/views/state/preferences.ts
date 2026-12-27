@@ -1,5 +1,5 @@
 import { TYPO, type AppearanceMode, type ThemePresetId } from "@morino/kit";
-import { effect, platform, setTheme, signal, type TextStyle } from "nsh";
+import { effect, platform, setTheme, signal, token, type InputStyle, type TextStyle } from "nsh";
 import {
   type Accessor,
   type LocaleEntry,
@@ -52,6 +52,15 @@ export function uiTypeStyle(role: keyof typeof TYPO, extra?: TextStyle): TextSty
     fontSize: metric.size * scale,
     lineHeight: metric.lineHeight * scale,
     fontFamily: uiFontStack(),
+    ...extra,
+  };
+}
+
+export function uiInputStyle(role: keyof typeof TYPO, extra?: InputStyle): InputStyle {
+  return {
+    ...uiTypeStyle(role),
+    placeholderColor: token("muted-foreground"),
+    caretColor: token("primary"),
     ...extra,
   };
 }

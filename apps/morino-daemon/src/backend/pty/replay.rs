@@ -357,6 +357,8 @@ mod tests {
         let prelude = replay.prelude();
         assert!(prelude.len() <= morino_wire::pty::PTY_REPLAY_PRELUDE_BYTES);
         let parsed = parse_title(&[&prelude]);
-        assert!(!parsed.is_empty() && parsed.len() <= morino_domain::workspace::MAX_OSC_TITLE_BYTES);
+        assert!(
+            !parsed.is_empty() && parsed.len() <= morino_domain::workspace::MAX_OSC_TITLE_BYTES
+        );
     }
 }

@@ -6,14 +6,14 @@ use morino_api::{
     commands::SettingsIntent,
     snapshots::{SettingAction, SettingChoice, SettingConnection, SettingControl},
 };
-use morino_i18n::message::{MessageId, UiValue};
+use morino_plugin_sdk::i18n::message::{MessageId, UiValue};
 use morino_ui_kit::{
     self as ui_kit,
     brand::AgentMark,
     occlusion::TooltipContent,
     style::{
         self, ColorRole, ModernStyled, dimension,
-        shape::{COMPOSER_CONTROL, CONTROL, MOBILE_COMPOSER_CONTROL, SHELF_CARD},
+        shape::{COMPOSER_CONTROL, CONTROL, MOBILE_COMPOSER_CONTROL},
         space, typography,
         weight::SELECTED_ROW,
     },
@@ -34,6 +34,7 @@ use crate::{
             COMPOSER_THINKING_POPUP, PICKER_GROUP_INSET_BOTTOM, PICKER_GROUP_INSET_TOP,
             PICKER_GROUP_INSET_X,
         },
+        shape::SHELF_CARD,
         typography::{COMPOSER_PICKER, PICKER_DETAIL, PICKER_GROUP},
     },
 };
@@ -55,7 +56,7 @@ struct PickerStyle {
 
 #[derive(Clone)]
 pub struct PickerAction {
-    pub label: MessageId,
+    pub label: crate::i18n::SessionsMessage,
     pub icon: &'static str,
     pub enabled: Rc<dyn Fn() -> bool>,
     pub select: Rc<dyn Fn()>,
@@ -242,7 +243,11 @@ fn secondary_overflow(state: Composer, copy: Translations) -> impl IntoElement {
                     if let Some(mut control) = row.session_settings.thinking.clone() {
                         control.loading |= loading;
                         slots.push((
-                            tr(copy, MessageId::WorkspaceDraftThinking, &[]),
+                            tr(
+                                copy,
+                                crate::i18n::SessionsMessage::WorkspaceDraftThinking,
+                                &[],
+                            ),
                             MenuScope {
                                 target: target.clone(),
                                 control,
@@ -316,7 +321,9 @@ fn secondary_overflow(state: Composer, copy: Translations) -> impl IntoElement {
                                 disabled: any_loading.get(),
                                 ..AccessibilityState::default()
                             })
-                            .label(move || tr(copy, MessageId::ComposerMoreOptions, &[]))
+                            .label(move || {
+                                tr(copy, crate::i18n::SessionsMessage::ComposerMoreOptions, &[])
+                            })
                             .child(
                                 style::icon("ellipsis")
                                     .w(px(dimension::ICON))
@@ -475,13 +482,23 @@ fn connection_rows(state: Composer, copy: Translations) -> impl IntoElement {
                         text(move || {
                             let control = scope.get().control;
                             if control.loading {
-                                return tr(copy, MessageId::SessionSettingsConnecting, &[]);
+                                return tr(
+                                    copy,
+                                    crate::i18n::SessionsMessage::SessionSettingsConnecting,
+                                    &[],
+                                );
                             }
                             match control.action {
-                                SettingAction::Settings(SettingsIntent::Retry) => {
-                                    tr(copy, MessageId::ComposerRetryConnection, &[])
-                                }
-                                _ => tr(copy, MessageId::SessionSettingsConnect, &[]),
+                                SettingAction::Settings(SettingsIntent::Retry) => tr(
+                                    copy,
+                                    crate::i18n::SessionsMessage::ComposerRetryConnection,
+                                    &[],
+                                ),
+                                _ => tr(
+                                    copy,
+                                    crate::i18n::SessionsMessage::SessionSettingsConnect,
+                                    &[],
+                                ),
                             }
                         })
                         .modern_type(typography::UI)
@@ -616,7 +633,11 @@ fn settings_picker_with_style(
 ) -> impl IntoElement {
     let displayed = move || {
         if loading() {
-            tr(copy, MessageId::ComposerLoadingChoices, &[])
+            tr(
+                copy,
+                crate::i18n::SessionsMessage::ComposerLoadingChoices,
+                &[],
+            )
         } else {
             value()
         }
@@ -631,15 +652,17 @@ fn settings_picker_with_style(
                 return displayed();
             }
             match kind() {
-                ComposerPickerKind::Agent => tr(copy, MessageId::SessionAgentSelect, &[]),
+                ComposerPickerKind::Agent => {
+                    tr(copy, crate::i18n::SessionsMessage::SessionAgentSelect, &[])
+                }
                 ComposerPickerKind::Model => tr(
                     copy,
-                    MessageId::SessionModelSelect,
+                    crate::i18n::SessionsMessage::SessionModelSelect,
                     &[("model", UiValue::Text(value()))],
                 ),
                 ComposerPickerKind::Thinking => tr(
                     copy,
-                    MessageId::SessionThinkingSelect,
+                    crate::i18n::SessionsMessage::SessionThinkingSelect,
                     &[("level", UiValue::Text(value()))],
                 ),
                 ComposerPickerKind::Project | ComposerPickerKind::Options => value(),
@@ -1022,9 +1045,9 @@ fn picker_with_options(
                         list = list.child(search.input(
                             copy,
                             if project() {
-                                MessageId::WorkspaceDraftProjectSearch
+                                crate::i18n::SessionsMessage::WorkspaceDraftProjectSearch
                             } else {
-                                MessageId::SessionModelSearch
+                                crate::i18n::SessionsMessage::SessionModelSearch
                             },
                         ));
                     }
@@ -1165,9 +1188,9 @@ fn picker_with_options(
                                                     tr(
                                                         copy,
                                                         if project() {
-                                                            MessageId::WorkspaceDraftProjectNoMatch
+                                                            crate::i18n::SessionsMessage::WorkspaceDraftProjectNoMatch
                                                         } else {
-                                                            MessageId::SessionModelsNoMatch
+                                                            crate::i18n::SessionsMessage::SessionModelsNoMatch
                                                         },
                                                         &[],
                                                     )

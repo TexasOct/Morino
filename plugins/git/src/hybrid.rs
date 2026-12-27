@@ -49,6 +49,7 @@ impl Default for GitHybridPlugin {
 impl GitHybridPlugin {
     /// Creates a Git hybrid plugin with empty lifecycle counters.
     pub fn new() -> Self {
+        crate::i18n::register();
         Self::default()
     }
 }

@@ -44,25 +44,28 @@ pub(super) fn controls(
         let notices = if suppressed {
             Vec::new()
         } else {
-            vec![(morino_i18n::message::UiText::verbatim(feedback.get()), {
-                use morino_ui_kit::design::FeedbackLevel;
-                current.get().map_or(FeedbackLevel::Info, |row| {
-                    if row
-                        .session_settings
-                        .connect
-                        .as_ref()
-                        .is_some_and(|c| c.error.is_some())
-                        || [&row.session_settings.model, &row.session_settings.thinking]
-                            .into_iter()
-                            .flatten()
-                            .any(|c| c.error.is_some())
-                    {
-                        FeedbackLevel::Error
-                    } else {
-                        FeedbackLevel::Info
-                    }
-                })
-            })]
+            vec![(
+                morino_plugin_sdk::i18n::message::UiText::verbatim(feedback.get()),
+                {
+                    use morino_ui_kit::design::FeedbackLevel;
+                    current.get().map_or(FeedbackLevel::Info, |row| {
+                        if row
+                            .session_settings
+                            .connect
+                            .as_ref()
+                            .is_some_and(|c| c.error.is_some())
+                            || [&row.session_settings.model, &row.session_settings.thinking]
+                                .into_iter()
+                                .flatten()
+                                .any(|c| c.error.is_some())
+                        {
+                            FeedbackLevel::Error
+                        } else {
+                            FeedbackLevel::Info
+                        }
+                    })
+                },
+            )]
         };
         (current.get().map(|row| row.key.clone()), notices)
     });

@@ -73,7 +73,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 4. 需要窗口或面板级、跨延迟 region 共享的事实放进 `UiScope` 并通过内部包装层继承；不要在 feature 内新增 mount 期 thread-local 或专用 hook。
 5. 按资源是否能在下次启动时重新取得来决定持久化策略。为恢复失败、切换作用域、取消和重复打开写测试。
 
-[设置](../../plugins/settings/src/surface.rs) 展示主页面和分类导航。[会话](../../plugins/sessions/src/surface.rs) 展示驻留正文、选择和创建入口、共享状态的子代理抽屉以及[作用域发布](../../plugins/sessions/src/surface/worker.rs)。
+[设置](../../ui/settings/src/surface.rs) 展示主页面和分类导航。[会话](../../plugins/sessions/src/surface.rs) 展示驻留正文、选择和创建入口、共享状态的子代理抽屉以及[作用域发布](../../plugins/sessions/src/surface/worker.rs)。
 
 ## 验证入口
 

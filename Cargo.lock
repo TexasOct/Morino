@@ -4552,6 +4552,8 @@ dependencies = [
 name = "morino-plugin-sdk"
 version = "0.1.0"
 dependencies = [
+ "morino-domain",
+ "morino-i18n",
  "nsh-core",
  "serde",
  "serde_json",
@@ -4662,7 +4664,6 @@ dependencies = [
  "morino-ui-files",
  "morino-ui-git",
  "morino-ui-kit",
- "morino-ui-message",
  "morino-ui-sessions",
  "morino-ui-settings",
  "morino-ui-terminal",
@@ -4790,7 +4791,6 @@ dependencies = [
  "block2 0.6.2",
  "morino-api",
  "morino-domain",
- "morino-i18n",
  "morino-plugin-sdk",
  "morino-ui-core",
  "morino-ui-kit",
@@ -4830,7 +4830,6 @@ version = "0.1.0"
 dependencies = [
  "morino-api",
  "morino-domain",
- "morino-i18n",
  "morino-paths",
  "morino-plugin-sdk",
  "morino-protocol",
@@ -4858,7 +4857,6 @@ dependencies = [
  "libc",
  "morino-api",
  "morino-domain",
- "morino-i18n",
  "morino-paths",
  "morino-plugin-sdk",
  "morino-protocol",
@@ -4887,26 +4885,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "morino-ui-message"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "markdown",
- "morino-api",
- "morino-domain",
- "morino-i18n",
- "morino-pi",
- "morino-ui-kit",
- "morino-ui-text",
- "morino-wire",
- "nsh-base",
- "nsh-core",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "morino-ui-rust-demo"
 version = "0.1.0"
 dependencies = [
@@ -4921,11 +4899,11 @@ dependencies = [
  "base64 0.23.1",
  "image",
  "libc",
+ "markdown",
  "morino-agent-protocol",
  "morino-api",
  "morino-domain",
  "morino-host",
- "morino-i18n",
  "morino-logging",
  "morino-pi",
  "morino-plugin-sdk",
@@ -4938,7 +4916,6 @@ dependencies = [
  "morino-transport",
  "morino-ui-core",
  "morino-ui-kit",
- "morino-ui-message",
  "morino-ui-surface",
  "morino-ui-text",
  "morino-wire",
@@ -4958,7 +4935,6 @@ dependencies = [
  "morino-client-store",
  "morino-domain",
  "morino-i18n",
- "morino-plugin-sdk",
  "morino-ui-kit",
  "morino-ui-surface",
  "morino-ui-syntax",
@@ -5001,7 +4977,6 @@ dependencies = [
  "image",
  "morino-api",
  "morino-domain",
- "morino-i18n",
  "morino-logging",
  "morino-paths",
  "morino-plugin-sdk",

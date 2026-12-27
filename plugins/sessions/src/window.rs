@@ -32,6 +32,7 @@ pub mod identity;
 mod reclaim;
 pub mod tab;
 
+use crate::message::view::SendFlightHost;
 pub use actions::{
     CreationStatus, create_session, dispatch_created_sessions, navigate_messages,
     reconcile_selection, request_history,
@@ -39,7 +40,6 @@ pub use actions::{
 pub use dock::retained_composers;
 pub use hosts::ComposerHostContext;
 use morino_domain::workspace::SessionTabLabels;
-use morino_ui_message::view::SendFlightHost;
 pub use reclaim::ComposerReclaim;
 
 pub const HOST_SOFT_LIMIT: usize = 8;

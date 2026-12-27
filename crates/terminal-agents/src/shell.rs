@@ -737,7 +737,11 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, Observation::Connected { .. }))
         );
-        assert!(events.iter().any(|event| matches!(event, Observation::State { working: true, .. })));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Observation::State { working: true, .. }))
+        );
         assert!(native.is_foreground(shell, group));
         assert_eq!(native.process_id(), child.id());
         child.stdin.take().unwrap().write_all(b"done\n").unwrap();

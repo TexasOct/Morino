@@ -32,6 +32,7 @@ pub mod space {
 pub mod shape {
     pub const COMPOSER: f32 = 19.0;
     pub const MOBILE_COMPOSER: f32 = 22.0;
+    pub const SHELF_CARD: f32 = 13.0;
     pub const COMPLETION_OPTION: f32 = 8.0;
     pub const STOP_MARK: f32 = 2.0;
 }
@@ -51,6 +52,7 @@ pub mod typography {
     pub const PICKER_GROUP: TypeRole = TypeRole::new(10.8, 15.0);
     pub const AGENT_TITLE: TypeRole = SEGMENTED;
     pub const AGENT_META: TypeRole = FILE_FOOTER;
+    pub const AGENT_DETAIL_HEADING: TypeRole = TypeRole::new(13.5, 24.3);
     pub const AGENT_DETAIL: TypeRole = TypeRole::new(12.3, 22.14);
     pub const AGENT_STEP: TypeRole = TypeRole::new(12.0, 18.0);
 }
@@ -98,6 +100,7 @@ pub mod dimension {
         COMPOSER.line_height + COMPOSER_INSET_TOP + COMPOSER_INSET_BOTTOM;
     /// The most the Agent and Model pickers' row lists grow before they scroll
     /// under Model's pinned search field and key hint.
+    pub const COMPOSER_POPUP_MAX: f32 = 225.0;
     pub const COMPOSER_POPUP_MAX_HEIGHT: f32 = 400.0;
     /// Share of the window height those row lists may take, so a short window
     /// shortens a list before the overlay has to.
@@ -339,7 +342,7 @@ pub fn stop_action() -> ButtonElement {
             round_action_cap()
                 .test_id("composer-stop-cap")
                 .bg(neutral(surface::COMPOSER_ACTION_FILL))
-                .text_color(style::color(ColorRole::StopMark))
+                .text_color(style::color(ColorRole::Text))
                 .hover(|s| {
                     s.bg(neutral(surface::ACTION_HOVER))
                         .text_color(style::color(ColorRole::Text))
@@ -355,7 +358,7 @@ pub fn stop_action() -> ButtonElement {
                             s.size(px(dimension::MOBILE_COMPOSER_STOP_MARK))
                         })
                         .rounded(px(shape::STOP_MARK))
-                        .bg(style::color(ColorRole::StopMark)),
+                        .bg(style::color(ColorRole::Text)),
                 ),
         )
 }

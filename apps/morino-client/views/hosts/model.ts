@@ -155,7 +155,7 @@ export function hostPhaseTone(phase: string): HostTone {
 
 export function hostPhaseLabelKey(phase: string): string {
   switch (phase) {
-    case "connected": return "terminal-agent-connected";
+    case "connected": return "shell-status-live";
     case "syncing": return "shell-syncing";
     case "reconnecting": return "shell-reconnecting";
     case "connecting": return "workspace-loading";

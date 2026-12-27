@@ -9,7 +9,7 @@ use std::{
 
 use morino_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use morino_domain::{files::FileOperationError, workspace::WorkspaceFileId};
-use morino_i18n::message::UiText;
+use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_core::{
     ipc::request::Requests,
     runtime::{

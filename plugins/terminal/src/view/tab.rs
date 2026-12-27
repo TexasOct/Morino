@@ -7,7 +7,7 @@ use morino_domain::{
     settings::locale::SupportedLocale,
     workspace::{TerminalAgentKind, normalize_osc_title},
 };
-use morino_i18n::{
+use morino_plugin_sdk::i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
@@ -188,7 +188,7 @@ pub fn close_summary(snapshot: &CloseSnapshot) -> Option<ClosePromptItem> {
 pub fn close_summary_for_count(count: usize) -> Option<ClosePromptItem> {
     (count > 0).then(|| {
         ClosePromptItem::new(
-            UiText::message(MessageId::WorkspaceCloseCountTerminals)
+            UiText::from_ref(crate::i18n::TerminalMessage::WorkspaceCloseCountTerminals)
                 .with_arg("count", UiValue::Unsigned(count as u64)),
             20,
         )
@@ -222,17 +222,19 @@ pub fn terminal_close_prompt(projection: Option<&TabProjection>) -> ClosePrompt 
     });
     let title = match name {
         Some(name) if !name.trim().is_empty() => {
-            UiText::message(MessageId::TerminalConfirmCloseNamedTitle)
+            UiText::from_ref(crate::i18n::TerminalMessage::TerminalConfirmCloseNamedTitle)
                 .with_arg("title", UiValue::Text(name))
         }
-        _ => UiText::message(MessageId::TerminalConfirmCloseTitle),
+        _ => UiText::from_ref(crate::i18n::TerminalMessage::TerminalConfirmCloseTitle),
     };
     ClosePrompt::new(
         title,
-        UiText::message(MessageId::TerminalCloseAction),
-        UiText::message(MessageId::WindowCloseCancel),
+        UiText::from_ref(crate::i18n::TerminalMessage::TerminalCloseAction),
+        UiText::message(MessageId::CommonCancel),
     )
-    .with_detail(UiText::message(MessageId::TerminalConfirmCloseDetail))
+    .with_detail(UiText::from_ref(
+        crate::i18n::TerminalMessage::TerminalConfirmCloseDetail,
+    ))
 }
 
 pub fn observe_terminal_tab(
@@ -435,24 +437,32 @@ fn agent_status(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> String {
         TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentWork,
     };
     let work = match agent.lifecycle {
-        TerminalAgentLifecycle::Starting => MessageId::TerminalAgentStarting,
-        TerminalAgentLifecycle::Stopping => MessageId::TerminalAgentStopping,
-        TerminalAgentLifecycle::Exited => MessageId::TerminalAgentExited,
-        TerminalAgentLifecycle::StartFailed => MessageId::TerminalAgentStartFailed,
+        TerminalAgentLifecycle::Starting => crate::i18n::TerminalMessage::TerminalAgentStarting,
+        TerminalAgentLifecycle::Stopping => crate::i18n::TerminalMessage::TerminalAgentStopping,
+        TerminalAgentLifecycle::Exited => crate::i18n::TerminalMessage::TerminalAgentExited,
+        TerminalAgentLifecycle::StartFailed => {
+            crate::i18n::TerminalMessage::TerminalAgentStartFailed
+        }
         TerminalAgentLifecycle::Alive => {
             if matches!(
                 agent.coverage,
                 TerminalAgentCoverage::Disconnected | TerminalAgentCoverage::Unsupported
             ) {
-                MessageId::TerminalAgentUnknown
+                crate::i18n::TerminalMessage::TerminalAgentUnknown
             } else {
                 match agent.work {
-                    TerminalAgentWork::Unknown => MessageId::TerminalAgentUnknown,
-                    TerminalAgentWork::Ready => MessageId::TerminalAgentReady,
-                    TerminalAgentWork::Working => MessageId::TerminalAgentWorking,
-                    TerminalAgentWork::WaitingForInput => MessageId::TerminalAgentWaitingForInput,
+                    TerminalAgentWork::Unknown => {
+                        crate::i18n::TerminalMessage::TerminalAgentUnknown
+                    }
+                    TerminalAgentWork::Ready => crate::i18n::TerminalMessage::TerminalAgentReady,
+                    TerminalAgentWork::Working => {
+                        crate::i18n::TerminalMessage::TerminalAgentWorking
+                    }
+                    TerminalAgentWork::WaitingForInput => {
+                        crate::i18n::TerminalMessage::TerminalAgentWaitingForInput
+                    }
                     TerminalAgentWork::WaitingForPermission => {
-                        MessageId::TerminalAgentWaitingForPermission
+                        crate::i18n::TerminalMessage::TerminalAgentWaitingForPermission
                     }
                 }
             }
@@ -460,24 +470,30 @@ fn agent_status(copy: &mut I18n, agent: &TerminalAgentSnapshot) -> String {
     };
     let coverage = match agent.coverage {
         TerminalAgentCoverage::Healthy => None,
-        TerminalAgentCoverage::Partial => Some(MessageId::TerminalAgentPartial),
-        TerminalAgentCoverage::Disconnected => Some(MessageId::TerminalAgentDisconnected),
-        TerminalAgentCoverage::Unsupported => Some(MessageId::TerminalAgentUnsupported),
+        TerminalAgentCoverage::Partial => Some(crate::i18n::TerminalMessage::TerminalAgentPartial),
+        TerminalAgentCoverage::Disconnected => {
+            Some(crate::i18n::TerminalMessage::TerminalAgentDisconnected)
+        }
+        TerminalAgentCoverage::Unsupported => {
+            Some(crate::i18n::TerminalMessage::TerminalAgentUnsupported)
+        }
     };
-    let work = copy.tr(work, &[]);
+    let work = crate::i18n::tr(copy, work, &[]);
     let status = match coverage {
-        Some(id) => format!("{work} · {}", copy.tr(id, &[])),
+        Some(id) => format!("{work} · {}", crate::i18n::tr(copy, id, &[])),
         None => work,
     };
     use morino_api::terminal_agents::TerminalAgentTurn;
     let turn = match agent.last_turn {
-        TerminalAgentTurn::Unknown => MessageId::TerminalAgentTurnUnknown,
-        TerminalAgentTurn::InProgress => MessageId::TerminalAgentTurnInProgress,
-        TerminalAgentTurn::Ended => MessageId::TerminalAgentTurnEnded,
-        TerminalAgentTurn::Failed => MessageId::TerminalAgentTurnFailed,
-        TerminalAgentTurn::Interrupted => MessageId::TerminalAgentTurnInterrupted,
+        TerminalAgentTurn::Unknown => crate::i18n::TerminalMessage::TerminalAgentTurnUnknown,
+        TerminalAgentTurn::InProgress => crate::i18n::TerminalMessage::TerminalAgentTurnInProgress,
+        TerminalAgentTurn::Ended => crate::i18n::TerminalMessage::TerminalAgentTurnEnded,
+        TerminalAgentTurn::Failed => crate::i18n::TerminalMessage::TerminalAgentTurnFailed,
+        TerminalAgentTurn::Interrupted => {
+            crate::i18n::TerminalMessage::TerminalAgentTurnInterrupted
+        }
     };
-    format!("{status} · {}", copy.tr(turn, &[]))
+    format!("{status} · {}", crate::i18n::tr(copy, turn, &[]))
 }
 
 fn state_copy(state: TerminalTabState) -> TerminalPageText {

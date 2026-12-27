@@ -9,12 +9,12 @@ use std::{
     sync::Arc,
 };
 
-use morino_i18n::message::{MessageId, UiValue};
-use morino_ui_kit::style::{ColorRole, space};
-use morino_ui_message::{
+use crate::message::{
     rows::{RowId, TranscriptRow},
     view::{Disclosures, Reading, RowStyle},
 };
+use morino_plugin_sdk::i18n::message::UiValue;
+use morino_ui_kit::style::{ColorRole, space};
 use nsh_core::prelude::*;
 
 use super::copy::{SubagentsCopy, args, tr};
@@ -81,12 +81,15 @@ pub(super) fn child_conversation(
 
 fn status(copy: SubagentsCopy, reading: Option<&ChildReading>) -> String {
     let Some(reading) = reading else {
-        return tr(copy, MessageId::SubagentsStreamUnavailable);
+        return tr(
+            copy,
+            crate::i18n::SessionsMessage::SubagentsStreamUnavailable,
+        );
     };
     let mut lines = vec![match &reading.status {
         ReadingStatus::Canonical { ancestry, tail } => args(
             copy,
-            MessageId::SubagentsCanonicalReading,
+            crate::i18n::SessionsMessage::SubagentsCanonicalReading,
             &[
                 ("count", UiValue::Unsigned(*ancestry as u64)),
                 ("number", UiValue::Unsigned(*tail as u64)),
@@ -94,17 +97,23 @@ fn status(copy: SubagentsCopy, reading: Option<&ChildReading>) -> String {
         ),
         ReadingStatus::LiveOnly { tail } => args(
             copy,
-            MessageId::SubagentsLiveReading,
+            crate::i18n::SessionsMessage::SubagentsLiveReading,
             &[("number", UiValue::Unsigned(*tail as u64))],
         ),
         // Owner-projected diagnostic remains exact evidence, below localized context.
         ReadingStatus::Unavailable(reason) => format!(
             "{}\n{reason}",
-            tr(copy, MessageId::SubagentsStreamUnavailable)
+            tr(
+                copy,
+                crate::i18n::SessionsMessage::SubagentsStreamUnavailable
+            )
         ),
     }];
     if reading.last_good {
-        lines.push(tr(copy, MessageId::SubagentsRefreshingReading));
+        lines.push(tr(
+            copy,
+            crate::i18n::SessionsMessage::SubagentsRefreshingReading,
+        ));
     }
     lines.join("\n")
 }

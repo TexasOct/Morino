@@ -1039,7 +1039,7 @@ export function HostManager() {
           <If when={isSubdialogPage(page())}>
             <View class="absolute inset-0 items-center justify-center rounded-[18px]">
               <BaseButton
-                accessibilityLabel={t("navigator-cancel")}
+                accessibilityLabel={t("common-cancel")}
                 onPress={() => { if (!busy()) dismissSubdialog(); }}
                 class={`absolute inset-0 rounded-[18px] ${platform.desktop ? "bg-black/25" : "bg-black/45"}`}
               />
@@ -1051,7 +1051,7 @@ export function HostManager() {
                   <BaseButton
                     testID={page().kind === "pairHost" ? "host-pairing-cancel" : "host-subdialog-close"}
                     disabled={busy()}
-                    accessibilityLabel={t("navigator-cancel")}
+                    accessibilityLabel={t("common-cancel")}
                     onPress={dismissSubdialog}
                     class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
                   >

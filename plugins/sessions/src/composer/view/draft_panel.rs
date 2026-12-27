@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use morino_api::workspace::drafts::WorkspaceDraftAttachment;
-use morino_i18n::message::MessageId;
 use morino_ui_kit::{
     design::breakpoint::SHORT_HEIGHT, style::dimension::VIEWPORT_BOUNDING_FLOOR, viewport,
 };
@@ -167,7 +166,7 @@ pub fn draft_panel_with_ref(
                 .child(
                     super::attachments::add_button(
                         copy,
-                        MessageId::ComposerAttachmentAdd,
+                        crate::i18n::SessionsMessage::ComposerAttachmentAdd,
                         add_attachment_disabled,
                     )
                     .disabled(move || add_attachment_disabled.get())
@@ -191,7 +190,7 @@ mod tests {
     };
 
     use morino_domain::settings::locale::SupportedLocale;
-    use morino_i18n::I18n;
+    use morino_plugin_sdk::i18n::I18n;
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Size, element::Root,
     };

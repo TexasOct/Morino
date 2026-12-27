@@ -178,38 +178,91 @@ class ReleaseGates(unittest.TestCase):
 
     def test_workflows_have_no_duplicate_secret_keys_or_redundant_fallbacks(self):
         workflows = Path(__file__).parent
-        app_release = (workflows / "app-release.yml").read_text(encoding="utf-8")
-        in_secrets = False
-        secret_keys = []
-        for line in app_release.splitlines():
-            if line == "    secrets:":
-                in_secrets = True
-                continue
-            if in_secrets:
-                if line and not line.startswith("      "):
-                    break
-                match = re.match(r"^      ([A-Z0-9_]+):$", line)
-                if match:
-                    secret_keys.append(match.group(1))
-        self.assertTrue(secret_keys)
-        self.assertEqual(len(secret_keys), len(set(secret_keys)), secret_keys)
         for workflow in sorted(workflows.glob("*.yml")):
             text = workflow.read_text(encoding="utf-8")
+            in_secrets = False
+            secret_keys = []
+            for line in text.splitlines():
+                if line == "    secrets:":
+                    in_secrets = True
+                    continue
+                if in_secrets:
+                    if line and not line.startswith("      "):
+                        break
+                    match = re.match(r"^      ([A-Z0-9_]+):$", line)
+                    if match:
+                        secret_keys.append(match.group(1))
+            if secret_keys:
+                self.assertEqual(
+                    len(secret_keys),
+                    len(set(secret_keys)),
+                    f"{workflow.name}: {secret_keys}",
+                )
             redundant = re.findall(r"(secrets\.[A-Z0-9_]+)\s*\|\|\s*\1\b", text)
             self.assertEqual(redundant, [], f"{workflow.name}: {redundant}")
+        release = (workflows / "release.yml").read_text(encoding="utf-8")
         self.assertIn(
             "secrets.MORINO_SELF_SIGNED_P12_BASE64 || secrets.OCTARIUM_SELF_SIGNED_P12_BASE64",
-            app_release,
+            release,
         )
         self.assertIn(
             "secrets.MORINO_SELF_SIGNED_PASSWORD || secrets.OCTARIUM_SELF_SIGNED_PASSWORD",
-            app_release,
+            release,
         )
-        release = (workflows / "release.yml").read_text(encoding="utf-8")
         self.assertIn(
             "secrets.MORINO_NIGHTLY_MANIFEST_KEY || secrets.OCTARIUM_NIGHTLY_MANIFEST_KEY",
             release,
         )
+
+    def test_release_workflow_groups_by_target_os_with_phased_builds(self):
+        release = (Path(__file__).parent / "release.yml").read_text(encoding="utf-8")
+        jobs = {}
+        current = None
+        in_jobs = False
+        for line in release.splitlines():
+            if line == "jobs:":
+                in_jobs = True
+                continue
+            if not in_jobs:
+                continue
+            if re.match(r"^[a-z]", line):
+                break
+            match = re.match(r"^  ([a-z0-9_-]+):$", line)
+            if match:
+                current = match.group(1)
+                jobs[current] = []
+            elif current is not None:
+                jobs[current].append(line)
+
+        self.assertEqual(
+            set(jobs), {"validate", "macos", "linux", "android", "ios", "publish"}
+        )
+        publish_text = "\n".join(jobs["publish"])
+        self.assertIn("needs: [validate, macos, linux, android, ios]", publish_text)
+
+        env_jobs = {
+            name
+            for name, lines in jobs.items()
+            if any(line == "    environment: macos-nightly-release" for line in lines)
+        }
+        self.assertEqual(env_jobs, {"macos", "publish"})
+
+        macos_text = "\n".join(jobs["macos"])
+        daemon_pos = macos_text.index("packaging/package_daemon.py")
+        formal_cred_pos = macos_text.index("macos_release.py credentials")
+        nightly_cred_pos = macos_text.index("macos_release.py self-signed-credentials")
+        self.assertLess(daemon_pos, formal_cred_pos)
+        self.assertLess(daemon_pos, nightly_cred_pos)
+
+        for artifact_name in (
+            "daemon-host-macos-arm64",
+            "daemon-host-${{ matrix.daemon_target }}",
+            "Morino-formal-macos-arm64-${{ needs.validate.outputs.commit }}",
+            "Morino-internal-linux-x64",
+            "Morino-mobile-android-arm64",
+            "Morino-mobile-ios-arm64",
+        ):
+            self.assertIn(f"name: {artifact_name}", release)
 
 
 if __name__ == "__main__":

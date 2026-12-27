@@ -137,7 +137,7 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
 `.github/workflows/cache-warmup.yml` 预热：
 
 - **写侧隔离**：仅 `main` 上的 `cache-warmup.yml`（依赖/工具链变更触发 + 每 5 天保活，
-  只读权限、无发布凭据）与 `agent-contracts.yml` 写入缓存；`app-release.yml`、
+  只读权限、无发布凭据）与 `agent-contracts.yml` 写入缓存；`release.yml`、
   `app-artifacts.yml`、`daemon-artifacts.yml` 统一经 `.github/actions/rust-dist-cache`
   以 `save: 'false'` 只读消费，避免 Tag/PR 缓存挤占 10 GB 配额或污染 `main` 作用域。
 - **依赖预热方式**：`.github/workflows/warmup_deps.py` 临时将 workspace 成员入口替换为

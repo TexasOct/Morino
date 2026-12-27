@@ -7,7 +7,6 @@ on:
       - 'packaging/**'
       - '.github/actions/**'
       - '.github/workflows/app-artifacts.yml'
-      - '.github/workflows/app-release.yml'
       - '.github/workflows/release.yml'
       - '.github/workflows/publish_release.py'
       - '.github/workflows/macos_*.py'

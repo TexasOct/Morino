@@ -248,11 +248,27 @@ class ReleaseGates(unittest.TestCase):
         self.assertEqual(env_jobs, {"macos", "publish"})
 
         macos_text = "\n".join(jobs["macos"])
+        prebuilt_pos = macos_text.index("packaging/distribute.py --build-prebuilt")
         daemon_pos = macos_text.index("packaging/package_daemon.py")
         formal_cred_pos = macos_text.index("macos_release.py credentials")
         nightly_cred_pos = macos_text.index("macos_release.py self-signed-credentials")
+        self.assertLess(prebuilt_pos, daemon_pos)
         self.assertLess(daemon_pos, formal_cred_pos)
         self.assertLess(daemon_pos, nightly_cred_pos)
+        self.assertIn("--prebuilt-dir target/prebuilt/darwin-arm64", macos_text)
+
+        linux_text = "\n".join(jobs["linux"])
+        self.assertIn("packaging/distribute.py --build-prebuilt target/prebuilt/linux-x64", linux_text)
+        self.assertIn("--prebuilt-dir \"target/prebuilt/${{ matrix.prebuilt_target }}\"", linux_text)
+
+        for workflow_path in sorted(Path(__file__).parent.glob("*.yml")):
+            text = workflow_path.read_text(encoding="utf-8")
+            for match in re.finditer(r"actions/setup-java@([0-9a-f]+)", text):
+                self.assertEqual(
+                    match.group(1),
+                    "d1374f8ac74474200d16ef8ecee22c7ae7a51880",
+                    f"{workflow_path.name} must pin setup-java v6.3.0 (Node 24)",
+                )
 
         for artifact_name in (
             "daemon-host-macos-arm64",

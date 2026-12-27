@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 
 import apple_icons
+import prebuilt
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-only"
@@ -303,8 +304,8 @@ def create_dmg(source, destination):
             time.sleep(2 ** attempt)
 
 
-def updater_config_payload(bundle_id, version, public_key):
-    return {
+def updater_config_payload(bundle_id, version, public_key, extra_public_keys=()):
+    payload = {
         "id": bundle_id,
         "version": version,
         "name": "Morino",
@@ -312,33 +313,47 @@ def updater_config_payload(bundle_id, version, public_key):
         "channels": {"nightly": NIGHTLY_MANIFEST_URL},
         "publicKey": public_key,
     }
+    if extra_public_keys:
+        payload["extraPublicKeys"] = list(extra_public_keys)
+    return payload
 
 
-def write_updater_config(app, bundle_id, updater_version):
+def write_updater_config(target, bundle_id, updater_version, *, allow_minimal=False):
+    target = Path(target)
+    if target.suffix == ".app":
+        target = target / "Contents/Resources/nsh/assets/nsh-updater.json"
     raw_keys = os.environ.get("MORINO_OTA_PUBLIC_KEYS", "")
     keys = [key.strip() for key in raw_keys.split(",") if key.strip()]
-    if not keys:
+    if keys:
+        payload = updater_config_payload(bundle_id, updater_version, keys[0], keys[1:])
+    elif allow_minimal and updater_version != VERSION:
+        payload = {"id": bundle_id, "version": updater_version}
+    else:
         return None
-    target = app / "Contents/Resources/nsh/assets/nsh-updater.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    js(target, updater_config_payload(bundle_id, updater_version, keys[0]))
+    js(target, payload)
     return target
 
 
-def configure_macos_plist(app):
-    """Enable local-network HTTP/WS dev-server access in macOS Info.plist."""
+def configure_macos_plist(app, *, bundle_id=None, app_version=None):
+    """Enable local-network HTTP/WS dev-server access and apply assembly metadata."""
     plist_path = app / "Contents/Info.plist"
     with plist_path.open("rb") as stream:
         info = plistlib.load(stream)
     ats = dict(info.get("NSAppTransportSecurity") or {})
     ats["NSAllowsLocalNetworking"] = True
     info["NSAppTransportSecurity"] = ats
+    if bundle_id:
+        info["CFBundleIdentifier"] = bundle_id
+    if app_version:
+        info["CFBundleShortVersionString"] = app_version
     with plist_path.open("wb") as stream:
         plistlib.dump(info, stream)
 
 
 def macos(stage, daemon, supervisor, release=None, *,
-          client_only_from=None, identity=None):
+          client_only_from=None, identity=None,
+          prebuilt_app=None, prebuilt_entitlements=None):
     retained = None
     if client_only_from is not None:
         if not release or client_only_from.name != "Morino.app":
@@ -356,42 +371,49 @@ def macos(stage, daemon, supervisor, release=None, *,
     updater_version = identity or os.environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or VERSION
 
     app = stage / "Morino.app"
-    nsh_stage = stage / "nsh-stage"
-    nsh_stage.mkdir()
-    nsh_env = os.environ.copy()
-    # Share the root Cargo target directory with `rust-dist-cache` so third-party
-    # runner/describe dependencies are reused across CI runs.
-    nsh_env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
-    # Match root `[profile.dist]`: thin LTO with 4 codegen units avoids the
-    # single-threaded fat-LTO bottleneck on 3-core macOS CI runners.
-    nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
-    nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
-    run(
-        find_nsh(),
-        "package",
-        "--target",
-        "macos",
-        ROOT / "apps/morino-client",
-        "--out",
-        nsh_stage,
-        "--id",
-        bundle_id,
-        "--app-version",
-        VERSION,
-        env=nsh_env,
-    )
-    built_app = nsh_stage / "Morino.app"
-    if not built_app.is_dir():
-        raise RuntimeError("nsh package did not produce Morino.app")
-    shutil.move(str(built_app), str(app))
-    apple_icons.install_macos_icon(app, run_cmd=run)
-    configure_macos_plist(app)
-    entitlements = nsh_stage / "Morino.entitlements"
     entitlements_path = None
-    if entitlements.is_file():
-        entitlements_path = stage / "Morino.entitlements"
-        shutil.move(str(entitlements), str(entitlements_path))
-    shutil.rmtree(nsh_stage)
+    if prebuilt_app is not None:
+        shutil.copytree(prebuilt_app, app, symlinks=True)
+        if prebuilt_entitlements is not None and Path(prebuilt_entitlements).is_file():
+            entitlements_path = stage / "Morino.entitlements"
+            shutil.copy2(prebuilt_entitlements, entitlements_path)
+        configure_macos_plist(app, bundle_id=bundle_id, app_version=VERSION)
+    else:
+        nsh_stage = stage / "nsh-stage"
+        nsh_stage.mkdir()
+        nsh_env = os.environ.copy()
+        # Share the root Cargo target directory with `rust-dist-cache` so third-party
+        # runner/describe dependencies are reused across CI runs.
+        nsh_env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
+        # Match root `[profile.dist]`: thin LTO with 4 codegen units avoids the
+        # single-threaded fat-LTO bottleneck on 3-core macOS CI runners.
+        nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
+        nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
+        run(
+            find_nsh(),
+            "package",
+            "--target",
+            "macos",
+            ROOT / "apps/morino-client",
+            "--out",
+            nsh_stage,
+            "--id",
+            bundle_id,
+            "--app-version",
+            VERSION,
+            env=nsh_env,
+        )
+        built_app = nsh_stage / "Morino.app"
+        if not built_app.is_dir():
+            raise RuntimeError("nsh package did not produce Morino.app")
+        shutil.move(str(built_app), str(app))
+        apple_icons.install_macos_icon(app, run_cmd=run)
+        configure_macos_plist(app, bundle_id=bundle_id, app_version=VERSION)
+        entitlements = nsh_stage / "Morino.entitlements"
+        if entitlements.is_file():
+            entitlements_path = stage / "Morino.entitlements"
+            shutil.move(str(entitlements), str(entitlements_path))
+        shutil.rmtree(nsh_stage)
 
     c = app / "Contents"
     licenses_dest = c / "Resources/licenses"
@@ -555,7 +577,7 @@ def macos(stage, daemon, supervisor, release=None, *,
     return [dmg, ota_archive]
 
 
-def linux(stage, binary, daemon, supervisor):
+def linux(stage, binary, daemon, supervisor, *, identity=None):
     app = stage / "Morino.AppDir"
     lib = app / "usr/lib/morino-ui"
     lib.mkdir(parents=True)
@@ -564,6 +586,14 @@ def linux(stage, binary, daemon, supervisor):
     shutil.copy2(supervisor, lib / "morino-supervisor")
     for name in LINUX_BINARIES:
         (lib / name).chmod(0o755)
+    bundle_id = os.environ.get("MORINO_BUNDLE_ID", "").strip() or DEFAULT_BUNDLE_ID
+    updater_version = identity or os.environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or VERSION
+    write_updater_config(
+        lib / "nsh-updater.json",
+        bundle_id,
+        updater_version,
+        allow_minimal=True,
+    )
     shutil.copytree(stage / "licenses", app / "usr/share/doc/morino-ui/licenses")
     (app / "usr/bin").mkdir()
     (app / "usr/bin/morino-ui").symlink_to("../lib/morino-ui/morino-ui")
@@ -595,6 +625,8 @@ def linux(stage, binary, daemon, supervisor):
             dst = root_dir / name
             shutil.copy2(lib / name, dst)
             dst.chmod(0o755)
+        if (lib / "nsh-updater.json").is_file():
+            shutil.copy2(lib / "nsh-updater.json", root_dir / "nsh-updater.json")
         shutil.copytree(stage / "licenses", root_dir / "licenses")
         with tarfile.open(tar_archive, "w:gz") as archive:
             archive.add(root_dir, arcname="Morino")
@@ -692,9 +724,9 @@ def verify_layout(root):
     print(f"Morino-only layout passed: {root}", flush=True)
 
 
-def build_binaries(*, client_only=False):
+def build_binaries(*, client_only=False, env=None):
     """Build Cargo executables not produced by `nsh package` (or Linux client + companions)."""
-    env = os.environ.copy()
+    env = os.environ.copy() if env is None else dict(env)
     is_darwin = platform.system() == "Darwin"
     if is_darwin:
         if client_only:
@@ -744,6 +776,118 @@ def nightly_identity(commit, *, requested=False):
     return None
 
 
+def build_prebuilt(output_dir: Path):
+    """Compile a channel-agnostic, unsigned prebuilt bundle directory."""
+    output_dir = output_dir.resolve()
+    if output_dir.exists():
+        raise RuntimeError(f"Prebuilt output already exists: {output_dir}")
+    native_info = {
+        ("Darwin", "arm64"): ("darwin-arm64", "aarch64-apple-darwin"),
+        ("Linux", "x86_64"): ("linux-x64", "x86_64-unknown-linux-gnu"),
+    }.get((platform.system(), platform.machine()))
+    if native_info is None:
+        raise RuntimeError(f"Unsupported prebuilt host: {platform.system()} {platform.machine()}")
+    native, triple = native_info
+    clean_env = prebuilt.clean_build_env()
+    output_dir.mkdir(parents=True, exist_ok=False)
+    bin_dir = output_dir / "bin"
+    bin_dir.mkdir()
+    components: dict[str, dict[str, str]] = {}
+
+    if native == "darwin-arm64":
+        daemon_src, supervisor_src = build_binaries(env=clean_env)
+        for comp_name, src in (("daemon", daemon_src), ("supervisor", supervisor_src)):
+            dst = bin_dir / src.name
+            shutil.copy2(src, dst)
+            dst.chmod(0o755)
+            components[comp_name] = {
+                "kind": "file",
+                "path": dst.relative_to(output_dir).as_posix(),
+                "sha256": prebuilt.sha256_file(dst),
+            }
+        nsh_stage = output_dir / "_nsh-stage"
+        nsh_stage.mkdir()
+        try:
+            nsh_env = dict(clean_env)
+            nsh_env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
+            nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
+            nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
+            run(
+                find_nsh(),
+                "package",
+                "--target",
+                "macos",
+                ROOT / "apps/morino-client",
+                "--out",
+                nsh_stage,
+                "--id",
+                DEFAULT_BUNDLE_ID,
+                "--app-version",
+                VERSION,
+                env=nsh_env,
+            )
+            built_app = nsh_stage / "Morino.app"
+            if not built_app.is_dir():
+                raise RuntimeError("nsh package did not produce Morino.app")
+            app_dir = output_dir / "app"
+            app_dir.mkdir()
+            app_dest = app_dir / "Morino.app"
+            shutil.move(str(built_app), str(app_dest))
+            apple_icons.install_macos_icon(app_dest, run_cmd=run)
+            configure_macos_plist(app_dest, bundle_id=DEFAULT_BUNDLE_ID, app_version=VERSION)
+            if not (app_dest / "Contents/MacOS/Morino").is_file():
+                raise RuntimeError("nsh package did not emit Contents/MacOS/Morino")
+            components["macos_app"] = {
+                "kind": "tree",
+                "path": app_dest.relative_to(output_dir).as_posix(),
+                "sha256": prebuilt.tree_digest(app_dest),
+            }
+            entitlements = nsh_stage / "Morino.entitlements"
+            if entitlements.is_file():
+                ent_dest = app_dir / "Morino.entitlements"
+                shutil.move(str(entitlements), str(ent_dest))
+                components["entitlements"] = {
+                    "kind": "file",
+                    "path": ent_dest.relative_to(output_dir).as_posix(),
+                    "sha256": prebuilt.sha256_file(ent_dest),
+                }
+        finally:
+            shutil.rmtree(nsh_stage, ignore_errors=True)
+    else:
+        client_src, daemon_src, supervisor_src = build_binaries(env=clean_env)
+        for comp_name, src in (
+            ("client", client_src),
+            ("daemon", daemon_src),
+            ("supervisor", supervisor_src),
+        ):
+            dst = bin_dir / src.name
+            shutil.copy2(src, dst)
+            dst.chmod(0o755)
+            components[comp_name] = {
+                "kind": "file",
+                "path": dst.relative_to(output_dir).as_posix(),
+                "sha256": prebuilt.sha256_file(dst),
+            }
+
+    collect_notices(output_dir, native)
+    components["licenses"] = {
+        "kind": "tree",
+        "path": "licenses",
+        "sha256": prebuilt.tree_digest(output_dir / "licenses"),
+    }
+    return prebuilt.write_manifest(
+        output_dir,
+        target=native,
+        triple=triple,
+        version=VERSION,
+        source_commit=run("git", "rev-parse", "HEAD", cwd=ROOT),
+        source_dirty=bool(run("git", "status", "--porcelain", cwd=ROOT)),
+        cargo_lock_sha256=prebuilt.sha256_file(ROOT / "Cargo.lock"),
+        rustc=run("rustc", "--version"),
+        components=components,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path)
@@ -765,7 +909,27 @@ def main():
         "--client-only-from", type=Path, metavar="MORINO.APP",
         help="Preserve the exact signed service executables from this formal predecessor app",
     )
+    parser.add_argument(
+        "--build-prebuilt", type=Path, metavar="DIR",
+        help="Build a channel-agnostic unsigned prebuilt payload into DIR",
+    )
+    parser.add_argument(
+        "--prebuilt-dir", type=Path, metavar="DIR",
+        help="Assemble (and sign/notarize) from a verified prebuilt payload in DIR",
+    )
     args = parser.parse_args()
+    if args.build_prebuilt and (
+        args.prebuilt_dir
+        or args.formal_release
+        or args.client_only_from
+        or args.verify
+        or args.output_dir
+    ):
+        parser.error("--build-prebuilt cannot be combined with assembly or release flags")
+    if args.build_prebuilt:
+        manifest_path = build_prebuilt(args.build_prebuilt)
+        print(manifest_path)
+        return
     if args.client_only_from and not args.formal_release:
         parser.error("--client-only-from requires --formal-release")
     if args.formal_release and (
@@ -786,30 +950,79 @@ def main():
 
 
 def package(args, release, native, stage):
-    commit = run("git", "rev-parse", "HEAD", cwd=ROOT)
-    identity = nightly_identity(commit, requested=args.nightly)
-    if identity:
-        os.environ["MORINO_OTA_NIGHTLY_IDENTITY"] = identity
-    stage.mkdir(parents=True, exist_ok=False)
-    if native == "darwin-arm64":
-        built = build_binaries(
-            client_only=bool(args.client_only_from),
-        )
-        if args.client_only_from:
-            daemon = supervisor = None
+    manifest = None
+    prebuilt_app = None
+    prebuilt_entitlements = None
+    prebuilt_dir = getattr(args, "prebuilt_dir", None)
+    if prebuilt_dir is not None:
+        if native == "darwin-arm64":
+            required = (
+                ("macos_app", "licenses")
+                if args.client_only_from
+                else ("macos_app", "daemon", "supervisor", "licenses")
+            )
         else:
-            daemon, supervisor = built
+            required = ("client", "daemon", "supervisor", "licenses")
+        manifest = prebuilt.load_and_verify_manifest(
+            Path(prebuilt_dir),
+            expected_target=native,
+            required_components=required,
+        )
+        resolved = manifest["resolved"]
+        commit = manifest["source_commit"]
+        identity = nightly_identity(commit, requested=args.nightly)
+        if identity:
+            os.environ["MORINO_OTA_NIGHTLY_IDENTITY"] = identity
+        stage.mkdir(parents=True, exist_ok=False)
+        shutil.copytree(resolved["licenses"], stage / "licenses")
+        if native == "darwin-arm64":
+            prebuilt_app = resolved["macos_app"]
+            prebuilt_entitlements = resolved.get("entitlements")
+            if args.client_only_from:
+                daemon = supervisor = None
+            else:
+                daemon = resolved["daemon"]
+                supervisor = resolved["supervisor"]
+        else:
+            binary = resolved["client"]
+            daemon = resolved["daemon"]
+            supervisor = resolved["supervisor"]
+        provenance = {
+            "source_commit": commit,
+            "source_dirty": manifest["source_dirty"],
+            "rust": manifest["rustc"],
+            "target": native,
+            "cargo_lock_sha256": manifest["cargo_lock_sha256"],
+            "payload": "Morino client, daemon and local supervisor only; user-managed Node/Pi/plugins",
+            "assembled_from_prebuilt": True,
+            "prebuilt_manifest_sha256": manifest["manifest_sha256"],
+        }
     else:
-        binary, daemon, supervisor = build_binaries()
+        commit = run("git", "rev-parse", "HEAD", cwd=ROOT)
+        identity = nightly_identity(commit, requested=args.nightly)
+        if identity:
+            os.environ["MORINO_OTA_NIGHTLY_IDENTITY"] = identity
+        stage.mkdir(parents=True, exist_ok=False)
+        if native == "darwin-arm64":
+            built = build_binaries(
+                client_only=bool(args.client_only_from),
+            )
+            if args.client_only_from:
+                daemon = supervisor = None
+            else:
+                daemon, supervisor = built
+        else:
+            binary, daemon, supervisor = build_binaries()
 
-    provenance = {
-        "source_commit": commit,
-        "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
-        "rust": run("rustc", "--version"),
-        "target": native,
-        "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
-        "payload": "Morino client, daemon and local supervisor only; user-managed Node/Pi/plugins",
-    }
+        provenance = {
+            "source_commit": commit,
+            "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
+            "rust": run("rustc", "--version"),
+            "target": native,
+            "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
+            "payload": "Morino client, daemon and local supervisor only; user-managed Node/Pi/plugins",
+        }
+        collect_notices(stage, native)
     if identity:
         provenance["nightly_identity"] = identity
     if native == "darwin-arm64":
@@ -818,7 +1031,6 @@ def package(args, release, native, stage):
         provenance["self_signed_fingerprint"] = fingerprint
     if native == "darwin-arm64" and (nightly := os.environ.get("MORINO_OTA_NIGHTLY_BUILD")):
         provenance["nightly_build"] = int(nightly)
-    collect_notices(stage, native)
     artifacts = (
         macos(
             stage,
@@ -827,9 +1039,11 @@ def package(args, release, native, stage):
             release,
             client_only_from=args.client_only_from,
             identity=identity,
+            prebuilt_app=prebuilt_app,
+            prebuilt_entitlements=prebuilt_entitlements,
         )
         if native == "darwin-arm64"
-        else linux(stage, binary, daemon, supervisor)
+        else linux(stage, binary, daemon, supervisor, identity=identity)
     )
     verify_layout(stage / ("Morino.app" if native == "darwin-arm64" else "Morino.AppDir"))
     (stage / "SHA256SUMS").write_text(

@@ -3,8 +3,8 @@
 
 When all iOS signing secrets are configured, provisions an isolated temporary
 keychain and builds a signed device `.ipa` (`Morino-<version>-ios-arm64.ipa`).
-Otherwise builds an ad-hoc signed iOS Simulator `.app` archive
-(`Morino-<version>-ios-simulator-arm64.app.tar.gz`).
+Otherwise builds an unsigned iOS device `.ipa` (`Morino-<version>-ios-arm64.ipa`)
+via `nsh package --target ios` wrapped as a standard `Payload/<App>.app/` ZIP archive.
 """
 
 import argparse
@@ -16,10 +16,11 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import stat
 import subprocess
-import tarfile
 import tempfile
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "target/distribution/morino-only/ios-arm64"
@@ -111,11 +112,29 @@ def write_checksums(out_dir: Path, artifact_names: list[str]) -> dict[str, str]:
     return digests
 
 
-def archive_app_bundle(app_dir: Path, dest_tar: Path) -> None:
+def package_unsigned_ipa(app_dir: Path, dest_ipa: Path) -> None:
     if not app_dir.is_dir():
         raise RuntimeError(f"Expected app bundle directory at {app_dir}")
-    with tarfile.open(dest_tar, "w:gz") as tar:
-        tar.add(app_dir, arcname=app_dir.name)
+    resolved_app = app_dir.resolve()
+    prefix = Path("Payload") / app_dir.name
+    with zipfile.ZipFile(dest_ipa, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(app_dir.rglob("*"), key=lambda p: p.relative_to(app_dir).as_posix()):
+            rel = path.relative_to(app_dir)
+            arcname = (prefix / rel).as_posix()
+            st = path.lstat()
+            if stat.S_ISLNK(st.st_mode):
+                if not path.resolve().is_relative_to(resolved_app):
+                    raise RuntimeError(f"Escaping symlink in iOS app bundle: {path}")
+                info = zipfile.ZipInfo(arcname)
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                zf.writestr(info, os.readlink(path))
+            elif stat.S_ISREG(st.st_mode):
+                info = zipfile.ZipInfo(arcname)
+                info.create_system = 3
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = (st.st_mode & 0xFFFF) << 16
+                zf.writestr(info, path.read_bytes())
 
 
 def list_user_keychains() -> list[str]:
@@ -132,29 +151,11 @@ def build_package_command(
     signing_identity: str | None = None,
     profile_path: Path | None = None,
 ) -> list[str]:
-    if signing_identity is not None and profile_path is not None:
-        return [
-            nsh_bin,
-            "package",
-            "--target",
-            "ios",
-            str(entry),
-            "--out",
-            str(stage_dir),
-            "--id",
-            bundle_id,
-            "--app-version",
-            version,
-            "--sign",
-            signing_identity,
-            "--profile",
-            str(profile_path),
-        ]
-    return [
+    cmd = [
         nsh_bin,
         "package",
         "--target",
-        "ios-simulator",
+        "ios",
         str(entry),
         "--out",
         str(stage_dir),
@@ -163,6 +164,9 @@ def build_package_command(
         "--app-version",
         version,
     ]
+    if signing_identity is not None and profile_path is not None:
+        cmd.extend(["--sign", signing_identity, "--profile", str(profile_path)])
+    return cmd
 
 
 def provision_temp_keychain(
@@ -259,7 +263,7 @@ def package_ios(
         (bundle_id or environ.get("MORINO_BUNDLE_ID", "")).strip() or DEFAULT_BUNDLE_ID
     )
     signing_cfg = resolve_ios_signing_config(environ)
-    signing_mode = "signed-ipa" if signing_cfg is not None else "ios-simulator"
+    signing_mode = "signed-ipa" if signing_cfg is not None else "unsigned-ipa"
     commit, dirty = git_source_info(root) if run_cmd is None else (
         environ.get("GITHUB_SHA", "0" * 40),
         False,
@@ -268,11 +272,7 @@ def package_ios(
     resolved_nsh = nsh_bin or find_nsh()
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    target_name = (
-        f"Morino-{version}-ios-arm64.ipa"
-        if signing_mode == "signed-ipa"
-        else f"Morino-{version}-ios-simulator-arm64.app.tar.gz"
-    )
+    target_name = f"Morino-{version}-ios-arm64.ipa"
 
     with tempfile.TemporaryDirectory(prefix="morino-ios-pkg-") as tmp:
         tmp_path = Path(tmp)
@@ -310,20 +310,22 @@ def package_ios(
             )
             exec_cmd(cmd, cwd=root, e=nsh_env)
             dest = out_dir / target_name
+            ipas = sorted(nsh_stage.glob("*.ipa"))
             if signing_mode == "signed-ipa":
-                ipas = sorted(nsh_stage.glob("*.ipa"))
                 if len(ipas) != 1:
                     raise RuntimeError(
                         f"Expected exactly 1 IPA from `nsh package`, found {len(ipas)}: {ipas}"
                     )
                 shutil.copy2(ipas[0], dest)
+            elif len(ipas) == 1:
+                shutil.copy2(ipas[0], dest)
             else:
                 apps = sorted(p for p in nsh_stage.glob("*.app") if p.is_dir())
                 if len(apps) != 1:
                     raise RuntimeError(
-                        f"Expected exactly 1 .app from `nsh package`, found {len(apps)}: {apps}"
+                        f"Expected exactly 1 .app or .ipa from `nsh package`, found apps={apps} ipas={ipas}"
                     )
-                archive_app_bundle(apps[0], dest)
+                package_unsigned_ipa(apps[0], dest)
         finally:
             if profile_path is not None and profile_path.exists():
                 profile_path.unlink()

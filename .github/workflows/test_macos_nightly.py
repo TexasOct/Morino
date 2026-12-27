@@ -329,12 +329,32 @@ class NightlyPredecessorTests(unittest.TestCase):
             printer.assert_not_called()
 
     def test_build_without_predecessor_omits_client_host(self):
-        with patch.dict(os.environ, {"MORINO_OTA_PREDECESSOR": ""}), \
+        with patch.dict(os.environ, {"MORINO_OTA_PREDECESSOR": "", "MORINO_PREBUILT_DIR": ""}), \
                 patch.object(nightly.subprocess, "run") as run:
             nightly.build()
         command = run.call_args.args[0]
         self.assertEqual(command[1:], ["packaging/distribute.py", "--formal-release"])
         self.assertNotIn("--client-host", command)
+
+    def test_build_forwards_prebuilt_dir_when_set(self):
+        with patch.dict(
+            os.environ,
+            {
+                "MORINO_OTA_PREDECESSOR": "",
+                "MORINO_PREBUILT_DIR": "target/prebuilt/darwin-arm64",
+            },
+        ), patch.object(nightly.subprocess, "run") as run:
+            nightly.build()
+        command = run.call_args.args[0]
+        self.assertEqual(
+            command[1:],
+            [
+                "packaging/distribute.py",
+                "--formal-release",
+                "--prebuilt-dir",
+                "target/prebuilt/darwin-arm64",
+            ],
+        )
 
     def test_build_accepts_legacy_appkit_and_framework_free_predecessor_dmgs(self):
         tag = "nightly-202612180911-4fd6cf8ef368"
@@ -435,14 +455,14 @@ class InstallerReleaseTests(unittest.TestCase):
 
         ios = root / "release-artifacts" / "ios-app"
         ios.mkdir(parents=True)
-        ios_archive = ios / f"Morino-{version}-ios-simulator-arm64.app.tar.gz"
-        ios_archive.write_bytes(b"ios sim fixture")
+        ios_archive = ios / f"Morino-{version}-ios-arm64.ipa"
+        ios_archive.write_bytes(b"ios unsigned ipa fixture")
         ios_sha = publish_release.sha(ios_archive)
         (ios / "build-provenance.json").write_text(json.dumps({
             "source_commit": commit,
             "source_dirty": False,
             "target": "ios-arm64",
-            "signing_mode": "ios-simulator",
+            "signing_mode": "unsigned-ipa",
             "artifacts": {ios_archive.name: ios_sha},
         }))
         (ios / "SHA256SUMS").write_text(f"{ios_sha}  {ios_archive.name}\n")
@@ -483,10 +503,10 @@ class InstallerReleaseTests(unittest.TestCase):
             (output / f"Morino-{identity}-android-arm64.apk").is_file()
         )
         self.assertTrue(
-            (output / f"Morino-{identity}-ios-simulator-arm64.app.tar.gz").is_file()
+            (output / f"Morino-{identity}-ios-arm64.ipa").is_file()
         )
         self.assertIn(f"Morino-{identity}-android-arm64.apk", sums)
-        self.assertIn(f"Morino-{identity}-ios-simulator-arm64.app.tar.gz", sums)
+        self.assertIn(f"Morino-{identity}-ios-arm64.ipa", sums)
         self.assertTrue((output / "build-provenance-android-arm64.json").is_file())
         self.assertTrue((output / "build-provenance-ios-arm64.json").is_file())
 

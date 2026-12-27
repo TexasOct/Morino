@@ -5,9 +5,10 @@ import hashlib
 import importlib.util
 import json
 import os
-import tarfile
+import stat
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 
@@ -108,7 +109,7 @@ class AndroidPackageTests(unittest.TestCase):
 
 
 class IosPackageTests(unittest.TestCase):
-    def test_simulator_fallback_archives_app_bundle(self):
+    def test_unsigned_ipa_packages_device_app_into_payload_zip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             out_dir = root / "out"
@@ -120,6 +121,9 @@ class IosPackageTests(unittest.TestCase):
                 app = stage / "Morino.app"
                 app.mkdir()
                 (app / "Info.plist").write_text("plist")
+                exe = app / "Morino"
+                exe.write_bytes(b"mach-o")
+                exe.chmod(0o755)
 
             provenance = ios_pkg.package_ios(
                 out_dir=out_dir,
@@ -131,19 +135,29 @@ class IosPackageTests(unittest.TestCase):
                 run_cmd=fake_run,
             )
 
-            archive = out_dir / "Morino-0.2.0-ios-simulator-arm64.app.tar.gz"
-            self.assertTrue(archive.is_file())
-            self.assertIn("ios-simulator", recorded["cmd"])
+            ipa = out_dir / "Morino-0.2.0-ios-arm64.ipa"
+            self.assertTrue(ipa.is_file())
+            self.assertIn("ios", recorded["cmd"])
+            self.assertNotIn("ios-simulator", recorded["cmd"])
+            self.assertNotIn("--sign", recorded["cmd"])
+            self.assertNotIn("--profile", recorded["cmd"])
             self.assertEqual(provenance["target"], "ios-arm64")
-            self.assertEqual(provenance["signing_mode"], "ios-simulator")
-            with tarfile.open(archive, "r:gz") as tar:
-                self.assertIn("Morino.app/Info.plist", tar.getnames())
-            expected_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
-            self.assertEqual(provenance["artifacts"], {archive.name: expected_sha})
+            self.assertEqual(provenance["signing_mode"], "unsigned-ipa")
+            with zipfile.ZipFile(ipa, "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("Payload/Morino.app/Info.plist", names)
+                self.assertIn("Payload/Morino.app/Morino", names)
+                exe_mode = zf.getinfo("Payload/Morino.app/Morino").external_attr >> 16
+                self.assertTrue(exe_mode & stat.S_IXUSR)
+            expected_sha = hashlib.sha256(ipa.read_bytes()).hexdigest()
+            self.assertEqual(provenance["artifacts"], {ipa.name: expected_sha})
             self.assertEqual(
                 (out_dir / "SHA256SUMS").read_text(encoding="utf-8"),
-                f"{expected_sha}  {archive.name}\n",
+                f"{expected_sha}  {ipa.name}\n",
             )
+            saved = json.loads((out_dir / "build-provenance.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["signing_mode"], "unsigned-ipa")
+            self.assertEqual(saved["artifacts"], {ipa.name: expected_sha})
 
     def test_signed_ipa_provisions_and_cleans_up_secrets(self):
         with tempfile.TemporaryDirectory() as tmp:

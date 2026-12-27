@@ -27,7 +27,19 @@ current Cargo invocation, including when Cargo target-directory settings differ;
 it never substitutes an old `target/release` executable. Linux is unchanged.
 
 For a client-only OTA candidate, add `--client-only-from /path/to/Morino.app`
-to `--formal-release`. Use the app from the actual previously shipped DMG.
+to `--formal-release` (opt-in via `MORINO_CLIENT_ONLY_OTA=1` in CI; formal
+Nightlies default to assembling the current commit's prebuilt daemon). Use the
+app from the actual previously shipped DMG.
+
+To split compilation from channel assembly and signing, build an unsigned,
+channel-agnostic payload once with `python3 packaging/distribute.py --build-prebuilt DIR`
+(manifest: `prebuilt-manifest.json`, ready to store in OCI/internal archives),
+then pass `--prebuilt-dir DIR` to `packaging/distribute.py` or
+`packaging/package_daemon.py` for zero-compilation assembly, signing, and
+notarization. During assembly, `Contents/Info.plist` (`CFBundleIdentifier`,
+`CFBundleShortVersionString`) and `Contents/Resources/nsh/assets/nsh-updater.json`
+(`version`, `publicKey`, optional `extraPublicKeys`) are applied without
+recompiling binaries.
 The packager verifies the predecessor and both Developer ID service executables,
 then copies the executables without re-signing them. It compares their hashes
 and modes after app signing and after mounting the final DMG, and records them

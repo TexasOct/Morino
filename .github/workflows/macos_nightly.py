@@ -190,6 +190,9 @@ def build():
         "packaging/distribute.py",
         "--formal-release",
     ]
+    prebuilt_dir = os.environ.get("MORINO_PREBUILT_DIR", "").strip()
+    if prebuilt_dir:
+        command.extend(["--prebuilt-dir", prebuilt_dir])
     tag = os.environ["MORINO_OTA_PREDECESSOR"]
     if not tag:
         subprocess.run(command, check=True)

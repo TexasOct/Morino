@@ -116,9 +116,7 @@ pub(crate) fn install(
     let file_tree = preferences.as_ref().ok().map(|prefs| {
         Arc::new(LocalFileTreePreferences(prefs.local_state())) as Arc<dyn FileTreePreferencesStore>
     });
-    let version = option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
-        .filter(|value| !value.is_empty())
-        .unwrap_or(env!("CARGO_PKG_VERSION"));
+    let version = crate::updates::bundled_app_version();
     let settings = SettingsPanel::new(preferences).with_app_version(version);
     style::install_preset(settings.theme_preset());
     #[cfg(target_os = "macos")]

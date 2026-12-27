@@ -251,6 +251,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let copy_seq = signal(0_u64);
 
     let version_pill = app_version.map(|version| {
+        let a11y_version = Rc::clone(&version);
+        let press_version = Rc::clone(&version);
         nsh_base::button()
             .test_id("settings-version-pill")
             .flex_row()
@@ -285,7 +287,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 Some(
                     copy.format(
                         crate::i18n::SettingsMessage::SettingsVersionCopy,
-                        &[("version", version.into())],
+                        &[("version", a11y_version.as_ref().into())],
                     )
                     .into(),
                 )
@@ -294,7 +296,9 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 if blocked.get() {
                     return;
                 }
-                drop(nsh_core::element::set_clipboard_text(version.to_owned()));
+                drop(nsh_core::element::set_clipboard_text(
+                    press_version.to_string(),
+                ));
                 let token = copy_seq.get_untracked().wrapping_add(1);
                 copy_seq.set(token);
                 copied.set(true);
@@ -310,7 +314,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                     if copied.get() {
                         copy.text(crate::i18n::SettingsMessage::SettingsVersionCopied)
                     } else {
-                        version.to_owned()
+                        version.to_string()
                     }
                 })
                 .modern_type(typography::SETTINGS_NOTE)

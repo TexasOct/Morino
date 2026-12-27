@@ -88,10 +88,14 @@ jobs:
           node --test agents/pi/tests/node/*.test.mjs
           cargo test -p morino-pi --all-targets --locked -- --test-threads=1
 
-      # Phase 2: Standalone Daemon (macos-arm64, before signing credentials are provisioned)
-      - name: 'Phase 2: Build macOS standalone daemon'
-        run: python3 -B packaging/package_daemon.py --target macos-arm64 --output-dir target/standalone
-      - name: 'Phase 2: Smoke test macOS standalone daemon'
+      # Phase 2: Build Prebuilt Payload (Compile Once, Unsigned, Channel-Agnostic)
+      - name: 'Phase 2: Build macOS prebuilt payload'
+        run: python3 -B packaging/distribute.py --build-prebuilt target/prebuilt/darwin-arm64
+
+      # Phase 3: Assemble Standalone Daemon (Zero Compilation, Before Credentials)
+      - name: 'Phase 3: Assemble macOS standalone daemon'
+        run: python3 -B packaging/package_daemon.py --target macos-arm64 --prebuilt-dir target/prebuilt/darwin-arm64 --output-dir target/standalone
+      - name: 'Phase 3: Smoke test macOS standalone daemon'
         run: |
           host_dir=$(mktemp -d)
           trap 'rm -rf "$host_dir"' EXIT
@@ -102,7 +106,7 @@ jobs:
             cd target/standalone/host
             shasum -a 256 -- ./*.tar.gz > SHA256SUMS
           )
-      - name: 'Phase 2: Upload macOS daemon archive'
+      - name: 'Phase 3: Upload macOS daemon archive'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: daemon-host-macos-arm64
@@ -110,8 +114,8 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      # Phase 3: Desktop App (macos-arm64, reuses target/dist/morino-{daemon,supervisor})
-      - name: 'Phase 3: Provision isolated signing and notarization credentials'
+      # Phase 4: Assemble, Sign & Notarize Desktop App (Zero Compilation)
+      - name: 'Phase 4: Provision isolated signing and notarization credentials'
         if: needs.validate.outputs.manual_nightly != 'true'
         env:
           MORINO_CERTIFICATE_P12_BASE64: ${{ secrets.MORINO_CERTIFICATE_P12_BASE64 || secrets.OCTARIUM_CERTIFICATE_P12_BASE64 }}
@@ -120,37 +124,39 @@ jobs:
           MORINO_NOTARY_KEY_ID: ${{ secrets.MORINO_NOTARY_KEY_ID || secrets.OCTARIUM_NOTARY_KEY_ID }}
           MORINO_NOTARY_ISSUER_ID: ${{ secrets.MORINO_NOTARY_ISSUER_ID || secrets.OCTARIUM_NOTARY_ISSUER_ID }}
         run: python3 .github/workflows/macos_release.py credentials
-      - name: 'Phase 3: Build formal signed and notarized DMG (no fallback)'
+      - name: 'Phase 4: Assemble formal signed and notarized DMG (no fallback)'
         if: needs.validate.outputs.manual_nightly != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CHANNEL: ${{ needs.validate.outputs.channel }}
+          MORINO_PREBUILT_DIR: target/prebuilt/darwin-arm64
+          MORINO_CLIENT_ONLY_OTA: ${{ vars.MORINO_CLIENT_ONLY_OTA }}
         run: |
-          if [ "$RELEASE_CHANNEL" = nightly ]; then
+          if [ "$RELEASE_CHANNEL" = nightly ] && [ "$MORINO_CLIENT_ONLY_OTA" = 1 ]; then
             export MORINO_OTA_PREDECESSOR
             MORINO_OTA_PREDECESSOR=$(python3 .github/workflows/macos_nightly.py select)
             python3 .github/workflows/macos_nightly.py build
           else
-            python3 packaging/distribute.py --formal-release
+            python3 packaging/distribute.py --formal-release --prebuilt-dir "$MORINO_PREBUILT_DIR"
           fi
-      - name: 'Phase 3: Provision Nightly signing identity'
+      - name: 'Phase 4: Provision Nightly signing identity'
         if: needs.validate.outputs.manual_nightly == 'true'
         env:
           MORINO_SELF_SIGNED_FINGERPRINT: ${{ vars.MORINO_SELF_SIGNED_FINGERPRINT }}
           MORINO_SELF_SIGNED_P12_BASE64: ${{ secrets.MORINO_SELF_SIGNED_P12_BASE64 || secrets.OCTARIUM_SELF_SIGNED_P12_BASE64 }}
           MORINO_SELF_SIGNED_PASSWORD: ${{ secrets.MORINO_SELF_SIGNED_PASSWORD || secrets.OCTARIUM_SELF_SIGNED_PASSWORD }}
         run: python3 .github/workflows/macos_release.py self-signed-credentials
-      - name: 'Phase 3: Package self-signed Nightly'
+      - name: 'Phase 4: Assemble self-signed Nightly'
         if: needs.validate.outputs.manual_nightly == 'true'
         env:
           MORINO_EXPECTED_TEAM_ID: ''
           MORINO_NOTARY_PROFILE: ''
           MORINO_SELF_SIGNED_FINGERPRINT: ${{ vars.MORINO_SELF_SIGNED_FINGERPRINT }}
-        run: python3 packaging/distribute.py
-      - name: 'Phase 3: Remove owned credential material and restore keychain search list'
+        run: python3 packaging/distribute.py --prebuilt-dir target/prebuilt/darwin-arm64
+      - name: 'Phase 4: Remove owned credential material and restore keychain search list'
         if: always()
         run: python3 .github/workflows/macos_release.py cleanup
-      - name: 'Phase 3: Upload macOS release candidate and review evidence'
+      - name: 'Phase 4: Upload macOS release candidate and review evidence'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Morino-formal-macos-arm64-${{ needs.validate.outputs.commit }}
@@ -163,7 +169,7 @@ jobs:
             target/distribution/morino-only/darwin-arm64/Morino.app-SHA256SUMS
             target/distribution/morino-only/darwin-arm64/build-provenance.json
             target/distribution/morino-only/darwin-arm64/notary-*.json
-      - name: 'Phase 3: Upload notarization diagnostics on failure'
+      - name: 'Phase 4: Upload notarization diagnostics on failure'
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -186,6 +192,7 @@ jobs:
           - arch: x64
             runs_on: ubuntu-24.04
             daemon_target: linux-amd64
+            prebuilt_target: linux-x64
             triple: x86_64-unknown-linux-gnu
             docker_arch: amd64
             cache_scope: dist-linux-x64
@@ -194,6 +201,7 @@ jobs:
           - arch: arm64
             runs_on: ubuntu-24.04-arm
             daemon_target: linux-arm64
+            prebuilt_target: linux-arm64
             triple: aarch64-unknown-linux-gnu
             docker_arch: arm64
             cache_scope: dist-linux-arm64-daemon
@@ -245,10 +253,18 @@ jobs:
         if: matrix.build_app
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
 
-      # Phase 2: Standalone Daemon (Host + Container)
-      - name: 'Phase 2: Build standalone daemon archive'
-        run: python3 -B packaging/package_daemon.py --target "${{ matrix.daemon_target }}" --output-dir target/standalone
-      - name: 'Phase 2: Smoke test unpacked host archive'
+      # Phase 2: Build Prebuilt Payload (Compile Once)
+      - name: 'Phase 2: Build Linux x64 prebuilt payload'
+        if: matrix.build_app
+        run: python3 -B packaging/distribute.py --build-prebuilt target/prebuilt/linux-x64
+      - name: 'Phase 2: Build Linux arm64 daemon prebuilt payload'
+        if: ${{ !matrix.build_app }}
+        run: python3 -B packaging/package_daemon.py --target linux-arm64 --build-prebuilt target/prebuilt/linux-arm64
+
+      # Phase 3: Assemble Standalone Daemon (Zero Compilation, Host + Container)
+      - name: 'Phase 3: Assemble standalone daemon archive'
+        run: python3 -B packaging/package_daemon.py --target "${{ matrix.daemon_target }}" --prebuilt-dir "target/prebuilt/${{ matrix.prebuilt_target }}" --output-dir target/standalone
+      - name: 'Phase 3: Smoke test unpacked host archive'
         run: |
           host_dir=$(mktemp -d)
           trap 'rm -rf "$host_dir"; rm -f "$HOME/.local/bin/morino-daemon" "$HOME/.local/bin/morino-supervisor"' EXIT
@@ -262,16 +278,16 @@ jobs:
             cd target/standalone/host
             shasum -a 256 -- ./*.tar.gz > SHA256SUMS
           )
-      - name: 'Phase 2: Build and smoke test loadable Linux image'
+      - name: 'Phase 3: Build and smoke test loadable Linux image'
         run: bash packaging/smoke_daemon_image.sh target/standalone "${{ matrix.docker_arch }}"
-      - name: 'Phase 2: Upload daemon host archive'
+      - name: 'Phase 3: Upload daemon host archive'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: daemon-host-${{ matrix.daemon_target }}
           path: target/standalone/host/*
           if-no-files-found: error
           compression-level: 0
-      - name: 'Phase 2: Upload daemon container image and Compose templates'
+      - name: 'Phase 3: Upload daemon container image and Compose templates'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: daemon-container-${{ matrix.daemon_target }}
@@ -279,16 +295,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      # Phase 3: Desktop App (linux-x64, reuses target/dist/morino-{daemon,supervisor})
-      - name: 'Phase 3: Native build and package (no release publication)'
+      # Phase 4: Assemble Desktop App (linux-x64, Zero Compilation)
+      - name: 'Phase 4: Assemble Linux app packages (no release publication)'
         if: matrix.build_app
         env:
           MORINO_BUNDLE_ID: app.morino.ui
           MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
           MORINO_OTA_NIGHTLY_BUILD: ''
           MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
-        run: python3 packaging/distribute.py
-      - name: 'Phase 3: Linux extracted installation layout smoke'
+        run: python3 packaging/distribute.py --prebuilt-dir target/prebuilt/linux-x64
+      - name: 'Phase 4: Linux extracted installation layout smoke'
         if: matrix.build_app
         run: |
           stage="$PWD/target/distribution/morino-only/linux-x64"
@@ -299,7 +315,7 @@ jobs:
           cd "$stage/appimage-smoke"
           "$stage"/Morino-*-linux-x86_64.AppImage --appimage-extract
           python3 "$GITHUB_WORKSPACE/packaging/distribute.py" --verify squashfs-root
-      - name: 'Phase 3: Upload Linux app artifacts'
+      - name: 'Phase 4: Upload Linux app artifacts'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.build_app
         with:
@@ -326,7 +342,7 @@ jobs:
           ref: ${{ needs.validate.outputs.commit }}
           persist-credentials: false
       - name: 'Phase 1: Set up JDK 21'
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -382,7 +398,7 @@ jobs:
       - name: 'Phase 1: Rust toolchain'
         run: |
           rustup install || rustup show active-toolchain
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustup target add aarch64-apple-ios
           rustc --version
           cargo --version
       - name: 'Phase 1: Install nsh CLI'
@@ -406,7 +422,6 @@ jobs:
           name: Morino-mobile-ios-arm64
           path: |
             target/distribution/morino-only/ios-arm64/*.ipa
-            target/distribution/morino-only/ios-arm64/*.app.tar.gz
             target/distribution/morino-only/ios-arm64/SHA256SUMS
             target/distribution/morino-only/ios-arm64/build-provenance.json
           if-no-files-found: warn

@@ -796,6 +796,36 @@ fn release_page_url(archive_url: &str) -> Option<Url> {
     Url::parse(&format!("https://github.com/{GITHUB_REPO}/releases")).ok()
 }
 
+fn resolve_app_version_from_bytes(bytes: Option<&[u8]>) -> String {
+    if let Some(bytes) = bytes
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes)
+        && let Some(version) = value
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    {
+        return version.to_owned();
+    }
+    option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
+        .filter(|value| !value.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+        .to_owned()
+}
+
+pub(crate) fn bundled_app_version() -> String {
+    #[cfg(target_os = "macos")]
+    let bytes = bundled_config_bytes();
+    #[cfg(target_os = "linux")]
+    let bytes = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.canonicalize().ok())
+        .and_then(|exe| std::fs::read(exe.parent()?.join("nsh-updater.json")).ok());
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let bytes: Option<Vec<u8>> = None;
+    resolve_app_version_from_bytes(bytes.as_deref())
+}
+
 #[cfg(target_os = "macos")]
 fn bundled_config_bytes() -> Option<Vec<u8>> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -809,6 +839,29 @@ fn bundled_config_bytes() -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
+fn parse_bundled_updater_config(bytes: &[u8]) -> Option<(nsh_updater::Config, Vec<String>)> {
+    let cfg = nsh_updater::Config::parse(bytes).ok()?;
+    let mut extra_keys = Vec::new();
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes)
+        && let Some(items) = value
+            .get("extraPublicKeys")
+            .and_then(serde_json::Value::as_array)
+    {
+        for raw in items.iter().filter_map(serde_json::Value::as_str) {
+            let key = raw.trim();
+            if key.is_empty()
+                || cfg.public_key.as_deref() == Some(key)
+                || extra_keys.iter().any(|existing: &String| existing == key)
+            {
+                continue;
+            }
+            extra_keys.push(key.to_owned());
+        }
+    }
+    Some((cfg, extra_keys))
+}
+
+#[cfg(target_os = "macos")]
 fn build_runtime_config() -> Option<RuntimeConfig> {
     let compiled_keys: Vec<String> = option_env!("MORINO_OTA_PUBLIC_KEYS")
         .into_iter()
@@ -817,9 +870,9 @@ fn build_runtime_config() -> Option<RuntimeConfig> {
         .filter(|key| !key.is_empty())
         .collect();
 
-    let (base, raw_bytes) = if let Some(bytes) = bundled_config_bytes() {
-        let cfg = nsh_updater::Config::parse(&bytes).ok()?;
-        (cfg, bytes)
+    let (base, raw_bytes, bundled_extra_keys) = if let Some(bytes) = bundled_config_bytes() {
+        let (cfg, extra) = parse_bundled_updater_config(&bytes)?;
+        (cfg, bytes, extra)
     } else {
         let primary = compiled_keys.first()?.clone();
         let mut cfg = nsh_updater::Config::default();
@@ -838,14 +891,18 @@ fn build_runtime_config() -> Option<RuntimeConfig> {
         cfg.public_key = Some(primary);
         cfg.validate().ok()?;
         let raw = serde_json::to_vec(&cfg).ok()?;
-        (cfg, raw)
+        (cfg, raw, Vec::new())
     };
 
     base.public_key.as_ref()?;
-    let extra_keys: Vec<String> = compiled_keys
-        .into_iter()
-        .filter(|key| base.public_key.as_deref() != Some(key.as_str()))
-        .collect();
+    let mut extra_keys = bundled_extra_keys;
+    for key in compiled_keys {
+        if base.public_key.as_deref() != Some(key.as_str())
+            && !extra_keys.iter().any(|existing| existing == &key)
+        {
+            extra_keys.push(key);
+        }
+    }
     let paths = morino_paths::UserPaths::discover();
     Some(RuntimeConfig {
         base,

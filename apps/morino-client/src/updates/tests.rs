@@ -396,3 +396,37 @@ fn transport_download_reports_content_length_progress() {
     assert_eq!(events.last().unwrap().downloaded, payload.len() as u64);
     assert_eq!(fs::read(&dest).unwrap().len(), payload.len());
 }
+
+#[test]
+fn resolve_app_version_prefers_bundled_and_falls_back() {
+    let fallback = option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
+        .filter(|v| !v.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        resolve_app_version_from_bytes(Some(br#"{"version":"  1.2.3-nightly.202612280102  "}"#)),
+        "1.2.3-nightly.202612280102"
+    );
+    assert_eq!(resolve_app_version_from_bytes(None), fallback);
+    assert_eq!(
+        resolve_app_version_from_bytes(Some(br#"{"version":"   "}"#)),
+        fallback
+    );
+    assert_eq!(resolve_app_version_from_bytes(Some(b"not-json")), fallback);
+}
+
+#[test]
+fn parse_bundled_updater_config_reads_and_dedups_extra_keys() {
+    let raw = serde_json::json!({
+        "id": "app.morino.client",
+        "version": "1.2.3-nightly.202612280102",
+        "name": "Morino",
+        "github": GITHUB_REPO,
+        "channels": { "nightly": NIGHTLY_MANIFEST_URL },
+        "publicKey": PUBLIC_A,
+        "extraPublicKeys": [PUBLIC_A, "", "  ", PUBLIC_B, PUBLIC_B],
+    });
+    let bytes = serde_json::to_vec(&raw).unwrap();
+    let (cfg, extra) = parse_bundled_updater_config(&bytes).expect("valid config");
+    assert_eq!(cfg.public_key.as_deref(), Some(PUBLIC_A));
+    assert_eq!(extra, vec![PUBLIC_B.to_owned()]);
+}

@@ -124,14 +124,14 @@ pub struct SettingsPanel {
     /// terminal result, plus the owner's current foreign operation.
     pub(super) syntax: Signal<SyntaxResourceState>,
     pub(super) updates: Signal<UpdateView>,
-    pub(super) app_version: Option<&'static str>,
+    pub(super) app_version: Option<Rc<str>>,
     worker: Option<Rc<Preferences>>,
     snapshot: Rc<RefCell<SettingsPreferences>>,
     hydrated: Rc<Cell<bool>>,
 }
 impl SettingsPanel {
-    pub fn with_app_version(mut self, version: &'static str) -> Self {
-        self.app_version = Some(version);
+    pub fn with_app_version(mut self, version: impl Into<String>) -> Self {
+        self.app_version = Some(Rc::<str>::from(version.into()));
         self
     }
 

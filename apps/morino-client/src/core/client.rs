@@ -699,6 +699,7 @@ impl ClientCore {
             connection.prewarm_after_window_layout();
         }
         layout_lifecycle::install_core_layout_pruning(&self.link, &self.surface);
+        crate::core::surface::install_surface_sync(&self.link, &self.surface);
         if auto_select_workspace {
             layout_lifecycle::install_core_startup_navigation(
                 &self.link,

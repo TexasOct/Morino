@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use morino_api::{BackendId, WorkspaceKey, git::GitCommitTarget};
-use morino_domain::workspace::WorkspaceId;
+use morino_domain::workspace::{SyncedTabKey, WorkspaceId};
 use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_surface::{
     frame::close::{CloseJob, CloseKind},
@@ -140,6 +140,28 @@ impl PanelProvider for GitTilingProvider {
             return resource_ws == target_ws;
         }
         true
+    }
+
+    fn resource_for_synced_tab(
+        &self,
+        workspace: &WorkspaceKey,
+        key: &SyncedTabKey,
+    ) -> Option<ResourceKey> {
+        matches!(key, SyncedTabKey::Git).then(|| {
+            ResourceKey::new(
+                GIT_KIND,
+                serde_json::to_string(workspace).unwrap_or_default(),
+            )
+        })
+    }
+
+    fn synced_tab_for_resource(
+        &self,
+        workspace: &WorkspaceKey,
+        resource: &ResourceKey,
+    ) -> Option<SyncedTabKey> {
+        let ws = serde_json::from_str::<WorkspaceKey>(&resource.key).ok()?;
+        (ws == *workspace).then_some(SyncedTabKey::Git)
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {

@@ -285,6 +285,8 @@ impl SurfaceCore {
         }
         let snapshot = self.snapshot();
         self.persist_live_layout();
+        self.bump_scope_revision();
+        let _ = self.bump_frame_revision();
         snapshot
     }
 
@@ -336,7 +338,10 @@ impl SurfaceCore {
             view.last_panel_id = Some("session-1".to_owned());
         }
         drop(view);
-        self.snapshot()
+        let snapshot = self.snapshot();
+        self.bump_scope_revision();
+        let _ = self.bump_frame_revision();
+        snapshot
     }
 
     pub(super) fn restore_snapshot_payload(

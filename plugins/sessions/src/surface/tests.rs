@@ -636,3 +636,61 @@ fn restored_stale_tab_retires_when_authoritative_snapshot_omits_it() {
     assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
 }
 
+#[test]
+fn newly_synced_live_tab_waits_for_worker_snapshot_before_retiring() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let session_key = key();
+    let resource = crate::window::identity::resource(&session_key);
+    let service = ServiceId {
+        backend: session_key.workspace.backend.clone(),
+        epoch: 1,
+    };
+    state.scope.set(ScopeStamp {
+        request: 1,
+        service: Some(service),
+        workspace: Some(session_key.workspace.clone()),
+    });
+    // Worker already had a ready snapshot from before the peer created the session.
+    state.window.store.update(|store| {
+        store.snapshot_ready = true;
+    });
+
+    let commands: Rc<RefCell<Vec<HostCommand>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink_commands = commands.clone();
+    let mut snap = snapshot();
+    snap.connected = computed(|| true);
+    let host = HostBridge::new(
+        snap,
+        HostDependencies::new(Rc::new(move |cmd| sink_commands.borrow_mut().push(cmd))),
+    );
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let _instance = registry
+        .provider(SESSION_KIND)
+        .unwrap()
+        .instantiate(resource.clone(), host);
+
+    // Non-restored live tab opened via surface sync must NOT retire before first appearing.
+    assert!(commands.borrow().is_empty());
+
+    // Worker snapshot catches up with the new peer session.
+    let row = crate::reading::row::SessionRow::from_snapshot(
+        &crate::controller::test_snapshot(&session_key),
+        Default::default(),
+        0,
+    );
+    state.window.store.update(|store| {
+        store.rows.push(row);
+    });
+    assert!(commands.borrow().is_empty());
+
+    // Once seen and subsequently removed, it retires normally.
+    state.window.store.update(|store| {
+        store.rows.clear();
+    });
+    assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
+}
+

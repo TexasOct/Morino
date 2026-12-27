@@ -23,10 +23,12 @@ mod actions;
 mod close;
 mod layout;
 mod projection;
+mod sync;
 #[cfg(test)]
 mod tests;
 mod types;
 
+pub(crate) use sync::install_surface_sync;
 pub(crate) use types::CoreSurfaceSnapshot;
 pub use types::CoreTabMenuEntry;
 use types::{CloseCommand, HeadlessProvider, SurfaceViewState};
@@ -63,6 +65,9 @@ pub(crate) struct SurfaceCore {
     pending_actions: RefCell<Vec<(String, serde_json::Value)>>,
     pending_close_commands: RefCell<Vec<CloseCommand>>,
     mutation_signal: RefCell<Option<nsh_core::prelude::Signal<u64>>>,
+    scope_revision: nsh_core::prelude::Signal<u64>,
+    frame_revision: nsh_core::prelude::Signal<u64>,
+    surface_sync_active: Cell<bool>,
 }
 
 static INTERNED_KINDS: LazyLock<Mutex<HashSet<&'static str>>> =
@@ -125,6 +130,9 @@ impl SurfaceCore {
             pending_actions: RefCell::new(Vec::new()),
             pending_close_commands: RefCell::new(Vec::new()),
             mutation_signal: RefCell::new(None),
+            scope_revision: nsh_core::prelude::signal(0u64),
+            frame_revision: nsh_core::prelude::signal(0u64),
+            surface_sync_active: Cell::new(false),
         }
     }
 
@@ -133,6 +141,50 @@ impl SurfaceCore {
         sig: Option<nsh_core::prelude::Signal<u64>>,
     ) {
         *self.mutation_signal.borrow_mut() = sig;
+    }
+
+    pub(crate) fn scope_revision_signal(&self) -> nsh_core::prelude::Signal<u64> {
+        self.scope_revision
+    }
+
+    pub(crate) fn frame_revision_signal(&self) -> nsh_core::prelude::Signal<u64> {
+        self.frame_revision
+    }
+
+    pub(crate) fn bump_scope_revision(&self) {
+        untracked(|| self.scope_revision.update(|n| *n = n.wrapping_add(1)));
+    }
+
+    pub(crate) fn bump_frame_revision(&self) -> u64 {
+        let mut next = 0u64;
+        untracked(|| {
+            self.frame_revision.update(|n| {
+                *n = n.wrapping_add(1);
+                next = *n;
+            });
+        });
+        next
+    }
+
+    pub(crate) fn set_surface_sync_active(&self, active: bool) {
+        self.surface_sync_active.set(active);
+    }
+
+    pub(crate) fn active_layout_scope(&self) -> Option<String> {
+        self.active_layout_scope.borrow().clone()
+    }
+
+    pub(crate) fn apply_remote_sync(&self, mutate: impl FnOnce(&mut WorkspaceFrame)) -> u64 {
+        {
+            let mut frame = self.frame.borrow_mut();
+            mutate(&mut frame);
+            self.sync_view_from_frame(&frame);
+        }
+        self.bump_revision();
+        let rev = self.bump_frame_revision();
+        self.persist_live_layout();
+        self.notify_mutation();
+        rev
     }
 
     pub(crate) fn notify_mutation(&self) {

@@ -4,6 +4,7 @@
 use std::{collections::HashMap, rc::Rc};
 
 use morino_api::WorkspaceKey;
+use morino_domain::workspace::{SyncedTabKey, SyncedTabRecord, WorkspaceTabsState};
 use morino_i18n::message::UiText;
 use morino_ui_kit::style::StatusLight;
 use nsh_core::prelude::{AnyElement, Memo};
@@ -16,7 +17,7 @@ use crate::{
     },
     plugin::{
         PlacementHint, ResourceKey, bridge::HostBridge, descriptor::PanelDescriptor,
-        registry::PluginRegistry,
+        registry::PluginRegistry, service::ServiceContainer,
     },
 };
 
@@ -365,6 +366,43 @@ pub trait PanelProvider: 'static {
         _label: Option<&str>,
     ) -> bool {
         true
+    }
+
+    /// Maps a daemon-synced tab identity to this provider's panel resource key.
+    fn resource_for_synced_tab(
+        &self,
+        _workspace: &WorkspaceKey,
+        _key: &SyncedTabKey,
+    ) -> Option<ResourceKey> {
+        None
+    }
+
+    /// Maps one of this provider's panel resource keys back to its synced tab identity.
+    fn synced_tab_for_resource(
+        &self,
+        _workspace: &WorkspaceKey,
+        _resource: &ResourceKey,
+    ) -> Option<SyncedTabKey> {
+        None
+    }
+
+    /// Computes the opaque persisted label for a synced tab record.
+    fn synced_tab_persisted_label(
+        &self,
+        _workspace: &WorkspaceKey,
+        _record: &SyncedTabRecord,
+        existing: Option<&str>,
+    ) -> Option<String> {
+        existing.map(str::to_owned)
+    }
+
+    /// Applies daemon-synced workspace tab metadata into this provider's state/services.
+    fn apply_synced_workspace_tabs(
+        &self,
+        _workspace: &WorkspaceKey,
+        _tabs: &WorkspaceTabsState,
+        _services: &ServiceContainer,
+    ) {
     }
 }
 

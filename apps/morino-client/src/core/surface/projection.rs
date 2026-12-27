@@ -216,6 +216,9 @@ impl SurfaceCore {
     }
 
     pub(super) fn hydrate_primary_if_empty(&self) {
+        if self.surface_sync_active.get() {
+            return;
+        }
         let resources = {
             let frame = self.frame.borrow();
             let state = frame.state();

@@ -37,7 +37,7 @@ use crate::{
 mod worker;
 
 use morino_api::WorkspaceKey;
-use morino_domain::workspace::WorkspaceFileId;
+use morino_domain::workspace::{SyncedTabKey, WorkspaceFileId};
 use morino_plugin_sdk::i18n::message::{MessageId, UiText};
 use morino_ui_syntax::service::SyntaxService;
 use morino_ui_text::markdown::ImageSourceHost;
@@ -389,6 +389,28 @@ impl PanelProvider for FileProvider {
             return workspace == target_ws;
         }
         true
+    }
+
+    fn resource_for_synced_tab(
+        &self,
+        workspace: &WorkspaceKey,
+        key: &SyncedTabKey,
+    ) -> Option<ResourceKey> {
+        let SyncedTabKey::File { file } = key else {
+            return None;
+        };
+        Some(identity::tab_key(workspace, file))
+    }
+
+    fn synced_tab_for_resource(
+        &self,
+        workspace: &WorkspaceKey,
+        resource: &ResourceKey,
+    ) -> Option<SyncedTabKey> {
+        let (ws, file, _) = parse_file_resource(resource, None);
+        (ws.as_ref() == Some(workspace))
+            .then_some(file?)
+            .map(|file| SyncedTabKey::File { file })
     }
 
     fn close_summary(&self, targets: &[&dyn PanelInstance]) -> Option<ClosePromptItem> {

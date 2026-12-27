@@ -173,6 +173,20 @@ fn reserve_returns_durable_membership_facts_and_exact_duplicates_reread() {
     changed.intent.payload.text = "different".into();
     let error = reserve(&state, changed).unwrap_err();
     assert_eq!(error.code, WireErrorCode::Conflict);
+
+    let surface_snap = state
+        .surface
+        .snapshot(morino_domain::workspace::ClientFormFactor::Desktop);
+    let ws_tabs = surface_snap
+        .workspaces
+        .get(&record.destination.workspace.workspace)
+        .expect("provisioned workspace must be registered in SurfaceService");
+    assert!(
+        ws_tabs.contains(&morino_domain::workspace::SyncedTabKey::Session {
+            session: record.destination.session.clone(),
+        }),
+        "provisioned session must appear in SurfaceService tabs"
+    );
 }
 
 #[test]

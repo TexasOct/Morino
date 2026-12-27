@@ -23,6 +23,7 @@ pub mod runtime;
 pub mod selection;
 pub mod shared_observation;
 pub mod snapshot;
+pub mod surface_sync;
 pub mod transport;
 pub mod workers;
 pub mod workspace;

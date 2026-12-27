@@ -5,9 +5,13 @@
 
 use std::{collections::BTreeMap, error::Error, fmt, rc::Rc};
 
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::{SyncedTabKey, SyncedTabRecord, WorkspaceTabsState};
+
 use crate::plugin::{
-    HostBridge,
+    HostBridge, ResourceKey,
     descriptor::{DrawerSpec, PanelDescriptor, SurfaceSlot},
+    service::ServiceContainer,
     r#trait::{MorinoPlugin, PanelProvider},
 };
 
@@ -118,6 +122,56 @@ impl PluginRegistry {
         self.providers
             .get_key_value(kind)
             .map(|(static_kind, _)| *static_kind)
+    }
+
+    /// Resolves a daemon-synced tab key to a provider-owned panel resource key.
+    pub fn resource_for_synced_tab(
+        &self,
+        workspace: &WorkspaceKey,
+        key: &SyncedTabKey,
+    ) -> Option<ResourceKey> {
+        self.providers
+            .values()
+            .find_map(|provider| provider.resource_for_synced_tab(workspace, key))
+    }
+
+    /// Resolves a panel resource key back to its daemon-synced tab key.
+    pub fn synced_tab_for_resource(
+        &self,
+        workspace: &WorkspaceKey,
+        resource: &ResourceKey,
+    ) -> Option<SyncedTabKey> {
+        self.provider(resource.kind)?
+            .synced_tab_for_resource(workspace, resource)
+    }
+
+    /// Resolves the persisted label for a synced tab record via its owning provider.
+    pub fn synced_tab_persisted_label(
+        &self,
+        workspace: &WorkspaceKey,
+        record: &SyncedTabRecord,
+        existing: Option<&str>,
+    ) -> Option<String> {
+        if let Some(provider) = self
+            .providers
+            .values()
+            .find(|provider| provider.resource_for_synced_tab(workspace, &record.key).is_some())
+        {
+            return provider.synced_tab_persisted_label(workspace, record, existing);
+        }
+        existing.map(str::to_owned)
+    }
+
+    /// Broadcasts daemon-synced workspace tab records to every registered provider.
+    pub fn apply_synced_workspace_tabs(
+        &self,
+        workspace: &WorkspaceKey,
+        tabs: &WorkspaceTabsState,
+        services: &ServiceContainer,
+    ) {
+        for provider in self.providers.values() {
+            provider.apply_synced_workspace_tabs(workspace, tabs, services);
+        }
     }
 
     pub fn descriptors(&self) -> impl Iterator<Item = PanelDescriptor> + '_ {

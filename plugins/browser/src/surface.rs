@@ -11,7 +11,7 @@ use std::{
 };
 
 use morino_api::{WorkspaceKey, workspace::BrowserLinksAction};
-use morino_domain::workspace::BrowserTabId;
+use morino_domain::workspace::{BrowserTabId, SyncedTabKey, SyncedTabRecord};
 use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_core::ipc::request::WorkspaceRequestLane;
 use morino_ui_kit::design::FeedbackLevel;
@@ -224,6 +224,35 @@ impl PanelProvider for BrowserProvider {
             .close_order_weight(50)
             .listed_in_sidebar(true)
             .with_icon("browser")
+    }
+
+    fn resource_for_synced_tab(
+        &self,
+        _workspace: &WorkspaceKey,
+        key: &SyncedTabKey,
+    ) -> Option<ResourceKey> {
+        let SyncedTabKey::Browser { browser } = key else {
+            return None;
+        };
+        Some(tab::resource(browser))
+    }
+
+    fn synced_tab_for_resource(
+        &self,
+        _workspace: &WorkspaceKey,
+        resource: &ResourceKey,
+    ) -> Option<SyncedTabKey> {
+        tab::tab_id(resource).map(|browser| SyncedTabKey::Browser { browser })
+    }
+
+    fn synced_tab_persisted_label(
+        &self,
+        _workspace: &WorkspaceKey,
+        _record: &SyncedTabRecord,
+        _existing: Option<&str>,
+    ) -> Option<String> {
+        // Never persist legacy browser labels that may contain private URLs.
+        None
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {

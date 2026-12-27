@@ -38,7 +38,7 @@ pub use draft::{
     catalog::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery},
 };
 use morino_api::{SessionKey, WorkspaceKey};
-use morino_domain::workspace::SessionTabLabel;
+use morino_domain::workspace::{SessionTabLabel, SyncedTabKey};
 use morino_plugin_sdk::i18n::message::UiText;
 use nsh_core::prelude::*;
 pub(crate) use worker::{SessionBinding, SessionBindingHandle};
@@ -494,6 +494,31 @@ impl PanelProvider for SessionProvider {
         true
     }
 
+    fn resource_for_synced_tab(
+        &self,
+        workspace: &WorkspaceKey,
+        key: &SyncedTabKey,
+    ) -> Option<ResourceKey> {
+        let SyncedTabKey::Session { session } = key else {
+            return None;
+        };
+        Some(identity::resource(&SessionKey {
+            workspace: workspace.clone(),
+            session: session.clone(),
+        }))
+    }
+
+    fn synced_tab_for_resource(
+        &self,
+        workspace: &WorkspaceKey,
+        resource: &ResourceKey,
+    ) -> Option<SyncedTabKey> {
+        let key = identity::session(resource)?;
+        (key.workspace == *workspace).then_some(SyncedTabKey::Session {
+            session: key.session,
+        })
+    }
+
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         let state = shared_state(&self.state);
         state.set_locale(host.snapshot.locale);
@@ -543,6 +568,8 @@ impl PanelProvider for SessionProvider {
             let binding = state.clone();
             let bridge = host.clone();
             let res = resource.clone();
+            let restored = host.restored();
+            let seen_in_snapshot = Rc::new(Cell::new(false));
             let retired = Rc::new(Cell::new(false));
             let retire_guard = Rc::downgrade(&reading_guard);
             effect(move || {
@@ -563,11 +590,18 @@ impl PanelProvider for SessionProvider {
                 {
                     return;
                 }
-                let missing_in_authoritative_snapshot = binding
+                let (snapshot_ready, present) = binding
                     .window
                     .store
-                    .with(|store| store.snapshot_ready && store.row(&session_key).is_none());
-                if missing_in_authoritative_snapshot {
+                    .with(|store| (store.snapshot_ready, store.row(&session_key).is_some()));
+                if !snapshot_ready {
+                    return;
+                }
+                if present {
+                    seen_in_snapshot.set(true);
+                    return;
+                }
+                if restored || seen_in_snapshot.get() {
                     retired.set(true);
                     binding.invalidate_visited_session(&session_key);
                     bridge.dispatch(HostCommand::RetirePanel(res.clone()));

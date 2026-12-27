@@ -123,7 +123,10 @@ impl DaemonState {
         });
         match result {
             Ok((record, created)) => {
-                if !created && let Some(checkout) = prepared {
+                if created {
+                    self.surface
+                        .on_session_opened(&record.destination, None, true);
+                } else if let Some(checkout) = prepared {
                     checkout.discard()?;
                 }
                 Ok(record)

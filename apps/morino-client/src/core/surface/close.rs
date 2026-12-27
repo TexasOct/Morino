@@ -318,6 +318,8 @@ impl SurfaceCore {
         }
         if !outcomes.is_empty() {
             self.bump_revision();
+            let _ = self.bump_frame_revision();
+            self.persist_live_layout();
         }
         self.finish_window_close();
         if outcomes.is_empty() {

@@ -646,6 +646,9 @@ impl SurfaceCore {
             None
         };
         drop(view);
+        if ok {
+            let _ = self.bump_frame_revision();
+        }
         self.persist_live_layout();
         self.snapshot()
     }

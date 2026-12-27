@@ -190,7 +190,6 @@ impl SurfaceMutationSender {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn send(&self, backend: &BackendId, mutation: WireSurfaceMutation) -> bool {
         let sender = {
             let guard = self.backends.lock_or_recover();

@@ -313,3 +313,92 @@ fn exported_icons_resolve_current_color_in_light_and_dark_modes() {
         "light active IconButton color missing after switching back: {switched_back:?}"
     );
 }
+
+#[test]
+fn exported_agent_icons_adapt_monochrome_marks_and_preserve_brand_colors() {
+    use nsh_core::{
+        ApproxTextEngine, Color, Core, MountItem,
+        canvas::{CanvasOp, Paint},
+        element::Root,
+        platform::Appearance,
+    };
+
+    use super::components::{AgentIcon, AgentIconProps};
+    use crate::style::ColorRole;
+
+    let collect_paint_colors = |batch: Option<nsh_core::MountBatch>| -> Vec<Color> {
+        let mut colors = Vec::new();
+        if let Some(batch) = batch {
+            for item in batch.items {
+                if let MountItem::Canvas { drawing, .. } = item {
+                    for op in &drawing.ops {
+                        match op {
+                            CanvasOp::FillStyle(Paint::Color(c))
+                            | CanvasOp::StrokeStyle(Paint::Color(c)) => {
+                                colors.push(*c);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        colors
+    };
+
+    let text_pair = design::color(ColorRole::Text);
+    let text_light: Color = rgb(text_pair.light).into();
+    let text_dark: Color = rgb(text_pair.dark).into();
+    assert_ne!(text_light, text_dark);
+
+    let icon_pair = design::color(ColorRole::Icon);
+    let icon_light: Color = rgb(icon_pair.light).into();
+    let icon_dark: Color = rgb(icon_pair.dark).into();
+    assert_ne!(icon_light, icon_dark);
+
+    let mount_and_check =
+        |agent: &str, expected_light: Color, expected_dark: Color, forbid_black_dark: bool| {
+            let mut core = Core::new(
+                ApproxTextEngine,
+                nsh_core::Size::new(Points(64.0), Points(64.0)),
+            );
+            core.set_appearance(Appearance::Light);
+            core.set_components(nsh_base::registry());
+            let name = SharedString::from(agent.to_owned());
+            core.mount_root(&Root::new::<AgentIcon>(move || AgentIconProps {
+                name: Prop::from(name.clone()),
+                size: Prop::from(16.0),
+            }));
+
+            let light_colors = collect_paint_colors(core.commit());
+            assert!(
+                light_colors.contains(&expected_light),
+                "{agent} light colors missing {expected_light:?}: {light_colors:?}"
+            );
+
+            core.set_appearance(Appearance::Dark);
+            let dark_colors = collect_paint_colors(core.commit());
+            assert!(
+                dark_colors.contains(&expected_dark),
+                "{agent} dark colors missing {expected_dark:?} after live switch: {dark_colors:?}"
+            );
+            if forbid_black_dark {
+                assert!(
+                    !dark_colors.iter().any(|c| c.0 == 0x00_00_00_ff),
+                    "{agent} dark icon must not fall back to black: {dark_colors:?}"
+                );
+            }
+
+            core.set_appearance(Appearance::Light);
+            let switched_back = collect_paint_colors(core.commit());
+            assert!(
+                switched_back.contains(&expected_light),
+                "{agent} light colors missing {expected_light:?} after switching back: {switched_back:?}"
+            );
+        };
+
+    mount_and_check("antigravity-acp", text_light, text_dark, true);
+    mount_and_check("codex", text_light, text_dark, true);
+    mount_and_check("claude-code", Color(0xd9_77_57_ff), Color(0xd9_77_57_ff), true);
+    mount_and_check("unknown-agent", icon_light, icon_dark, true);
+}

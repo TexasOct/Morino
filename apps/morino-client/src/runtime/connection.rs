@@ -56,7 +56,6 @@ pub(crate) struct Connection {
     /// image and file readers resolve the owning daemon directly.
     pub(crate) workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
     /// Non-blocking FIFO sender for `surface.mutate.v1` calls per backend.
-    #[allow(dead_code)]
     pub(crate) surface_mutations: Arc<SurfaceMutationSender>,
 }
 
@@ -127,7 +126,6 @@ impl Connection {
         let _ = self.presentation.set(store);
     }
 
-    #[allow(dead_code)]
     pub(crate) fn send_surface_mutation(
         &self,
         backend: &BackendId,

@@ -133,24 +133,30 @@ pub struct AgentIconProps {
     pub size: Prop<f32>,
 }
 
-/// Official multi-color agent brand SVG mark, falling back to the `bot` icon.
+/// Official agent brand SVG mark, falling back to the `bot` icon.
+/// Monochrome marks resolve `currentColor` to the reactive text color across
+/// light/dark modes while multi-color marks preserve their authored fills.
 #[component]
 pub fn AgentIcon(props: AgentIconProps) -> impl IntoElement {
-    dynamic(move || {
+    svg(move || {
         let name = props.name.get();
-        let size = props.size.get();
-        if let Some(mark) = crate::brand::agent_mark(name.as_str()) {
-            image(ImageSrc::svg_markup(mark.markup))
-                .flex_none()
-                .w(px(size))
-                .h(px(size))
-                .overflow_hidden()
-                .accessibility_elements_hidden(true)
-                .into_element()
+        let markup = crate::brand::agent_mark(name.as_str())
+            .map(|mark| mark.markup)
+            .unwrap_or_else(|| canonical_icon_markup(IconName::Bot));
+        ImageSrc::svg_markup(markup)
+    })
+    .flex_none()
+    .w(move || px(props.size.get()))
+    .h(move || px(props.size.get()))
+    .overflow_hidden()
+    .text_color(move || {
+        if crate::brand::agent_mark(props.name.get().as_str()).is_some() {
+            AdaptiveColor::from(style::color(ColorRole::Text))
         } else {
-            icon_svg(IconName::Bot, size, style::color(ColorRole::Icon).into()).into_element()
+            AdaptiveColor::from(style::color(ColorRole::Icon))
         }
     })
+    .accessibility_elements_hidden(true)
 }
 
 /// Props for [`FileIcon`].

@@ -2,7 +2,8 @@
 
 use morino_api::{ServiceId, WorkspaceKey};
 use morino_domain::workspace::{
-    SyncedTerminalStatus, TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId,
+    SyncedTabKey, SyncedTabPayload, SyncedTabRecord, SyncedTerminalStatus, TerminalAgentKind,
+    TerminalAgentRestore, WorkspaceTabsState, WorkspaceTerminalId,
 };
 use morino_ui_kit::{
     self as ui_kit,
@@ -17,7 +18,7 @@ use morino_ui_surface::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, FailureDisposition,
         GuardKind, GuardLease, HostBridge, HostCommand, MorinoPlugin, MountMode, PaneHeaderDivider,
         PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind,
-        ResourceKey, SurfaceSlot, TabPresentation, WorkspaceVcsService,
+        ResourceKey, ServiceContainer, SurfaceSlot, TabPresentation, WorkspaceVcsService,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -206,6 +207,84 @@ impl PanelProvider for TerminalProvider {
             .close_order_weight(20)
             .listed_in_sidebar(true)
             .with_icon("terminal")
+    }
+
+    fn resource_for_synced_tab(
+        &self,
+        _workspace: &WorkspaceKey,
+        key: &SyncedTabKey,
+    ) -> Option<ResourceKey> {
+        let SyncedTabKey::Terminal { terminal } = key else {
+            return None;
+        };
+        Some(ResourceKey::new(
+            TERMINAL_KIND,
+            terminal.as_str().to_owned(),
+        ))
+    }
+
+    fn synced_tab_for_resource(
+        &self,
+        _workspace: &WorkspaceKey,
+        resource: &ResourceKey,
+    ) -> Option<SyncedTabKey> {
+        if resource.key.parse::<u64>().is_ok() {
+            return None;
+        }
+        let terminal = WorkspaceTerminalId::parse(&resource.key).ok()?;
+        Some(SyncedTabKey::Terminal { terminal })
+    }
+
+    fn synced_tab_persisted_label(
+        &self,
+        workspace: &WorkspaceKey,
+        record: &SyncedTabRecord,
+        existing: Option<&str>,
+    ) -> Option<String> {
+        if let Some(label) = existing {
+            return Some(label.to_owned());
+        }
+        match (&record.key, &record.payload) {
+            (
+                SyncedTabKey::Terminal { terminal },
+                SyncedTabPayload::Terminal { agent_kind, .. },
+            ) => encode_saved_terminal_label(workspace, terminal, *agent_kind),
+            _ => None,
+        }
+    }
+
+    fn apply_synced_workspace_tabs(
+        &self,
+        workspace: &WorkspaceKey,
+        tabs: &WorkspaceTabsState,
+        services: &ServiceContainer,
+    ) {
+        let mut entries = HashMap::new();
+        for record in &tabs.tabs {
+            if let (
+                SyncedTabKey::Terminal { terminal },
+                SyncedTabPayload::Terminal {
+                    osc_title,
+                    agent_kind,
+                    status,
+                },
+            ) = (&record.key, &record.payload)
+            {
+                entries.insert(
+                    terminal.clone(),
+                    SyncedTerminalInfo {
+                        title: record.title.clone(),
+                        osc_title: osc_title.clone(),
+                        agent_kind: *agent_kind,
+                        status: status.clone(),
+                    },
+                );
+            }
+        }
+        self.synced.set_workspace_entries(workspace, entries.clone());
+        if let Some(meta) = services.service::<SyncedTerminalMetadata>() {
+            meta.set_workspace_entries(workspace, entries);
+        }
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {

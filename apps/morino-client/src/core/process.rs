@@ -21,7 +21,7 @@ static STARTUP_PROFILE: OnceLock<crate::daemon::ProfileId> = OnceLock::new();
 
 /// The endpoint this client renders. A desktop client manages the bundled
 /// daemon; a mobile client has none and only ever attaches.
-#[cfg(target_os = "macos")]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) fn profile() -> LocalProfile {
     PROFILE
         .get_or_init(crate::daemon::managed_profile_from_environment)

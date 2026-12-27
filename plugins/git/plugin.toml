@@ -31,7 +31,7 @@ singleton          = false
 slot               = "tiling"
 
 [[drawers]]
-default_width = 360
+default_width = 320
 icon          = "git"
 id            = "git-drawer"
 max_width     = 480

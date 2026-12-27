@@ -79,7 +79,7 @@ impl PanelProvider for GitDrawerProvider {
                     20,
                 )
                 .with_width_policy(fixed_width_policy(DrawerWidthRange::new(
-                    360.0, 288.0, 480.0,
+                    320.0, 288.0, 480.0,
                 ))),
             )
     }

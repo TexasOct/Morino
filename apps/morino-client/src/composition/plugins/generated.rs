@@ -104,7 +104,7 @@ const GIT_MANIFEST: ClientPluginManifest = ClientPluginManifest {
             surface_kind: "morino.git",
             order: 20,
             icon: "git",
-            default_width: 360.0,
+            default_width: 320.0,
             min_width: 288.0,
             max_width: 480.0,
         },

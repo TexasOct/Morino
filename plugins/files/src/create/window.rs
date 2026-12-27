@@ -28,7 +28,6 @@ pub struct Observation {
 impl Observation {
     fn accepts(&self, service: &ServiceId, target: &CreateTarget) -> bool {
         self.connected
-            && !self.composing
             && self.request == target.scope.request
             && self.workspace.as_ref() == Some(&target.scope.workspace)
             && self.service.as_ref() == Some(service)
@@ -98,6 +97,7 @@ pub fn register() -> Registration {
         active,
         admit: |action| {
             if action.blocked
+                || action.observation.composing
                 || action.scope != action.target.scope
                 || !action.observation.accepts(&action.service, &action.target)
             {
@@ -145,5 +145,94 @@ pub fn register() -> Registration {
                 host.refresh,
             )
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use morino_api::{BackendId, files::operations::FileCreateKind};
+    use morino_domain::workspace::WorkspaceId;
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    use super::*;
+    use crate::{FilesTreePath, TreeProjectionItem, TreeProjectionKind};
+
+    fn fixture() -> (FilesScope, ServiceId, CreateTarget, Observation) {
+        let backend = BackendId::parse("ime-test").unwrap();
+        let workspace = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("workspace").unwrap(),
+        };
+        let scope = FilesScope {
+            workspace: workspace.clone(),
+            request: 7,
+            incarnation: 3,
+        };
+        let service = ServiceId { backend, epoch: 1 };
+        let path = FilesTreePath::Root;
+        let key = TreeProjectionKey::Node(path.clone());
+        let target = CreateTarget {
+            scope: scope.clone(),
+            key: key.clone(),
+            path: path.clone(),
+            kind: TreeProjectionKind::Directory,
+            create_kind: FileCreateKind::Directory,
+        };
+        let files = FilesView {
+            scope: Some(scope.clone()),
+            can_create_directory: true,
+            tree: Some(TreeProjectionItem {
+                key,
+                path,
+                name: "root".into(),
+                kind: TreeProjectionKind::Directory,
+                is_symlink: false,
+                expanded: true,
+                children: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let observation = Observation {
+            connected: true,
+            composing: true,
+            request: scope.request,
+            workspace: Some(workspace),
+            service: Some(service.clone()),
+            files,
+        };
+        (scope, service, target, observation)
+    }
+
+    #[test]
+    fn composing_blocks_new_admit_without_invalidating_active_target() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (_owner, reg) = create_root(register);
+        let (scope, service, target, observation) = fixture();
+
+        assert!(
+            (reg.accepts)(observation.clone(), &service, &target),
+            "active IME composition must not withdraw the captured create target"
+        );
+        let mut disconnected = observation.clone();
+        disconnected.connected = false;
+        assert!(!(reg.accepts)(disconnected, &service, &target));
+
+        let mut wrong_request = observation.clone();
+        wrong_request.request += 1;
+        assert!(!(reg.accepts)(wrong_request, &service, &target));
+
+        let admitted = (reg.admit)(Start {
+            scope,
+            service,
+            target,
+            blocked: false,
+            connection_available: true,
+            observation,
+        });
+        assert!(
+            admitted.is_err(),
+            "starting a new create form while composing must remain blocked"
+        );
     }
 }

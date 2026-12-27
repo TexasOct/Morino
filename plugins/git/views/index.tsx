@@ -55,7 +55,7 @@ export const gitPlugin: MorinoPlugin = definePlugin({
       title: "Git",
       icon: "git",
       order: 20,
-      defaultWidth: 360,
+      defaultWidth: 320,
       minWidth: 288,
       maxWidth: 480,
       render(ctx) {

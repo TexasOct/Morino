@@ -134,3 +134,35 @@ fn dismissal_or_target_loss_withdraws_queued_confirmation_without_sending() {
         assert!(controller.active().get_untracked().is_none());
     }
 }
+
+#[test]
+fn ime_composition_does_not_withdraw_active_create_ticket() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (_owner, controller) = create_root(CreateController::default);
+    let ticket = Rc::new(Ticket::default());
+    let naming = start(&controller, ticket.clone());
+    ticket.ready.set(true);
+    tick(&controller, true);
+
+    naming.composing.set(true);
+    naming.value.set("test".into());
+    tick(&controller, true);
+    assert!(
+        !ticket.withdrawn.get(),
+        "IME composition must not withdraw the active file-create ticket"
+    );
+
+    controller.submit(true, |_, _| true);
+    assert!(
+        ticket.sent.borrow().is_empty(),
+        "submit must wait while IME composition is active"
+    );
+
+    naming.composing.set(false);
+    controller.submit(false, |_, _| true);
+    assert_eq!(
+        &*ticket.sent.borrow(),
+        &[("test".into(), FileCreateKind::Directory)]
+    );
+}

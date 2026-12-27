@@ -106,7 +106,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
         surfaceKind: "morino.git",
         order: 20,
         icon: "git",
-        defaultWidth: 360,
+        defaultWidth: 320,
         minWidth: 288,
         maxWidth: 480,
       },

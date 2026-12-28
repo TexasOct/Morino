@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import plistlib
 import stat
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ def load_module(name: str, filename: str):
 
 
 android_pkg = load_module("android_package", "android_package.py")
+apple_icons = load_module("apple_icons", "apple_icons.py")
 ios_pkg = load_module("ios_package", "ios_package.py")
 
 
@@ -114,16 +116,36 @@ class IosPackageTests(unittest.TestCase):
             root = Path(tmp)
             out_dir = root / "out"
             recorded = {}
+            icon_calls = []
 
             def fake_run(cmd, cwd, e):
                 recorded["cmd"] = cmd
                 stage = Path(cmd[cmd.index("--out") + 1])
                 app = stage / "Morino.app"
                 app.mkdir()
-                (app / "Info.plist").write_text("plist")
+                with (app / "Info.plist").open("wb") as stream:
+                    plistlib.dump(
+                        {
+                            "CFBundleIdentifier": "app.morino.client",
+                            "CFBundleExecutable": "Morino",
+                            "CFBundleIconFile": "LegacyIcon",
+                        },
+                        stream,
+                    )
+                (app / "AppIcon60x60@2x.png").write_bytes(b"stale-svg-icon")
                 exe = app / "Morino"
                 exe.write_bytes(b"mach-o")
                 exe.chmod(0o755)
+
+            def fake_icon_run(*args, **kwargs):
+                icon_calls.append(args)
+                compile_dir = Path(args[args.index("--compile") + 1])
+                (compile_dir / "Assets.car").write_bytes(b"compiled-car")
+                (compile_dir / "AppIcon60x60@2x.png").write_bytes(b"compiled-icon")
+                partial = Path(args[args.index("--output-partial-info-plist") + 1])
+                with partial.open("wb") as stream:
+                    plistlib.dump(apple_icons.DEFAULT_IOS_ICON_PLIST, stream)
+                return ""
 
             provenance = ios_pkg.package_ios(
                 out_dir=out_dir,
@@ -133,6 +155,7 @@ class IosPackageTests(unittest.TestCase):
                 nsh_bin="/usr/bin/nsh",
                 root=root,
                 run_cmd=fake_run,
+                icon_run=fake_icon_run,
             )
 
             ipa = out_dir / "Morino-0.2.0-ios-arm64.ipa"
@@ -141,12 +164,33 @@ class IosPackageTests(unittest.TestCase):
             self.assertNotIn("ios-simulator", recorded["cmd"])
             self.assertNotIn("--sign", recorded["cmd"])
             self.assertNotIn("--profile", recorded["cmd"])
+            self.assertIn("--icon", recorded["cmd"])
+            self.assertEqual(
+                recorded["cmd"][recorded["cmd"].index("--icon") + 1],
+                str(apple_icons.ICON_BUNDLE),
+            )
+            self.assertEqual(len(icon_calls), 1)
+            self.assertIn("iphoneos", icon_calls[0])
             self.assertEqual(provenance["target"], "ios-arm64")
             self.assertEqual(provenance["signing_mode"], "unsigned-ipa")
             with zipfile.ZipFile(ipa, "r") as zf:
                 names = set(zf.namelist())
                 self.assertIn("Payload/Morino.app/Info.plist", names)
                 self.assertIn("Payload/Morino.app/Morino", names)
+                self.assertIn("Payload/Morino.app/Assets.car", names)
+                self.assertEqual(
+                    zf.read("Payload/Morino.app/Assets.car"), b"compiled-car"
+                )
+                info = plistlib.loads(zf.read("Payload/Morino.app/Info.plist"))
+                self.assertNotIn("CFBundleIconFile", info)
+                self.assertEqual(
+                    info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"],
+                    "AppIcon",
+                )
+                self.assertEqual(
+                    info["CFBundleIcons~ipad"]["CFBundlePrimaryIcon"]["CFBundleIconName"],
+                    "AppIcon",
+                )
                 exe_mode = zf.getinfo("Payload/Morino.app/Morino").external_attr >> 16
                 self.assertTrue(exe_mode & stat.S_IXUSR)
             expected_sha = hashlib.sha256(ipa.read_bytes()).hexdigest()
@@ -165,11 +209,13 @@ class IosPackageTests(unittest.TestCase):
             out_dir = root / "out"
             security_calls: list[list[str]] = []
             observed_profile: list[Path] = []
+            recorded = {}
 
             def fake_sec(cmd):
                 security_calls.append(cmd)
 
             def fake_run(cmd, cwd, e):
+                recorded["cmd"] = cmd
                 profile = Path(cmd[cmd.index("--profile") + 1])
                 observed_profile.append(profile)
                 self.assertEqual(profile.read_bytes(), b"profile-bytes")
@@ -196,6 +242,11 @@ class IosPackageTests(unittest.TestCase):
             self.assertTrue(ipa.is_file())
             self.assertEqual(ipa.read_bytes(), b"signed-ipa")
             self.assertEqual(provenance["signing_mode"], "signed-ipa")
+            self.assertIn("--icon", recorded["cmd"])
+            self.assertEqual(
+                recorded["cmd"][recorded["cmd"].index("--icon") + 1],
+                str(apple_icons.ICON_BUNDLE),
+            )
             self.assertFalse(observed_profile[0].exists())
             self.assertTrue(any(c[:2] == ["security", "create-keychain"] for c in security_calls))
             self.assertTrue(any(c[:2] == ["security", "delete-keychain"] for c in security_calls))

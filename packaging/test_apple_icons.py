@@ -89,6 +89,55 @@ class AppleIconsTests(unittest.TestCase):
             self.assertIn("ipad", calls[0])
             self.assertTrue((app / "Assets.car").is_file())
 
+    def test_install_ios_icon_merge_plist_updates_info_plist_and_clears_stale_icons(self):
+        calls = []
+
+        def fake_run(*args, **kwargs):
+            calls.append(args)
+            compile_dir = Path(args[args.index("--compile") + 1])
+            (compile_dir / "Assets.car").write_bytes(b"car")
+            (compile_dir / "AppIcon60x60@2x.png").write_bytes(b"new-icon")
+            partial = Path(args[args.index("--output-partial-info-plist") + 1])
+            with partial.open("wb") as stream:
+                plistlib.dump(apple_icons.DEFAULT_IOS_ICON_PLIST, stream)
+            return ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Morino.app"
+            app.mkdir()
+            stale = app / "AppIcon-legacy@2x.png"
+            stale.write_bytes(b"old")
+            info_path = app / "Info.plist"
+            with info_path.open("wb") as stream:
+                plistlib.dump(
+                    {
+                        "CFBundleIdentifier": "app.morino.client",
+                        "CFBundleIconFile": "LegacyIcon",
+                        "CFBundleIconFiles": ["LegacyIcon"],
+                    },
+                    stream,
+                )
+
+            apple_icons.install_ios_icon(
+                app, simulator=False, merge_plist=True, run_cmd=fake_run
+            )
+            self.assertFalse(stale.exists())
+            self.assertTrue((app / "Assets.car").is_file())
+            self.assertEqual((app / "AppIcon60x60@2x.png").read_bytes(), b"new-icon")
+            with info_path.open("rb") as stream:
+                info = plistlib.load(stream)
+            self.assertEqual(info["CFBundleIdentifier"], "app.morino.client")
+            self.assertNotIn("CFBundleIconFile", info)
+            self.assertNotIn("CFBundleIconFiles", info)
+            self.assertEqual(
+                info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"],
+                "AppIcon",
+            )
+            self.assertEqual(
+                info["CFBundleIcons~ipad"]["CFBundlePrimaryIcon"]["CFBundleIconName"],
+                "AppIcon",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

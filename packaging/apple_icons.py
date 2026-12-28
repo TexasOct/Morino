@@ -112,10 +112,15 @@ def install_ios_icon(
     app_bundle: Path,
     *,
     simulator: bool,
+    merge_plist: bool = False,
     run_cmd=None,
     minimum_deployment_target: str = "17.0",
 ) -> dict:
-    """Compile AppIcon.icon into an iOS .app bundle and return Info.plist keys."""
+    """Compile AppIcon.icon into an iOS .app bundle and return (or merge) Info.plist keys."""
+    if merge_plist:
+        for stale in list(app_bundle.glob("AppIcon*.png")):
+            stale.unlink(missing_ok=True)
+        (app_bundle / "Assets.car").unlink(missing_ok=True)
     platform = "iphonesimulator" if simulator else "iphoneos"
     partial = _compile_icon(
         app_bundle,
@@ -128,4 +133,13 @@ def install_ios_icon(
     assets_car = app_bundle / "Assets.car"
     if not assets_car.is_file():
         raise RuntimeError(f"actool did not produce required iOS Assets.car: {assets_car}")
+    if merge_plist:
+        info_path = app_bundle / "Info.plist"
+        with info_path.open("rb") as stream:
+            info = plistlib.load(stream)
+        info.pop("CFBundleIconFile", None)
+        info.pop("CFBundleIconFiles", None)
+        info.update(partial)
+        with info_path.open("wb") as stream:
+            plistlib.dump(info, stream, sort_keys=True)
     return partial

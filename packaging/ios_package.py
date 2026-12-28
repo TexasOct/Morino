@@ -22,6 +22,8 @@ import tempfile
 import tomllib
 import zipfile
 
+import apple_icons
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "target/distribution/morino-only/ios-arm64"
 DEFAULT_BUNDLE_ID = "app.morino.client"
@@ -150,6 +152,7 @@ def build_package_command(
     version: str,
     signing_identity: str | None = None,
     profile_path: Path | None = None,
+    icon_path: Path | None = None,
 ) -> list[str]:
     cmd = [
         nsh_bin,
@@ -164,6 +167,8 @@ def build_package_command(
         "--app-version",
         version,
     ]
+    if icon_path is not None:
+        cmd.extend(["--icon", str(icon_path)])
     if signing_identity is not None and profile_path is not None:
         cmd.extend(["--sign", signing_identity, "--profile", str(profile_path)])
     return cmd
@@ -257,6 +262,7 @@ def package_ios(
     root: Path = ROOT,
     run_cmd=None,
     security_run=None,
+    icon_run=None,
 ) -> dict:
     environ = dict(os.environ if env is None else env)
     resolved_bundle_id = (
@@ -307,6 +313,7 @@ def package_ios(
                 version=version,
                 signing_identity=signing_cfg["identity"] if signing_cfg else None,
                 profile_path=profile_path,
+                icon_path=apple_icons.ICON_BUNDLE,
             )
             exec_cmd(cmd, cwd=root, e=nsh_env)
             dest = out_dir / target_name
@@ -325,6 +332,12 @@ def package_ios(
                     raise RuntimeError(
                         f"Expected exactly 1 .app or .ipa from `nsh package`, found apps={apps} ipas={ipas}"
                     )
+                apple_icons.install_ios_icon(
+                    apps[0],
+                    simulator=False,
+                    merge_plist=True,
+                    run_cmd=icon_run,
+                )
                 package_unsigned_ipa(apps[0], dest)
         finally:
             if profile_path is not None and profile_path.exists():

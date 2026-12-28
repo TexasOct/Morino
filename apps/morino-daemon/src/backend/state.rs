@@ -1177,13 +1177,14 @@ impl DaemonState {
         };
         let service = slot.handle.identity();
         let agent_kind = agent.request.as_ref().map(|req| req.kind.into());
-        let id = self.pty.open(
+        let id = self.pty.open_for_origin(
             workspace.clone(),
             service.clone(),
             root,
             size,
             identity.clone(),
             agent,
+            Some(origin),
         )?;
         if let Some(raw_id) = &identity
             && let Ok(term_id) = WorkspaceTerminalId::parse(raw_id)
@@ -1191,7 +1192,8 @@ impl DaemonState {
             self.surface
                 .on_terminal_opened(&workspace, term_id, agent_kind);
         }
-        self.pty.mapping(&workspace, &service, id)
+        self.pty
+            .mapping_for_origin(&workspace, &service, id, Some(origin))
     }
 
     /// Issue while holding the workspace authority lock: release/reacquisition

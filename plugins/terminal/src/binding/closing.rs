@@ -134,6 +134,7 @@ mod tests {
                 status: PtyStatus::Running,
                 program_status: None,
                 agent: None,
+                focus_owned: true,
             })
         }
         fn split_control(&self) -> Option<Box<dyn Pty>> {

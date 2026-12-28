@@ -248,6 +248,7 @@ pub struct RemotePty {
     service: ServiceId,
     target: WirePtyTarget,
     mapped_cursor: u64,
+    initial_focus_owned: bool,
     output: Mutex<Option<output::OutputStream>>,
     input: Arc<Mutex<output::InputWriter>>,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -309,6 +310,7 @@ impl RemotePty {
         scope: Arc<output::LeaseScope>,
         mapping: WirePtyMapping,
     ) -> Result<Self, BackendError> {
+        let initial_focus_owned = mapping.focus_owned;
         let (target, mapped_cursor) = mapped_target(mapping, &workspace)?;
         let output = output::OutputStream::open(
             &lane,
@@ -319,12 +321,14 @@ impl RemotePty {
                 cursor: mapped_cursor,
                 attach_seq: 0,
             },
+            initial_focus_owned,
         )?;
         Ok(Self {
             lane,
             service,
             target,
             mapped_cursor,
+            initial_focus_owned,
             input: Arc::new(Mutex::new(output.input_writer())),
             output: Mutex::new(Some(output)),
             wake: Mutex::new(None),
@@ -338,6 +342,7 @@ impl RemotePty {
             service: self.service.clone(),
             target: self.target.clone(),
             mapped_cursor: self.mapped_cursor,
+            initial_focus_owned: self.initial_focus_owned,
             output: Mutex::new(None),
             input: self.input.clone(),
             wake: Mutex::new(None),
@@ -362,6 +367,7 @@ impl RemotePty {
                 cursor,
                 attach_seq: seq,
             },
+            self.initial_focus_owned,
         )
         .map_err(|error| error.to_string())?;
         if let Some(wake) = self.wake.lock_or_recover().clone() {
@@ -396,6 +402,10 @@ impl RemotePty {
     /// Start cursor assigned by the daemon when this attachment was mapped.
     pub fn mapped_cursor(&self) -> u64 {
         self.mapped_cursor
+    }
+    /// Whether this connection initially owned explicit focus when mapped.
+    pub fn initial_focus_owned(&self) -> bool {
+        self.initial_focus_owned
     }
     /// `gap` is explicit: reset/recover the client parser before consuming bytes.
     /// Never silently feed the returned tail into a parser expecting `cursor`.
@@ -437,6 +447,21 @@ impl RemotePty {
         exchange::Control::Resize(size)
             .call(&self.lane.requests, self.target.clone())
             .map_err(request_failed)
+    }
+    pub fn focus(&self, size: Option<WirePtySize>) -> Result<(), BackendError> {
+        self.scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
+        match exchange::Control::Focus(size)
+            .call(&self.lane.requests, self.target.clone())
+            .map_err(request_failed)
+        {
+            Err(error) if error.code == ErrorCode::Unsupported => match size {
+                Some(size) => self.resize(size),
+                None => Ok(()),
+            },
+            result => result,
+        }
     }
     /// Explicit process shutdown. A cloned handle or another observer does not
     /// veto close; use observation drop, not close, when a window detaches.

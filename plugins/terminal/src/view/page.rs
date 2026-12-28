@@ -41,6 +41,10 @@ pub enum TerminalPageText {
     PasteKey,
     WaitingForInputOwner,
     WaitingForInputOperation,
+    FocusTitle,
+    FocusDetail,
+    FocusAction,
+    FocusSwitching,
     Error(String),
     Receipt(TerminalReceipt),
 }
@@ -128,6 +132,10 @@ pub fn localize_terminal_page_text(copy: &mut I18n, message: TerminalPageText) -
         TerminalPageText::WaitingForInputOperation => {
             crate::i18n::TerminalMessage::TerminalWaitingForInputOperation
         }
+        TerminalPageText::FocusTitle => crate::i18n::TerminalMessage::TerminalFocusTitle,
+        TerminalPageText::FocusDetail => crate::i18n::TerminalMessage::TerminalFocusDetail,
+        TerminalPageText::FocusAction => crate::i18n::TerminalMessage::TerminalFocusAction,
+        TerminalPageText::FocusSwitching => crate::i18n::TerminalMessage::TerminalFocusSwitching,
         TerminalPageText::Error(reason) => {
             args.push(("reason", UiValue::Text(reason)));
             crate::i18n::TerminalMessage::TerminalFailed

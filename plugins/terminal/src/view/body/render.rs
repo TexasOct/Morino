@@ -47,24 +47,6 @@ pub fn terminal_body(
     observed.body_mounted.set(true);
     let native_ref = element_ref();
     let focus = leaf.focus.clone();
-    // The native grid's window focus bridge; the in-tree component registers
-    // its own focus with the same owner.
-    if let Some(focus) = &focus
-        && !super::super::in_tree_grid()
-    {
-        let restore = native_ref;
-        let alive = observed.alive.clone();
-        focus.register(
-            || true,
-            move || {
-                if alive.get() && restore.node().is_some() {
-                    restore.command("restoreFocus", Value::Null);
-                    return true;
-                }
-                false
-            },
-        );
-    }
     let Observation {
         available,
         status,
@@ -75,6 +57,7 @@ pub fn terminal_body(
         failure,
         failure_id,
         confirmation,
+        focus_pending,
         ..
     } = observed.clone();
     let actions = terminal_actions(leaf.clone(), attach, copy.clone());
@@ -111,18 +94,122 @@ pub fn terminal_body(
             }
         }
     });
+    let needs_focus_confirm = computed(move || {
+        available
+            && status
+                .get()
+                .is_some_and(|s| s.state == TerminalState::Running && !s.focus_owned)
+    });
     let show_grid = computed(move || {
         available
             && status.get().is_some_and(|s| {
-                matches!(
-                    s.state,
-                    TerminalState::Running
-                        | TerminalState::Exited
-                        | TerminalState::Closing
-                        | TerminalState::CloseFailed
-                )
+                (s.state == TerminalState::Running && s.focus_owned)
+                    || matches!(
+                        s.state,
+                        TerminalState::Exited | TerminalState::Closing | TerminalState::CloseFailed
+                    )
             })
     });
+    // The native grid's window focus bridge; the in-tree component registers
+    // its own focus with the same owner.
+    if let Some(focus) = &focus
+        && !super::super::in_tree_grid()
+    {
+        let restore = native_ref;
+        let alive = observed.alive.clone();
+        focus.register(
+            || true,
+            move || {
+                if alive.get() && show_grid.get_untracked() && restore.node().is_some() {
+                    restore.command("restoreFocus", Value::Null);
+                    return true;
+                }
+                false
+            },
+        );
+    }
+    let pane_size = signal(None::<nsh_core::Size<Points>>);
+    let focus_receipt: Rc<RefCell<Option<crate::controller::AppliedResult>>> =
+        Rc::new(RefCell::new(None));
+    effect({
+        let focus_receipt = focus_receipt.clone();
+        move || {
+            if !needs_focus_confirm.get() {
+                focus_pending.set(false);
+                focus_receipt.borrow_mut().take();
+            }
+        }
+    });
+    {
+        let focus_receipt = focus_receipt.clone();
+        let alive = observed.alive.clone();
+        let task = set_interval(std::time::Duration::from_millis(16), move || {
+            if !alive.get() {
+                return;
+            }
+            let outcome = {
+                let mut slot = focus_receipt.borrow_mut();
+                match slot.as_mut().map(|rx| rx.try_recv()) {
+                    Some(Ok(applied)) => {
+                        slot.take();
+                        Some(applied.result)
+                    }
+                    Some(Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)) => {
+                        slot.take();
+                        Some(Err("Terminal focus confirmation disconnected".into()))
+                    }
+                    Some(Err(tokio::sync::mpsc::error::TryRecvError::Empty)) | None => None,
+                }
+            };
+            match outcome {
+                Some(Ok(())) => {
+                    focus_pending.set(false);
+                }
+                Some(Err(error)) => {
+                    focus_pending.set(false);
+                    if failure_id.get().is_none() {
+                        failure.set(Some(error));
+                    }
+                }
+                None => {}
+            }
+        });
+        cleanup(move || task.cancel());
+    }
+    let on_confirm_focus: Rc<dyn Fn()> = {
+        let controller = leaf.controller.clone();
+        let font_fn = leaf.font.clone();
+        let focus_receipt = focus_receipt.clone();
+        let alive = observed.alive.clone();
+        Rc::new(move || {
+            if !alive.get() || focus_pending.get_untracked() {
+                return;
+            }
+            let Some(current) = status.get_untracked() else {
+                return;
+            };
+            if current.generation == 0 || current.state != TerminalState::Running {
+                return;
+            }
+            let size = pane_size.get_untracked().map(|sz| {
+                let font = font_fn.as_ref().map(|f| f()).unwrap_or_default();
+                super::super::nsh::estimate_terminal_size([0.0, 0.0, sz.width.0, sz.height.0], &font)
+            });
+            focus_pending.set(true);
+            match controller.claim_focus(current.generation, size) {
+                Ok(receipt) => {
+                    *focus_receipt.borrow_mut() = Some(receipt);
+                    controller.wake_observation();
+                }
+                Err(error) => {
+                    focus_pending.set(false);
+                    if failure_id.get_untracked().is_none() {
+                        failure.set(Some(error));
+                    }
+                }
+            }
+        })
+    };
     let occlusion = use_context::<Occlusion>();
     let background = use_context::<TerminalBackgroundOpacity>()
         .map(|opacity| opacity.0)
@@ -132,37 +219,55 @@ pub fn terminal_body(
     let owner = observed.owner;
     let grid: AnyElement = match observed.worker.clone() {
         Some(worker) if super::super::in_tree_grid() => {
-            let grid = observed.nsh_grid(|| Inputs {
-                notice: observed.frame,
-                worker,
-                font: leaf.font.clone(),
-                focus: leaf.focus.clone(),
-                clipboard,
-                blocked: Rc::new(move || occlusion.is_some_and(|o| o.blocked())),
-                active: {
-                    let visible = leaf.visible.clone();
-                    Rc::new(move || visible.as_ref().is_none_or(|visible| visible()))
-                },
-                file_open: leaf.file_open.clone(),
-            });
             let touch_keys = leaf.touch_keys.unwrap_or_else(|| computed(|| false));
-            let running = computed(move || {
-                status.with(|status| {
-                    status
-                        .as_ref()
-                        .is_some_and(|s| s.state == TerminalState::Running)
-                }) && failure_id.get().is_none()
-                    && !shell_composing.is_some_and(|s| s.get())
-            });
-            let keys_grid = grid.clone();
+            let font = leaf.font.clone();
+            let focus = leaf.focus.clone();
+            let visible = leaf.visible.clone();
+            let file_open = leaf.file_open.clone();
+            let frame_signal = observed.frame;
             let keys_copy = copy.clone();
-            super::super::nsh::grid_container()
-                .child(grid.view())
-                .child(when(
-                    move || touch_keys.get() && show_grid.get(),
-                    move || keys_grid.touch_keys(running, keys_copy.clone()),
-                ))
-                .into_element()
+            let controller = leaf.controller.clone();
+            when(
+                move || show_grid.get(),
+                move || {
+                    controller.wake_observation();
+                    let grid = super::super::nsh::Grid::new(Inputs {
+                        notice: frame_signal,
+                        worker: worker.clone(),
+                        font: font.clone(),
+                        focus: focus.clone(),
+                        clipboard,
+                        blocked: Rc::new(move || occlusion.is_some_and(|o| o.blocked())),
+                        active: {
+                            let visible = visible.clone();
+                            Rc::new(move || {
+                                status.get().is_none_or(|s| s.focus_owned)
+                                    && visible.as_ref().is_none_or(|visible| visible())
+                            })
+                        },
+                        file_open: file_open.clone(),
+                    });
+                    grid.setup();
+                    let running = computed(move || {
+                        status.with(|status| {
+                            status.as_ref().is_some_and(|s| {
+                                s.state == TerminalState::Running && s.focus_owned
+                            })
+                        }) && failure_id.get().is_none()
+                            && !shell_composing.is_some_and(|s| s.get())
+                    });
+                    let keys_grid = grid.clone();
+                    let keys_copy = keys_copy.clone();
+                    super::super::nsh::grid_container()
+                        .child(grid.view())
+                        .child(when(
+                            move || touch_keys.get() && show_grid.get(),
+                            move || keys_grid.touch_keys(running, keys_copy.clone()),
+                        ))
+                        .into_element()
+                },
+            )
+            .into_element()
         }
         Some(worker) => {
             let alive = observed.alive.clone();
@@ -222,7 +327,9 @@ pub fn terminal_body(
                         // made the grid invisible until an IME composition pinned it.
                         // Marked text still pins display during composition.
                         Value::Bool(
-                            composing.get() || visible.as_ref().is_none_or(|visible| visible()),
+                            show_grid.get()
+                                && (composing.get()
+                                    || visible.as_ref().is_none_or(|visible| visible())),
                         )
                     }
                 })
@@ -283,9 +390,16 @@ pub fn terminal_body(
                     if event.name.as_ref() != EVENT {
                         return;
                     }
-                    let result = serde_json::from_value::<Event>(event.data.clone())
-                        .map_err(|error| error.to_string())
-                        .and_then(|event| worker.submit(event));
+                    let result = if status
+                        .get_untracked()
+                        .is_some_and(|s| s.state == TerminalState::Running && !s.focus_owned)
+                    {
+                        Ok(())
+                    } else {
+                        serde_json::from_value::<Event>(event.data.clone())
+                            .map_err(|error| error.to_string())
+                            .and_then(|event| worker.submit(event))
+                    };
                     if let Err(error) = result
                         && failure_id.get().is_none()
                     {
@@ -492,7 +606,7 @@ pub fn terminal_body(
     let notice_text = computed({
         let copy = copy.clone();
         move || {
-            if show_grid.get() {
+            if show_grid.get() || needs_focus_confirm.get() {
                 return None;
             }
             let status = status.get();
@@ -549,6 +663,56 @@ pub fn terminal_body(
                 ))
         },
     );
+    let focus_confirm = when(
+        move || needs_focus_confirm.get(),
+        {
+            let copy = copy.clone();
+            move || {
+                view()
+                    .absolute()
+                    .inset_0()
+                    .flex_col()
+                    .child(
+                        ui_kit::surface::empty_state(
+                            "terminal",
+                            {
+                                let copy = copy.clone();
+                                move || copy(TerminalPageText::FocusTitle)
+                            },
+                            {
+                                let copy = copy.clone();
+                                move || copy(TerminalPageText::FocusDetail)
+                            },
+                        )
+                        .child(
+                            view().pt(px(space::XS)).child(
+                                ui_kit::button::labeled_button(
+                                    ButtonTone::Primary,
+                                    ButtonSize::Medium,
+                                    "terminal",
+                                )
+                                .test_id("terminal-focus-confirm")
+                                .disabled(move || focus_pending.get())
+                                .on_press({
+                                    let on_confirm_focus = on_confirm_focus.clone();
+                                    move || on_confirm_focus()
+                                })
+                                .child(text({
+                                    let copy = copy.clone();
+                                    move || {
+                                        copy(if focus_pending.get() {
+                                            TerminalPageText::FocusSwitching
+                                        } else {
+                                            TerminalPageText::FocusAction
+                                        })
+                                    }
+                                })),
+                            ),
+                        ),
+                    )
+            }
+        },
+    );
     let in_tree = super::super::in_tree_grid();
     // Entry operations live only in PaneOptions. No duplicate page/header/tab.
     view()
@@ -568,6 +732,9 @@ pub fn terminal_body(
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    pane_size.set(Some(bounds.size));
+                })
                 .child(
                     view()
                         .relative()
@@ -588,6 +755,7 @@ pub fn terminal_body(
                         )
                         .child(grid),
                 )
+                .child(focus_confirm)
                 .child(notice),
         )
 }

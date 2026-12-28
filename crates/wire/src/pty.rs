@@ -19,6 +19,7 @@ pub const OPERATION_PTY_LOOKUP: &str = "pty.lookup";
 pub const OPERATION_PTY_READ: &str = "pty.read";
 pub const OPERATION_PTY_WRITE: &str = "pty.write";
 pub const OPERATION_PTY_RESIZE: &str = "pty.resize";
+pub const OPERATION_PTY_FOCUS: &str = "pty.focus";
 pub const OPERATION_PTY_CLOSE: &str = "pty.close";
 pub const OPERATION_PTY_LIST: &str = "pty.list.v1";
 pub const OPERATION_PTY_STAGE_IMAGE: &str = "pty.stage_image.v1";
@@ -93,6 +94,10 @@ impl Debug for WirePtyOutputGrant {
     }
 }
 
+fn default_focus_owned() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WirePtyOutputMetadata {
@@ -101,6 +106,8 @@ pub struct WirePtyOutputMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_status: Option<WireProgramStatus>,
     pub agent: Option<WireTerminalAgentSnapshot>,
+    #[serde(default = "default_focus_owned")]
+    pub focus_owned: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -216,6 +223,8 @@ pub struct WirePtyMapping {
     pub terminal: u64,
     pub first: u64,
     pub next: u64,
+    #[serde(default = "default_focus_owned")]
+    pub focus_owned: bool,
 }
 impl WirePtyMapping {
     pub fn target(&self) -> WirePtyTarget {
@@ -340,11 +349,45 @@ mod tests {
             terminal: 7,
             first: 32,
             next: 96,
+            focus_owned: false,
         };
         let encoded = serde_json::to_string(&mapping).unwrap();
         let decoded: WirePtyMapping = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, mapping);
         assert_eq!(decoded.target().terminal, 7);
+        assert!(!decoded.focus_owned);
+
+        let legacy: WirePtyMapping = serde_json::from_value(serde_json::json!({
+            "schema": crate::WIRE_SCHEMA_VERSION,
+            "workspace": WireWorkspaceKey::from(&workspace),
+            "terminal": 7,
+            "first": 32,
+            "next": 96
+        }))
+        .unwrap();
+        assert!(legacy.focus_owned);
+
+        let focus = WirePtyFocus {
+            target: mapping.target(),
+            size: Some(WirePtySize {
+                rows: 40,
+                columns: 120,
+                pixel_width: 960,
+                pixel_height: 640,
+            }),
+        };
+        let encoded_focus = serde_json::to_string(&focus).unwrap();
+        let decoded_focus: WirePtyFocus = serde_json::from_str(&encoded_focus).unwrap();
+        assert_eq!(decoded_focus.target.terminal, 7);
+        assert_eq!(decoded_focus.size.map(|s| (s.rows, s.columns)), Some((40, 120)));
+
+        let metadata: WirePtyOutputMetadata = serde_json::from_value(serde_json::json!({
+            "schema": crate::WIRE_SCHEMA_VERSION,
+            "status": { "state": "running" },
+            "agent": null
+        }))
+        .unwrap();
+        assert!(metadata.focus_owned);
     }
 
     #[test]
@@ -417,6 +460,12 @@ pub struct WirePtyResize {
     pub target: WirePtyTarget,
     pub size: WirePtySize,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WirePtyFocus {
+    pub target: WirePtyTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<WirePtySize>,
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum WirePtyStatus {
@@ -477,4 +526,7 @@ pub struct WirePtyOutput {
     /// Semantic adapter evidence; ANSI output never supplies these states.
     #[serde(default)]
     pub agent: Option<WireTerminalAgentSnapshot>,
+    /// Whether this observing connection owns explicit terminal focus and resize custody.
+    #[serde(default = "default_focus_owned")]
+    pub focus_owned: bool,
 }

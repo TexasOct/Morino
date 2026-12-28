@@ -62,6 +62,7 @@ fn mapping_selects_the_retained_cursor_and_rejects_other_workspaces() {
         terminal: 7,
         first: 32,
         next: 64,
+        focus_owned: true,
     };
     let (target, cursor) = mapped_target(mapping, &workspace).unwrap();
     assert_eq!(target.terminal, 7);
@@ -75,6 +76,7 @@ fn mapping_selects_the_retained_cursor_and_rejects_other_workspaces() {
         terminal: 7,
         first: 32,
         next: 64,
+        focus_owned: true,
     };
     assert_eq!(
         mapped_target(mapping, &workspace).unwrap_err().code,
@@ -123,6 +125,7 @@ fn mapping_rejects_a_reversed_retained_range() {
         terminal: 7,
         first: 64,
         next: 32,
+        focus_owned: true,
     };
     assert_eq!(
         mapped_target(mapping, &workspace).unwrap_err().code,
@@ -155,6 +158,7 @@ fn open_agent_with_saved_locator_probes_lookup_before_open() {
                     terminal: 42,
                     first: 0,
                     next: 0,
+                    focus_owned: true,
                 };
                 OperationResult {
                     id: req.id,

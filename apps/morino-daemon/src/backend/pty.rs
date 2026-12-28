@@ -34,12 +34,13 @@ use morino_wire::{
     error::{WireBackendError, WireErrorCode},
     ids::{WirePath, WireTerminalAgentSnapshot, WireWorkspaceKey},
     pty::{
-        MAX_PTY_STAGED_IMAGE_BYTES, OPERATION_PTY_CLOSE, OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP,
-        OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN, OPERATION_PTY_READ, OPERATION_PTY_RESIZE,
-        OPERATION_PTY_RESUME, OPERATION_PTY_STAGE_IMAGE, OPERATION_PTY_WRITE, WirePtyAgent,
-        WirePtyAgentKind, WirePtyListReply, WirePtyListRequest, WirePtyLookup, WirePtyMapping,
-        WirePtyOpen, WirePtyOutput, WirePtyRead, WirePtyResize, WirePtySize, WirePtyStageImage,
-        WirePtyStagedImage, WirePtyStatus, WirePtySummary, WirePtyTarget, WirePtyWrite,
+        MAX_PTY_STAGED_IMAGE_BYTES, OPERATION_PTY_CLOSE, OPERATION_PTY_FOCUS, OPERATION_PTY_LIST,
+        OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN, OPERATION_PTY_READ,
+        OPERATION_PTY_RESIZE, OPERATION_PTY_RESUME, OPERATION_PTY_STAGE_IMAGE, OPERATION_PTY_WRITE,
+        WirePtyAgent, WirePtyAgentKind, WirePtyFocus, WirePtyListReply, WirePtyListRequest,
+        WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput, WirePtyRead, WirePtyResize,
+        WirePtySize, WirePtyStageImage, WirePtyStagedImage, WirePtyStatus, WirePtySummary,
+        WirePtyTarget, WirePtyWrite,
     },
 };
 use rust_pty::{ExitStatus, NativePtySystem, PtyConfig, PtyMaster, PtySystem, WindowSize};
@@ -85,7 +86,7 @@ enum Input {
 
 #[derive(Default)]
 struct ResizeState {
-    active_input_origin: Option<u64>,
+    focus_origin: Option<u64>,
     origin_sizes: HashMap<u64, WirePtySize>,
     pending: Option<WirePtySize>,
     last_size: Option<(u16, u16, u16, u16)>,
@@ -161,6 +162,7 @@ impl PtyService {
     pub(crate) fn is_supervised(&self) -> bool {
         self.container.is_some()
     }
+    #[cfg(test)]
     pub fn open(
         &self,
         workspace: WorkspaceKey,
@@ -169,6 +171,19 @@ impl PtyService {
         size: WirePtySize,
         identity: Option<String>,
         agent: AgentLaunch,
+    ) -> Result<u64, WireBackendError> {
+        self.open_for_origin(workspace, service, root, size, identity, agent, None)
+    }
+
+    pub(crate) fn open_for_origin(
+        &self,
+        workspace: WorkspaceKey,
+        service: ServiceId,
+        root: PathBuf,
+        size: WirePtySize,
+        identity: Option<String>,
+        agent: AgentLaunch,
+        origin: Option<u64>,
     ) -> Result<u64, WireBackendError> {
         validate_size(size)?;
         if let Some(identity) = &identity {
@@ -247,6 +262,10 @@ impl PtyService {
                 "no OSC 7577 resume record for this terminal",
             ));
         }
+        let mut origin_sizes = HashMap::new();
+        if let Some(origin) = origin {
+            origin_sizes.insert(origin, size);
+        }
         let terminal = Arc::new(Terminal {
             workspace,
             service: Mutex::new(service),
@@ -259,7 +278,12 @@ impl PtyService {
             input,
             close_tx,
             observers: Mutex::new(Vec::new()),
-            resize_state: Mutex::default(),
+            resize_state: Mutex::new(ResizeState {
+                focus_origin: origin,
+                origin_sizes,
+                pending: None,
+                last_size: Some(size_key(size)),
+            }),
             resize_notify: Arc::new(Notify::new()),
             closing: AtomicBool::new(false),
             output: Mutex::new(Output {
@@ -308,12 +332,24 @@ impl PtyService {
     }
     /// Resolve a live logical identity without invoking adapter preparation or
     /// allocating a process. Missing native metadata must never imply Fresh.
+    #[cfg(test)]
     pub fn lookup(
         &self,
         workspace: &WorkspaceKey,
         service: &ServiceId,
         identity: &str,
         agent: Option<WirePtyAgentKind>,
+    ) -> Result<WirePtyMapping, WireBackendError> {
+        self.lookup_for_origin(workspace, service, identity, agent, None)
+    }
+
+    pub(crate) fn lookup_for_origin(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        identity: &str,
+        agent: Option<WirePtyAgentKind>,
+        origin: Option<u64>,
     ) -> Result<WirePtyMapping, WireBackendError> {
         WorkspaceTerminalId::parse(identity)
             .map_err(|error| WireBackendError::invalid(error.to_string()))?;
@@ -363,6 +399,7 @@ impl PtyService {
             terminal: *id,
             first: output.first,
             next: output.first + output.bytes.len() as u64,
+            focus_owned: terminal.is_focus_owner(origin),
         })
     }
     pub fn mapping(
@@ -370,6 +407,15 @@ impl PtyService {
         workspace: &WorkspaceKey,
         service: &ServiceId,
         id: u64,
+    ) -> Result<WirePtyMapping, WireBackendError> {
+        self.mapping_for_origin(workspace, service, id, None)
+    }
+    pub(crate) fn mapping_for_origin(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        origin: Option<u64>,
     ) -> Result<WirePtyMapping, WireBackendError> {
         let terminal = self.get(workspace, service, id)?;
         let output = terminal.output.lock_or_recover();
@@ -379,8 +425,10 @@ impl PtyService {
             terminal: id,
             first: output.first,
             next: output.first + output.bytes.len() as u64,
+            focus_owned: terminal.is_focus_owner(origin),
         })
     }
+    #[cfg(test)]
     pub fn read(
         &self,
         workspace: &WorkspaceKey,
@@ -388,7 +436,17 @@ impl PtyService {
         id: u64,
         cursor: u64,
     ) -> Result<WirePtyOutput, WireBackendError> {
-        self.read_limit(workspace, service, id, cursor, READ_BYTES)
+        self.read_limit_for_origin(workspace, service, id, cursor, READ_BYTES, None)
+    }
+    pub(crate) fn read_for_origin(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        cursor: u64,
+        origin: Option<u64>,
+    ) -> Result<WirePtyOutput, WireBackendError> {
+        self.read_limit_for_origin(workspace, service, id, cursor, READ_BYTES, origin)
     }
     pub(crate) fn watch(
         &self,
@@ -403,13 +461,14 @@ impl PtyService {
         observers.push(Arc::downgrade(signal));
         Ok(())
     }
-    pub(crate) fn read_limit(
+    pub(crate) fn read_limit_for_origin(
         &self,
         workspace: &WorkspaceKey,
         service: &ServiceId,
         id: u64,
         cursor: u64,
         limit: usize,
+        origin: Option<u64>,
     ) -> Result<WirePtyOutput, WireBackendError> {
         let terminal = self.get(workspace, service, id)?;
         let output = terminal.output.lock_or_recover();
@@ -447,6 +506,7 @@ impl PtyService {
                 .as_ref()
                 .map(|r| WireTerminalAgentSnapshot::from_api(&r.snapshot()))
                 .transpose()?,
+            focus_owned: terminal.is_focus_owner(origin),
         })
     }
     #[cfg(test)]
@@ -465,7 +525,7 @@ impl PtyService {
         service: &ServiceId,
         id: u64,
         bytes: Vec<u8>,
-        origin: Option<u64>,
+        _origin: Option<u64>,
     ) -> Result<(), WireBackendError> {
         if bytes.is_empty() || bytes.len() > WRITE_BYTES {
             return Err(WireBackendError::invalid(
@@ -485,9 +545,6 @@ impl PtyService {
                 TrySendError::Full(_) => failure(WireErrorCode::Busy, "PTY input queue is full"),
                 TrySendError::Closed(_) => failure(WireErrorCode::Stopping, "PTY worker is closed"),
             })?;
-        if let Some(origin) = origin {
-            terminal.note_input_origin(origin);
-        }
         Ok(())
     }
     /// Nonblocking admission; completion follows the original OS writes, outside
@@ -509,7 +566,7 @@ impl PtyService {
         service: &ServiceId,
         id: u64,
         bytes: Vec<u8>,
-        origin: Option<u64>,
+        _origin: Option<u64>,
         completion: WriteCompletion,
     ) {
         let invalid = bytes.is_empty() || bytes.len() > WRITE_BYTES;
@@ -532,11 +589,7 @@ impl PtyService {
             return;
         }
         match terminal.input.try_send(Input::Write(write)) {
-            Ok(()) => {
-                if let Some(origin) = origin {
-                    terminal.note_input_origin(origin);
-                }
-            }
+            Ok(()) => {}
             Err(
                 TrySendError::Full(Input::Write(write)) | TrySendError::Closed(Input::Write(write)),
             ) => write.reject(),
@@ -568,6 +621,26 @@ impl PtyService {
             return Err(failure(WireErrorCode::Stopping, "PTY is closed"));
         }
         terminal.queue_resize(origin, size);
+        Ok(())
+    }
+    pub(crate) fn focus_for_origin(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        origin: u64,
+        size: Option<WirePtySize>,
+    ) -> Result<(), WireBackendError> {
+        if let Some(size) = size {
+            validate_size(size)?;
+        }
+        let terminal = self.get(workspace, service, id)?;
+        if terminal.closing.load(Ordering::Acquire)
+            || terminal.output.lock_or_recover().finished.is_some()
+        {
+            return Err(failure(WireErrorCode::Stopping, "PTY is closed"));
+        }
+        terminal.claim_focus(origin, size);
         Ok(())
     }
     pub(crate) fn release_origin(&self, origin: u64) {
@@ -933,23 +1006,36 @@ impl Terminal {
         }
     }
 
-    fn note_input_origin(&self, origin: u64) {
-        let mut notify = false;
+    fn is_focus_owner(&self, origin: Option<u64>) -> bool {
+        match origin {
+            Some(origin) => self.resize_state.lock_or_recover().focus_origin == Some(origin),
+            None => true,
+        }
+    }
+
+    fn claim_focus(&self, origin: u64, size: Option<WirePtySize>) {
+        let mut notify_resize = false;
+        let focus_changed;
         {
             let mut resize = self.resize_state.lock_or_recover();
-            let changed = resize.active_input_origin != Some(origin);
-            resize.active_input_origin = Some(origin);
-            if changed
-                && let Some(&size) = resize.origin_sizes.get(&origin)
-                && resize.last_size != Some(size_key(size))
+            focus_changed = resize.focus_origin != Some(origin);
+            resize.focus_origin = Some(origin);
+            if let Some(size) = size {
+                resize.origin_sizes.insert(origin, size);
+            }
+            if let Some(&target_size) = resize.origin_sizes.get(&origin)
+                && resize.last_size != Some(size_key(target_size))
             {
-                resize.last_size = Some(size_key(size));
-                resize.pending = Some(size);
-                notify = true;
+                resize.last_size = Some(size_key(target_size));
+                resize.pending = Some(target_size);
+                notify_resize = true;
             }
         }
-        if notify {
+        if notify_resize {
             self.resize_notify.notify_one();
+        }
+        if focus_changed {
+            self.output_changed();
         }
     }
 
@@ -960,10 +1046,7 @@ impl Terminal {
             match origin {
                 Some(origin) => {
                     resize.origin_sizes.insert(origin, size);
-                    let blocked_by_other = resize.active_input_origin.is_some_and(|active| {
-                        active != origin && resize.origin_sizes.contains_key(&active)
-                    });
-                    if !blocked_by_other {
+                    if resize.focus_origin == Some(origin) {
                         resize.last_size = Some(size_key(size));
                         resize.pending = Some(size);
                         notify = true;
@@ -982,23 +1065,18 @@ impl Terminal {
     }
 
     fn release_origin(&self, origin: u64) {
-        let mut notify = false;
-        {
+        let focus_cleared = {
             let mut resize = self.resize_state.lock_or_recover();
             resize.origin_sizes.remove(&origin);
-            if resize.active_input_origin == Some(origin) {
-                resize.active_input_origin = None;
-                if let Some((_, &size)) = resize.origin_sizes.iter().min_by_key(|(id, _)| *id)
-                    && resize.last_size != Some(size_key(size))
-                {
-                    resize.last_size = Some(size_key(size));
-                    resize.pending = Some(size);
-                    notify = true;
-                }
+            if resize.focus_origin == Some(origin) {
+                resize.focus_origin = None;
+                true
+            } else {
+                false
             }
-        }
-        if notify {
-            self.resize_notify.notify_one();
+        };
+        if focus_cleared {
+            self.output_changed();
         }
     }
 
@@ -2010,11 +2088,12 @@ pub fn answer(
             schema(body.schema)?;
             let workspace = body.workspace.to_api()?;
             let service = state.handle(origin, &workspace)?.identity();
-            return serde_json::to_value(state.pty.lookup(
+            return serde_json::to_value(state.pty.lookup_for_origin(
                 &workspace,
                 &service,
                 &body.terminal,
                 body.agent,
+                Some(origin),
             )?)
             .map_err(io_failure);
         }
@@ -2050,6 +2129,7 @@ pub fn answer(
         let target: WirePtyTarget = if request.name.as_str() == OPERATION_PTY_READ
             || request.name.as_str() == OPERATION_PTY_WRITE
             || request.name.as_str() == OPERATION_PTY_RESIZE
+            || request.name.as_str() == OPERATION_PTY_FOCUS
         {
             serde_json::from_value(
                 request
@@ -2066,18 +2146,22 @@ pub fn answer(
         let workspace = target.workspace.to_api()?;
         let service = state.handle(origin, &workspace)?.identity();
         match request.name.as_str() {
-            OPERATION_PTY_MAPPING => {
-                serde_json::to_value(state.pty.mapping(&workspace, &service, target.terminal)?)
-                    .map_err(io_failure)
-            }
+            OPERATION_PTY_MAPPING => serde_json::to_value(state.pty.mapping_for_origin(
+                &workspace,
+                &service,
+                target.terminal,
+                Some(origin),
+            )?)
+            .map_err(io_failure),
             OPERATION_PTY_READ => {
                 let body: WirePtyRead =
                     serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
-                serde_json::to_value(state.pty.read(
+                serde_json::to_value(state.pty.read_for_origin(
                     &workspace,
                     &service,
                     target.terminal,
                     body.cursor,
+                    Some(origin),
                 )?)
                 .map_err(io_failure)
             }
@@ -2101,6 +2185,18 @@ pub fn answer(
                     &service,
                     target.terminal,
                     Some(origin),
+                    body.size,
+                )?;
+                Ok(Value::Null)
+            }
+            OPERATION_PTY_FOCUS => {
+                let body: WirePtyFocus =
+                    serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
+                state.pty.focus_for_origin(
+                    &workspace,
+                    &service,
+                    target.terminal,
+                    origin,
                     body.size,
                 )?;
                 Ok(Value::Null)

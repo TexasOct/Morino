@@ -79,6 +79,7 @@ fn status_tracks_agent_metadata_without_a_new_frame() {
         frame: None,
         colors: [[0; 3]; 2],
         can_start: false,
+        focus_owned: true,
     };
     let initial = Status::of(&view);
     assert_eq!(initial, Status::of(&view));

@@ -23,12 +23,16 @@ use crate::{
 pub(super) enum Input {
     Write(Vec<u8>, Option<Completion>),
     Resize(TerminalSize, Option<Completion>),
+    Focus(Option<TerminalSize>, Option<Completion>),
     Replies(Vec<u8>),
     Barrier,
 }
 
 fn fail_input(input: Input, message: &str) {
-    if let Input::Write(_, Some(completion)) | Input::Resize(_, Some(completion)) = input {
+    if let Input::Write(_, Some(completion))
+    | Input::Resize(_, Some(completion))
+    | Input::Focus(_, Some(completion)) = input
+    {
         completion.finish(Err(message.into()));
     }
 }
@@ -76,10 +80,34 @@ pub(super) async fn control_worker(
                 result
             }
             Input::Resize(size, completion) => {
-                let result = remote.resize_async(size).await;
+                if !state.focus_owned.load(Ordering::Acquire) {
+                    if let Some(completion) = completion {
+                        completion.finish(Ok(()));
+                    }
+                    Ok(())
+                } else {
+                    let result = remote.resize_async(size).await;
+                    if result.is_ok() {
+                        *state.size.lock_or_recover() = size;
+                        term.lock_or_recover().resize(size);
+                        state.dirty.store(true, Ordering::Release);
+                    }
+                    if let Some(completion) = completion {
+                        completion.finish(result.clone());
+                    }
+                    result
+                }
+            }
+            Input::Focus(size, completion) => {
+                let result = remote.focus_async(size).await;
                 if result.is_ok() {
-                    *state.size.lock_or_recover() = size;
-                    term.lock_or_recover().resize(size);
+                    if !remote.event_driven() {
+                        state.focus_owned.store(true, Ordering::Release);
+                    }
+                    if let Some(size) = size {
+                        *state.size.lock_or_recover() = size;
+                        term.lock_or_recover().resize(size);
+                    }
                     state.dirty.store(true, Ordering::Release);
                 }
                 if let Some(completion) = completion {
@@ -88,14 +116,18 @@ pub(super) async fn control_worker(
                 result
             }
             Input::Replies(bytes) => {
-                let mut result = Ok(());
-                for bytes in bytes.chunks(WRITE_LIMIT) {
-                    result = remote.write_async(bytes).await;
-                    if result.is_err() {
-                        break;
+                if !state.focus_owned.load(Ordering::Acquire) {
+                    Ok(())
+                } else {
+                    let mut result = Ok(());
+                    for bytes in bytes.chunks(WRITE_LIMIT) {
+                        result = remote.write_async(bytes).await;
+                        if result.is_err() {
+                            break;
+                        }
                     }
+                    result
                 }
-                result
             }
             Input::Barrier => {
                 state.replies_drained.store(true, Ordering::Release);

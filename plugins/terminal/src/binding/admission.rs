@@ -353,6 +353,7 @@ mod tests {
                     replay_prelude: Vec::new(),
                     program_status: None,
                     agent: None,
+                    focus_owned: true,
                 })
             }
             fn write(&self, _: &[u8]) -> Result<(), String> {

@@ -29,6 +29,7 @@ impl Worker {
         match result {
             Ok(runtime) => {
                 self.size = runtime.size();
+                self.focus_owned = runtime.focus_owned();
                 self.runtime = Some(runtime);
                 if self.closing.is_none() {
                     self.state = TerminalState::Running;
@@ -130,6 +131,14 @@ impl Worker {
             self.agent = agent;
             self.dirty = true;
         }
+        let focus_owned = runtime.focus_owned();
+        if focus_owned != self.focus_owned {
+            self.focus_owned = focus_owned;
+            self.dirty = true;
+            if focus_owned {
+                self.capture_pending = true;
+            }
+        }
         let changed = runtime.take_changed();
         let title = runtime.title();
         if self.title != title {
@@ -137,8 +146,9 @@ impl Worker {
             self.dirty = true;
         }
         self.capture_pending |= changed | recapture;
-        if !self.display_active.load(Ordering::Acquire) {
-            // Keep the emulator current, but release the controller's display copy.
+        let display_allowed = self.focus_owned || self.state != TerminalState::Running;
+        if !display_allowed || !self.display_active.load(Ordering::Acquire) {
+            // Keep the emulator and tab metadata current, but release the display copy.
             if self.frame.take().is_some() {
                 self.capture_pending = true;
                 self.dirty = true;
@@ -195,6 +205,7 @@ impl Worker {
                     let admission = self.admission.lock_or_recover();
                     !admission.entry_used && !admission.stopped
                 },
+            focus_owned: self.focus_owned,
         };
         *self.view.lock_or_recover() = Some(Arc::new(view));
     }

@@ -26,6 +26,7 @@ impl Shared {
             replay_prelude: Vec::new(),
             program_status: None,
             agent: None,
+            focus_owned: true,
         });
         if let Some(wake) = self.wake.lock().unwrap().clone() {
             wake();
@@ -360,6 +361,175 @@ fn output_gap_preserves_existing_terminal_title() {
     shared.push(b"after-gap", 500, PtyStatus::Running, true);
     until(|| shared.parsed.lock().unwrap().contains(&500));
     assert_eq!(runtime.title(), "keep-my-title");
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
+}
+
+#[test]
+fn unfocused_runtime_syncs_title_blocks_resize_and_drops_replies_until_focus_claimed() {
+    struct FocusPty {
+        shared: Arc<Shared>,
+        focused: AtomicBool,
+        resizes: Arc<Mutex<Vec<TerminalSize>>>,
+        focuses: Arc<Mutex<Vec<Option<TerminalSize>>>>,
+        cursor: Arc<std::sync::atomic::AtomicU64>,
+    }
+    impl FocusPty {
+        fn push_state(&self, bytes: &[u8], next: u64, focus_owned: bool) {
+            self.shared.output.lock().unwrap().push_back(PtyRead {
+                bytes: bytes.to_vec(),
+                next,
+                status: PtyStatus::Running,
+                gap: false,
+                replay_prelude: Vec::new(),
+                program_status: None,
+                agent: None,
+                focus_owned,
+            });
+            if let Some(wake) = self.shared.wake.lock().unwrap().clone() {
+                wake();
+            }
+        }
+    }
+    impl Pty for FocusPty {
+        fn id(&self) -> u64 {
+            99
+        }
+        fn mapped_cursor(&self) -> u64 {
+            100
+        }
+        fn initial_focus_owned(&self) -> bool {
+            self.focused.load(Ordering::Acquire)
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            unreachable!("event driven")
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            Ok(self.shared.output.lock().unwrap().pop_front())
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.shared.wake.lock().unwrap() = Some(wake);
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn parsed(&self, next: u64) -> Result<(), String> {
+            self.shared.parsed.lock().unwrap().push(next);
+            Ok(())
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self {
+                shared: self.shared.clone(),
+                focused: AtomicBool::new(self.focused.load(Ordering::Acquire)),
+                resizes: self.resizes.clone(),
+                focuses: self.focuses.clone(),
+                cursor: self.cursor.clone(),
+            }))
+        }
+        fn write(&self, bytes: &[u8]) -> Result<(), String> {
+            self.shared.written.lock().unwrap().extend_from_slice(bytes);
+            Ok(())
+        }
+        fn resize(&self, size: TerminalSize) -> Result<(), String> {
+            self.resizes.lock().unwrap().push(size);
+            Ok(())
+        }
+        fn focus(&self, size: Option<TerminalSize>) -> Result<(), String> {
+            self.focuses.lock().unwrap().push(size);
+            self.focused.store(true, Ordering::Release);
+            let next = self.cursor.load(Ordering::Acquire);
+            self.push_state(&[], next, true);
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let shared = Arc::new(Shared::default());
+    let resizes = Arc::new(Mutex::new(Vec::new()));
+    let focuses = Arc::new(Mutex::new(Vec::new()));
+    let cursor = Arc::new(std::sync::atomic::AtomicU64::new(100));
+    let pty = FocusPty {
+        shared: shared.clone(),
+        focused: AtomicBool::new(false),
+        resizes: resizes.clone(),
+        focuses: focuses.clone(),
+        cursor: cursor.clone(),
+    };
+    let runtime = Runtime::observe(Box::new(pty), WorkspaceTerminalId::new()).unwrap();
+    assert!(!runtime.focus_owned());
+
+    // Push title update and DSR cursor-position query while unfocused.
+    let payload = b"\x1b]0;remote-tab\x07\x1b[6n";
+    let next = 100 + payload.len() as u64;
+    cursor.store(next, Ordering::Release);
+    shared.output.lock().unwrap().push_back(PtyRead {
+        bytes: payload.to_vec(),
+        next,
+        status: PtyStatus::Running,
+        gap: false,
+        replay_prelude: Vec::new(),
+        program_status: None,
+        agent: None,
+        focus_owned: false,
+    });
+    if let Some(wake) = shared.wake.lock().unwrap().clone() {
+        wake();
+    }
+    until(|| runtime.title() == "remote-tab" && shared.parsed.lock().unwrap().contains(&next));
+    assert!(
+        shared.written.lock().unwrap().is_empty(),
+        "unfocused runtime must drop parser replies"
+    );
+
+    // Resize while unfocused must not reach remote PTY.
+    let desired = TerminalSize {
+        rows: 36,
+        columns: 110,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let (completion, mut rx) = crate::controller::operation::Completion::channel(
+        crate::controller::OperationId {
+            mount: 1,
+            generation: 1,
+            epoch: 1,
+            sequence: 1,
+        },
+    );
+    runtime.resize_applied(desired, completion);
+    until(|| rx.try_recv().is_ok());
+    assert!(resizes.lock().unwrap().is_empty());
+
+    // Explicit focus claim enables focus_owned and sends target size.
+    let (completion, mut rx) = crate::controller::operation::Completion::channel(
+        crate::controller::OperationId {
+            mount: 1,
+            generation: 1,
+            epoch: 1,
+            sequence: 2,
+        },
+    );
+    runtime.focus_applied(Some(desired), completion);
+    until(|| rx.try_recv().is_ok());
+    until(|| runtime.focus_owned());
+    assert!(runtime.focus_owned());
+    assert_eq!(*focuses.lock().unwrap(), vec![Some(desired)]);
+    assert_eq!(runtime.size(), desired);
+
+    // Remote focus takeover flips focus_owned back to false.
+    let loss_pty = FocusPty {
+        shared: shared.clone(),
+        focused: AtomicBool::new(false),
+        resizes,
+        focuses,
+        cursor,
+    };
+    loss_pty.push_state(b"", next, false);
+    until(|| !runtime.focus_owned());
     assert!(matches!(
         runtime.close_until(Instant::now() + Duration::from_secs(2)),
         CloseSettlement::Settled(Ok(()))

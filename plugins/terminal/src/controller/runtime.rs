@@ -63,6 +63,7 @@ struct State {
     parser_present: AtomicBool,
     closing: AtomicBool,
     exited: AtomicBool,
+    focus_owned: AtomicBool,
     title: Mutex<String>,
     agent: Mutex<Option<Arc<TerminalAgentSnapshot>>>,
     program_status: Mutex<Option<ProgramStatus>>,
@@ -217,6 +218,10 @@ impl Runtime {
         self.state.resume_selection.lock_or_recover().clone()
     }
 
+    pub(super) fn focus_owned(&self) -> bool {
+        self.state.focus_owned.load(Ordering::Acquire)
+    }
+
     pub(super) fn parser_present(&self) -> bool {
         self.state.parser_present.load(Ordering::Relaxed)
     }
@@ -255,6 +260,7 @@ impl Runtime {
             let _ = output_wake.notify();
         }));
         let input = InputSender { queue, wake };
+        let initial_focus_owned = remote.initial_focus_owned();
         let state = Arc::new(State {
             images,
             termini,
@@ -263,6 +269,7 @@ impl Runtime {
             parser_present: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             exited: AtomicBool::new(false),
+            focus_owned: AtomicBool::new(initial_focus_owned),
             title: Mutex::new(String::new()),
             agent: Mutex::new(None),
             program_status: Mutex::new(None),
@@ -405,6 +412,16 @@ impl Runtime {
             completion.finish(Err("Terminal resize is unavailable or invalid".into()));
         } else {
             let _ = self.input.try_send(Input::Resize(size, Some(completion)));
+        }
+    }
+
+    pub(super) fn focus_applied(&self, size: Option<TerminalSize>, completion: Completion) {
+        if self.exited() || self.state.closing.load(Ordering::Acquire) {
+            completion.finish(Err("Terminal focus is unavailable".into()));
+        } else if size.is_some_and(|s| s.rows < 2 || s.columns < 2) {
+            completion.finish(Err("Terminal resize is unavailable or invalid".into()));
+        } else {
+            let _ = self.input.try_send(Input::Focus(size, Some(completion)));
         }
     }
 

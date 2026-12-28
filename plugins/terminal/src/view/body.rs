@@ -6,7 +6,7 @@
 use super::{
     TerminalLeaf,
     mailbox::Notice,
-    nsh, observation,
+    observation,
     protocol::{Geometry, StrokeReset},
 };
 use crate::{
@@ -16,11 +16,7 @@ use crate::{
 mod actions;
 mod render;
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
 
@@ -57,26 +53,9 @@ pub(super) struct Observation {
     entry_pending: Signal<bool>,
     close_pending: Signal<bool>,
     body_mounted: Signal<bool>,
+    focus_pending: Signal<bool>,
     requests: Rc<Cell<u64>>,
     tab_state: Memo<TerminalTabState>,
-    /// One retained in-tree grid: its timers, focus and handlers outlive a
-    /// re-render (rebuilding it per frame leaked an interval per frame).
-    grid: Rc<RefCell<Option<Rc<nsh::Grid>>>>,
-}
-
-impl Observation {
-    /// The one in-tree grid of this observation, built on first render.
-    pub(super) fn nsh_grid(&self, make: impl FnOnce() -> nsh::Inputs) -> Rc<nsh::Grid> {
-        self.owner.run(|| {
-            let grid = self
-                .grid
-                .borrow_mut()
-                .get_or_insert_with(|| nsh::Grid::new(make()))
-                .clone();
-            grid.setup();
-            grid
-        })
-    }
 }
 
 fn observation(leaf: &TerminalLeaf, attach: Option<u64>) -> Observation {
@@ -153,9 +132,13 @@ fn initialize(
         let active = Rc::new(Cell::new(true));
         let active_display = active.clone();
         effect(move || {
-            // Marked text pins both input owner and display until composition ends.
-            let next =
-                observed_composing.get() || visibility.as_ref().is_none_or(|visible| visible());
+            // Marked text pins both input owner and display until composition ends,
+            // except while this client does not own explicit terminal focus.
+            let focused = status
+                .get()
+                .is_none_or(|s| s.focus_owned || s.state != TerminalState::Running);
+            let next = focused
+                && (observed_composing.get() || visibility.as_ref().is_none_or(|visible| visible()));
             active_display.set(next);
             display.set_display_active(next)
         });
@@ -167,7 +150,7 @@ fn initialize(
                 return;
             }
             crate::perf::count(Counter::PollTick);
-            if active.get() {
+            if active.get() || observed.focus_pending.get_untracked() {
                 parked.set(0);
             } else {
                 parked.set(parked.get().saturating_add(1));
@@ -205,12 +188,8 @@ fn install_retirement(leaf: &TerminalLeaf, observation: &Observation) {
         .as_ref()
         .map(|worker| worker.stop_guard());
     let weak = Rc::downgrade(&leaf.observation);
-    let grid = Rc::downgrade(&observation.grid);
     cleanup(move || {
         alive.set(false);
-        if let Some(grid) = grid.upgrade() {
-            grid.borrow_mut().take();
-        }
         if let Some(pin) = shell_composing {
             // Children are freed before cleanup. Parent-owned pins still need
             // clearing; a same-owner pin has no surviving consumer.
@@ -259,8 +238,8 @@ impl Observation {
             entry_pending: signal(false),
             close_pending: signal(false),
             body_mounted: signal(false),
+            focus_pending: signal(false),
             requests: Rc::new(Cell::new(0)),
-            grid: Rc::new(RefCell::new(None)),
             tab_state: computed(move || {
                 if available {
                     tab_state(status.get().map(|s| s.state))

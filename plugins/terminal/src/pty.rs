@@ -56,6 +56,8 @@ pub struct PtyRead {
     /// The foreground agent on this terminal, already fenced to the acquired
     /// workspace and service; `None` clears it.
     pub agent: Option<TerminalAgentSnapshot>,
+    /// Whether this observing connection owns explicit terminal focus and resize custody.
+    pub focus_owned: bool,
 }
 
 pub type ControlResult<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
@@ -66,6 +68,10 @@ pub trait Pty: Send + 'static {
     fn id(&self) -> u64;
     /// The start cursor the daemon assigned when this lane was mapped.
     fn mapped_cursor(&self) -> u64;
+    /// Whether this lane initially owned explicit terminal focus when mapped.
+    fn initial_focus_owned(&self) -> bool {
+        true
+    }
     fn read(&self, cursor: u64) -> Result<PtyRead, String>;
     /// Event-driven adapters return `None` without waiting for I/O. Legacy
     /// adapters retain their blocking read implementation.
@@ -92,6 +98,14 @@ pub trait Pty: Send + 'static {
     /// Queued once; never a guarantee the child consumed it. Never replayed.
     fn write(&self, bytes: &[u8]) -> Result<(), String>;
     fn resize(&self, size: TerminalSize) -> Result<(), String>;
+    /// Explicitly claim focus/resize custody for this connection.
+    fn focus(&self, size: Option<TerminalSize>) -> Result<(), String> {
+        if let Some(size) = size {
+            self.resize(size)
+        } else {
+            Ok(())
+        }
+    }
     /// Explicit process shutdown, attempted once by its caller.
     fn close(&self) -> Result<(), String>;
 
@@ -102,6 +116,9 @@ pub trait Pty: Send + 'static {
     }
     fn resize_async(&mut self, size: TerminalSize) -> ControlResult<'_> {
         Box::pin(async move { tokio::task::block_in_place(|| self.resize(size)) })
+    }
+    fn focus_async(&mut self, size: Option<TerminalSize>) -> ControlResult<'_> {
+        Box::pin(async move { tokio::task::block_in_place(|| self.focus(size)) })
     }
     fn close_async(&mut self) -> ControlResult<'_> {
         Box::pin(async move { tokio::task::block_in_place(|| self.close()) })

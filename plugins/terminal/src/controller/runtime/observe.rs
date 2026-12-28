@@ -124,10 +124,32 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     result?;
                 }
                 Ok(Input::Resize(size, completion)) => {
-                    let result = remote.resize(size);
+                    if !state.focus_owned.load(Ordering::Acquire) {
+                        if let Some(completion) = completion {
+                            completion.finish(Ok(()));
+                        }
+                    } else {
+                        let result = remote.resize(size);
+                        if result.is_ok() {
+                            *state.size.lock_or_recover() = size;
+                            term.lock_or_recover().resize(size);
+                            state.dirty.store(true, Ordering::Release);
+                        }
+                        if let Some(completion) = completion {
+                            completion.finish(result.clone());
+                        }
+                        result?;
+                    }
+                }
+                Ok(Input::Focus(size, completion)) => {
+                    let result = remote.focus(size);
                     if result.is_ok() {
-                        *state.size.lock_or_recover() = size;
-                        term.lock_or_recover().resize(size);
+                        state.focus_owned.store(true, Ordering::Release);
+                        if let Some(size) = size {
+                            *state.size.lock_or_recover() = size;
+                            term.lock_or_recover().resize(size);
+                        }
+                        replies.lock_or_recover().clear();
                         state.dirty.store(true, Ordering::Release);
                     }
                     if let Some(completion) = completion {
@@ -250,7 +272,9 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     }
                     match remote.reattach_output(cursor) {
                         Ok(true) => {
-                            let _ = remote.resize(*state.size.lock_or_recover());
+                            if state.focus_owned.load(Ordering::Acquire) {
+                                let _ = remote.resize(*state.size.lock_or_recover());
+                            }
                             reattached = true;
                             break;
                         }
@@ -265,6 +289,13 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             }
         };
         *state.program_status.lock_or_recover() = output.program_status.take();
+        let prev_focus = state.focus_owned.swap(output.focus_owned, Ordering::AcqRel);
+        if prev_focus != output.focus_owned {
+            if !output.focus_owned {
+                replies.lock_or_recover().clear();
+            }
+            state.dirty.store(true, Ordering::Release);
+        }
         if state.exited.load(Ordering::Acquire) {
             state.observe_agent(output.agent, terminal)?;
             if !remote.event_driven() {
@@ -480,6 +511,9 @@ fn drain_replies(
 ) -> Result<bool, String> {
     let bytes = std::mem::take(&mut *replies.lock_or_recover());
     if bytes.is_empty() {
+        return Ok(true);
+    }
+    if !state.focus_owned.load(Ordering::Acquire) {
         return Ok(true);
     }
     if state.closing.load(Ordering::Acquire) {

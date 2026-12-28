@@ -692,27 +692,48 @@ fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
         pixel_height: 0,
     };
 
-    // Coalescing: rapid resizes from the same origin retain only the latest size.
-    pty.resize_for_origin(&workspace, &service, 1, Some(10), s1)
+    // Claim focus for origin 10: rapid resizes from origin 10 coalesce to the latest size.
+    let observer_a = Arc::new(Notify::new());
+    term_a.observers.lock().unwrap().push(Arc::downgrade(&observer_a));
+    pty.focus_for_origin(&workspace, &service, 1, 10, Some(s1))
         .unwrap();
     pty.resize_for_origin(&workspace, &service, 1, Some(10), s2)
         .unwrap();
     let pending = term_a.take_pending_resize().unwrap();
     assert_eq!((pending.rows, pending.columns), (40, 120));
+    assert!(term_a.is_focus_owner(Some(10)));
+    assert!(!term_a.is_focus_owner(Some(20)));
 
-    // Active input origin arbitration: origin 10 writing locks out origin 20's resize.
-    term_a.note_input_origin(10);
+    // Mapping/read reflect focus_owned per origin.
+    assert!(pty.mapping_for_origin(&workspace, &service, 1, Some(10)).unwrap().focus_owned);
+    assert!(!pty.mapping_for_origin(&workspace, &service, 1, Some(20)).unwrap().focus_owned);
+    assert!(pty.read_for_origin(&workspace, &service, 1, 0, Some(10)).unwrap().focus_owned);
+    assert!(!pty.read_for_origin(&workspace, &service, 1, 0, Some(20)).unwrap().focus_owned);
+
+    // Non-owner resize remembers size without stealing focus or queuing PTY resize.
     pty.resize_for_origin(&workspace, &service, 1, Some(20), s3)
         .unwrap();
     assert!(term_a.take_pending_resize().is_none());
+    assert!(term_a.is_focus_owner(Some(10)));
 
-    // Switching input to origin 20 applies origin 20's remembered size.
-    term_a.note_input_origin(20);
+    // Non-owner write must NOT implicitly steal focus or trigger resize.
+    let _ = pty.write_for_origin(&workspace, &service, 1, b"x".to_vec(), Some(20));
+    assert!(term_a.is_focus_owner(Some(10)));
+    assert!(!term_a.is_focus_owner(Some(20)));
+    assert!(term_a.take_pending_resize().is_none());
+
+    // Explicit focus takeover by origin 20 applies remembered size and wakes observers.
+    pty.focus_for_origin(&workspace, &service, 1, 20, None)
+        .unwrap();
+    assert!(!term_a.is_focus_owner(Some(10)));
+    assert!(term_a.is_focus_owner(Some(20)));
     let switched = term_a.take_pending_resize().unwrap();
     assert_eq!((switched.rows, switched.columns), (50, 160));
 
-    // Releasing active origin 20 falls back deterministically to remaining origin 10.
+    // Releasing active origin 20 clears focus without auto-resizing to origin 10.
     pty.release_origin(20);
-    let fallback = term_a.take_pending_resize().unwrap();
-    assert_eq!((fallback.rows, fallback.columns), (40, 120));
+    assert!(!term_a.is_focus_owner(Some(10)));
+    assert!(!term_a.is_focus_owner(Some(20)));
+    assert!(term_a.take_pending_resize().is_none());
+    assert!(!pty.mapping_for_origin(&workspace, &service, 1, Some(10)).unwrap().focus_owned);
 }

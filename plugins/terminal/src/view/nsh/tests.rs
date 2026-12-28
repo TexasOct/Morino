@@ -373,6 +373,7 @@ fn submit_resize_rejects_until_custody_is_ready_and_retries_without_losing_seque
                 replay_prelude: Vec::new(),
                 program_status: None,
                 agent: None,
+                focus_owned: true,
             })
         }
         fn write(&self, _: &[u8]) -> Result<(), String> {

@@ -159,6 +159,10 @@ impl Pty for RemotePty {
         RemotePty::mapped_cursor(self)
     }
 
+    fn initial_focus_owned(&self) -> bool {
+        RemotePty::initial_focus_owned(self)
+    }
+
     fn read(&self, cursor: u64) -> Result<PtyRead, String> {
         convert(RemotePty::read(self, cursor).map_err(|error| error.to_string())?)
     }
@@ -199,6 +203,10 @@ impl Pty for RemotePty {
         RemotePty::resize(self, wire_size(size)).map_err(|error| error.to_string())
     }
 
+    fn focus(&self, size: Option<TerminalSize>) -> Result<(), String> {
+        RemotePty::focus(self, size.map(wire_size)).map_err(|error| error.to_string())
+    }
+
     fn close(&self) -> Result<(), String> {
         RemotePty::close(self).map_err(|error| error.to_string())
     }
@@ -218,6 +226,32 @@ impl Pty for RemotePty {
                 Control::Resize(wire_size(size)),
             )
             .await
+            .map_err(|error| error.to_string())
+        })
+    }
+    fn focus_async(&mut self, size: Option<TerminalSize>) -> ControlResult<'_> {
+        Box::pin(async move {
+            self.scope.check()?;
+            let wire = size.map(wire_size);
+            match pty_command(
+                self.lane.requests.clone(),
+                self.target.clone(),
+                Control::Focus(wire),
+            )
+            .await
+            {
+                Err(error) if error.code == ErrorCode::Unsupported => match wire {
+                    Some(wire) => pty_command(
+                        self.lane.requests.clone(),
+                        self.target.clone(),
+                        Control::Resize(wire),
+                    )
+                    .await
+                    .map_err(|error| error.to_string()),
+                    None => Ok(()),
+                },
+                result => result.map_err(|error| error.to_string()),
+            }
         })
     }
     fn close_async(&mut self) -> ControlResult<'_> {
@@ -229,6 +263,7 @@ impl Pty for RemotePty {
                 Control::Close,
             )
             .await
+            .map_err(|error| error.to_string())
         })
     }
 }
@@ -238,15 +273,15 @@ async fn pty_command(
     requests: Arc<Requests>,
     target: WirePtyTarget,
     control: Control,
-) -> Result<(), String> {
+) -> Result<(), BackendError> {
     let sender = requests.clone();
     let receipt = async_runtime::spawn_blocking(move || control.start(&sender, target))
         .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| super::request_failed(error).to_string())?;
+        .map_err(|error| BackendError::new(ErrorCode::UnknownOutcome, error.to_string()))?
+        .map_err(super::request_failed)?;
     std::future::poll_fn(move |cx| receipt.poll_result(&requests, cx))
         .await
-        .map_err(|error| super::request_failed(error).to_string())
+        .map_err(super::request_failed)
 }
 fn convert(output: WirePtyOutput) -> Result<PtyRead, String> {
     let agent = output
@@ -286,6 +321,7 @@ fn convert(output: WirePtyOutput) -> Result<PtyRead, String> {
             }
         }),
         agent,
+        focus_owned: output.focus_owned,
     })
 }
 

@@ -16,6 +16,7 @@ fn events() -> TerminalEvents {
             parser_present: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             exited: AtomicBool::new(false),
+            focus_owned: AtomicBool::new(true),
             title: Mutex::new(String::new()),
             agent: Mutex::new(None),
             program_status: Mutex::new(None),

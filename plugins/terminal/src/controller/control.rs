@@ -48,6 +48,13 @@ impl Worker {
             } => self.with_runtime(generation, applied, |runtime, applied| {
                 runtime.resize_applied(size, applied)
             }),
+            Command::Focus {
+                generation,
+                size,
+                applied,
+            } => self.with_runtime(generation, applied, |runtime, applied| {
+                runtime.focus_applied(size, applied)
+            }),
             Command::Select {
                 generation,
                 start,

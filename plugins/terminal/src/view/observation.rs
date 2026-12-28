@@ -82,6 +82,8 @@ pub(super) struct Status {
     pub(super) generation: u64,
     /// Owner value: the controller can accept a new launch/attach observation.
     pub(super) can_start: bool,
+    /// Whether this observing connection owns explicit terminal focus and resize custody.
+    pub(super) focus_owned: bool,
 }
 
 impl Status {
@@ -97,6 +99,7 @@ impl Status {
             exit: view.exit,
             generation: view.generation,
             can_start: view.can_start,
+            focus_owned: view.focus_owned,
         }
     }
 
@@ -122,6 +125,7 @@ impl Status {
                 exit: None,
                 generation: controller.generation(),
                 can_start: false,
+                focus_owned: true,
             }),
             None => None,
         }

@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -224,6 +225,7 @@ fn status(state: TerminalState, generation: u64, can_start: bool) -> observation
         exit: None,
         generation,
         can_start,
+        focus_owned: true,
     }
 }
 
@@ -583,6 +585,7 @@ impl Pty for GatedPty {
             status: PtyStatus::Running,
             program_status: None,
             agent: None,
+            focus_owned: true,
         })
     }
     fn split_control(&self) -> Option<Box<dyn Pty>> {
@@ -1863,4 +1866,228 @@ fn worker_claims_pointer_custody_before_publishing_first_generation_frame() {
         worker.submit_resize(resize),
         "pointer custody must already be ready when first generation frame publishes"
     );
+}
+
+#[test]
+fn unfocused_running_terminal_shows_centered_focus_button_without_rendering_grid() {
+    use std::collections::VecDeque;
+
+    struct UnfocusedPty {
+        output: Arc<Mutex<VecDeque<PtyRead>>>,
+        wake: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+        focused: Arc<AtomicBool>,
+        focus_calls: Arc<AtomicUsize>,
+    }
+    impl Pty for UnfocusedPty {
+        fn id(&self) -> u64 {
+            77
+        }
+        fn mapped_cursor(&self) -> u64 {
+            0
+        }
+        fn initial_focus_owned(&self) -> bool {
+            self.focused.load(Ordering::Acquire)
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            unreachable!("event driven")
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            Ok(self.output.lock().unwrap().pop_front())
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.wake.lock().unwrap() = Some(wake);
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self {
+                output: self.output.clone(),
+                wake: self.wake.clone(),
+                focused: self.focused.clone(),
+                focus_calls: self.focus_calls.clone(),
+            }))
+        }
+        fn write(&self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize(&self, _: TerminalSize) -> Result<(), String> {
+            Ok(())
+        }
+        fn focus(&self, _: Option<TerminalSize>) -> Result<(), String> {
+            self.focus_calls.fetch_add(1, Ordering::AcqRel);
+            self.focused.store(true, Ordering::Release);
+            self.output.lock().unwrap().push_back(PtyRead {
+                bytes: b"hello".to_vec(),
+                next: 5,
+                gap: false,
+                replay_prelude: Vec::new(),
+                status: PtyStatus::Running,
+                program_status: None,
+                agent: None,
+                focus_owned: true,
+            });
+            if let Some(wake) = self.wake.lock().unwrap().clone() {
+                wake();
+            }
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    struct UnfocusedOpen(Arc<Mutex<VecDeque<PtyRead>>>, Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>, Arc<AtomicBool>, Arc<AtomicUsize>);
+    impl PtyOpen for UnfocusedOpen {
+        fn open_terminal(&self, _: TerminalSize, _: &WorkspaceTerminalId) -> Result<Box<dyn Pty>, String> {
+            Ok(Box::new(UnfocusedPty {
+                output: self.0.clone(),
+                wake: self.1.clone(),
+                focused: self.2.clone(),
+                focus_calls: self.3.clone(),
+            }))
+        }
+        fn attach(&self, _: u64) -> Result<Box<dyn Pty>, String> {
+            self.open_terminal(TerminalSize::default(), &WorkspaceTerminalId::new())
+        }
+    }
+
+    let output = Arc::new(Mutex::new(VecDeque::new()));
+    let wake = Arc::new(Mutex::new(None));
+    let focused = Arc::new(AtomicBool::new(false));
+    let focus_calls = Arc::new(AtomicUsize::new(0));
+    let base = leaf();
+    base.controller
+        .launch_once(
+            1001,
+            base.scope.clone(),
+            Arc::new(UnfocusedOpen(
+                output.clone(),
+                wake.clone(),
+                focused.clone(),
+                focus_calls.clone(),
+            )),
+        )
+        .unwrap();
+    wait_for(|| {
+        base.controller
+            .latest()
+            .is_some_and(|view| view.state == TerminalState::Running && !view.focus_owned)
+    });
+
+    thread_local! {
+        static UNFOCUSED_LEAF: RefCell<Option<TerminalLeaf>> = const { RefCell::new(None) };
+    }
+    #[component]
+    fn UnfocusedFixture() -> impl IntoElement {
+        let leaf = UNFOCUSED_LEAF.with(|slot| slot.borrow_mut().take()).unwrap();
+        terminal_body(leaf, None, copy())
+    }
+    UNFOCUSED_LEAF.with(|slot| *slot.borrow_mut() = Some(base.clone()));
+    let size = Size::new(Points(800.0), Points(600.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<UnfocusedFixture>(|| ()));
+    let batch = core.commit().expect("initial mount batch");
+    let find_confirm = |batch: &nsh_core::MountBatch| {
+        batch.items.iter().find_map(|item| match item {
+            nsh_core::MountItem::ViewProps { id, props }
+                if props.test_id.as_deref() == Some("terminal-focus-confirm") =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
+    };
+    let btn = find_confirm(&batch)
+        .expect("unfocused running terminal must show centered focus confirm button");
+    assert!(
+        base.controller.latest().unwrap().frame.is_none(),
+        "unfocused terminal must not capture display frames"
+    );
+
+    // 1. Tab title stays synced via daemon output metadata while unfocused with zero frame capture.
+    let title_seq = b"\x1b]2;remote-tab-title\x07";
+    output.lock().unwrap().push_back(PtyRead {
+        bytes: title_seq.to_vec(),
+        next: title_seq.len() as u64,
+        gap: false,
+        replay_prelude: Vec::new(),
+        status: PtyStatus::Running,
+        program_status: None,
+        agent: None,
+        focus_owned: false,
+    });
+    if let Some(wake) = wake.lock().unwrap().clone() {
+        wake();
+    }
+    wait_for(|| {
+        base.controller
+            .latest()
+            .is_some_and(|view| view.title == "remote-tab-title")
+    });
+    assert!(
+        base.controller.latest().unwrap().frame.is_none(),
+        "unfocused terminal must remain frame-free after background title update"
+    );
+
+    // 2. Pressing the confirm button sends explicit focus and switches to rendering.
+    core.component_event(btn, nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    let _ = core.commit();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        core.run_component_tasks();
+        let _ = core.commit();
+        if focus_calls.load(Ordering::Acquire) == 1
+            && base
+                .controller
+                .latest()
+                .is_some_and(|view| view.focus_owned && view.frame.is_some())
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "confirming focus did not switch terminal to rendering"
+        );
+        std::thread::sleep(Duration::from_millis(16));
+    }
+
+    // 3. Another client claiming focus demotes this client back to standby and re-shows button.
+    focused.store(false, Ordering::Release);
+    output.lock().unwrap().push_back(PtyRead {
+        bytes: Vec::new(),
+        next: title_seq.len() as u64 + 5,
+        gap: false,
+        replay_prelude: Vec::new(),
+        status: PtyStatus::Running,
+        program_status: None,
+        agent: None,
+        focus_owned: false,
+    });
+    if let Some(wake) = wake.lock().unwrap().clone() {
+        wake();
+    }
+    let mut remounted_btn = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit()
+            && find_confirm(&batch).is_some()
+        {
+            remounted_btn = true;
+        }
+        if remounted_btn
+            && base
+                .controller
+                .latest()
+                .is_some_and(|view| !view.focus_owned && view.frame.is_none())
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "losing focus did not demote terminal back to unfocused confirm overlay"
+        );
+        std::thread::sleep(Duration::from_millis(16));
+    }
 }

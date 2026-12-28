@@ -145,6 +145,8 @@ pub struct TerminalView {
     pub clipboard: Option<(u64, String)>,
     /// Owner value: a new launch/attach observation is admissible right now.
     pub can_start: bool,
+    /// Whether this observing connection owns explicit terminal focus and resize custody.
+    pub focus_owned: bool,
 }
 
 enum Command {
@@ -169,6 +171,11 @@ enum Command {
     Resize {
         generation: u64,
         size: TerminalSize,
+        applied: Completion,
+    },
+    Focus {
+        generation: u64,
+        size: Option<TerminalSize>,
         applied: Completion,
     },
     Select {
@@ -302,6 +309,7 @@ impl TerminalController {
                 requested_colors: worker_colors,
                 capture_pending: false,
                 state: TerminalState::Idle,
+                focus_owned: true,
                 detail: None,
                 no_process: false,
                 title: String::new(),
@@ -563,6 +571,28 @@ impl TerminalController {
         Ok(result)
     }
 
+    /// Explicitly claim focus/resize custody for this terminal observation.
+    pub fn claim_focus(
+        &self,
+        generation: u64,
+        size: Option<TerminalSize>,
+    ) -> Result<AppliedResult, String> {
+        self.fence(generation)?;
+        let id = OperationId {
+            mount: 0,
+            generation,
+            epoch: 0,
+            sequence: 0,
+        };
+        let (applied, result) = Completion::channel(id);
+        self.send(Command::Focus {
+            generation,
+            size,
+            applied,
+        })?;
+        Ok(result)
+    }
+
     pub fn select(
         &self,
         id: OperationId,
@@ -702,6 +732,7 @@ struct Worker {
     capture_pending: bool,
     requested_colors: Arc<Mutex<Option<[[u8; 3]; 2]>>>,
     state: TerminalState,
+    focus_owned: bool,
     detail: Option<String>,
     no_process: bool,
     title: String,

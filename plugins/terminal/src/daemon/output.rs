@@ -136,6 +136,7 @@ impl OutputStream {
         lane: &PtyLane,
         scope: &LeaseScope,
         request: WirePtyOutputAttach,
+        initial_focus_owned: bool,
     ) -> Result<Self, BackendError> {
         scope
             .check()
@@ -179,6 +180,7 @@ impl OutputStream {
                     status: WirePtyStatus::Starting,
                     program_status: None,
                     agent: None,
+                    focus_owned: initial_focus_owned,
                 },
             }),
             credit: Notify::new(),
@@ -342,6 +344,7 @@ impl OutputStream {
             status: WirePtyStatus::Running,
             program_status: None,
             agent: None,
+            focus_owned: inbox.metadata.focus_owned,
         };
         match message {
             OutputEvent::Ready {
@@ -392,6 +395,7 @@ impl OutputStream {
         inbox.cursor = output.next;
         output.agent = inbox.metadata.agent.clone();
         output.program_status = inbox.metadata.program_status.clone();
+        output.focus_owned = inbox.metadata.focus_owned;
         // Status can precede the output tail. Only End settles the VT parser.
         if inbox.ended {
             output.status = inbox.metadata.status.clone();

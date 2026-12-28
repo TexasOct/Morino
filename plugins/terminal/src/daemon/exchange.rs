@@ -5,12 +5,13 @@ use morino_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
     pty::{
-        OPERATION_PTY_CLOSE, OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING,
-        OPERATION_PTY_OUTPUT_ATTACH, OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, OPERATION_PTY_READ,
-        OPERATION_PTY_RESIZE, OPERATION_PTY_STAGE_IMAGE, WirePtyAgent, WirePtyAgentKind,
-        WirePtyListReply, WirePtyListRequest, WirePtyLookup, WirePtyMapping, WirePtyOpen,
-        WirePtyOutput, WirePtyOutputAttach, WirePtyOutputGrant, WirePtyRead, WirePtyResize,
-        WirePtySize, WirePtyStageImage, WirePtyStagedImage, WirePtyTarget,
+        OPERATION_PTY_CLOSE, OPERATION_PTY_FOCUS, OPERATION_PTY_LIST, OPERATION_PTY_LOOKUP,
+        OPERATION_PTY_MAPPING, OPERATION_PTY_OUTPUT_ATTACH,
+        OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, OPERATION_PTY_READ, OPERATION_PTY_RESIZE,
+        OPERATION_PTY_STAGE_IMAGE, WirePtyAgent, WirePtyAgentKind, WirePtyFocus, WirePtyListReply,
+        WirePtyListRequest, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput,
+        WirePtyOutputAttach, WirePtyOutputGrant, WirePtyRead, WirePtyResize, WirePtySize,
+        WirePtyStageImage, WirePtyStagedImage, WirePtyTarget,
     },
 };
 use serde::Serialize;
@@ -133,6 +134,7 @@ fn attach_output(
 
 pub enum Control {
     Resize(WirePtySize),
+    Focus(Option<WirePtySize>),
     Close,
 }
 
@@ -152,6 +154,7 @@ impl Control {
                 OPERATION_PTY_RESIZE,
                 encode(WirePtyResize { target, size })?,
             ),
+            Self::Focus(size) => (OPERATION_PTY_FOCUS, encode(WirePtyFocus { target, size })?),
             Self::Close => (OPERATION_PTY_CLOSE, encode(target)?),
         };
         let sequence = requests.reserve_request()?.sequence;

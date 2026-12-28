@@ -822,6 +822,7 @@ fn osc_0_and_2_title_updates_propagate_live_from_pty_to_tab_presentation() {
                 replay_prelude: Vec::new(),
                 program_status: None,
                 agent: None,
+                focus_owned: true,
             });
             if let Some(wake) = self.wake.lock().unwrap().clone() {
                 wake();

@@ -73,12 +73,13 @@ pub(super) async fn serve(
     };
     let initial = state
         .pty
-        .read_limit(
+        .read_limit_for_origin(
             &lease.workspace,
             &lease.service,
             lease.terminal,
             lease.cursor,
             0,
+            Some(lease.origin),
         )
         .map_err(|_| anyhow!("PTY output source unavailable"))?;
     let cursor = lease.cursor.max(initial.first);
@@ -299,12 +300,13 @@ async fn pump(
         }
         let output = state
             .pty
-            .read_limit(
+            .read_limit_for_origin(
                 &lease.workspace,
                 &lease.service,
                 lease.terminal,
                 cursor,
                 available.min(16 << 10),
+                Some(lease.origin),
             )
             .map_err(|_| anyhow!("PTY output source unavailable"))?;
         let new_metadata = serde_json::to_vec(&WirePtyOutputMetadata {
@@ -316,6 +318,7 @@ async fn pump(
                 None
             },
             agent: output.agent,
+            focus_owned: output.focus_owned,
         })?;
         if new_metadata != metadata {
             send(lane, lease, OutputMessage::Metadata(new_metadata.clone())).await?;

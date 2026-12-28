@@ -122,16 +122,19 @@ export function SourceEditor(props: {
   let currentText = "";
   let currentEditable = true;
   let adoptedSessionKey: string | null = null;
+  let adoptedIncarnation: number | null | undefined = undefined;
   let adoptedId: number | null = null;
   let adoptedSource: unknown = null;
   let adoptedAuthority: number | null = null;
   let adoptedProposal: RawProposal | null = null;
   let caret: RawSelection = { anchor: 0, head: 0 };
   let lastEmitted: EmittedState | null = null;
+  let lastRejectedId: number | null = null;
 
-  const emitChanged = (nextText: string, marked: boolean) => {
+  const emitChanged = (nextText: string, marked: boolean, force = false) => {
     if (adoptedId === null) return;
     if (
+      !force &&
       lastEmitted &&
       lastEmitted.requestId === adoptedId &&
       lastEmitted.text === nextText &&
@@ -215,61 +218,82 @@ export function SourceEditor(props: {
   // microtask so NSH does not re-run the reactive graph inside this effect.
   effect(() => {
     const key = props.sessionKeyJson();
-    if (key !== adoptedSessionKey) {
+    const comp = props.composer();
+    const nextIncarnation = comp.incarnation ?? null;
+    const sessionChanged = key !== adoptedSessionKey;
+    const incarnationChanged = nextIncarnation !== adoptedIncarnation;
+    if (sessionChanged || incarnationChanged) {
       adoptedSessionKey = key;
+      adoptedIncarnation = nextIncarnation;
       adoptedId = null;
       adoptedSource = null;
       adoptedAuthority = null;
       adoptedProposal = null;
       lastEmitted = null;
-      queueMicrotask(() => {
-        if (adoptedSessionKey === key && currentText.length === 0) {
-          measuredHeight.set(null);
-          scrollOffsetY = 0;
-          scrollRef?.scrollTo({ y: 0, animated: false });
-        }
-      });
+      lastRejectedId = null;
+      if (sessionChanged) {
+        queueMicrotask(() => {
+          if (adoptedSessionKey === key && currentText.length === 0) {
+            measuredHeight.set(null);
+            scrollOffsetY = 0;
+            scrollRef?.scrollTo({ y: 0, animated: false });
+          }
+        });
+      }
     }
 
-    const raw = props.composer().proposalJson;
+    const raw = comp.proposalJson;
     if (composing()) return;
     const parsed = parseJson(raw) as RawProposal | null;
     const req = parsed?.request;
     if (!parsed || !req || typeof req.request_id !== "number") return;
     if (adoptedId === req.request_id) return;
 
-    // Predecessor race check: protect intervening user edits against a stale proposal.
+    // Predecessor race check: only reject genuine intervening edits against the
+    // exact confirmed owner (`adoptedId === predId`). Defer off the reactive
+    // effect and deduplicate per request_id so rejection can never spin-loop.
     if (adoptedId !== null && Array.isArray(parsed.predecessor)) {
       const [predId, predSnap] = parsed.predecessor;
       if (
-        adoptedId !== predId ||
-        currentText !== predSnap.text ||
-        currentEditable !== predSnap.editable
+        adoptedId === predId &&
+        (currentText !== predSnap.text || currentEditable !== predSnap.editable)
       ) {
-        emitChanged(currentText, false);
-        forwardNativeEvent(
-          key,
-          "editor",
-          {
-            kind: "Rejected",
-            request_id: req.request_id,
-            current: {
-              text: currentText,
-              selection: caret,
-              editable: currentEditable,
+        const rejectedId = req.request_id;
+        if (lastRejectedId === rejectedId) return;
+        lastRejectedId = rejectedId;
+        const snapshotText = currentText;
+        const snapshotCaret = caret;
+        const snapshotEditable = currentEditable;
+        const rejectedSource = parsed.source ?? null;
+        const rejectedAuthority =
+          typeof parsed.authority_request === "number"
+            ? parsed.authority_request
+            : null;
+        queueMicrotask(() => {
+          emitChanged(snapshotText, false, true);
+          forwardNativeEvent(
+            key,
+            "editor",
+            {
+              kind: "Rejected",
+              request_id: rejectedId,
+              current: {
+                text: snapshotText,
+                selection: snapshotCaret,
+                editable: snapshotEditable,
+              },
+              source: rejectedSource,
+              authority_request: rejectedAuthority,
+              marked: false,
             },
-            source: parsed.source ?? null,
-            authority_request:
-              typeof parsed.authority_request === "number"
-                ? parsed.authority_request
-                : null,
-            marked: false,
-          },
-          props.host,
-        );
+            props.host,
+          );
+        });
         return;
       }
     }
+
+    lastRejectedId = null;
 
     const nextText = typeof req.text === "string" ? req.text : "";
     const nextEditable = req.editable !== false;

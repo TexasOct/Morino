@@ -57,10 +57,10 @@ struct Projector {
 }
 
 impl Projector {
-    fn new(scope: (ServiceId, Option<u64>), locale: &SessionLocale) -> Self {
+    fn new(scope: (ServiceId, Option<u64>), locale: &SessionLocale, namespace: u64) -> Self {
         Self {
             scope,
-            namespace: rows::next_namespace(),
+            namespace,
             presentation: Presentation::default(),
             groups: ActivityGroups::default(),
             locale: locale.clone(),
@@ -78,6 +78,7 @@ impl Projector {
 
 pub struct Transcripts {
     projectors: HashMap<SessionKey, Projector>,
+    local_only_namespaces: HashMap<SessionKey, u64>,
     locale: SessionLocale,
     capture_viewports: bool,
 }
@@ -86,6 +87,7 @@ impl Default for Transcripts {
     fn default() -> Self {
         Self {
             projectors: HashMap::new(),
+            local_only_namespaces: HashMap::new(),
             locale: SessionLocale::new(SupportedLocale::default()),
             capture_viewports: false,
         }
@@ -104,10 +106,12 @@ impl Transcripts {
 
     pub fn clear(&mut self) {
         self.projectors.clear();
+        self.local_only_namespaces.clear();
     }
 
     pub fn remove(&mut self, key: &SessionKey) {
         self.projectors.remove(key);
+        self.local_only_namespaces.remove(key);
     }
 
     pub fn estimated_bytes(&self, key: &SessionKey) -> usize {
@@ -414,11 +418,9 @@ impl Transcripts {
                     confirmed_local_ids.push(local.id.clone());
                     continue;
                 }
-                // Fallback for legacy daemons that do not echo client_message_id.
-                if matches!(
-                    local.state,
-                    crate::controller::LocalDeliveryState::DeliveredAwaitingEcho
-                ) {
+                // Fallback for echoes without client_message_id (legacy daemons or
+                // early stream echoes arriving before DeliveryReceipt).
+                if local.state.is_sending_like() {
                     let expected_text = local.text.trim();
                     let expected_images = local.images.len();
                     let matched_idx = visible_user_indices
@@ -526,6 +528,11 @@ impl Transcripts {
             return (base_rows, join, confirmed_local_ids);
         }
         let mut combined = (*base_rows).clone();
+        let has_user_row = combined
+            .iter()
+            .any(|row| row.presentation == rows::RowPresentation::User);
+        let mut prepend_rows = Vec::new();
+        let mut append_rows = Vec::new();
         for (local, (src_key, disp_key)) in remaining_locals {
             let delivery_state = match &local.state {
                 crate::controller::LocalDeliveryState::QueuedBehindActive
@@ -559,8 +566,17 @@ impl Transcripts {
                 local.created_at_ms,
                 &projector.locale,
             );
-            combined.push(row);
+            if local.state.is_sending_like() && local.baseline_user_count == 0 && !has_user_row {
+                prepend_rows.push(row);
+            } else {
+                append_rows.push(row);
+            }
         }
+        if !prepend_rows.is_empty() {
+            prepend_rows.extend(combined);
+            combined = prepend_rows;
+        }
+        combined.extend(append_rows);
         (Arc::new(combined), join, confirmed_local_ids)
     }
 
@@ -571,31 +587,30 @@ impl Transcripts {
         key: &SessionKey,
         local_messages: &[crate::controller::LocalMessageView],
     ) -> (Arc<Vec<TranscriptRow>>, u64) {
-        let namespace = self
-            .projectors
-            .get(key)
-            .map(|p| p.namespace)
-            .unwrap_or_else(rows::next_namespace);
+        let namespace = if let Some(projector) = self.projectors.get(key) {
+            projector.namespace
+        } else {
+            *self
+                .local_only_namespaces
+                .entry(key.clone())
+                .or_insert_with(rows::next_namespace)
+        };
         let locale = self.locale.clone();
         let rows: Vec<TranscriptRow> = local_messages
             .iter()
             .enumerate()
             .map(|(idx, local)| {
-                let disp_key = self
-                    .projectors
-                    .get(key)
-                    .map(|_| {
-                        // Reuse projector key allocation only when already initialized.
+                let (src_key, disp_key) = if let Some(projector) = self.projectors.get_mut(key) {
+                    let (src, disp) = projector.presentation.reserve_client_key(&local.id);
+                    (src.0, disp)
+                } else {
+                    (
+                        u64::MAX.saturating_sub(idx as u64 * 2 + 1),
                         crate::message::presentation::DisplayKey(
                             u64::MAX.saturating_sub(idx as u64 * 2),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        crate::message::presentation::DisplayKey(
-                            u64::MAX.saturating_sub(idx as u64 * 2),
-                        )
-                    });
-                let src_key = u64::MAX.saturating_sub(idx as u64 * 2 + 1);
+                        ),
+                    )
+                };
                 let delivery_state = match &local.state {
                     crate::controller::LocalDeliveryState::QueuedBehindActive
                     | crate::controller::LocalDeliveryState::Sending
@@ -773,12 +788,18 @@ impl Transcripts {
     ) -> &mut Projector {
         let scope = (service.clone(), identity);
         let locale = self.locale.clone();
+        let fallback_ns = &mut self.local_only_namespaces;
         let projector = self
             .projectors
             .entry(snapshot.key.clone())
-            .or_insert_with(|| Projector::new(scope.clone(), &locale));
+            .or_insert_with(|| {
+                let ns = fallback_ns
+                    .remove(&snapshot.key)
+                    .unwrap_or_else(rows::next_namespace);
+                Projector::new(scope.clone(), &locale, ns)
+            });
         if projector.scope != scope {
-            *projector = Projector::new(scope, &locale);
+            *projector = Projector::new(scope, &locale, rows::next_namespace());
         }
         projector
     }

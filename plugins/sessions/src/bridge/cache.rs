@@ -3,12 +3,26 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use morino_api::{SessionKey, WorkspaceKey};
 
 use super::{BridgeRuntime, projection, types};
+
+static NEXT_META_REV: AtomicU64 = AtomicU64::new(1);
+static NEXT_TRANSCRIPT_REV: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn next_meta_rev() -> u64 {
+    NEXT_META_REV.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(super) fn next_transcript_rev() -> u64 {
+    NEXT_TRANSCRIPT_REV.fetch_add(1, Ordering::Relaxed)
+}
 
 pub(super) struct CachedSessionEntry {
     pub(super) source_publication: u64,
@@ -95,10 +109,7 @@ pub(super) fn refresh_cache(
                     (Vec::new(), HashMap::new())
                 }
             });
-            let next_rev = prev
-                .as_ref()
-                .map(|entry| entry.transcript_rev.wrapping_add(1).max(1))
-                .unwrap_or(1);
+            let next_rev = next_transcript_rev();
             (Arc::new(projected), next_rev, images)
         };
 
@@ -119,8 +130,7 @@ pub(super) fn refresh_cache(
             projection::project_session_meta(rt, &key, transcript_rev, rows.len() as u32);
         let meta_rev = match prev.as_ref() {
             Some(entry) if entry.meta == meta => entry.meta_rev,
-            Some(entry) => entry.meta_rev.wrapping_add(1).max(1),
-            None => 1,
+            _ => next_meta_rev(),
         };
         if let Some(vcs) = meta.vcs.clone() {
             vcs_by_workspace.insert(key.workspace.clone(), vcs);

@@ -20,13 +20,22 @@ impl ComposerReclaim<'_> {
         match self {
             Self::Retired { host, published } => {
                 // A frame can still have the revocation effects queued in a batch.
-                host.retired.get_untracked()
-                    && !published
-                        .iter()
-                        .any(|row| row.key == host.id.key && row.incarnation == host.id.incarnation)
-                    && host.model.with_untracked(|model| model.sessions.is_empty())
-                    && !host.composer.editor_request().editable
-                    && !host.composer.retention_pending()
+                // Unmounted retired hosts (e.g. after an incarnation transition)
+                // can never receive a native revocation callback; reclaim them
+                // once no worker-side receipts or IME composition remain.
+                let host_gone = !published
+                    .iter()
+                    .any(|row| row.key == host.id.key && row.incarnation == host.id.incarnation)
+                    && host.model.with_untracked(|model| model.sessions.is_empty());
+                if !host.retired.get_untracked() || !host_gone {
+                    return false;
+                }
+                if !host.is_mounted() {
+                    !host.composer.composing().get_untracked()
+                        && !host.composer.has_worker_pending()
+                } else {
+                    !host.composer.editor_request().editable && !host.composer.retention_pending()
+                }
             }
             Self::SoftLimit { host, required } => {
                 host.live()

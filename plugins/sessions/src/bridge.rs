@@ -440,19 +440,21 @@ impl SessionReader {
             return entry;
         }
         if in_matching_engine()
-            && let Some((rows, rev, meta)) = with_runtime(|rt| {
+            && let Some((rows, rev, meta_rev, meta)) = with_runtime(|rt| {
+                commands::ensure_composer_for_session(rt, key);
                 let rows = rt.binding.window.store.with_untracked(|store| {
                     store
                         .row(key)
                         .map(|row| projection::project_transcript_rows(&row.transcript))
                         .unwrap_or_default()
                 });
-                let rev = self.last_transcript_rev.wrapping_add(1).max(1);
+                let rev = cache::next_transcript_rev();
+                let meta_rev = cache::next_meta_rev();
                 let meta = projection::project_session_meta(rt, key, rev, rows.len() as u32);
-                (Arc::new(rows), rev, meta)
+                (Arc::new(rows), rev, meta_rev, meta)
             })
         {
-            return (meta, self.last_meta_rev.wrapping_add(1).max(1), rev, rows);
+            return (meta, meta_rev, rev, rows);
         }
         BRIDGE_CACHE.with(|slot| {
             let cache = slot.borrow();
@@ -501,6 +503,7 @@ impl SessionReader {
         }
         if in_matching_engine()
             && let Some(meta) = with_runtime(|rt| {
+                commands::ensure_composer_for_session(rt, key);
                 let row_count = rt.binding.window.store.with_untracked(|store| {
                     store
                         .row(key)
@@ -555,7 +558,7 @@ impl SessionReader {
             return maybe_meta;
         }
         let meta = self.meta();
-        self.last_meta_rev = self.last_meta_rev.wrapping_add(1).max(1);
+        self.last_meta_rev = cache::next_meta_rev();
         Some(meta)
     }
 

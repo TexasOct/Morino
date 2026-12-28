@@ -398,6 +398,17 @@ impl Composer {
         });
     }
 
+    /// Whether this host still owns unresolved worker-side receipts or edits.
+    pub fn has_worker_pending(&self) -> bool {
+        !self.edits.with_untracked(Vec::is_empty)
+            || !self.applied_edits.with_untracked(Vec::is_empty)
+            || !self.binding_acks.with_untracked(Vec::is_empty)
+            || self.awaiting_submission.get_untracked().is_some()
+            || self.awaiting_stop.get_untracked().is_some()
+            || self.awaiting_queue.get_untracked().is_some()
+            || self.settings_awaiting.get_untracked().is_some()
+    }
+
     /// Whether this host still owns unresolved native or worker custody.
     /// This is observation only: absence of a model row is not cancellation.
     pub fn retention_pending(&self) -> bool {
@@ -858,6 +869,7 @@ impl Composer {
             retry_binding_acks(port.as_ref(), self.binding_acks, self.edits, self.model);
         }
         self.sync_editor();
+        self.flush_send();
     }
 
     fn composition_from_source(&self, source: Source, text: String, active: bool) {

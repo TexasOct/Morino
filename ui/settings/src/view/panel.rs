@@ -1938,12 +1938,12 @@ mod tests {
                         },
                         check: Some(Rc::new(|| {})),
                         primary: Some(UpdateAction {
-                            label: MessageId::SettingsUpdatesDownload.into(),
+                            label: MessageId::SettingsUpdatesInstallRestart.into(),
                             run: Rc::new(|| {}),
                         }),
                         ..Default::default()
                     },
-                    "Download Update",
+                    "Update and Restart",
                     false,
                     None,
                 ),
@@ -2003,7 +2003,7 @@ mod tests {
                         }),
                         ..Default::default()
                     },
-                    "Install and Restart",
+                    "Update and Restart",
                     false,
                     None,
                 ),

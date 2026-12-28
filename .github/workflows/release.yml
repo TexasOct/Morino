@@ -367,6 +367,8 @@ jobs:
       - name: 'Phase 2: Build and package Android APK'
         env:
           MORINO_BUNDLE_ID: app.morino.client
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+          MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
           MORINO_ANDROID_KEYSTORE_BASE64: ${{ secrets.MORINO_ANDROID_KEYSTORE_BASE64 }}
           MORINO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MORINO_ANDROID_KEYSTORE_PASSWORD }}
           MORINO_ANDROID_KEY_ALIAS: ${{ secrets.MORINO_ANDROID_KEY_ALIAS }}
@@ -410,6 +412,8 @@ jobs:
       - name: 'Phase 2: Build and package iOS app'
         env:
           MORINO_BUNDLE_ID: app.morino.client
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+          MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
           MORINO_IOS_SIGN_IDENTITY: ${{ vars.MORINO_IOS_SIGN_IDENTITY }}
           MORINO_IOS_CERTIFICATE_P12_BASE64: ${{ secrets.MORINO_IOS_CERTIFICATE_P12_BASE64 }}
           MORINO_IOS_CERTIFICATE_PASSWORD: ${{ secrets.MORINO_IOS_CERTIFICATE_PASSWORD }}

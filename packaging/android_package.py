@@ -11,12 +11,22 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "target/distribution/morino-only/android-arm64"
 DEFAULT_BUNDLE_ID = "app.morino.client"
 DEFAULT_ABI = "arm64-v8a"
+GITHUB_REPO = "TexasOct/Morino"
+NIGHTLY_MANIFEST_URL = (
+    f"https://github.com/{GITHUB_REPO}/releases/download/nightly/latest.json"
+)
+ABI_TO_ARCH = {
+    "arm64-v8a": "aarch64",
+    "armeabi-v7a": "arm",
+    "x86_64": "x86_64",
+}
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"][
     "package"
 ]["version"]
@@ -106,6 +116,38 @@ def write_checksums(out_dir: Path, artifact_names: list[str]) -> dict[str, str]:
     return digests
 
 
+def resolve_version_code(env: dict[str, str]) -> int:
+    raw = env.get("MORINO_ANDROID_VERSION_CODE", "").strip()
+    if raw:
+        code = int(raw)
+        if code <= 0 or code > 2_100_000_000:
+            raise RuntimeError(f"Invalid MORINO_ANDROID_VERSION_CODE: {code}")
+        return code
+    return int(time.time() // 60)
+
+
+def apply_updater_config_to_nsh_json(nsh_json_path: Path, env: dict[str, str]) -> bytes | None:
+    """Temporarily inject OTA publicKey and nightly channel into `nsh.json`.
+
+    Returns the original raw bytes so callers restore exact bytes in `finally:`.
+    """
+    raw_keys = env.get("MORINO_OTA_PUBLIC_KEYS", "")
+    keys = [key.strip() for key in raw_keys.split(",") if key.strip()]
+    if not keys or not nsh_json_path.is_file():
+        return None
+    original = nsh_json_path.read_bytes()
+    doc = json.loads(original.decode("utf-8"))
+    updater = dict(doc.get("updater") or {})
+    updater.setdefault("github", GITHUB_REPO)
+    updater["publicKey"] = keys[0]
+    channels = dict(updater.get("channels") or {})
+    channels["nightly"] = NIGHTLY_MANIFEST_URL
+    updater["channels"] = channels
+    doc["updater"] = updater
+    nsh_json_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return original
+
+
 def build_package_command(
     nsh_bin: str,
     entry: Path,
@@ -115,6 +157,7 @@ def build_package_command(
     abi: str,
     keystore_path: Path | None = None,
     key_alias: str | None = None,
+    version_code: int | None = None,
 ) -> list[str]:
     cmd = [
         nsh_bin,
@@ -133,6 +176,8 @@ def build_package_command(
         "--app-version",
         version,
     ]
+    if version_code is not None:
+        cmd.extend(["--build", str(version_code)])
     if keystore_path is not None:
         if not key_alias:
             raise RuntimeError("key_alias is required when keystore_path is set")
@@ -154,6 +199,9 @@ def package_android(
     resolved_bundle_id = (
         (bundle_id or environ.get("MORINO_BUNDLE_ID", "")).strip() or DEFAULT_BUNDLE_ID
     )
+    updater_version = environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or version
+    version_code = resolve_version_code(environ)
+    arch = ABI_TO_ARCH.get(abi, abi)
     keystore_cfg = resolve_keystore_config(environ)
     signing_mode = "release" if keystore_cfg is not None else "debug"
     commit, dirty = git_source_info(root) if run_cmd is None else (
@@ -164,7 +212,9 @@ def package_android(
     resolved_nsh = nsh_bin or find_nsh()
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    target_apk_name = f"Morino-{version}-android-arm64.apk"
+    target_apk_name = f"Morino-{version}-android-{arch}.apk"
+    entry_dir = root / "apps/morino-client"
+    nsh_json_path = entry_dir / "nsh.json"
 
     with tempfile.TemporaryDirectory(prefix="morino-android-pkg-") as tmp:
         tmp_path = Path(tmp)
@@ -182,15 +232,17 @@ def package_android(
                 base64.b64decode(keystore_cfg["keystore_b64"], validate=True),
             )
             nsh_env["NSH_KEYSTORE_PASSWORD"] = keystore_cfg["keystore_password"]
+        original_nsh_json = apply_updater_config_to_nsh_json(nsh_json_path, environ)
         cmd = build_package_command(
             nsh_bin=resolved_nsh,
-            entry=root / "apps/morino-client",
+            entry=entry_dir,
             stage_dir=nsh_stage,
             bundle_id=resolved_bundle_id,
-            version=version,
+            version=updater_version,
             abi=abi,
             keystore_path=keystore_path,
             key_alias=keystore_cfg["key_alias"] if keystore_cfg else None,
+            version_code=version_code,
         )
         try:
             exec_cmd(cmd, cwd=root, e=nsh_env)
@@ -207,6 +259,8 @@ def package_android(
             dest = out_dir / target_apk_name
             shutil.copy2(selected_apk, dest)
         finally:
+            if original_nsh_json is not None:
+                nsh_json_path.write_bytes(original_nsh_json)
             if keystore_path is not None and keystore_path.exists():
                 keystore_path.unlink()
 
@@ -219,6 +273,8 @@ def package_android(
         "target": "android-arm64",
         "abi": abi,
         "version": version,
+        "updater_version": updater_version,
+        "version_code": version_code,
         "bundle_id": resolved_bundle_id,
         "signing_mode": signing_mode,
         "artifacts": digests,

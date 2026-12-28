@@ -27,9 +27,35 @@ import apple_icons
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "target/distribution/morino-only/ios-arm64"
 DEFAULT_BUNDLE_ID = "app.morino.client"
+GITHUB_REPO = "TexasOct/Morino"
+NIGHTLY_MANIFEST_URL = (
+    f"https://github.com/{GITHUB_REPO}/releases/download/nightly/latest.json"
+)
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"][
     "package"
 ]["version"]
+
+
+def apply_updater_config_to_nsh_json(nsh_json_path: Path, env: dict[str, str]) -> bytes | None:
+    """Temporarily inject OTA publicKey and nightly channel into `nsh.json`.
+
+    Returns the original raw bytes so callers restore exact bytes in `finally:`.
+    """
+    raw_keys = env.get("MORINO_OTA_PUBLIC_KEYS", "")
+    keys = [key.strip() for key in raw_keys.split(",") if key.strip()]
+    if not keys or not nsh_json_path.is_file():
+        return None
+    original = nsh_json_path.read_bytes()
+    doc = json.loads(original.decode("utf-8"))
+    updater = dict(doc.get("updater") or {})
+    updater.setdefault("github", GITHUB_REPO)
+    updater["publicKey"] = keys[0]
+    channels = dict(updater.get("channels") or {})
+    channels["nightly"] = NIGHTLY_MANIFEST_URL
+    updater["channels"] = channels
+    doc["updater"] = updater
+    nsh_json_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return original
 
 IOS_SIGNING_ENV_KEYS = (
     "MORINO_IOS_SIGN_IDENTITY",
@@ -268,6 +294,7 @@ def package_ios(
     resolved_bundle_id = (
         (bundle_id or environ.get("MORINO_BUNDLE_ID", "")).strip() or DEFAULT_BUNDLE_ID
     )
+    updater_version = environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or version
     signing_cfg = resolve_ios_signing_config(environ)
     signing_mode = "signed-ipa" if signing_cfg is not None else "unsigned-ipa"
     commit, dirty = git_source_info(root) if run_cmd is None else (
@@ -279,6 +306,8 @@ def package_ios(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     target_name = f"Morino-{version}-ios-arm64.ipa"
+    entry_dir = root / "apps/morino-client"
+    nsh_json_path = entry_dir / "nsh.json"
 
     with tempfile.TemporaryDirectory(prefix="morino-ios-pkg-") as tmp:
         tmp_path = Path(tmp)
@@ -292,6 +321,7 @@ def package_ios(
         keychain_path: Path | None = None
         previous_keychains: list[str] = []
         profile_path: Path | None = None
+        original_nsh_json = None
         try:
             if signing_cfg is not None:
                 profile_path = tmp_path / "embedded.mobileprovision"
@@ -305,12 +335,13 @@ def package_ios(
                     signing_cfg["p12_password"],
                     security_run=security_run,
                 )
+            original_nsh_json = apply_updater_config_to_nsh_json(nsh_json_path, environ)
             cmd = build_package_command(
                 nsh_bin=resolved_nsh,
-                entry=root / "apps/morino-client",
+                entry=entry_dir,
                 stage_dir=nsh_stage,
                 bundle_id=resolved_bundle_id,
-                version=version,
+                version=updater_version,
                 signing_identity=signing_cfg["identity"] if signing_cfg else None,
                 profile_path=profile_path,
                 icon_path=apple_icons.ICON_BUNDLE,
@@ -340,6 +371,8 @@ def package_ios(
                 )
                 package_unsigned_ipa(apps[0], dest)
         finally:
+            if original_nsh_json is not None:
+                nsh_json_path.write_bytes(original_nsh_json)
             if profile_path is not None and profile_path.exists():
                 profile_path.unlink()
             cleanup_temp_keychain(keychain_path, previous_keychains, security_run=security_run)
@@ -352,6 +385,7 @@ def package_ios(
         "source_dirty": dirty,
         "target": "ios-arm64",
         "version": version,
+        "updater_version": updater_version,
         "bundle_id": resolved_bundle_id,
         "signing_mode": signing_mode,
         "artifacts": digests,

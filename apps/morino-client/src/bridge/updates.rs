@@ -6,9 +6,35 @@ use nsh_core::prelude::*;
 
 use crate::updates::{Status, Updates};
 
+/// One updater command dispatched from Rust Settings to an external platform
+/// updater driver (Android `nsh/updater`).
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct UpdateExternalCommand {
+    /// `checkNow | updateAndRestart | cancel | remindLater | openPage | setAutomatic | setNightlyChannel`.
+    pub command: String,
+    /// Optional boolean payload (`setAutomatic`, `setNightlyChannel`).
+    pub value: Option<bool>,
+}
+
 thread_local! {
     static UPDATES: RefCell<Option<Rc<Updates>>> = const { RefCell::new(None) };
     static ATTACHED_SETTINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static UPDATE_SIGNAL: RefCell<Option<Signal<UpdateSnapshot>>> = const { RefCell::new(None) };
+    static EXTERNAL_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static EXTERNAL_LISTENERS: RefCell<Vec<(u64, Callback<UpdateExternalCommand>)>> =
+        const { RefCell::new(Vec::new()) };
+    static NEXT_EXTERNAL_LISTENER_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+fn emit_external_command(command: &'static str, value: Option<bool>) {
+    let listeners: Vec<Callback<UpdateExternalCommand>> =
+        EXTERNAL_LISTENERS.with(|list| list.borrow().iter().map(|(_, cb)| cb.clone()).collect());
+    for listener in listeners {
+        listener.post(UpdateExternalCommand {
+            command: command.to_owned(),
+            value,
+        });
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -22,20 +48,36 @@ fn checkpoint_before_update_install() {
     crate::core::process::flush_preferences(std::time::Duration::from_millis(500));
 }
 
+#[cfg(target_os = "macos")]
+fn install_release(updates: &Updates, id: crate::updates::ReleaseId) -> bool {
+    updates.mark_opening(id);
+    checkpoint_before_update_install();
+    let Ok(staged) = updates.stage_for_install(id) else {
+        updates.restore_ready_or_failed(id, true);
+        return false;
+    };
+    crate::core::install_exit::begin_install();
+    if crate::core::install_exit::commit_staged_update(staged).is_err() {
+        updates.restore_ready_or_failed(id, true);
+        return false;
+    }
+    let outcome = super::desktop::MorinoHost::finish_update();
+    let ok = matches!(
+        outcome.status,
+        super::desktop::UpdateRestartStatus::Restarting
+    );
+    if !ok {
+        updates.restore_ready_or_failed(id, false);
+    }
+    ok
+}
+
 fn install_release_action(updates: &Rc<Updates>) -> Option<Rc<dyn Fn(crate::updates::ReleaseId)>> {
     #[cfg(target_os = "macos")]
     {
         let updates = updates.clone();
         Some(Rc::new(move |id| {
-            checkpoint_before_update_install();
-            let Ok(staged) = updates.stage_for_install(id) else {
-                return;
-            };
-            crate::core::install_exit::begin_install();
-            if crate::core::install_exit::commit_staged_update(staged).is_err() {
-                return;
-            }
-            let _ = super::desktop::MorinoHost::finish_update();
+            let _ = install_release(&updates, id);
         }))
     }
     #[cfg(not(target_os = "macos"))]
@@ -177,19 +219,34 @@ impl MorinoUpdates {
     /// Starts the reactive updater stream and due-check scheduling.
     pub fn start(_cx: &mut ModuleCx) -> Signal<UpdateSnapshot> {
         let updates = service();
-        attach_to_settings_if_ready();
+        if !EXTERNAL_ACTIVE.with(|flag| flag.get()) {
+            attach_to_settings_if_ready();
+        }
         let state = global::<UpdateSnapshot>();
-        state.set(snapshot_of(&updates));
+        UPDATE_SIGNAL.with(|slot| *slot.borrow_mut() = Some(state));
+        if !EXTERNAL_ACTIVE.with(|flag| flag.get()) {
+            state.set(snapshot_of(&updates));
+        }
         let mut changes = updates.subscribe();
         let reader = updates.clone();
         spawn(async move {
             while changes.changed().await.is_ok() {
-                state.set(snapshot_of(&reader));
+                if EXTERNAL_ACTIVE.with(|flag| flag.get()) {
+                    continue;
+                }
+                let snap = snapshot_of(&reader);
+                state.set(snap);
+                #[cfg(target_os = "macos")]
+                if let Status::Ready(candidate) = reader.snapshot().status
+                    && reader.take_auto_install(candidate.id)
+                {
+                    let _ = install_release(&reader, candidate.id);
+                }
             }
         });
         let has_core_updates = crate::core::client::ClientCore::current()
             .is_some_and(|core| core.updates_service.is_some());
-        if !has_core_updates {
+        if !has_core_updates && !EXTERNAL_ACTIVE.with(|flag| flag.get()) {
             let due = updates.clone();
             drop(nsh_core::element::set_timeout(
                 std::time::Duration::from_millis(300),
@@ -199,6 +256,38 @@ impl MorinoUpdates {
             ));
         }
         state
+    }
+
+    /// Publishes an external platform updater snapshot (Android/iOS `nsh/updater`)
+    /// into the shared `MorinoUpdates` signal and Rust Settings panel.
+    pub fn sync_external(snapshot: UpdateSnapshot, _cx: &mut ModuleCx) {
+        EXTERNAL_ACTIVE.with(|flag| flag.set(true));
+        if let Some(state) = UPDATE_SIGNAL.with(|slot| *slot.borrow()) {
+            state.set(snapshot.clone());
+        }
+        if let Some(settings) =
+            crate::core::client::ClientCore::current().and_then(|core| core.settings.clone())
+        {
+            crate::core::updates::apply_external_snapshot(
+                &settings,
+                &snapshot,
+                Rc::new(emit_external_command),
+            );
+        }
+    }
+
+    /// Subscribes to commands dispatched from Rust Settings to an external
+    /// platform updater driver (Android `nsh/updater`).
+    pub fn on_external_command(#[args(command)] listener: Callback<UpdateExternalCommand>) -> Stop {
+        let id = NEXT_EXTERNAL_LISTENER_ID.with(|cell| {
+            let id = cell.get();
+            cell.set(id.wrapping_add(1).max(1));
+            id
+        });
+        EXTERNAL_LISTENERS.with(|list| list.borrow_mut().push((id, listener)));
+        Stop::new(move || {
+            EXTERNAL_LISTENERS.with(|list| list.borrow_mut().retain(|(entry, _)| *entry != id));
+        })
     }
 
     /// Reads the current updater state.
@@ -221,13 +310,28 @@ impl MorinoUpdates {
         service().set_nightly_channel(nightly)
     }
 
-    /// Downloads the currently available release.
+    /// Starts download-and-restart (or installs immediately if ready).
     pub fn download() -> bool {
-        let updates = service();
-        if let Status::Available(candidate) = updates.snapshot().status {
-            return updates.download(candidate.id);
+        Self::update_and_restart()
+    }
+
+    /// Downloads (if needed), stages, commits, and restarts the app in one click.
+    pub fn update_and_restart() -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let updates = service();
+            match updates.snapshot().status {
+                Status::Ready(candidate) => install_release(&updates, candidate.id),
+                Status::Available(candidate) | Status::DownloadFailed(candidate) => {
+                    updates.request_update_and_restart(candidate.id)
+                }
+                _ => false,
+            }
         }
-        false
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
     }
 
     /// Cancels an in-flight download for the current release.
@@ -260,30 +364,7 @@ impl MorinoUpdates {
 
     /// Stages and commits the ready update, then restarts the app.
     pub fn install_and_restart() -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            let updates = service();
-            let Status::Ready(candidate) = updates.snapshot().status else {
-                return false;
-            };
-            checkpoint_before_update_install();
-            let Ok(staged) = updates.stage_for_install(candidate.id) else {
-                return false;
-            };
-            crate::core::install_exit::begin_install();
-            if crate::core::install_exit::commit_staged_update(staged).is_err() {
-                return false;
-            }
-            let outcome = super::desktop::MorinoHost::finish_update();
-            matches!(
-                outcome.status,
-                super::desktop::UpdateRestartStatus::Restarting
-            )
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            false
-        }
+        Self::update_and_restart()
     }
 
     /// Opens the release page through the platform opener when one exists.

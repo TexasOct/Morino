@@ -42,13 +42,147 @@ pub(crate) fn attach(
     let updates = updates.clone();
     spawn(async move {
         while changes.changed().await.is_ok() {
-            settings.set_updates(view(
-                &updates,
-                changes.borrow_and_update().clone(),
-                on_install.as_ref(),
-            ));
+            let snapshot = changes.borrow_and_update().clone();
+            if let Status::Ready(candidate) = &snapshot.status
+                && let Some(install) = on_install.as_ref()
+                && updates.take_auto_install(candidate.id)
+            {
+                let id = candidate.id;
+                settings.set_updates(view(&updates, snapshot, on_install.as_ref()));
+                install(id);
+                continue;
+            }
+            settings.set_updates(view(&updates, snapshot, on_install.as_ref()));
         }
     });
+}
+
+/// Projects an external platform updater snapshot (Android `nsh/updater`) into
+/// Settings using the same one-click "Update and Restart" contract.
+pub(crate) fn apply_external_snapshot(
+    settings: &SettingsPanel,
+    snapshot: &crate::bridge::updates::UpdateSnapshot,
+    dispatch: Rc<dyn Fn(&'static str, Option<bool>)>,
+) {
+    let enabled = snapshot.status != "disabled";
+    let mut model = UpdateView {
+        automatic: snapshot.automatic,
+        nightly_channel: snapshot.nightly_channel,
+        last_success: snapshot.last_success.clone(),
+        ..UpdateView::default()
+    };
+    if enabled {
+        let d = dispatch.clone();
+        model.check = Some(Rc::new(move || d("checkNow", None)));
+        let d = dispatch.clone();
+        model.set_automatic = Some(Rc::new(move |val| d("setAutomatic", Some(val))));
+        if snapshot.nightly_channel.is_some() {
+            let d = dispatch.clone();
+            model.set_nightly_channel = Some(Rc::new(move |nightly| {
+                d("setNightlyChannel", Some(nightly))
+            }));
+        }
+    }
+    let version = snapshot.version.clone().unwrap_or_default();
+    let make_action = |label: morino_i18n::message::MessageRef, cmd: &'static str| {
+        let d = dispatch.clone();
+        UpdateAction {
+            label,
+            run: Rc::new(move || d(cmd, None)),
+        }
+    };
+    model.status = match snapshot.status.as_str() {
+        "disabled" => UpdateStatus::Disabled,
+        "idle" => UpdateStatus::Idle,
+        "checking" => UpdateStatus::Checking,
+        "upToDate" => UpdateStatus::Current,
+        "error:offline" => UpdateStatus::Offline,
+        s if s.starts_with("error") => UpdateStatus::Failed,
+        "available" => {
+            model.remind = Some(make_action(
+                MessageId::SettingsUpdatesLater.into(),
+                "remindLater",
+            ));
+            let page = snapshot
+                .can_open_page
+                .then(|| make_action(MessageId::SettingsUpdatesOpen.into(), "openPage"));
+            model.primary = if snapshot.can_install {
+                Some(make_action(
+                    MessageId::SettingsUpdatesInstallRestart.into(),
+                    "updateAndRestart",
+                ))
+            } else {
+                page
+            };
+            UpdateStatus::Release {
+                version,
+                phase: ReleasePhase::Available,
+            }
+        }
+        "downloading" => {
+            model.progress = Some(UpdateProgress {
+                downloaded_bytes: snapshot.downloaded,
+                total_bytes: snapshot.total,
+            });
+            model.primary = Some(make_action(
+                MessageId::SettingsUpdatesCancelDownload.into(),
+                "cancel",
+            ));
+            UpdateStatus::Release {
+                version,
+                phase: ReleasePhase::Downloading,
+            }
+        }
+        "ready" => {
+            model.remind = Some(make_action(
+                MessageId::SettingsUpdatesLater.into(),
+                "remindLater",
+            ));
+            let page = snapshot
+                .can_open_page
+                .then(|| make_action(MessageId::SettingsUpdatesOpen.into(), "openPage"));
+            model.primary = if snapshot.can_install {
+                Some(make_action(
+                    MessageId::SettingsUpdatesInstallRestart.into(),
+                    "updateAndRestart",
+                ))
+            } else {
+                page
+            };
+            UpdateStatus::Release {
+                version,
+                phase: ReleasePhase::Ready,
+            }
+        }
+        "opening" => UpdateStatus::Release {
+            version,
+            phase: ReleasePhase::Opening,
+        },
+        "downloadFailed" => {
+            model.remind = Some(make_action(
+                MessageId::SettingsUpdatesLater.into(),
+                "remindLater",
+            ));
+            let page = snapshot
+                .can_open_page
+                .then(|| make_action(MessageId::SettingsUpdatesOpen.into(), "openPage"));
+            if snapshot.can_install {
+                model.download_page = page;
+                model.primary = Some(make_action(
+                    MessageId::SettingsUpdatesRetry.into(),
+                    "updateAndRestart",
+                ));
+            } else {
+                model.primary = page;
+            }
+            UpdateStatus::Release {
+                version,
+                phase: ReleasePhase::DownloadFailed,
+            }
+        }
+        _ => UpdateStatus::Idle,
+    };
+    settings.set_updates(model);
 }
 
 fn view(
@@ -180,15 +314,15 @@ fn release(
         ReleasePhase::Available | ReleasePhase::DownloadFailed
             if updates.can_download(&candidate) =>
         {
-            if matches!(phase, ReleasePhase::DownloadFailed) {
+            let label = if matches!(phase, ReleasePhase::DownloadFailed) {
                 model.download_page = page;
-            }
-            Some(action(
-                MessageId::SettingsUpdatesDownload.into(),
-                |service, id| {
-                    service.download(id);
-                },
-            ))
+                MessageId::SettingsUpdatesRetry.into()
+            } else {
+                MessageId::SettingsUpdatesInstallRestart.into()
+            };
+            Some(action(label, |service, id| {
+                service.request_update_and_restart(id);
+            }))
         }
         ReleasePhase::Available | ReleasePhase::DownloadFailed => page,
     };

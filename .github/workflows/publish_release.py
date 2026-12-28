@@ -116,6 +116,7 @@ def collect(output, version, identity, commit):
     linux_tar_name = f"Morino-{version}-linux-x86_64.tar.gz"
     linux_archive = stage(linux, linux_tar_name) if (linux / linux_tar_name).is_file() else None
     mobile_provenances = []
+    android_archives = []
     for label, dirname in (("android-arm64", "android-app"), ("ios-arm64", "ios-app")):
         directory = Path("release-artifacts") / dirname
         if not directory.is_dir():
@@ -129,7 +130,9 @@ def collect(output, version, identity, commit):
         )
         require(bool(prov.get("artifacts")), f"{label} App provenance lists no artifacts")
         for name in prov["artifacts"]:
-            stage(directory, name)
+            staged = stage(directory, name)
+            if label == "android-arm64" and staged.suffix == ".apk":
+                android_archives.append(staged)
         mobile_provenances.append((label, directory))
     for target in DAEMON_TARGETS:
         stage(
@@ -155,7 +158,11 @@ def collect(output, version, identity, commit):
         )
     for name in evidence_names:
         evidence.append(Path(shutil.copyfile(mac / name, output / name)))
-    archives = [path for path in (mac_archive, linux_archive) if path is not None]
+    archives = [
+        path
+        for path in (mac_archive, linux_archive, *android_archives)
+        if path is not None
+    ]
     return dmg, archives, mac_provenance, [path for path, _ in packages] + [sums, *evidence]
 
 
@@ -209,10 +216,13 @@ def metadata(
     out_dir = root / "manifest-out"
     out_dir.mkdir(exist_ok=True)
     base_url = f"https://github.com/{REPO}/releases/download/{tag}"
+    ios_page_url = f"https://github.com/{REPO}/releases/tag/{tag}"
     cmd = [
         find_nsh(),
         "update-manifest",
         *(str(archive) for archive in archives),
+        "--link",
+        f"ios={ios_page_url}",
         "--entry",
         str(entry_file),
         "--key",

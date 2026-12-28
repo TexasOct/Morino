@@ -1,10 +1,20 @@
-import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, LAYOUT, MOTION_CLASS, StatusDot, TYPE } from "@morino/kit";
-import { computed, reduceMotion, signal, Text, token, View } from "nsh";
+import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, LAYOUT, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { computed, platform, reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
-import { MorinoUpdates } from "morino-client/native";
 import { dispatch } from "@/host/actions";
 import { updateBannerInfo } from "@/shell/updateModel";
-import { getNavigatorMode, getUpdateSnapshot, isSidebarFullscreen, t, uiTypeStyle } from "@/state";
+import {
+  cancelUpdate,
+  checkForUpdates,
+  getNavigatorMode,
+  getUpdateSnapshot,
+  isSidebarFullscreen,
+  openUpdatePage,
+  remindLaterUpdate,
+  t,
+  uiTypeStyle,
+  updateAndRestart,
+} from "@/state";
 import { getSidebarDragVisual } from "./drag";
 
 export function sidebarTooltip(label: () => string) {
@@ -24,81 +34,227 @@ export function sidebarTooltip(label: () => string) {
 export function UpdateBanner() {
   const snapshot = () => getUpdateSnapshot();
   const info = computed(() => updateBannerInfo(snapshot()));
+  const full = () => isSidebarFullscreen();
+  const titleText = () => {
+    const model = info();
+    return model.version ? t(model.labelKey, { version: model.version }) : t(model.labelKey);
+  };
+  const showProgress = () => info().phase === "downloading" || info().phase === "opening";
+  const progressPercent = () => Math.round((info().progress ?? 0.36) * 100);
+  const toneColor = (): string => {
+    const tone = info().tone;
+    if (tone === "error") return token("status-error");
+    if (tone === "done") return token("status-done");
+    return token("primary");
+  };
+  const actionHeight = () => (full() ? 30 : 24);
+  const actionIconSize = () => (full() ? 12 : 11);
+  const btnTextRole = () => (full() ? "secondary" : "caption") as "secondary" | "caption";
+  const btnTextClass = () => (full() ? TYPE.secondary : TYPE.caption);
+  const actionGridColumns = (): string => {
+    const model = info();
+    const count =
+      Number(model.canUpdateAndRestart) +
+      Number(model.canCancel) +
+      Number(model.canOpen) +
+      Number(model.canCheck) +
+      Number(model.canRemind);
+    if (count >= 3) return "minmax(0, 0.85fr) minmax(0, 1.35fr) minmax(0, 1fr)";
+    if (count === 2) return "repeat(2, minmax(0, 1fr))";
+    return "minmax(0, 1fr)";
+  };
+  const hasActions = () => {
+    const model = info();
+    return model.canCheck || model.canUpdateAndRestart || model.canCancel || model.canOpen || model.canRemind;
+  };
   return (
-    <If when={info().visible}>
-      <View testID="sidebar-update-banner" class="flex-col gap-1.5 px-3 py-2 border-t border-border/35">
-        <View class="flex-row items-center justify-between gap-2">
-          <Text class={`flex-1 ${TYPE.workspaceMetadata} text-foreground`} style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}>
-            {t(info().labelKey)}
-          </Text>
-          <StatusDot
-            tone={info().tone === "error" ? "error" : info().tone === "done" ? "done" : "running"}
-            size={7}
-          />
-        </View>
-        <If when={info().progress !== null}>
-          <View class="h-1 w-full rounded-full bg-inset">
-            <View class="h-1 rounded-full bg-primary" style={{ width: `${Math.round((info().progress ?? 0) * 100)}%` }} />
+    <If when={platform.os !== "ios" && info().visible}>
+      <View class={`flex-none ${full() ? "px-3.5 pb-2" : "px-[10px] pb-2"}`}>
+        <View
+          testID="sidebar-update-banner"
+          class={`flex-col border-[0.5px] border-glass-edge bg-card/90 ${full() ? "gap-2 rounded-[14px] px-3 py-2.5" : "gap-1.5 rounded-[10px] px-2.5 py-2"}`}
+          style={{ boxShadow: glassShadow() }}
+        >
+          <View class="flex-row items-center gap-1.5 min-w-0">
+            <View class="flex-none items-center justify-center w-3.5 h-3.5">
+              <If
+                when={info().phase === "checking" || info().phase === "opening"}
+                else={
+                  <Icon
+                    name={
+                      info().tone === "error"
+                        ? "triangle-alert"
+                        : info().tone === "done"
+                          ? "circle-check"
+                          : "arrow-up"
+                    }
+                    size={full() ? 13 : 12}
+                    tintColor={toneColor()}
+                  />
+                }
+              >
+                <Spinner size={full() ? 13 : 12} tintColor={toneColor()} />
+              </If>
+            </View>
+            <Text
+              testID="update-banner-title"
+              class={`flex-1 min-w-0 ${full() ? TYPE.workspaceMetadata : TYPE.secondary} font-medium text-foreground`}
+              style={uiTypeStyle(full() ? "workspaceMetadata" : "secondary", { fontWeight: 500, numberOfLines: 1 })}
+            >
+              {titleText()}
+            </Text>
+            <If when={info().percentText !== null}>
+              <Text
+                testID="update-banner-percent"
+                class={`flex-none ${TYPE.caption} font-medium text-muted-foreground`}
+                style={uiTypeStyle("caption", { fontWeight: 500, fontVariant: ["tabular-nums"] })}
+              >
+                {info().percentText ?? ""}
+              </Text>
+            </If>
           </View>
-        </If>
-        <View class="flex-row flex-wrap gap-1.5">
-          <If when={info().canCheck}>
-            <BaseButton
-              testID="update-banner-check"
-              onPress={() => { MorinoUpdates.checkNow(); }}
-              class={`h-6 px-2.5 items-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
-              style={{ boxShadow: glassShadow() }}
-            >
-              <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-check")}</Text>
-            </BaseButton>
+
+          <If when={showProgress()}>
+            <View class="flex-col gap-1">
+              <View
+                testID="update-banner-progress"
+                class="h-[3px] w-full overflow-hidden rounded-full bg-inset"
+              >
+                <View
+                  class="h-[3px] rounded-full bg-primary"
+                  style={{ width: `${progressPercent()}%` }}
+                />
+              </View>
+              <If when={info().transferText !== null}>
+                <Text
+                  testID="update-banner-transfer"
+                  class={`${TYPE.caption} text-muted-foreground`}
+                  style={uiTypeStyle("caption", { fontVariant: ["tabular-nums"] })}
+                >
+                  {info().transferText ?? ""}
+                </Text>
+              </If>
+            </View>
           </If>
-          <If when={info().canDownload}>
-            <BaseButton
-              testID="update-banner-download"
-              onPress={() => { MorinoUpdates.download(); }}
-              class="h-6 px-2.5 items-center rounded-full bg-primary"
+
+          <If when={hasActions()}>
+            <View
+              testID="update-banner-actions"
+              class="w-full items-center gap-1.5"
+              style={{ display: "grid", gridTemplateColumns: actionGridColumns() }}
             >
-              <Text class={`${TYPE.secondary} text-primary-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-download")}</Text>
-            </BaseButton>
-          </If>
-          <If when={info().canCancel}>
-            <BaseButton
-              testID="update-banner-cancel"
-              onPress={() => { MorinoUpdates.cancel(); }}
-              class={`h-6 px-2.5 items-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
-              style={{ boxShadow: glassShadow() }}
-            >
-              <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-cancel-download")}</Text>
-            </BaseButton>
-          </If>
-          <If when={info().canOpen}>
-            <BaseButton
-              testID="update-banner-open"
-              onPress={() => { MorinoUpdates.openPage(); }}
-              class={`h-6 px-2.5 items-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
-              style={{ boxShadow: glassShadow() }}
-            >
-              <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-open")}</Text>
-            </BaseButton>
-          </If>
-          <If when={info().canInstall}>
-            <BaseButton
-              testID="update-banner-install"
-              onPress={() => { MorinoUpdates.installAndRestart(); }}
-              class="h-6 px-2.5 items-center rounded-full bg-primary"
-            >
-              <Text class={`${TYPE.secondary} text-primary-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-install-restart")}</Text>
-            </BaseButton>
-          </If>
-          <If when={info().canRemind}>
-            <BaseButton
-              testID="update-banner-later"
-              onPress={() => { MorinoUpdates.remindLater(); }}
-              class={`h-6 px-2.5 items-center ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
-              style={{ boxShadow: glassShadow() }}
-            >
-              <Text class={`${TYPE.secondary} text-foreground`} style={uiTypeStyle("secondary")}>{t("settings-updates-later")}</Text>
-            </BaseButton>
+              <If when={info().canUpdateAndRestart}>
+                <BaseButton
+                  testID="update-banner-install"
+                  accessibilityLabel={
+                    info().phase === "downloadFailed"
+                      ? t("settings-updates-retry")
+                      : t("settings-updates-install-restart")
+                  }
+                  onPress={() => { updateAndRestart(); }}
+                  class={`w-full min-w-0 flex-row items-center justify-center gap-1 rounded-full bg-primary px-1.5 ${MOTION_CLASS.button}`}
+                  style={{ height: actionHeight() }}
+                >
+                  <If
+                    when={info().phase === "opening"}
+                    else={
+                      <Icon
+                        name={info().phase === "downloadFailed" ? "refresh-cw" : "arrow-up"}
+                        size={actionIconSize()}
+                        tintColor={token("primary-foreground")}
+                      />
+                    }
+                  >
+                    <Spinner size={actionIconSize()} tintColor={token("primary-foreground")} />
+                  </If>
+                  <Text
+                    class={`${btnTextClass()} font-medium text-primary-foreground`}
+                    style={uiTypeStyle(btnTextRole(), { fontWeight: 500, numberOfLines: 1 })}
+                  >
+                    {info().phase === "downloadFailed"
+                      ? t("settings-updates-retry")
+                      : t("settings-updates-install-restart")}
+                  </Text>
+                </BaseButton>
+              </If>
+              <If when={info().canCancel}>
+                <BaseButton
+                  testID="update-banner-cancel"
+                  accessibilityLabel={t("settings-updates-cancel-download")}
+                  onPress={() => { cancelUpdate(); }}
+                  class={`w-full min-w-0 flex-row items-center justify-center gap-1 px-1.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+                  style={{ height: actionHeight(), boxShadow: glassShadow() }}
+                >
+                  <Icon name="close" size={actionIconSize()} tintColor={token("icon")} />
+                  <Text class={`${btnTextClass()} text-foreground`} style={uiTypeStyle(btnTextRole(), { numberOfLines: 1 })}>
+                    {t("settings-updates-cancel-download")}
+                  </Text>
+                </BaseButton>
+              </If>
+              <If when={info().canOpen}>
+                <BaseButton
+                  testID="update-banner-open"
+                  accessibilityLabel={t("settings-updates-open")}
+                  onPress={() => { openUpdatePage(); }}
+                  class={
+                    info().canUpdateAndRestart
+                      ? `w-full min-w-0 flex-row items-center justify-center gap-1 px-1.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`
+                      : `w-full min-w-0 flex-row items-center justify-center gap-1 rounded-full bg-primary px-1.5 ${MOTION_CLASS.button}`
+                  }
+                  style={
+                    info().canUpdateAndRestart
+                      ? { height: actionHeight(), boxShadow: glassShadow() }
+                      : { height: actionHeight() }
+                  }
+                >
+                  <Icon
+                    name="external-link"
+                    size={actionIconSize()}
+                    tintColor={token(info().canUpdateAndRestart ? "icon" : "primary-foreground")}
+                  />
+                  <Text
+                    class={
+                      info().canUpdateAndRestart
+                        ? `${btnTextClass()} text-foreground`
+                        : `${btnTextClass()} font-medium text-primary-foreground`
+                    }
+                    style={uiTypeStyle(btnTextRole(), {
+                      fontWeight: info().canUpdateAndRestart ? 400 : 500,
+                      numberOfLines: 1,
+                    })}
+                  >
+                    {t("settings-updates-open")}
+                  </Text>
+                </BaseButton>
+              </If>
+              <If when={info().canCheck}>
+                <BaseButton
+                  testID="update-banner-check"
+                  accessibilityLabel={t("settings-updates-check")}
+                  onPress={() => { checkForUpdates(); }}
+                  class={`w-full min-w-0 flex-row items-center justify-center gap-1 px-1.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+                  style={{ height: actionHeight(), boxShadow: glassShadow() }}
+                >
+                  <Icon name="refresh-cw" size={actionIconSize()} tintColor={token("icon")} />
+                  <Text class={`${btnTextClass()} text-foreground`} style={uiTypeStyle(btnTextRole(), { numberOfLines: 1 })}>
+                    {t("settings-updates-check")}
+                  </Text>
+                </BaseButton>
+              </If>
+              <If when={info().canRemind}>
+                <BaseButton
+                  testID="update-banner-later"
+                  accessibilityLabel={t("settings-updates-later")}
+                  onPress={() => { remindLaterUpdate(); }}
+                  class={`w-full min-w-0 flex-row items-center justify-center px-1.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+                  style={{ height: actionHeight(), boxShadow: glassShadow() }}
+                >
+                  <Text class={`${btnTextClass()} text-muted-foreground`} style={uiTypeStyle(btnTextRole(), { numberOfLines: 1 })}>
+                    {t("settings-updates-later")}
+                  </Text>
+                </BaseButton>
+              </If>
+            </View>
           </If>
         </View>
       </View>

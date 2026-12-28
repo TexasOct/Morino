@@ -26,11 +26,17 @@ settings-updates-open = Open Download Page
 settings-updates-later = Remind Me Later
 settings-updates-download = Download Update
 settings-updates-downloading = Downloading update…
+settings-updates-downloading-version = Downloading { $version }…
 settings-updates-cancel-download = Cancel
 settings-updates-dmg-ready = Ready to install
-settings-updates-install-restart = Install and Restart
+settings-updates-ready-version = Version { $version } ready
+settings-updates-install-restart = Update and Restart
 settings-updates-opening-dmg = Preparing the update…
+settings-updates-opening-version = Updating to { $version }…
 settings-updates-dmg-failed = Could not prepare the update.
+settings-updates-failed-version = Could not download { $version }
+settings-updates-retry = Retry
+settings-updates-android-permission-required = Allow installing apps from Morino in Settings, then try again.
 settings-theme = Theme
 
 ## Formatting

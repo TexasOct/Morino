@@ -163,12 +163,10 @@ impl UpdateStatus {
             Self::Failed => MessageId::SettingsUpdatesFailed.into(),
             Self::Release { phase, .. } => match phase {
                 ReleasePhase::Available => MessageId::SettingsUpdatesAvailable.into(),
-                ReleasePhase::Downloading => {
-                    crate::i18n::SettingsMessage::SettingsUpdatesDownloadingVersion.into()
-                }
-                ReleasePhase::Ready => MessageId::SettingsUpdatesDmgReady.into(),
-                ReleasePhase::Opening => MessageId::SettingsUpdatesOpeningDmg.into(),
-                ReleasePhase::DownloadFailed => MessageId::SettingsUpdatesDmgFailed.into(),
+                ReleasePhase::Downloading => MessageId::SettingsUpdatesDownloadingVersion.into(),
+                ReleasePhase::Ready => MessageId::SettingsUpdatesReadyVersion.into(),
+                ReleasePhase::Opening => MessageId::SettingsUpdatesOpeningVersion.into(),
+                ReleasePhase::DownloadFailed => MessageId::SettingsUpdatesFailedVersion.into(),
             },
         }
     }
@@ -264,13 +262,18 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             .overflow_hidden()
             .px(px(9.0))
             .py(px(2.0))
-            .style_when(style::is_touch_layout, |s| {
-                s.min_h(px(32.0)).px(px(10.0)).py(px(4.0))
-            })
+            .style_when(
+                || style::is_touch_layout() && !cfg!(target_os = "ios"),
+                |s| s.min_h(px(32.0)).px(px(10.0)).py(px(4.0)),
+            )
+            .style_when(
+                || cfg!(target_os = "ios"),
+                |s| s.min_h(px(24.0)).px(px(8.0)).py(px(2.0)),
+            )
             .hit_slop(nsh_core::EdgeInsets {
-                top: px(6.0),
+                top: px(8.0),
                 right: px(4.0),
-                bottom: px(6.0),
+                bottom: px(8.0),
                 left: px(4.0),
             })
             .rounded_full()
@@ -351,6 +354,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     });
 
     let status_line = view()
+        .test_id("settings-update-status-line")
         .flex_row()
         .items_center()
         .gap(px(space::XS))
@@ -399,14 +403,21 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                             &[("version", version.clone())],
                         ),
                         ReleasePhase::Downloading => copy.format(
-                            crate::i18n::SettingsMessage::SettingsUpdatesDownloadingVersion,
+                            MessageId::SettingsUpdatesDownloadingVersion,
                             &[("version", version.clone())],
                         ),
-                        ReleasePhase::Ready => copy.text(MessageId::SettingsUpdatesDmgReady),
-                        ReleasePhase::Opening => copy.text(MessageId::SettingsUpdatesOpeningDmg),
-                        ReleasePhase::DownloadFailed => {
-                            copy.text(MessageId::SettingsUpdatesDmgFailed)
-                        }
+                        ReleasePhase::Ready => copy.format(
+                            MessageId::SettingsUpdatesReadyVersion,
+                            &[("version", version.clone())],
+                        ),
+                        ReleasePhase::Opening => copy.format(
+                            MessageId::SettingsUpdatesOpeningVersion,
+                            &[("version", version.clone())],
+                        ),
+                        ReleasePhase::DownloadFailed => copy.format(
+                            MessageId::SettingsUpdatesFailedVersion,
+                            &[("version", version.clone())],
+                        ),
                     },
                     status => copy.text(status.note()),
                 })
@@ -519,30 +530,23 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             } else {
                 ButtonTone::Primary
             };
-            let icon_name = match model.status {
-                UpdateStatus::Release {
-                    phase: ReleasePhase::Downloading,
-                    ..
-                } => "close",
-                UpdateStatus::Release {
-                    phase: ReleasePhase::Ready,
-                    ..
-                } => "refresh-cw",
-                UpdateStatus::Release {
-                    phase: ReleasePhase::Available,
-                    ..
-                } => "import",
-                UpdateStatus::Release {
-                    phase: ReleasePhase::DownloadFailed,
-                    ..
-                } => "external-link",
+            let icon_name = match action.label {
+                morino_i18n::message::MessageRef::Core(
+                    MessageId::SettingsUpdatesCancelDownload,
+                ) => "close",
+                morino_i18n::message::MessageRef::Core(MessageId::SettingsUpdatesOpen) => {
+                    "external-link"
+                }
+                morino_i18n::message::MessageRef::Core(
+                    MessageId::SettingsUpdatesInstallRestart,
+                ) => "arrow-up",
                 _ => "refresh-cw",
             };
             let label = move || copy.text(action.label);
             let run = action.run;
             button(tone, ButtonSize::Default)
                 .rounded_full()
-                .px(px(14.0))
+                .px(px(if cfg!(target_os = "ios") { 12.0 } else { 14.0 }))
                 .test_id("settings-update-action")
                 .flex_none()
                 .accessibility_label(move || Some(label().into()))
@@ -616,13 +620,15 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     });
 
     let pruned = super::navigation::mobile_pruned();
+    let hide_status_line = cfg!(target_os = "ios");
     let show_status_line = move || {
-        !pruned
-            || updates.with(|model| {
-                !matches!(model.status, UpdateStatus::Disabled)
-                    || model.check.is_some()
-                    || model.primary.is_some()
-            })
+        !hide_status_line
+            && (!pruned
+                || updates.with(|model| {
+                    !matches!(model.status, UpdateStatus::Disabled)
+                        || model.check.is_some()
+                        || model.primary.is_some()
+                }))
     };
     let show_action_slot =
         move || !pruned || updates.with(|model| model.primary.is_some() || model.check.is_some());
@@ -636,9 +642,10 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .pt(px(SETTINGS_ROW_INSET_Y))
         .pb(px(SETTINGS_ROW_INSET_Y + 4.0))
         .style_when(
-            || window().width.0 <= SETTINGS_STACK_WINDOW,
+            move || !hide_status_line && window().width.0 <= SETTINGS_STACK_WINDOW,
             |s| s.flex_col().items_stretch().gap(px(space::SM)),
         )
+        .style_when(move || hide_status_line, |s| s.gap(px(space::SM)))
         .child(
             view()
                 .flex_row()
@@ -661,8 +668,13 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                                 .w_full()
                                 .gap(px(space::SM))
                                 .min_w(px(0.0))
+                                .style_when(
+                                    move || hide_status_line,
+                                    |s| s.flex_col().items_start().gap(px(4.0)),
+                                )
                                 .child(
                                     text("Morino")
+                                        .flex_none()
                                         .modern_type(typography::SETTINGS_TITLE)
                                         .font_weight(weight::STRONG)
                                         .text_color(style::color(ColorRole::Text)),
@@ -766,10 +778,14 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             ),
         );
 
-    view()
-        .flex_col()
-        .child(hero)
-        .children((!pruned).then_some(channel_row))
-        .children((!pruned).then(|| crate::style::settings_hairline()))
-        .children((!pruned).then_some(automatic_row))
+    view().flex_col().child(hero).child(channel_row).child(
+        view()
+            .flex_col()
+            .child(crate::style::settings_hairline())
+            .child(automatic_row)
+            .style_when(
+                move || pruned && updates.with(|model| model.set_automatic.is_none()),
+                |s| s.hidden(),
+            ),
+    )
 }

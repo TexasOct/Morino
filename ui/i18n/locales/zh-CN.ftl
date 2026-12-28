@@ -26,11 +26,17 @@ settings-updates-open = 打开下载页
 settings-updates-later = 稍后提醒
 settings-updates-download = 下载更新
 settings-updates-downloading = 正在下载更新…
+settings-updates-downloading-version = 正在下载 { $version }…
 settings-updates-cancel-download = 取消
 settings-updates-dmg-ready = 下载完成，准备安装
-settings-updates-install-restart = 安装并重启
+settings-updates-ready-version = 新版本 { $version } 已就绪
+settings-updates-install-restart = 更新并重启
 settings-updates-opening-dmg = 正在准备更新…
+settings-updates-opening-version = 正在更新至 { $version }…
 settings-updates-dmg-failed = 无法准备更新。
+settings-updates-failed-version = 无法下载 { $version }
+settings-updates-retry = 重试
+settings-updates-android-permission-required = 请在系统设置中允许 Morino 安装未知应用后重试。
 settings-theme = 主题
 
 ## Formatting

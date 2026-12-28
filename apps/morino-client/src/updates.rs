@@ -136,6 +136,7 @@ struct Admission {
     reminder: Option<(ReleaseId, Instant)>,
     cancel: Option<Arc<AtomicBool>>,
     downloaded: Option<(ReleaseId, PathBuf)>,
+    auto_install: Option<ReleaseId>,
 }
 
 struct Inner {
@@ -317,10 +318,14 @@ impl Updates {
         false
     }
 
-    pub(crate) fn download(&self, id: ReleaseId) -> bool {
+    pub(crate) fn request_update_and_restart(&self, id: ReleaseId) -> bool {
+        self.start_download(id, true)
+    }
+
+    fn start_download(&self, id: ReleaseId, auto_install: bool) -> bool {
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = id;
+            let _ = (id, auto_install);
             false
         }
         #[cfg(target_os = "macos")]
@@ -342,6 +347,7 @@ impl Updates {
             let cancel = Arc::new(AtomicBool::new(false));
             admission.cancel = Some(cancel.clone());
             admission.downloaded = None;
+            admission.auto_install = auto_install.then_some(id);
             let downloads_dir = runtime.downloads_dir.clone();
             let initial_progress = DownloadProgress {
                 downloaded: 0,
@@ -367,12 +373,73 @@ impl Updates {
         }
     }
 
+    pub(crate) fn take_auto_install(&self, id: ReleaseId) -> bool {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = id;
+            false
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut admission = self.0.admission.lock().unwrap();
+            if admission.auto_install == Some(id) {
+                admission.auto_install = None;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    pub(crate) fn mark_opening(&self, id: ReleaseId) {
+        #[cfg(not(target_os = "macos"))]
+        let _ = id;
+        #[cfg(target_os = "macos")]
+        {
+            self.0.snapshot.send_if_modified(|s| {
+                if let Status::Ready(c) = &s.status
+                    && c.id == id
+                {
+                    s.status = Status::Opening(c.clone());
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+    }
+
+    pub(crate) fn restore_ready_or_failed(&self, id: ReleaseId, failed: bool) {
+        #[cfg(not(target_os = "macos"))]
+        let _ = (id, failed);
+        #[cfg(target_os = "macos")]
+        {
+            self.0.snapshot.send_if_modified(|s| {
+                if let Status::Opening(c) = &s.status
+                    && c.id == id
+                {
+                    s.status = if failed {
+                        Status::DownloadFailed(c.clone())
+                    } else {
+                        Status::Ready(c.clone())
+                    };
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+    }
+
     pub(crate) fn cancel_download(&self, id: ReleaseId) {
         #[cfg(not(target_os = "macos"))]
         let _ = id;
         #[cfg(target_os = "macos")]
         {
             let mut admission = self.0.admission.lock().unwrap();
+            if admission.auto_install == Some(id) {
+                admission.auto_install = None;
+            }
             if matches!(&self.0.snapshot.borrow().status, Status::Downloading(c, _) if c.id == id) {
                 if let Some(flag) = admission.cancel.take() {
                     flag.store(true, Ordering::Release);
@@ -445,6 +512,7 @@ impl Updates {
                 }
                 admission.reminder = Some((id, Instant::now()));
                 admission.downloaded = None;
+                admission.auto_install = None;
                 s.status = Status::Idle;
                 true
             });
@@ -476,6 +544,7 @@ impl Updates {
         drop(snapshot);
         admission.last_attempt = Some(Instant::now());
         admission.downloaded = None;
+        admission.auto_install = None;
         self.0.snapshot.send_modify(|s| s.status = Status::Checking);
         let service = self.clone();
         crate::async_runtime::spawn(async move {
@@ -658,6 +727,9 @@ impl Updates {
                 });
             }
             Ok(Err(transport::DownloadError::Cancelled)) => {
+                if admission.auto_install == Some(candidate.id) {
+                    admission.auto_install = None;
+                }
                 self.0.snapshot.send_modify(|s| {
                     if matches!(&s.status, Status::Downloading(c, _) if c.id == candidate.id) {
                         s.status = Status::Available(candidate);
@@ -665,6 +737,9 @@ impl Updates {
                 });
             }
             Ok(Err(_)) | Err(_) => {
+                if admission.auto_install == Some(candidate.id) {
+                    admission.auto_install = None;
+                }
                 self.0.snapshot.send_modify(|s| {
                     if matches!(&s.status, Status::Downloading(c, _) if c.id == candidate.id) {
                         s.status = Status::DownloadFailed(candidate);

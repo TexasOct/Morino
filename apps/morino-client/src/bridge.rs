@@ -10,17 +10,18 @@ use nsh_core::element::Registry;
 mod core;
 mod desktop;
 mod hosts;
-pub(crate) mod i18n;
 mod layout;
 mod notifications;
-pub(crate) mod occlusion;
 mod panel;
-pub(crate) mod plugins;
 mod preferences;
 mod runtime;
 mod storage;
 mod surface;
-mod updates;
+
+pub(crate) mod i18n;
+pub(crate) mod occlusion;
+pub(crate) mod plugins;
+pub(crate) mod updates;
 
 pub(crate) fn register(registry: &mut Registry) {
     registry

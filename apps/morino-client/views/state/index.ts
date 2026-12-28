@@ -1,6 +1,6 @@
 import { LAYOUT } from "@morino/kit";
 import type { AppAction, SettingsCategory } from "@morino/sdk";
-import { effect, windowSize } from "nsh";
+import { effect, platform, windowSize } from "nsh";
 import {
   MorinoCore,
   MorinoHost,
@@ -25,6 +25,7 @@ import {
   locales,
   preferences,
 } from "@/state/preferences";
+import { startMobileUpdater } from "@/state/mobileUpdater";
 import {
   attachLiveNotifications,
   attachLiveResize,
@@ -238,11 +239,15 @@ export function initAppStore(autoConnect = true) {
         attachLiveResize(typeof accessor === "function" ? accessor : null);
       })
       .catch(() => attachLiveResize(null));
-    MorinoUpdates.start()
-      .then((accessor) => {
-        attachLiveUpdates(typeof accessor === "function" ? accessor : null);
-      })
-      .catch(() => attachLiveUpdates(null));
+    if (platform.os === "android" || platform.os === "ios") {
+      startMobileUpdater();
+    } else {
+      MorinoUpdates.start()
+        .then((accessor) => {
+          attachLiveUpdates(typeof accessor === "function" ? accessor : null);
+        })
+        .catch(() => attachLiveUpdates(null));
+    }
     MorinoNotifications.start()
       .then((accessor) => {
         attachLiveNotifications(typeof accessor === "function" ? accessor : null);

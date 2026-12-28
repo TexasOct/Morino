@@ -219,11 +219,17 @@ messages! {
     SettingsUpdatesLater,
     SettingsUpdatesDownload,
     SettingsUpdatesDownloading,
+    SettingsUpdatesDownloadingVersion,
     SettingsUpdatesCancelDownload,
     SettingsUpdatesDmgReady,
+    SettingsUpdatesReadyVersion,
     SettingsUpdatesInstallRestart,
     SettingsUpdatesOpeningDmg,
+    SettingsUpdatesOpeningVersion,
     SettingsUpdatesDmgFailed,
+    SettingsUpdatesFailedVersion,
+    SettingsUpdatesRetry,
+    SettingsUpdatesAndroidPermissionRequired,
     SettingsTheme,
 
     // Formatting

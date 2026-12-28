@@ -430,3 +430,60 @@ fn parse_bundled_updater_config_reads_and_dedups_extra_keys() {
     assert_eq!(cfg.public_key.as_deref(), Some(PUBLIC_A));
     assert_eq!(extra, vec![PUBLIC_B.to_owned()]);
 }
+
+#[test]
+fn auto_install_arms_consumes_once_and_clears_on_cancel_or_remind() {
+    let dir = TempDir::new().unwrap();
+    let sha = nsh_updater::sha256(b"fake-archive");
+    let (raw, sig) = signed_manifest(
+        SECRET_A,
+        "0.2.0",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        &sha,
+        12,
+    );
+    let updates = sample_runtime(&dir, "0.1.0", PUBLIC_A, vec![], raw, sig, true);
+    let fetched = updates.fetch(false).unwrap();
+    let id = fetched.0.as_ref().unwrap().id;
+    updates.finish(Ok(fetched), true);
+
+    assert!(!updates.take_auto_install(id));
+    updates.0.admission.lock().unwrap().auto_install = Some(id);
+    assert!(updates.take_auto_install(id));
+    assert!(!updates.take_auto_install(id));
+
+    updates.0.admission.lock().unwrap().auto_install = Some(id);
+    updates.cancel_download(id);
+    assert!(!updates.take_auto_install(id));
+
+    updates.0.admission.lock().unwrap().auto_install = Some(id);
+    updates.remind_later(id);
+    assert!(!updates.take_auto_install(id));
+}
+
+#[test]
+fn opening_and_restore_transition_from_ready_only() {
+    let dir = TempDir::new().unwrap();
+    let sha = nsh_updater::sha256(b"fake-archive");
+    let (raw, sig) = signed_manifest(
+        SECRET_A,
+        "0.2.0",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        &sha,
+        12,
+    );
+    let updates = sample_runtime(&dir, "0.1.0", PUBLIC_A, vec![], raw, sig, true);
+    let fetched = updates.fetch(false).unwrap();
+    let candidate = fetched.0.unwrap();
+    let id = candidate.id;
+    updates
+        .0
+        .snapshot
+        .send_modify(|s| s.status = Status::Ready(candidate));
+
+    updates.mark_opening(id);
+    assert!(matches!(updates.snapshot().status, Status::Opening(c) if c.id == id));
+
+    updates.restore_ready_or_failed(id, true);
+    assert!(matches!(updates.snapshot().status, Status::DownloadFailed(c) if c.id == id));
+}

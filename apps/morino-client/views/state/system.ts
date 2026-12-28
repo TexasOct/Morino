@@ -2,10 +2,45 @@ import { signal } from "nsh";
 import {
   type Accessor,
   MorinoHost,
+  MorinoUpdates,
   type NotificationEvent,
   type SystemEnvironmentSnapshot,
   type UpdateSnapshot,
 } from "morino-client/native";
+
+export interface UpdaterActions {
+  checkNow: () => boolean;
+  updateAndRestart: () => boolean;
+  cancel: () => boolean;
+  remindLater: () => boolean;
+  openPage: () => boolean;
+  setAutomatic: (enabled: boolean) => void;
+  setNightlyChannel: (nightly: boolean) => boolean;
+}
+
+const DEFAULT_UPDATER_ACTIONS: UpdaterActions = {
+  checkNow: () => MorinoUpdates.checkNow(),
+  updateAndRestart: () => MorinoUpdates.updateAndRestart(),
+  cancel: () => MorinoUpdates.cancel(),
+  remindLater: () => MorinoUpdates.remindLater(),
+  openPage: () => MorinoUpdates.openPage(),
+  setAutomatic: (enabled) => MorinoUpdates.setAutomatic(enabled),
+  setNightlyChannel: (nightly) => MorinoUpdates.setNightlyChannel(nightly),
+};
+
+let updaterActions: UpdaterActions = DEFAULT_UPDATER_ACTIONS;
+
+export function setUpdaterActions(actions: UpdaterActions) {
+  updaterActions = actions;
+}
+
+export const checkForUpdates = () => updaterActions.checkNow();
+export const updateAndRestart = () => updaterActions.updateAndRestart();
+export const cancelUpdate = () => updaterActions.cancel();
+export const remindLaterUpdate = () => updaterActions.remindLater();
+export const openUpdatePage = () => updaterActions.openPage();
+export const setUpdateAutomatic = (enabled: boolean) => updaterActions.setAutomatic(enabled);
+export const setUpdateNightlyChannel = (nightly: boolean) => updaterActions.setNightlyChannel(nightly);
 
 const HOST_PROFILE = MorinoHost.hostProfile();
 export const hostProfile = () => HOST_PROFILE;

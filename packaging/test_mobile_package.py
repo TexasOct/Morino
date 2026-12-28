@@ -52,12 +52,15 @@ class AndroidPackageTests(unittest.TestCase):
                 run_cmd=fake_run,
             )
 
-            apk = out_dir / "Morino-0.2.0-android-arm64.apk"
+            apk = out_dir / "Morino-0.2.0-android-aarch64.apk"
             self.assertTrue(apk.is_file())
             self.assertEqual(apk.read_bytes(), b"fake-android-apk")
             self.assertNotIn("--keystore", recorded["cmd"])
+            self.assertIn("--build", recorded["cmd"])
             self.assertEqual(provenance["target"], "android-arm64")
             self.assertEqual(provenance["signing_mode"], "debug")
+            self.assertEqual(provenance["updater_version"], "0.2.0")
+            self.assertGreater(provenance["version_code"], 0)
             expected_sha = hashlib.sha256(b"fake-android-apk").hexdigest()
             self.assertEqual(provenance["artifacts"], {apk.name: expected_sha})
             self.assertEqual(
@@ -67,6 +70,59 @@ class AndroidPackageTests(unittest.TestCase):
             saved = json.loads((out_dir / "build-provenance.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["source_commit"], "a" * 40)
             self.assertFalse(saved["source_dirty"])
+
+    def test_updater_config_injected_and_restored_with_nightly_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "out"
+            nsh_json = root / "apps/morino-client/nsh.json"
+            nsh_json.parent.mkdir(parents=True)
+            original_text = json.dumps(
+                {
+                    "name": "Morino",
+                    "id": "app.morino.client",
+                    "version": "0.1.0",
+                    "updater": {"github": "TexasOct/Morino"},
+                },
+                indent=2,
+            ) + "\n"
+            nsh_json.write_text(original_text, encoding="utf-8")
+            observed = {}
+
+            def fake_run(cmd, cwd, e):
+                observed["cmd"] = cmd
+                observed["nsh_json"] = json.loads(nsh_json.read_text(encoding="utf-8"))
+                stage = Path(cmd[cmd.index("--out") + 1])
+                (stage / "Morino.apk").write_bytes(b"ota-apk")
+
+            provenance = android_pkg.package_android(
+                out_dir=out_dir,
+                version="0.2.0",
+                env={
+                    "GITHUB_SHA": "e" * 40,
+                    "MORINO_OTA_PUBLIC_KEYS": "keyA,keyB",
+                    "MORINO_OTA_NIGHTLY_IDENTITY": "0.2.0-nightly.202612281200",
+                    "MORINO_ANDROID_VERSION_CODE": "42",
+                },
+                nsh_bin="/usr/bin/nsh",
+                root=root,
+                run_cmd=fake_run,
+            )
+
+            self.assertEqual(
+                observed["cmd"][observed["cmd"].index("--app-version") + 1],
+                "0.2.0-nightly.202612281200",
+            )
+            self.assertEqual(observed["cmd"][observed["cmd"].index("--build") + 1], "42")
+            self.assertEqual(observed["nsh_json"]["updater"]["publicKey"], "keyA")
+            self.assertEqual(
+                observed["nsh_json"]["updater"]["channels"]["nightly"],
+                android_pkg.NIGHTLY_MANIFEST_URL,
+            )
+            self.assertEqual(nsh_json.read_text(encoding="utf-8"), original_text)
+            self.assertEqual(provenance["updater_version"], "0.2.0-nightly.202612281200")
+            self.assertEqual(provenance["version_code"], 42)
+            self.assertTrue((out_dir / "Morino-0.2.0-android-aarch64.apk").is_file())
 
     def test_release_keystore_passed_and_cleaned_up(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -254,6 +310,56 @@ class IosPackageTests(unittest.TestCase):
     def test_partial_ios_signing_env_raises(self):
         with self.assertRaises(RuntimeError):
             ios_pkg.resolve_ios_signing_config({"MORINO_IOS_SIGN_IDENTITY": "Apple Distribution"})
+
+    def test_ios_updater_config_injected_and_restored_with_nightly_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "out"
+            nsh_json = root / "apps/morino-client/nsh.json"
+            nsh_json.parent.mkdir(parents=True)
+            original_text = json.dumps(
+                {
+                    "name": "Morino",
+                    "id": "app.morino.client",
+                    "version": "0.1.0",
+                    "updater": {"github": "TexasOct/Morino"},
+                },
+                indent=2,
+            ) + "\n"
+            nsh_json.write_text(original_text, encoding="utf-8")
+            observed = {}
+
+            def fake_run(cmd, cwd, e):
+                observed["cmd"] = cmd
+                observed["nsh_json"] = json.loads(nsh_json.read_text(encoding="utf-8"))
+                stage = Path(cmd[cmd.index("--out") + 1])
+                (stage / "Morino.ipa").write_bytes(b"ios-ota-ipa")
+
+            provenance = ios_pkg.package_ios(
+                out_dir=out_dir,
+                version="0.2.0",
+                env={
+                    "GITHUB_SHA": "f" * 40,
+                    "MORINO_OTA_PUBLIC_KEYS": "keyA,keyB",
+                    "MORINO_OTA_NIGHTLY_IDENTITY": "0.2.0-nightly.202612281200",
+                },
+                nsh_bin="/usr/bin/nsh",
+                root=root,
+                run_cmd=fake_run,
+            )
+
+            self.assertEqual(
+                observed["cmd"][observed["cmd"].index("--app-version") + 1],
+                "0.2.0-nightly.202612281200",
+            )
+            self.assertEqual(observed["nsh_json"]["updater"]["publicKey"], "keyA")
+            self.assertEqual(
+                observed["nsh_json"]["updater"]["channels"]["nightly"],
+                ios_pkg.NIGHTLY_MANIFEST_URL,
+            )
+            self.assertEqual(nsh_json.read_text(encoding="utf-8"), original_text)
+            self.assertEqual(provenance["updater_version"], "0.2.0-nightly.202612281200")
+            self.assertTrue((out_dir / "Morino-0.2.0-ios-arm64.ipa").is_file())
 
 
 if __name__ == "__main__":

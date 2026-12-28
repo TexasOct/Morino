@@ -441,7 +441,7 @@ class InstallerReleaseTests(unittest.TestCase):
         )
         android = root / "release-artifacts" / "android-app"
         android.mkdir(parents=True)
-        android_apk = android / f"Morino-{version}-android-arm64.apk"
+        android_apk = android / f"Morino-{version}-android-aarch64.apk"
         android_apk.write_bytes(b"android apk fixture")
         android_sha = publish_release.sha(android_apk)
         (android / "build-provenance.json").write_text(json.dumps({
@@ -489,7 +489,11 @@ class InstallerReleaseTests(unittest.TestCase):
         self.assertEqual(selected_dmg, output / f"Morino-{identity}-macos-arm64.dmg")
         self.assertEqual(
             [p.name for p in archives],
-            [f"Morino-{identity}-macos-aarch64.tar.gz", f"Morino-{identity}-linux-x86_64.tar.gz"],
+            [
+                f"Morino-{identity}-macos-aarch64.tar.gz",
+                f"Morino-{identity}-linux-x86_64.tar.gz",
+                f"Morino-{identity}-android-aarch64.apk",
+            ],
         )
         self.assertEqual(provenance["bundle_id"], "app.morino.client")
         self.assertFalse((output / "install-daemon.sh").exists())
@@ -500,12 +504,12 @@ class InstallerReleaseTests(unittest.TestCase):
             (output / f"morino-daemon-{identity}-linux-amd64.tar.gz").is_file()
         )
         self.assertTrue(
-            (output / f"Morino-{identity}-android-arm64.apk").is_file()
+            (output / f"Morino-{identity}-android-aarch64.apk").is_file()
         )
         self.assertTrue(
             (output / f"Morino-{identity}-ios-arm64.ipa").is_file()
         )
-        self.assertIn(f"Morino-{identity}-android-arm64.apk", sums)
+        self.assertIn(f"Morino-{identity}-android-aarch64.apk", sums)
         self.assertIn(f"Morino-{identity}-ios-arm64.ipa", sums)
         self.assertTrue((output / "build-provenance-android-arm64.json").is_file())
         self.assertTrue((output / "build-provenance-ios-arm64.json").is_file())

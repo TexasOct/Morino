@@ -136,10 +136,7 @@ impl SurfaceCore {
         }
     }
 
-    pub(crate) fn install_mutation_signal(
-        &self,
-        sig: Option<nsh_core::prelude::Signal<u64>>,
-    ) {
+    pub(crate) fn install_mutation_signal(&self, sig: Option<nsh_core::prelude::Signal<u64>>) {
         *self.mutation_signal.borrow_mut() = sig;
     }
 

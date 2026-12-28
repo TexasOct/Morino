@@ -35,7 +35,10 @@ impl SurfaceCore {
             .all(|stage| stage.panes.values().all(|pane| pane.items.is_empty()));
         for provider in state.registry().providers() {
             let _ = provider.workspace_resources();
-            if empty && provider.descriptor().slot == SurfaceSlot::Tiling && provider.descriptor().primary_candidate {
+            if empty
+                && provider.descriptor().slot == SurfaceSlot::Tiling
+                && provider.descriptor().primary_candidate
+            {
                 let _ = provider.initial_workspace_resources();
             }
         }

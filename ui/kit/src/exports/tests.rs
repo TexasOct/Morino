@@ -356,49 +356,56 @@ fn exported_agent_icons_adapt_monochrome_marks_and_preserve_brand_colors() {
     let icon_dark: Color = rgb(icon_pair.dark).into();
     assert_ne!(icon_light, icon_dark);
 
-    let mount_and_check =
-        |agent: &str, expected_light: Color, expected_dark: Color, forbid_black_dark: bool| {
-            let mut core = Core::new(
-                ApproxTextEngine,
-                nsh_core::Size::new(Points(64.0), Points(64.0)),
-            );
-            core.set_appearance(Appearance::Light);
-            core.set_components(nsh_base::registry());
-            let name = SharedString::from(agent.to_owned());
-            core.mount_root(&Root::new::<AgentIcon>(move || AgentIconProps {
-                name: Prop::from(name.clone()),
-                size: Prop::from(16.0),
-            }));
+    let mount_and_check = |agent: &str,
+                           expected_light: Color,
+                           expected_dark: Color,
+                           forbid_black_dark: bool| {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(64.0), Points(64.0)),
+        );
+        core.set_appearance(Appearance::Light);
+        core.set_components(nsh_base::registry());
+        let name = SharedString::from(agent.to_owned());
+        core.mount_root(&Root::new::<AgentIcon>(move || AgentIconProps {
+            name: Prop::from(name.clone()),
+            size: Prop::from(16.0),
+        }));
 
-            let light_colors = collect_paint_colors(core.commit());
-            assert!(
-                light_colors.contains(&expected_light),
-                "{agent} light colors missing {expected_light:?}: {light_colors:?}"
-            );
+        let light_colors = collect_paint_colors(core.commit());
+        assert!(
+            light_colors.contains(&expected_light),
+            "{agent} light colors missing {expected_light:?}: {light_colors:?}"
+        );
 
-            core.set_appearance(Appearance::Dark);
-            let dark_colors = collect_paint_colors(core.commit());
+        core.set_appearance(Appearance::Dark);
+        let dark_colors = collect_paint_colors(core.commit());
+        assert!(
+            dark_colors.contains(&expected_dark),
+            "{agent} dark colors missing {expected_dark:?} after live switch: {dark_colors:?}"
+        );
+        if forbid_black_dark {
             assert!(
-                dark_colors.contains(&expected_dark),
-                "{agent} dark colors missing {expected_dark:?} after live switch: {dark_colors:?}"
+                !dark_colors.iter().any(|c| c.0 == 0x00_00_00_ff),
+                "{agent} dark icon must not fall back to black: {dark_colors:?}"
             );
-            if forbid_black_dark {
-                assert!(
-                    !dark_colors.iter().any(|c| c.0 == 0x00_00_00_ff),
-                    "{agent} dark icon must not fall back to black: {dark_colors:?}"
-                );
-            }
+        }
 
-            core.set_appearance(Appearance::Light);
-            let switched_back = collect_paint_colors(core.commit());
-            assert!(
-                switched_back.contains(&expected_light),
-                "{agent} light colors missing {expected_light:?} after switching back: {switched_back:?}"
-            );
-        };
+        core.set_appearance(Appearance::Light);
+        let switched_back = collect_paint_colors(core.commit());
+        assert!(
+            switched_back.contains(&expected_light),
+            "{agent} light colors missing {expected_light:?} after switching back: {switched_back:?}"
+        );
+    };
 
     mount_and_check("antigravity-acp", text_light, text_dark, true);
     mount_and_check("codex", text_light, text_dark, true);
-    mount_and_check("claude-code", Color(0xd9_77_57_ff), Color(0xd9_77_57_ff), true);
+    mount_and_check(
+        "claude-code",
+        Color(0xd9_77_57_ff),
+        Color(0xd9_77_57_ff),
+        true,
+    );
     mount_and_check("unknown-agent", icon_light, icon_dark, true);
 }

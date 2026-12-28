@@ -152,11 +152,11 @@ impl PluginRegistry {
         record: &SyncedTabRecord,
         existing: Option<&str>,
     ) -> Option<String> {
-        if let Some(provider) = self
-            .providers
-            .values()
-            .find(|provider| provider.resource_for_synced_tab(workspace, &record.key).is_some())
-        {
+        if let Some(provider) = self.providers.values().find(|provider| {
+            provider
+                .resource_for_synced_tab(workspace, &record.key)
+                .is_some()
+        }) {
             return provider.synced_tab_persisted_label(workspace, record, existing);
         }
         existing.map(str::to_owned)

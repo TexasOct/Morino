@@ -989,10 +989,18 @@ mod tests {
             .or_default()
             .open_tab(git.clone(), "Git".into(), SyncedTabPayload::Git, true)
             .unwrap();
-        doc.set_bucket_focus(ClientFormFactor::Desktop, &ws_keep, Some(stale_term.clone()))
-            .unwrap();
-        doc.set_bucket_focus(ClientFormFactor::Mobile, &ws_keep, Some(stale_session.clone()))
-            .unwrap();
+        doc.set_bucket_focus(
+            ClientFormFactor::Desktop,
+            &ws_keep,
+            Some(stale_term.clone()),
+        )
+        .unwrap();
+        doc.set_bucket_focus(
+            ClientFormFactor::Mobile,
+            &ws_keep,
+            Some(stale_session.clone()),
+        )
+        .unwrap();
         doc.desktop.workspace_layouts.insert(
             ws_keep.clone(),
             FormFactorWorkspaceLayout::Desktop(DesktopLayoutSnapshot {
@@ -1060,8 +1068,7 @@ mod tests {
         assert_eq!(
             doc.reconcile(
                 |ws| ws == &ws_keep,
-                |_, record| record.key == live_session
-                    || matches!(record.key, SyncedTabKey::Git),
+                |_, record| record.key == live_session || matches!(record.key, SyncedTabKey::Git),
             ),
             0
         );

@@ -344,8 +344,10 @@ impl WorkspaceSurfaceSyncTracker {
             .insert(workspace.backend.clone(), snapshot_revision);
         self.known_tabs = after_tabs;
         self.last_local_focus = after_focus;
-        self.last_synced_layout
-            .insert(workspace.clone(), normalize_layout_for_compare(&after_layout));
+        self.last_synced_layout.insert(
+            workspace.clone(),
+            normalize_layout_for_compare(&after_layout),
+        );
         if let Some(layout) = remote_layout {
             self.last_applied_layout_rev
                 .insert(workspace, layout_revision(layout));

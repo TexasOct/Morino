@@ -281,7 +281,8 @@ impl PanelProvider for TerminalProvider {
                 );
             }
         }
-        self.synced.set_workspace_entries(workspace, entries.clone());
+        self.synced
+            .set_workspace_entries(workspace, entries.clone());
         if let Some(meta) = services.service::<SyncedTerminalMetadata>() {
             meta.set_workspace_entries(workspace, entries);
         }

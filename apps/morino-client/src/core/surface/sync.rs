@@ -842,13 +842,8 @@ pub(crate) fn install_surface_sync(link: &ClientLink, surface: &Rc<SurfaceCore>)
                     let registry = frame.state().registry();
                     let doc = frame.layout_document();
                     let tabs = current_synced_tabs(registry, &ws, &doc);
-                    let layout = capture_form_factor_layout(
-                        registry,
-                        &ws,
-                        &doc,
-                        client_form_factor(),
-                        0,
-                    );
+                    let layout =
+                        capture_form_factor_layout(registry, &ws, &doc, client_form_factor(), 0);
                     (tabs, layout)
                 };
                 let after_focus = current_synced_focus(&ws, &inbound_surface);
@@ -893,13 +888,8 @@ pub(crate) fn install_surface_sync(link: &ClientLink, surface: &Rc<SurfaceCore>)
                     let registry = frame.state().registry();
                     let doc = frame.layout_document();
                     let tabs = current_synced_tabs(registry, &ws, &doc);
-                    let layout = capture_form_factor_layout(
-                        registry,
-                        &ws,
-                        &doc,
-                        client_form_factor(),
-                        0,
-                    );
+                    let layout =
+                        capture_form_factor_layout(registry, &ws, &doc, client_form_factor(), 0);
                     (tabs, layout)
                 };
                 let curr_focus = current_synced_focus(&ws, &outbound_surface);
@@ -1246,13 +1236,8 @@ mod tests {
         );
         assert!(!mobile_doc.drawer.visible);
         mobile_doc.drawer.visible = true;
-        let captured_mobile = capture_form_factor_layout(
-            &registry,
-            &ws,
-            &mobile_doc,
-            ClientFormFactor::Mobile,
-            0,
-        );
+        let captured_mobile =
+            capture_form_factor_layout(&registry, &ws, &mobile_doc, ClientFormFactor::Mobile, 0);
         let FormFactorWorkspaceLayout::Mobile(m) = captured_mobile else {
             panic!("expected mobile layout");
         };
@@ -1393,7 +1378,9 @@ mod tests {
         let panels = surface.snapshot().panels;
         assert_eq!(panels.len(), 2);
         assert!(
-            panels.iter().any(|p| p.resource_key == peer_res.to_string() && p.title == "Synced session"),
+            panels
+                .iter()
+                .any(|p| p.resource_key == peer_res.to_string() && p.title == "Synced session"),
             "peer session memo must remain live across effect re-runs: {panels:?}"
         );
 

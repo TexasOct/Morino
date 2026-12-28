@@ -506,7 +506,8 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .fresh_start_pending(&key.session);
-        let catalog_result = (!fresh).then(|| self.state.services.runtime.session_catalog(&key.session));
+        let catalog_result =
+            (!fresh).then(|| self.state.services.runtime.session_catalog(&key.session));
         let catalog_busy = matches!(
             &catalog_result,
             Some(Err(morino_agent_protocol::AgentCatalogError::RegistryBusy))

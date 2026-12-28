@@ -50,8 +50,8 @@ pub(super) fn flush_host_commands_for_core(core: Option<&ClientCore>) {
     if out.is_empty() {
         return;
     }
-    let listeners: Vec<Callback<Vec<CoreHostCommand>>> =
-        HOST_COMMAND_LISTENERS.with(|list| list.borrow().iter().map(|(_, cb)| cb.clone()).collect());
+    let listeners: Vec<Callback<Vec<CoreHostCommand>>> = HOST_COMMAND_LISTENERS
+        .with(|list| list.borrow().iter().map(|(_, cb)| cb.clone()).collect());
     let last_index = listeners.len().saturating_sub(1);
     let mut commands = Some(out);
     for (idx, listener) in listeners.into_iter().enumerate() {
@@ -228,9 +228,7 @@ impl MorinoCore {
 
     /// Subscribes to host commands emitted by Rust plugins and surface handlers,
     /// delivering queued and future commands without polling.
-    pub fn on_host_commands(
-        #[args(commands)] listener: Callback<Vec<CoreHostCommand>>,
-    ) -> Stop {
+    pub fn on_host_commands(#[args(commands)] listener: Callback<Vec<CoreHostCommand>>) -> Stop {
         let id = NEXT_LISTENER_ID.with(|cell| {
             let id = cell.get();
             cell.set(id.wrapping_add(1).max(1));

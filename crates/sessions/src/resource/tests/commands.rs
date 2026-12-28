@@ -335,7 +335,10 @@ fn client_message_id_tags_user_messages_without_double_pop_and_withdraws() {
             _ => None,
         })
         .collect();
-    assert_eq!(tagged.first().cloned().flatten().as_deref(), Some("local-1"));
+    assert_eq!(
+        tagged.first().cloned().flatten().as_deref(),
+        Some("local-1")
+    );
     assert!(tagged.iter().any(|id| id.as_deref() == Some("local-3")));
     assert!(!tagged.iter().any(|id| id.as_deref() == Some("local-2")));
 }

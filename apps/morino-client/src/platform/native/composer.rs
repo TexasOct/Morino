@@ -10,16 +10,16 @@ use std::{
 /// crate declares the name it mounts; this module serves it.
 pub use morino_ui_sessions::composer::NATIVE_COMPONENT;
 use morino_ui_sessions::{
+    composer::metrics::{
+        dimension::{COMPOSER_INSET_BOTTOM, COMPOSER_INSET_X},
+        typography::COMPOSER,
+    },
     composer::{
         binding::Proposal,
         protocol::{
             AttachmentPaste, CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent,
             EditorMeasure, EditorSnapshot, EventKind, PasteFailure, Selection,
         },
-    },
-    composer::metrics::{
-        dimension::{COMPOSER_INSET_BOTTOM, COMPOSER_INSET_X},
-        typography::COMPOSER,
     },
 };
 use objc2::{

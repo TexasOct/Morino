@@ -828,7 +828,10 @@ pub fn mobile_close_button(test_id: &'static str) -> ButtonElement {
             .bg(AdaptiveColor::TRANSPARENT)
             .hover(|s| s.bg(AdaptiveColor::TRANSPARENT))
             .active(|s| s.bg(AdaptiveColor::TRANSPARENT))
-            .focus_visible(|s| s.bg(focus_surface()).text_color(color(ColorRole::IconActive)))
+            .focus_visible(|s| {
+                s.bg(focus_surface())
+                    .text_color(color(ColorRole::IconActive))
+            })
             .child(
                 view()
                     .flex_none()

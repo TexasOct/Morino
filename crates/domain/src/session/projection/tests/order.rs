@@ -306,10 +306,7 @@ fn client_message_id_serde_optional_and_inherited_on_history_reconcile() {
         encoded.get("client_message_id").is_none(),
         "None client_message_id must be omitted from serialized JSON"
     );
-    encoded
-        .as_object_mut()
-        .unwrap()
-        .remove("client_message_id");
+    encoded.as_object_mut().unwrap().remove("client_message_id");
     let decoded: NormalizedMessage = serde_json::from_value(encoded).unwrap();
     assert_eq!(decoded.client_message_id, None);
 

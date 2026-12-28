@@ -294,7 +294,9 @@ impl DaemonState {
                 SyncedTabKey::Terminal { terminal } => {
                     live_terminals.contains(&(ws_id.clone(), terminal.clone()))
                 }
-                SyncedTabKey::File { .. } | SyncedTabKey::Git | SyncedTabKey::Browser { .. } => true,
+                SyncedTabKey::File { .. } | SyncedTabKey::Git | SyncedTabKey::Browser { .. } => {
+                    true
+                }
             },
         )
     }

@@ -806,6 +806,7 @@ mod tests {
                 subagents: Default::default(),
                 stop: Default::default(),
                 queue: Default::default(),
+                pending_local_queue: Vec::new(),
                 recovery_status: String::new(),
                 permissions: Vec::new(),
                 extension: None,

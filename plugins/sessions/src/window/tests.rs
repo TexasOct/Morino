@@ -37,6 +37,7 @@ fn row_with_incarnation(key: SessionKey, incarnation: Option<u64>) -> SessionRow
         subagents: Default::default(),
         stop: StopView::default(),
         queue: QueueView::default(),
+        pending_local_queue: Vec::new(),
         recovery_status: String::new(),
         permissions: Vec::new(),
         extension: None,

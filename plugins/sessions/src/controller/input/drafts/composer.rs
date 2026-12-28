@@ -29,7 +29,8 @@ use super::{
         RemoveAttachment, delivery_text,
     },
     outbox::{
-        LocalDeliveryState, LocalMessageView, OutboxEntry, next_client_message_id, now_unix_ms,
+        LocalDeliveryState, LocalMessageView, OutboxEntry, PendingLocalQueueItem,
+        next_client_message_id, now_unix_ms,
     },
 };
 use crate::reading::context_usage::ContextUsage;
@@ -989,6 +990,45 @@ impl Composers {
             .unwrap_or_else(next_client_message_id);
         let baseline_user_count = count_visible_user_messages(snapshot);
         let has_active_outbox = state.outbox.iter().any(|entry| entry.state.is_active());
+        let has_delivered_outbox = state
+            .outbox
+            .iter()
+            .any(|entry| matches!(entry.state, LocalDeliveryState::DeliveredAwaitingEcho));
+        let supports_follow_up = snapshot
+            .input_capabilities
+            .is_some_and(|caps| caps.queue_follow_up);
+
+        if !has_active_outbox && has_delivered_outbox && supports_follow_up && state.send.is_none()
+        {
+            let command = Command::PromptWithImages {
+                session: intent.key.clone(),
+                text: delivery_text(&intent.text, &intent.files),
+                images: intent.images.clone(),
+                mode: PromptMode::FollowUp,
+                client_message_id: None,
+            };
+            let handle = backend
+                .command(command)
+                .map_err(|error| error.to_string())?;
+            state.clear_sent_draft(&intent);
+            let foreign = handle.id().service != intent.service;
+            state.uncertain |= foreign;
+            state.feedback = foreign
+                .then(|| UiText::from_ref(crate::i18n::SessionsMessage::ComposerForeignRequest));
+            state.send = Some(PendingSend {
+                handle,
+                intent: SendIntent {
+                    slot: DraftMode::FollowUp,
+                    mode: PromptMode::FollowUp,
+                    occurrences: Vec::new(),
+                    client_message_id: None,
+                    ..intent
+                },
+                compact: false,
+                terminal: false,
+            });
+            return Ok(());
+        }
 
         // Clear the composer slot immediately so the user can keep typing.
         // Do not bump `confirmed_sends` until `DeliveryReceipt` arrives.
@@ -996,37 +1036,44 @@ impl Composers {
         state.feedback = None;
 
         let created_at_ms = now_unix_ms();
-        let (delivery_state, handle) = if has_active_outbox {
-            (LocalDeliveryState::QueuedBehindActive, None)
-        } else {
-            let command = Command::PromptWithImages {
-                session: intent.key.clone(),
-                text: delivery_text(&intent.text, &intent.files),
-                images: intent.images.clone(),
-                mode: PromptMode::Prompt,
-                client_message_id: Some(id.clone()),
-            };
-            match backend.command(command) {
-                Ok(handle) => {
-                    if handle.id().service != intent.service {
-                        (
-                            LocalDeliveryState::UnknownOutcome(UiText::from_ref(
-                                crate::i18n::SessionsMessage::ComposerForeignRequest,
-                            )),
-                            None,
-                        )
-                    } else {
-                        (LocalDeliveryState::Sending, Some(handle))
-                    }
-                }
-                Err(error) => (
-                    LocalDeliveryState::Failed(UiText::verbatim(
-                        crate::controller::error_copy::user_facing_error_summary(&error),
-                    )),
+        let (delivery_state, handle, queue_as_follow_up) =
+            if has_active_outbox || has_delivered_outbox {
+                (
+                    LocalDeliveryState::QueuedBehindActive,
                     None,
-                ),
-            }
-        };
+                    has_delivered_outbox,
+                )
+            } else {
+                let command = Command::PromptWithImages {
+                    session: intent.key.clone(),
+                    text: delivery_text(&intent.text, &intent.files),
+                    images: intent.images.clone(),
+                    mode: PromptMode::Prompt,
+                    client_message_id: Some(id.clone()),
+                };
+                match backend.command(command) {
+                    Ok(handle) => {
+                        if handle.id().service != intent.service {
+                            (
+                                LocalDeliveryState::UnknownOutcome(UiText::from_ref(
+                                    crate::i18n::SessionsMessage::ComposerForeignRequest,
+                                )),
+                                None,
+                                false,
+                            )
+                        } else {
+                            (LocalDeliveryState::Sending, Some(handle), false)
+                        }
+                    }
+                    Err(error) => (
+                        LocalDeliveryState::Failed(UiText::verbatim(
+                            crate::controller::error_copy::user_facing_error_summary(&error),
+                        )),
+                        None,
+                        false,
+                    ),
+                }
+            };
 
         state.outbox.push(OutboxEntry {
             id: id.clone(),
@@ -1039,6 +1086,7 @@ impl Composers {
             files: intent.files,
             created_at_ms,
             state: delivery_state,
+            queue_as_follow_up,
             baseline_user_count,
             handle,
             first_prompt_receipt: None,
@@ -1056,6 +1104,19 @@ impl Composers {
         }
     }
 
+    pub(crate) fn in_flight_follow_up(&self, key: &SessionKey) -> Option<PendingLocalQueueItem> {
+        let state = self.states.get(key)?;
+        let pending = state.send.as_ref()?;
+        if pending.compact || pending.terminal || pending.intent.mode != PromptMode::FollowUp {
+            return None;
+        }
+        Some(PendingLocalQueueItem {
+            id: format!("local-queue-in-flight-{}", pending.intent.submission),
+            text: pending.intent.text.clone(),
+            image_count: pending.intent.images.len() + pending.intent.files.len(),
+        })
+    }
+
     pub(crate) fn confirm_local_messages(
         &mut self,
         key: &SessionKey,
@@ -1066,9 +1127,26 @@ impl Composers {
         }
         let retain = |outbox: &mut Vec<OutboxEntry>| {
             let before = outbox.len();
+            let mut confirmed_sending = false;
             outbox.retain(|entry| {
-                !(confirmed_ids.contains(&entry.id) && entry.state.is_sending_like())
+                let confirmed = confirmed_ids.contains(&entry.id) && entry.state.is_sending_like();
+                if confirmed
+                    && matches!(
+                        entry.state,
+                        LocalDeliveryState::Sending | LocalDeliveryState::DeliveredAwaitingEcho
+                    )
+                {
+                    confirmed_sending = true;
+                }
+                !confirmed
             });
+            if confirmed_sending {
+                for entry in outbox.iter_mut() {
+                    if matches!(entry.state, LocalDeliveryState::QueuedBehindActive) {
+                        entry.queue_as_follow_up = true;
+                    }
+                }
+            }
             outbox.len() != before
         };
         if let Some(state) = self.states.get_mut(key) {
@@ -1106,6 +1184,7 @@ impl Composers {
             files: Vec::new(),
             created_at_ms: now_unix_ms(),
             state: LocalDeliveryState::Sending,
+            queue_as_follow_up: false,
             baseline_user_count: 0,
             handle: Some(handle),
             first_prompt_receipt: Some(receipt),
@@ -1294,6 +1373,10 @@ impl Composers {
         {
             return false;
         }
+        let predecessor_delivered = state
+            .outbox
+            .iter()
+            .any(|e| matches!(e.state, LocalDeliveryState::DeliveredAwaitingEcho));
         let Some(index) = state
             .outbox
             .iter()
@@ -1301,6 +1384,7 @@ impl Composers {
         else {
             return false;
         };
+        let queue_as_follow_up = state.outbox[index].queue_as_follow_up;
         let service = backend.identity();
         let active_turn = !matches!(
             snapshot.runtime,
@@ -1311,8 +1395,8 @@ impl Composers {
         let supports_follow_up = snapshot
             .input_capabilities
             .is_some_and(|caps| caps.queue_follow_up);
-        if active_turn {
-            if !supports_follow_up || state.send.is_some() {
+        if supports_follow_up && (active_turn || predecessor_delivered || queue_as_follow_up) {
+            if state.send.is_some() {
                 return false;
             }
             let entry = state.outbox.remove(index);
@@ -1358,6 +1442,9 @@ impl Composers {
                 }
             }
             return true;
+        }
+        if active_turn {
+            return false;
         }
         let entry = &mut state.outbox[index];
         entry.service = service.clone();
@@ -1786,14 +1873,34 @@ impl DraftState {
         });
     }
 
+    fn mark_queued_for_follow_up(&mut self) {
+        for entry in &mut self.outbox {
+            if matches!(entry.state, LocalDeliveryState::QueuedBehindActive) {
+                entry.queue_as_follow_up = true;
+            }
+        }
+    }
+
     fn poll_outbox(&mut self) -> bool {
         let mut changed = false;
+        let mut delivered_any = false;
         for entry in &mut self.outbox {
-            changed |= poll_outbox_entry(
+            let was_sending = matches!(entry.state, LocalDeliveryState::Sending);
+            let entry_changed = poll_outbox_entry(
                 entry,
                 &mut self.confirmed_sends,
                 &mut self.last_confirmed_send,
             );
+            if entry_changed
+                && was_sending
+                && matches!(entry.state, LocalDeliveryState::DeliveredAwaitingEcho)
+            {
+                delivered_any = true;
+            }
+            changed |= entry_changed;
+        }
+        if delivered_any {
+            self.mark_queued_for_follow_up();
         }
         changed
     }
@@ -3778,6 +3885,7 @@ mod tests {
                 files: vec![],
                 created_at_ms: 10,
                 state: LocalDeliveryState::Sending,
+                queue_as_follow_up: false,
                 baseline_user_count: 0,
                 handle: Some(handle),
                 first_prompt_receipt: None,
@@ -3848,6 +3956,7 @@ mod tests {
                 files: vec![],
                 created_at_ms: 10,
                 state: LocalDeliveryState::Sending,
+                queue_as_follow_up: false,
                 baseline_user_count: 0,
                 handle: Some(handle),
                 first_prompt_receipt: None,
@@ -3977,6 +4086,7 @@ mod tests {
                 files: vec![],
                 created_at_ms: 1,
                 state: LocalDeliveryState::Sending,
+                queue_as_follow_up: false,
                 baseline_user_count: 0,
                 handle: Some(initial_handle),
                 first_prompt_receipt: None,
@@ -4129,6 +4239,261 @@ mod tests {
                 assert_eq!(client_message_id.as_deref(), Some("local-2"));
             }
             other => panic!("expected PromptWithImages, got {other:?}"),
+        }
+    }
+
+    fn follow_up_capabilities() -> InputCapabilities {
+        InputCapabilities::new(true, true, false)
+    }
+
+    fn prompt_intent(
+        key: &SessionKey,
+        service: &ServiceId,
+        snapshot: &SessionSnapshot,
+        state: &DraftState,
+        submission: u64,
+        text: &str,
+        id: &str,
+    ) -> SendIntent {
+        SendIntent {
+            submission,
+            key: key.clone(),
+            service: service.clone(),
+            generation: snapshot.generation,
+            incarnation: snapshot.opening.as_ref().map(|o| o.incarnation),
+            slot: DraftMode::Prompt,
+            mode: PromptMode::Prompt,
+            text: text.into(),
+            images: vec![],
+            files: vec![],
+            occurrences: vec![],
+            binding: state.binding,
+            restoration: state.restoration,
+            durable_revision: 0,
+            client_message_id: Some(id.into()),
+        }
+    }
+
+    #[test]
+    fn second_send_while_first_is_sending_advances_as_follow_up_queue_even_before_runtime_running()
+    {
+        use morino_api::Backend as _;
+
+        let (key, mut state, _rx) = local_state();
+        let transport = PromptTransport::new(&key, 1);
+        let backend: BackendHandle = transport.clone();
+        let service = transport.identity();
+        state.opened = Some(service.clone());
+        state.bound = Some(DraftMode::Prompt);
+        state.drafts.prompt = "first".into();
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let mut snapshot = test_snapshot(&key);
+        snapshot.input_capabilities = Some(follow_up_capabilities());
+
+        let first = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 1, "first", "local-1");
+        composers.send(&backend, &snapshot, first).unwrap();
+        composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
+        let second = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 2, "second", "local-2");
+        composers.send(&backend, &snapshot, second).unwrap();
+        assert_eq!(transport.commands.lock().unwrap().len(), 1);
+        assert!(matches!(
+            composers.states[&key].outbox[1].state,
+            LocalDeliveryState::QueuedBehindActive
+        ));
+
+        let first_req = transport.next();
+        let req_id = first_req.id().clone();
+        first_req.begin_execution().unwrap();
+        first_req
+            .complete(Ok(CommandResult::Delivered(
+                morino_api::commands::DeliveryReceipt {
+                    request: req_id,
+                    lease: RuntimeLease {
+                        service: service.clone(),
+                        session: key.clone(),
+                        generation: snapshot.generation.unwrap(),
+                    },
+                    prompt_version: None,
+                },
+            )))
+            .unwrap();
+        composers.tick();
+        assert!(composers.states[&key].outbox[1].queue_as_follow_up);
+        assert!(composers.advance_queued_outbox(&backend, &snapshot));
+        assert_eq!(transport.commands.lock().unwrap().len(), 2);
+        match &transport.commands.lock().unwrap()[1] {
+            Command::PromptWithImages {
+                text,
+                mode,
+                client_message_id,
+                ..
+            } => {
+                assert_eq!(text, "second");
+                assert_eq!(*mode, PromptMode::FollowUp);
+                assert_eq!(client_message_id.as_deref(), None);
+            }
+            other => panic!("expected PromptWithImages follow-up, got {other:?}"),
+        }
+        let pending = composers.in_flight_follow_up(&key).expect("in-flight follow-up");
+        assert_eq!(pending.text, "second");
+    }
+
+    #[test]
+    fn second_send_while_first_is_delivered_awaiting_echo_dispatches_as_follow_up_immediately() {
+        use morino_api::Backend as _;
+
+        let (key, mut state, _rx) = local_state();
+        let transport = PromptTransport::new(&key, 1);
+        let backend: BackendHandle = transport.clone();
+        let service = transport.identity();
+        state.opened = Some(service.clone());
+        state.bound = Some(DraftMode::Prompt);
+        state.drafts.prompt = "first".into();
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let mut snapshot = test_snapshot(&key);
+        snapshot.input_capabilities = Some(follow_up_capabilities());
+
+        let first = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 1, "first", "local-1");
+        composers.send(&backend, &snapshot, first).unwrap();
+        let first_req = transport.next();
+        let req_id = first_req.id().clone();
+        first_req.begin_execution().unwrap();
+        first_req
+            .complete(Ok(CommandResult::Delivered(
+                morino_api::commands::DeliveryReceipt {
+                    request: req_id,
+                    lease: RuntimeLease {
+                        service: service.clone(),
+                        session: key.clone(),
+                        generation: snapshot.generation.unwrap(),
+                    },
+                    prompt_version: None,
+                },
+            )))
+            .unwrap();
+        composers.tick();
+        assert!(matches!(
+            composers.states[&key].outbox[0].state,
+            LocalDeliveryState::DeliveredAwaitingEcho
+        ));
+
+        composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
+        let second = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 2, "second", "local-2");
+        composers.send(&backend, &snapshot, second).unwrap();
+        assert_eq!(composers.states[&key].drafts.prompt, "");
+        assert_eq!(composers.states[&key].outbox.len(), 1);
+        assert_eq!(transport.commands.lock().unwrap().len(), 2);
+        match &transport.commands.lock().unwrap()[1] {
+            Command::PromptWithImages {
+                text,
+                mode,
+                client_message_id,
+                ..
+            } => {
+                assert_eq!(text, "second");
+                assert_eq!(*mode, PromptMode::FollowUp);
+                assert_eq!(client_message_id.as_deref(), None);
+            }
+            other => panic!("expected PromptWithImages follow-up, got {other:?}"),
+        }
+        let pending = composers.in_flight_follow_up(&key).expect("in-flight follow-up");
+        assert_eq!(pending.text, "second");
+    }
+
+    #[test]
+    fn second_send_after_first_failed_dispatches_as_direct_prompt() {
+        use morino_api::Backend as _;
+
+        let (key, mut state, _rx) = local_state();
+        let transport = PromptTransport::new(&key, 1);
+        let backend: BackendHandle = transport.clone();
+        let service = transport.identity();
+        state.opened = Some(service.clone());
+        state.bound = Some(DraftMode::Prompt);
+        state.drafts.prompt = "first".into();
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let mut snapshot = test_snapshot(&key);
+        snapshot.input_capabilities = Some(follow_up_capabilities());
+
+        let first = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 1, "first", "local-1");
+        composers.send(&backend, &snapshot, first).unwrap();
+        composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
+        let second = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 2, "second", "local-2");
+        composers.send(&backend, &snapshot, second).unwrap();
+
+        let first_req = transport.next();
+        first_req.begin_execution().unwrap();
+        first_req
+            .complete(Err(BackendError::new(ErrorCode::Rejected, "refused")))
+            .unwrap();
+        composers.tick();
+        assert!(!composers.states[&key].outbox[1].queue_as_follow_up);
+        assert!(composers.advance_queued_outbox(&backend, &snapshot));
+        match &transport.commands.lock().unwrap()[1] {
+            Command::PromptWithImages {
+                text,
+                mode,
+                client_message_id,
+                ..
+            } => {
+                assert_eq!(text, "second");
+                assert_eq!(*mode, PromptMode::Prompt);
+                assert_eq!(client_message_id.as_deref(), Some("local-2"));
+            }
+            other => panic!("expected direct PromptWithImages, got {other:?}"),
+        }
+        assert!(composers.in_flight_follow_up(&key).is_none());
+    }
+
+    #[test]
+    fn second_send_advances_as_follow_up_after_echo_confirms_first_before_running() {
+        use morino_api::Backend as _;
+
+        let (key, mut state, _rx) = local_state();
+        let transport = PromptTransport::new(&key, 1);
+        let backend: BackendHandle = transport.clone();
+        let service = transport.identity();
+        state.opened = Some(service.clone());
+        state.bound = Some(DraftMode::Prompt);
+        state.drafts.prompt = "first".into();
+        let mut composers = Composers {
+            states: HashMap::from([(key.clone(), state)]),
+            ..Composers::without_persistence()
+        };
+        let mut snapshot = test_snapshot(&key);
+        snapshot.input_capabilities = Some(follow_up_capabilities());
+
+        let first = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 1, "first", "local-1");
+        composers.send(&backend, &snapshot, first).unwrap();
+        composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
+        let second = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 2, "second", "local-2");
+        composers.send(&backend, &snapshot, second).unwrap();
+
+        assert!(composers.confirm_local_messages(&key, &["local-1".into()]));
+        assert_eq!(composers.states[&key].outbox.len(), 1);
+        assert!(composers.states[&key].outbox[0].queue_as_follow_up);
+        assert!(composers.advance_queued_outbox(&backend, &snapshot));
+        match &transport.commands.lock().unwrap()[1] {
+            Command::PromptWithImages {
+                text,
+                mode,
+                client_message_id,
+                ..
+            } => {
+                assert_eq!(text, "second");
+                assert_eq!(*mode, PromptMode::FollowUp);
+                assert_eq!(client_message_id.as_deref(), None);
+            }
+            other => panic!("expected PromptWithImages follow-up, got {other:?}"),
         }
     }
 }

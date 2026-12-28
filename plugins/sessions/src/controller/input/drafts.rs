@@ -23,7 +23,7 @@ pub use attachment_draft::{
     MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, load_workspace_attachment,
 };
 pub use composer::{ComposerView, ConfirmedSend, SendIntent};
-pub use outbox::{LocalDeliveryState, LocalMessageView, next_client_message_id};
+pub use outbox::{LocalDeliveryState, LocalMessageView, PendingLocalQueueItem, next_client_message_id};
 pub use store::SessionDraftStore;
 
 type PersistenceFactory =
@@ -172,6 +172,12 @@ impl SessionHandle {
     pub fn local_messages(&self, key: &SessionKey) -> Vec<LocalMessageView> {
         self.with_composers(|owner| owner.local_messages(key))
             .unwrap_or_default()
+    }
+
+    pub fn in_flight_follow_up(&self, key: &SessionKey) -> Option<PendingLocalQueueItem> {
+        self.with_composers(|owner| owner.in_flight_follow_up(key))
+            .ok()
+            .flatten()
     }
 
     pub fn confirm_local_messages(&self, key: &SessionKey, confirmed_ids: &[String]) -> bool {

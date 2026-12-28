@@ -1576,7 +1576,34 @@ impl SessionInbox {
             }
             self.history.fence_source(snapshot);
             let reading = self.reading_details.get(&row.key);
-            let local_messages = session.local_messages(&row.key);
+            let supports_follow_up = snapshot
+                .input_capabilities
+                .is_some_and(|caps| caps.queue_follow_up);
+            let mut local_messages = session.local_messages(&row.key);
+            let mut pending_local_queue = Vec::new();
+            if supports_follow_up {
+                if let Some(in_flight) = session.in_flight_follow_up(&row.key) {
+                    pending_local_queue.push(in_flight);
+                }
+                local_messages.retain(|local| {
+                    if matches!(
+                        local.state,
+                        crate::controller::LocalDeliveryState::QueuedBehindActive
+                    ) {
+                        pending_local_queue.push(crate::controller::PendingLocalQueueItem {
+                            id: format!("local-queue-{}", local.id),
+                            text: local.text.clone(),
+                            image_count: local.images.len() + local.files.len(),
+                        });
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            if row.pending_local_queue != pending_local_queue {
+                row.pending_local_queue = pending_local_queue;
+            }
             let (transcript, namespace) = if let (Some(service), Some(snapshot)) =
                 (service, reading)
             {

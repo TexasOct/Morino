@@ -365,6 +365,7 @@ fn composer_stays_present_across_dormant_to_running_incarnation_transition() {
                 subagents: Default::default(),
                 stop: Default::default(),
                 queue: Default::default(),
+                pending_local_queue: Vec::new(),
                 recovery_status: String::new(),
                 permissions: Vec::new(),
                 extension: None,
@@ -495,6 +496,7 @@ fn session_row_without_transcript_clears_rows_and_preserves_publication() {
         subagents: Default::default(),
         stop: Default::default(),
         queue: Default::default(),
+        pending_local_queue: Vec::new(),
         recovery_status: String::new(),
         permissions: Vec::new(),
         extension: None,
@@ -554,6 +556,7 @@ fn cached_session_entry_preserves_meta_rev_and_reader_skips_redundant_polls() {
                 subagents: Default::default(),
                 stop: Default::default(),
                 queue: Default::default(),
+                pending_local_queue: Vec::new(),
                 recovery_status: String::new(),
                 permissions: Vec::new(),
                 extension: None,
@@ -792,6 +795,7 @@ fn composer_select_setting_propagates_refusal_and_dispatches_new_agent_session()
             subagents: Default::default(),
             stop: Default::default(),
             queue: Default::default(),
+            pending_local_queue: Vec::new(),
             recovery_status: String::new(),
             permissions: Vec::new(),
             extension: None,
@@ -844,6 +848,97 @@ fn composer_select_setting_propagates_refusal_and_dispatches_new_agent_session()
             port.new_agents.borrow()[0].choice.id,
             "session-agent-option-codex"
         );
+        super::clear_runtime();
+    });
+    owner.dispose();
+}
+
+#[test]
+fn pending_local_queue_projects_into_queue_cards_as_mutating_follow_up() {
+    use morino_api::ServiceId;
+    use morino_domain::RuntimeState;
+    use morino_ui_core::runtime::scope::ScopeStamp;
+    use morino_ui_surface::plugin::{DemandLedger, ServiceContainer};
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    use crate::{
+        controller::PendingLocalQueueItem,
+        reading::row::{RowRecord, SessionRow},
+        surface::SessionBinding,
+    };
+
+    let key = sample_key();
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let binding = SessionBinding::new(None);
+        binding.scope.set(ScopeStamp {
+            request: 1,
+            workspace: Some(key.workspace.clone()),
+            service: Some(ServiceId {
+                backend: key.workspace.backend.clone(),
+                epoch: 1,
+            }),
+            ..Default::default()
+        });
+        binding.window.store.update(|store| {
+            store.rows = vec![SessionRow::from_record(RowRecord {
+                key: key.clone(),
+                title: "Queue test".to_owned(),
+                state: RuntimeState::Idle,
+                revision: 1,
+                generation: Some(1),
+                incarnation: Some(1),
+                transcript: Arc::new(Vec::new()),
+                reading_namespace: 1,
+                composer: Default::default(),
+                completion: Default::default(),
+                agent: Default::default(),
+                session_settings: Default::default(),
+                subagents: Default::default(),
+                stop: Default::default(),
+                queue: Default::default(),
+                pending_local_queue: vec![PendingLocalQueueItem {
+                    id: "local-queue-local-2".to_owned(),
+                    text: "queued second".to_owned(),
+                    image_count: 1,
+                }],
+                recovery_status: String::new(),
+                permissions: Vec::new(),
+                extension: None,
+                permission_timeout: None,
+                history_error: None,
+            })];
+        });
+
+        super::install_runtime(
+            binding,
+            DemandLedger::default(),
+            ServiceContainer::default(),
+        );
+        super::TSX_READING_TOKENS.with(|tokens| {
+            tokens
+                .borrow_mut()
+                .insert("reader-queue".to_owned(), key.clone());
+        });
+        super::with_runtime(|rt| {
+            super::refresh_cache(rt);
+            let meta = projection::project_session_meta(rt, &key, 1, 0);
+            let queue = &meta.composer.as_ref().expect("composer snapshot").queue;
+            assert_eq!(queue.cards.len(), 1);
+            let card = &queue.cards[0];
+            assert_eq!(card.id, "local-queue-local-2");
+            assert_eq!(card.mode, "followUp");
+            assert_eq!(card.text, "queued second");
+            assert_eq!(card.image_count, 1);
+            assert!(!card.mutable);
+            assert!(!card.resume);
+            assert!(!card.priority);
+            assert!(!card.send_now);
+            assert!(!card.can_move_up);
+            assert!(!card.can_move_down);
+            assert!(card.mutating);
+        });
         super::clear_runtime();
     });
     owner.dispose();

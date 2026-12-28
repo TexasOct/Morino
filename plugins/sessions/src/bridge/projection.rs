@@ -602,6 +602,19 @@ fn project_composer(
                 can_move_down: card.can_move_down,
                 mutating: row.queue.mutating_item.as_ref() == Some(&card.item),
             })
+            .chain(row.pending_local_queue.iter().map(|pending| QueueCardDto {
+                id: pending.id.clone(),
+                mode: "followUp".to_owned(),
+                text: pending.text.clone(),
+                image_count: pending.image_count as u32,
+                mutable: false,
+                resume: false,
+                priority: false,
+                send_now: false,
+                can_move_up: false,
+                can_move_down: false,
+                mutating: true,
+            }))
             .collect(),
     };
 

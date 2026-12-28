@@ -103,6 +103,14 @@ pub struct LocalMessageView {
     pub baseline_user_count: usize,
 }
 
+/// Immutable preview of a local prompt waiting to enter the daemon queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingLocalQueueItem {
+    pub id: String,
+    pub text: String,
+    pub image_count: usize,
+}
+
 /// Worker-owned mutable outbox entry retaining the original RPC handle.
 pub(crate) struct OutboxEntry {
     pub(crate) id: String,
@@ -115,6 +123,7 @@ pub(crate) struct OutboxEntry {
     pub(crate) files: Vec<PromptFile>,
     pub(crate) created_at_ms: u64,
     pub(crate) state: LocalDeliveryState,
+    pub(crate) queue_as_follow_up: bool,
     pub(crate) baseline_user_count: usize,
     pub(crate) handle: Option<RequestHandle<CommandResult>>,
     pub(crate) first_prompt_receipt: Option<FirstPromptReceipt>,

@@ -18,8 +18,8 @@ use morino_plugin_sdk::i18n::message::UiText;
 
 use crate::{
     controller::{
-        AgentView, CompletionView, ComposerView, ExtensionView, PermissionView, QueueView,
-        SettingsView, StopView,
+        AgentView, CompletionView, ComposerView, ExtensionView, PendingLocalQueueItem,
+        PermissionView, QueueView, SettingsView, StopView,
     },
     subagents::view_model::SubagentsView,
 };
@@ -59,6 +59,7 @@ pub struct RowRecord {
     pub subagents: SubagentsView,
     pub stop: StopView,
     pub queue: QueueView,
+    pub pending_local_queue: Vec<PendingLocalQueueItem>,
     pub recovery_status: String,
     pub permissions: Vec<PermissionView>,
     pub extension: Option<ExtensionView>,
@@ -126,6 +127,7 @@ impl SessionRow {
             subagents: SubagentsView::default(),
             stop: StopView::default(),
             queue: crate::controller::queue_view_from_snapshot(snapshot),
+            pending_local_queue: Vec::new(),
             recovery_status: String::new(),
             permissions: Vec::new(),
             extension: None,

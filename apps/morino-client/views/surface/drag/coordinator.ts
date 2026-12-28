@@ -7,6 +7,7 @@ import {
   computeLeafRects,
   findLeaf,
   findLeafContainingPanel,
+  rebalanceTilingRatios,
   swapLeaves,
   withoutLeaf,
 } from "@/surface/model";
@@ -396,7 +397,7 @@ function previewForTarget(state: TabDragState, target: DragTarget | null): DragP
       };
       const replaced = replacePreviewLeaf(sim, target.leafId, replacement);
       if (!replaced) return baseLeafRects(state, target, paneRect, collapsingSource);
-      sim = replaced;
+      sim = rebalanceTilingRatios(replaced);
       const rects = pixelRects(sim, state.geometry.laneSize);
       const dropWell = rects[PREVIEW_LEAF_ID] ?? null;
       delete rects[PREVIEW_LEAF_ID];
@@ -412,7 +413,7 @@ function previewForTarget(state: TabDragState, target: DragTarget | null): DragP
       if (!base) return baseLeafRects(state, target, null, false);
       const collapsingSource = state.singleTabSource && state.geometry.panes.has(state.sourceLeafId);
       const sim = collapsingSource ? (withoutLeaf(base, state.sourceLeafId) ?? base) : base;
-      const wrapped = wrapPreviewRoot(sim, target.edge);
+      const wrapped = rebalanceTilingRatios(wrapPreviewRoot(sim, target.edge));
       const rects = pixelRects(wrapped, state.geometry.laneSize);
       const dropWell = rects[PREVIEW_LEAF_ID] ?? null;
       delete rects[PREVIEW_LEAF_ID];

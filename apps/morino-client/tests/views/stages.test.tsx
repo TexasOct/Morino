@@ -263,7 +263,7 @@ test("CombineIntoSplit moves a panel across stages and collapses the source stag
   const root = getTilingRoot();
   assert(root.type === "split", "target stage split");
   assertEq(root.type === "split" ? root.axis : "", "horizontal", "edge right splits horizontally");
-  assertEq(root.type === "split" ? root.ratio : 0, 0.44, "single-stage horizontal combine uses companion ratio");
+  assertEq(root.type === "split" ? root.ratio : 0, 0.5, "single-stage horizontal combine divides evenly 50/50");
   const combinedLeaves = collectLeaves(root);
   assertEq(combinedLeaves[0]!.id, "leaf-1", "target leaf stays first");
   assertEq(combinedLeaves[0]!.tabIds.join(","), "session-1", "target leaf keeps only target panel");
@@ -273,6 +273,21 @@ test("CombineIntoSplit moves a panel across stages and collapses the source stag
   const movedLeaf = findLeafContainingPanel(root, movePanel!.id);
   assert(movedLeaf !== null && movedLeaf.id !== "leaf-1", "moved panel has its own leaf");
   assert(getOpenPanels().some((p) => p.id === stage2Panel!.id), "other stage panel survives");
+
+  // Combining a 3rd panel horizontally onto the right leaf rebalances to equal thirds.
+  act(
+    { type: "CombineIntoSplit", source: stage2Panel!.id, target: movePanel!.id, edge: "right" },
+    "three-column horizontal combine",
+  );
+  const root3 = getTilingRoot();
+  assert(root3.type === "split", "target stage still split");
+  if (root3.type === "split") {
+    assert(Math.abs(root3.ratio - 1 / 3) < 1e-3, "outer split rebalanced to 1/3");
+    assert(
+      root3.second.type === "split" && Math.abs(root3.second.ratio - 0.5) < 1e-5,
+      "inner right split balanced 50/50",
+    );
+  }
 });
 
 test("activatePanel, close, snapshot reset, and retirePanel work across stages", () => {

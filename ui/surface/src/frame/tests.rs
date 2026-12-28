@@ -3340,3 +3340,76 @@ fn append_to_stage_auto_tiles_with_spiral_rotation_and_balanced_ratios() {
         );
     });
 }
+
+#[test]
+fn combine_into_split_divides_panes_evenly_for_two_and_three_columns() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let p1 = open(&mut frame, "mock.primary", "p1", PlacementHint::ActivePane);
+        let p2 = open(&mut frame, "mock.inline", "p2", PlacementHint::NewStage);
+        let p3 = open(&mut frame, "mock.inline", "p3", PlacementHint::NewStage);
+
+        frame
+            .combine_into_split(&p2.resource, &p1.resource, SplitEdge::Right)
+            .unwrap();
+        assert!((frame.tiling().ratios()[0] - 0.5).abs() < 1e-5);
+        let geom2 = frame.stage_geometry();
+        let r1 = geom2.leaf_rects[&frame.instance(&p1).unwrap().leaf];
+        let r2 = geom2.leaf_rects[&frame.instance(&p2).unwrap().leaf];
+        assert!(
+            (r1[2] - r2[2]).abs() < 2.0,
+            "single-pane horizontal combine splits 50/50"
+        );
+
+        frame
+            .combine_into_split(&p3.resource, &p2.resource, SplitEdge::Right)
+            .unwrap();
+        let geom3 = frame.stage_geometry();
+        let w1 = geom3.leaf_rects[&frame.instance(&p1).unwrap().leaf][2];
+        let w2 = geom3.leaf_rects[&frame.instance(&p2).unwrap().leaf][2];
+        let w3 = geom3.leaf_rects[&frame.instance(&p3).unwrap().leaf][2];
+        assert!(
+            (w1 - w2).abs() < 4.0 && (w2 - w3).abs() < 4.0,
+            "3-column horizontal combine rebalances to ~1/3 width each"
+        );
+
+        // Two-pane horizontal stage + split_root_edge + rebalance_splits -> ~1/3 each.
+        let rec2 = Rc::new(Recorder::default());
+        let out2 = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut root_frame = FrameState::new(
+            mock_registry(&rec2, &out2),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let a = open(
+            &mut root_frame,
+            "mock.primary",
+            "a",
+            PlacementHint::ActivePane,
+        );
+        let b = open(
+            &mut root_frame,
+            "mock.inline",
+            "b",
+            PlacementHint::SplitRight,
+        );
+        let c = root_frame.split_root_edge(SplitEdge::Right);
+        root_frame.rebalance_splits();
+        let rg = root_frame.stage_geometry();
+        let wa = rg.leaf_rects[&root_frame.instance(&a).unwrap().leaf][2];
+        let wb = rg.leaf_rects[&root_frame.instance(&b).unwrap().leaf][2];
+        let wc = rg.leaf_rects[&c][2];
+        assert!(
+            (wa - wb).abs() < 4.0 && (wb - wc).abs() < 4.0,
+            "split_root_edge + rebalance_splits divides 3 columns evenly"
+        );
+    });
+}

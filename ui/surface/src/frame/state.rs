@@ -2996,9 +2996,9 @@ impl FrameState {
         target: &ResourceKey,
         edge: SplitEdge,
     ) -> Result<LeafId, FrameError> {
-        let (src_key, src_leaf, policy) = self
+        let (src_key, policy) = self
             .instance_for_resource(source)
-            .map(|i| (i.key.clone(), i.leaf, i.drag_policy))
+            .map(|i| (i.key.clone(), i.drag_policy))
             .ok_or_else(|| FrameError::UnknownPanel(source.clone()))?;
         if policy == DragPolicy::Fixed {
             return Err(FrameError::FixedPanel);
@@ -3010,23 +3010,15 @@ impl FrameState {
         if source == target {
             return Ok(target_leaf);
         }
-        let same_leaf = src_leaf == target_leaf;
-        let ratio = if edge.axis() == SplitAxis::Horizontal
-            && !same_leaf
-            && self
-                .stage_for_leaf(target_leaf)
-                .and_then(|id| self.stage(id))
-                .is_some_and(|s| s.panes.len() == 1)
-        {
-            DEFAULT_COMPANION_SPLIT_RATIO
-        } else {
-            0.5
-        };
         // Splitting the anchor leaf first also handles moving one tab out of
         // the anchor leaf: the source leaves the original pane and the fresh
         // leaf keeps the anchor's tabs.
-        let fresh = self.split_leaf_inner(target_leaf, edge, ratio)?;
+        let fresh = self.split_leaf_inner(target_leaf, edge, 0.5)?;
         self.move_panel(&src_key, fresh)?;
+        if let Some(stage_idx) = self.stage_index_for_leaf(fresh) {
+            self.stages[stage_idx].tiling.rebalance_ratios();
+            self.sync_facts();
+        }
         Ok(fresh)
     }
 

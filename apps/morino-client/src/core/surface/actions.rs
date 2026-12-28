@@ -403,6 +403,9 @@ impl SurfaceCore {
                             })
                         {
                             ok = state.move_panel(&key, new_leaf).is_ok();
+                            if ok {
+                                state.rebalance_splits();
+                            }
                         } else {
                             ok = false;
                         }
@@ -428,6 +431,9 @@ impl SurfaceCore {
                     if let Some(key) = key {
                         let new_leaf = state.split_root_edge(edge);
                         ok = state.move_panel(&key, new_leaf).is_ok();
+                        if ok {
+                            state.rebalance_splits();
+                        }
                     } else {
                         ok = false;
                     }

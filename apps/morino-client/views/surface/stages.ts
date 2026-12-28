@@ -7,6 +7,7 @@ import {
   collectLeaves,
   findLeaf,
   findLeafContainingPanel,
+  rebalanceTilingRatios,
   removeTabAndCollapse,
   reorderLeaves,
   resizeSplitNode,
@@ -210,11 +211,10 @@ export function combineIntoSplit(
     };
   }
 
-  const sameLeaf = source.stage.id === target.stage.id && source.leaf!.id === target.leaf!.id;
   const horizontal = edge === "left" || edge === "right";
   const axis: SplitAxis = horizontal ? "horizontal" : "vertical";
   const placement = edge === "left" || edge === "top" ? "first" : "second";
-  const ratio = horizontal && !sameLeaf && getStageLeafCount(target.stage) === 1 ? 0.44 : 0.5;
+  const ratio = 0.5;
 
   const targetStageIndex = target.index;
   const splitRoot = splitLeafNode(
@@ -277,7 +277,7 @@ export function combineIntoSplit(
   if (!findLeaf(finalTarget.root, newLeafId)) return null;
   const finalStage: StageState = {
     ...finalTarget,
-    root: addTabToLeaf(finalTarget.root, newLeafId, sourcePanelId, true),
+    root: rebalanceTilingRatios(addTabToLeaf(finalTarget.root, newLeafId, sourcePanelId, true)),
     activeLeafId: newLeafId,
     maximizedLeafId: null,
   };

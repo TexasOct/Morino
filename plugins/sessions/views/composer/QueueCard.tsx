@@ -1,15 +1,15 @@
 import {
-  Badge,
-  Button,
-  Card,
+  GLASS_CLASS,
+  glassShadow,
   Icon,
   IconButton,
   isTouchCompact,
+  MOTION_CLASS,
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { effect, Scroll, signal, Text, token, View } from "nsh";
-import { Button as BaseButton, Input } from "nsh/base";
+import { Button as BaseButton, Tooltip } from "nsh/base";
 import { trSession } from "../state/i18n";
 import { dispatchSessionCommand } from "../state/store";
 import type { QueueCardDto, QueueSnapshotDto } from "../state/types";
@@ -47,17 +47,18 @@ function pauseReasonKey(reason: QueueSnapshotDto["pauseReason"]): string {
  * Authoritative daemon-owned pending queue stack.
  * Per `docs/business/sessions.md`: renders NO top summary header bar, shows an
  * inline pause banner with exact reason + Resume/Clear controls when paused,
- * and supports inline edit, expand, steer-now, reorder, and delete per card.
+ * and supports expand, steer-now, edit (restoring the item back into the
+ * composer by removing the queued item via `QueueItemAction::Edit`), reorder,
+ * and delete per card.
  * Action buttons stay mounted (disabled) during in-flight queue mutations so
  * pressing "Send now" never collapses row height or shifts text horizontally.
  */
 export function QueueCard(props: {
   sessionKeyJson: () => string;
   queue: () => QueueSnapshotDto;
+  onEdit?: () => void;
   host?: HostContext;
 }) {
-  const editingId = signal<string | null>(null);
-  const editText = signal("");
   const expandedIds = signal<string[]>([]);
   const lastCardActions = new Map<string, CachedCardActions>();
   let lastBannerActions: CachedBannerActions = { resumable: false, clearable: false };
@@ -143,34 +144,42 @@ export function QueueCard(props: {
         <If when={props.queue().paused}>
           <View
             testID="session-queue-paused-banner"
-            class="flex-row flex-wrap items-center justify-between gap-2 rounded-[10px] border border-border/55 bg-inset px-3 py-2"
+            class={`flex-row flex-wrap items-center justify-between gap-2 border-[0.5px] border-glass-edge bg-card/90 px-3 py-2 ${
+              isTouchCompact() ? "rounded-[16px]" : "rounded-[12px]"
+            }`}
+            style={{ boxShadow: glassShadow() }}
           >
             <View class="flex-row items-center gap-2 flex-1 min-w-0">
-              <Icon name="alert-circle" size={14} tintColor={token("status-warning")} />
-              <Text class={`${TYPE.secondary} text-foreground flex-1`}>
+              <View class="w-[22px] h-[22px] flex-none items-center justify-center rounded-full bg-status-warning/14">
+                <Icon name="alert-circle" size={13} tintColor={token("status-warning")} />
+              </View>
+              <Text class={`${TYPE.secondary} text-foreground flex-1 min-w-0`}>
                 {trSession(pauseReasonKey(props.queue().pauseReason), undefined, props.host)}
               </Text>
             </View>
             <View class="flex-row items-center gap-1.5 flex-none">
               <If when={bannerVisible().resumable && props.queue().cards.length > 0}>
-                <Button
+                <BaseButton
                   testID="session-queue-resume"
-                  size="sm"
-                  variant="primary"
-                  label={trSession("session-queue-resume", undefined, props.host)}
+                  accessibilityLabel={trSession("session-queue-resume", undefined, props.host)}
                   disabled={!props.queue().resumable || props.queue().busy}
                   onPress={() => {
                     const head = props.queue().cards[0];
                     if (head) act(head, "resume");
                   }}
-                />
+                  class={`flex-none flex-row items-center justify-center rounded-full bg-primary px-3 ${MOTION_CLASS.button} ${
+                    isTouchCompact() ? "h-[32px]" : "h-[26px]"
+                  } ${!props.queue().resumable || props.queue().busy ? "opacity-45" : "opacity-100"}`}
+                >
+                  <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+                    {trSession("session-queue-resume", undefined, props.host)}
+                  </Text>
+                </BaseButton>
               </If>
               <If when={bannerVisible().clearable}>
-                <Button
+                <BaseButton
                   testID="session-queue-clear"
-                  size="sm"
-                  variant="ghost"
-                  label={trSession("session-queue-clear", undefined, props.host)}
+                  accessibilityLabel={trSession("session-queue-clear", undefined, props.host)}
                   disabled={!props.queue().clearable || props.queue().busy}
                   onPress={() => {
                     dispatchSessionCommand(
@@ -178,145 +187,158 @@ export function QueueCard(props: {
                       props.host,
                     );
                   }}
-                />
+                  class={`flex-none flex-row items-center justify-center px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button} ${
+                    isTouchCompact() ? "h-[32px]" : "h-[26px]"
+                  } ${!props.queue().clearable || props.queue().busy ? "opacity-45" : "opacity-100"}`}
+                  style={{ boxShadow: glassShadow() }}
+                >
+                  <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                    {trSession("session-queue-clear", undefined, props.host)}
+                  </Text>
+                </BaseButton>
               </If>
             </View>
           </View>
         </If>
 
-        <Scroll class="max-h-[168px]" contentClass="gap-1.5">
+        <Scroll
+          class="max-h-[168px]"
+          contentClass="gap-1.5"
+          fadingEdgeLength={{ start: 8, end: 8 }}
+        >
           <Each of={props.queue().cards} key={(card) => card.id}>
             {(card) => {
-              const isEditing = () => editingId() === card().id;
               const visible = () => cardActionsVisible(card());
               const controlsDisabled = () =>
                 !card().mutable || card().mutating || props.queue().busy;
               return (
-                <Card
+                <View
                   testID={`session-queue-card-${card().id}`}
-                  surface="inset"
-                  class={`group/queue-card w-full flex-col gap-1.5 border border-border/45 hover:border-foreground/20 transition-[border-color,opacity] duration-[130ms] ease-out motion-reduce:transition-none px-2.5 py-2 ${
-                    isTouchCompact() ? "rounded-[12px]" : "rounded-[10px]"
+                  class={`group/queue-card w-full flex-col gap-1.5 border-[0.5px] border-glass-edge bg-card/85 hover:bg-card hover:border-foreground/20 transition-[background-color,border-color,opacity] duration-[130ms] ease-out motion-reduce:transition-none px-3 py-2 ${
+                    isTouchCompact() ? "rounded-[14px]" : "rounded-[12px]"
                   } ${card().mutating ? "opacity-70" : "opacity-100"}`}
+                  style={{ boxShadow: glassShadow() }}
                 >
-                  <If
-                    when={isEditing()}
-                    else={
-                      <View
-                        class={`flex-row items-center gap-2 ${
-                          isTouchCompact() ? "min-h-[34px]" : "min-h-[28px]"
-                        }`}
-                      >
-                        <BaseButton
-                          onPress={() => toggleExpand(card().id)}
-                          class="flex-1 min-w-0 flex-row items-center gap-1.5 rounded-[6px] px-1 -mx-1 py-0.5 hover:bg-foreground/4 transition-colors duration-[130ms] ease-out motion-reduce:transition-none"
-                        >
-                          <If when={card().imageCount > 0}>
-                            <Badge tone="muted" label={`${card().imageCount} img`} />
-                          </If>
-                          <Text
-                            class={`${TYPE.bodySmall} text-foreground flex-1 min-w-0 ${
-                              isExpanded(card().id) ? "" : "truncate"
-                            }`}
-                            style={{ numberOfLines: isExpanded(card().id) ? undefined : 1 }}
-                          >
-                            {card().text}
-                          </Text>
-                        </BaseButton>
-                        <View
-                          class={`flex-row items-center gap-0.5 flex-none ${
-                            isTouchCompact()
-                              ? "opacity-100"
-                              : "opacity-65 group-hover/queue-card:opacity-100 group-focus-within/queue-card:opacity-100 transition-opacity duration-[130ms] ease-out motion-reduce:transition-none"
-                          }`}
-                        >
-                          <If when={props.queue().steering && visible().sendNow && visible().mutable}>
-                            <Button
-                              testID={`session-queue-steer-${card().id}`}
-                              size="sm"
-                              variant="ghost"
-                              label={trSession("session-queue-steer-now", undefined, props.host)}
-                              disabled={controlsDisabled()}
-                              onPress={() => act(card(), "sendNow")}
-                            />
-                          </If>
-                          <If when={visible().mutable}>
-                            <IconButton
-                              icon="pencil"
-                              size="sm"
-                              tone="muted"
-                              label={trSession("session-queue-edit", undefined, props.host)}
-                              disabled={controlsDisabled()}
-                              onPress={() => {
-                                editingId.set(card().id);
-                                editText.set(card().text);
-                              }}
-                            />
-                          </If>
-                          <If when={visible().canMoveUp && visible().mutable}>
-                            <IconButton
-                              icon="arrow-up"
-                              size="sm"
-                              tone="muted"
-                              label={trSession("session-queue-move-up", undefined, props.host)}
-                              disabled={controlsDisabled()}
-                              onPress={() => act(card(), "moveUp")}
-                            />
-                          </If>
-                          <If when={visible().canMoveDown && visible().mutable}>
-                            <IconButton
-                              icon="arrow-down"
-                              size="sm"
-                              tone="muted"
-                              label={trSession("session-queue-move-down", undefined, props.host)}
-                              disabled={controlsDisabled()}
-                              onPress={() => act(card(), "moveDown")}
-                            />
-                          </If>
-                          <If when={visible().mutable}>
-                            <IconButton
-                              icon="trash"
-                              size="sm"
-                              tone="danger"
-                              label={trSession("session-queue-delete", undefined, props.host)}
-                              disabled={controlsDisabled()}
-                              onPress={() => act(card(), "delete")}
-                            />
-                          </If>
-                        </View>
-                      </View>
-                    }
+                  <View
+                    class={`flex-row items-center gap-2 ${
+                      isTouchCompact() ? "min-h-[34px]" : "min-h-[28px]"
+                    }`}
                   >
-                    <View class="flex-col gap-1.5">
-                      <Input
-                        testID={`session-queue-edit-input-${card().id}`}
-                        value={editText()}
-                        placeholder={trSession("session-queue-edit-placeholder", undefined, props.host)}
-                        multiline
-                        onChange={(e) => editText.set(e.value)}
-                        class={`w-full min-h-[48px] rounded-[8px] border border-input bg-composer px-2 py-1.5 ${TYPE.bodySmall} text-foreground`}
-                      />
-                      <View class="flex-row items-center justify-end gap-1.5">
-                        <Button
+                    <BaseButton
+                      onPress={() => toggleExpand(card().id)}
+                      class="flex-1 min-w-0 flex-row items-center gap-1.5 rounded-[7px] px-1 -mx-1 py-0.5 hover:bg-foreground/4 transition-colors duration-[130ms] ease-out motion-reduce:transition-none"
+                    >
+                      <If when={card().imageCount > 0}>
+                        <View
+                          testID={`session-queue-media-${card().id}`}
+                          class="flex-none flex-row items-center gap-1 rounded-full border-[0.5px] border-glass-edge bg-glass-fill px-1.5 py-0.5"
+                          style={{ boxShadow: glassShadow() }}
+                        >
+                          <Icon
+                            name="paperclip"
+                            size={11}
+                            tintColor={token("muted-foreground")}
+                          />
+                          <Text
+                            class={`${TYPE.caption} text-muted-foreground font-medium`}
+                            style={{ fontVariant: ["tabular-nums"] }}
+                          >
+                            {String(card().imageCount)}
+                          </Text>
+                        </View>
+                      </If>
+                      <Text
+                        class={`${TYPE.bodySmall} text-foreground flex-1 min-w-0 ${
+                          isExpanded(card().id) ? "" : "truncate"
+                        }`}
+                        style={{ numberOfLines: isExpanded(card().id) ? undefined : 1 }}
+                      >
+                        {card().text}
+                      </Text>
+                    </BaseButton>
+                    <View
+                      class={`flex-row items-center gap-0.5 flex-none ${
+                        isTouchCompact()
+                          ? "opacity-100"
+                          : "opacity-65 group-hover/queue-card:opacity-100 group-focus-within/queue-card:opacity-100 transition-opacity duration-[130ms] ease-out motion-reduce:transition-none"
+                      }`}
+                    >
+                      <If when={props.queue().steering && visible().sendNow && visible().mutable}>
+                        <BaseButton
+                          testID={`session-queue-steer-${card().id}`}
+                          accessibilityLabel={trSession("session-queue-steer-now", undefined, props.host)}
+                          tooltip={
+                            <Tooltip
+                              class="rounded-[10px] border border-border/70 bg-popover px-2 py-1 shadow-md"
+                              startingClass="opacity-0 transition-none"
+                              endingClass="opacity-0 duration-100 ease-in"
+                            >
+                              <Text class={`${TYPE.secondary} text-popover-foreground`}>
+                                {trSession("session-queue-steer-now", undefined, props.host)}
+                              </Text>
+                            </Tooltip>
+                          }
+                          disabled={controlsDisabled()}
+                          onPress={() => act(card(), "sendNow")}
+                          class={`flex-none items-center justify-center mr-0.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button} ${
+                            isTouchCompact() ? "h-[28px] px-2.5" : "h-[24px] px-2"
+                          } ${controlsDisabled() ? "opacity-40" : "opacity-100"}`}
+                          style={{ boxShadow: glassShadow() }}
+                        >
+                          <Icon
+                            name="corner-down-left"
+                            size={isTouchCompact() ? 14 : 12}
+                            tintColor={token("foreground")}
+                          />
+                        </BaseButton>
+                      </If>
+                      <If when={visible().mutable}>
+                        <IconButton
+                          testID={`session-queue-edit-${card().id}`}
+                          icon="pencil"
                           size="sm"
-                          variant="ghost"
-                          label={trSession("session-queue-edit-cancel", undefined, props.host)}
-                          onPress={() => editingId.set(null)}
-                        />
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          label={trSession("session-queue-edit-save", undefined, props.host)}
-                          disabled={!editText().trim() && card().imageCount === 0}
+                          tone="muted"
+                          label={trSession("session-queue-edit", undefined, props.host)}
+                          disabled={controlsDisabled()}
                           onPress={() => {
-                            act(card(), "replaceText", editText());
-                            editingId.set(null);
+                            act(card(), "edit");
+                            props.onEdit?.();
                           }}
                         />
-                      </View>
+                      </If>
+                      <If when={visible().canMoveUp && visible().mutable}>
+                        <IconButton
+                          icon="arrow-up"
+                          size="sm"
+                          tone="muted"
+                          label={trSession("session-queue-move-up", undefined, props.host)}
+                          disabled={controlsDisabled()}
+                          onPress={() => act(card(), "moveUp")}
+                        />
+                      </If>
+                      <If when={visible().canMoveDown && visible().mutable}>
+                        <IconButton
+                          icon="arrow-down"
+                          size="sm"
+                          tone="muted"
+                          label={trSession("session-queue-move-down", undefined, props.host)}
+                          disabled={controlsDisabled()}
+                          onPress={() => act(card(), "moveDown")}
+                        />
+                      </If>
+                      <If when={visible().mutable}>
+                        <IconButton
+                          icon="trash"
+                          size="sm"
+                          tone="danger"
+                          label={trSession("session-queue-delete", undefined, props.host)}
+                          disabled={controlsDisabled()}
+                          onPress={() => act(card(), "delete")}
+                        />
+                      </If>
                     </View>
-                  </If>
-                </Card>
+                  </View>
+                </View>
               );
             }}
           </Each>

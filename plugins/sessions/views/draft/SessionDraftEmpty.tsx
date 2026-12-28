@@ -65,17 +65,7 @@ export function SessionDraftEmpty(props: { host: HostContext }) {
 
   const minHeight = () => (isTouchCompact() ? 44 : 56);
   const maxHeight = () => (isTouchCompact() ? 140 : 180);
-  const resolvedHeight = () => {
-    const h = measuredHeight();
-    if (h !== null && h > 0) {
-      return Math.min(maxHeight(), Math.max(minHeight(), h + 2));
-    }
-    return minHeight();
-  };
-  const overflowing = () => {
-    const h = measuredHeight();
-    return h !== null && h > maxHeight();
-  };
+  const overflowing = () => (measuredHeight() ?? 0) > maxHeight();
 
   const cardShadow = (): BoxShadowLayer[] =>
     focused()
@@ -112,10 +102,10 @@ export function SessionDraftEmpty(props: { host: HostContext }) {
         </View>
 
         <View
-          class={`w-full flex-col gap-2 border px-[14px] pt-[12px] pb-[10px] transition duration-[130ms] ease-out motion-reduce:transition-none ${
+          class={`w-full flex-col gap-2 border px-[14px] pt-[12px] pb-[10px] transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
             focused()
-              ? "bg-composer/92 border-foreground/25"
-              : "bg-composer/84 border-composer-border/80"
+              ? "bg-composer border-foreground/25"
+              : "bg-composer border-composer-border/80"
           } ${isTouchCompact() ? "rounded-[22px]" : "rounded-[19px]"}`}
           style={{ boxShadow: cardShadow() }}
         >
@@ -139,7 +129,8 @@ export function SessionDraftEmpty(props: { host: HostContext }) {
               setEmptyDraftText(key, e.value);
             }}
             style={{
-              height: resolvedHeight(),
+              minHeight: minHeight(),
+              maxHeight: maxHeight(),
               placeholderColor: token("muted-foreground"),
               caretColor: token("foreground"),
             }}

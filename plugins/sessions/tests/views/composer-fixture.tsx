@@ -1,4 +1,5 @@
 import { mount, signal, Text, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { ComposerPanel } from "../../views/composer/ComposerPanel";
 import { setSessionsBridgeAdapter } from "../../views/state/store";
@@ -41,6 +42,10 @@ mock.adapter.dispatch = (raw) => {
   commandCount.update((n) => n + 1);
   return baseDispatch(raw);
 };
+const TINY_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+mock.adapter.composerAttachmentDataUri = (_key, id) =>
+  id === "att-img-1" ? TINY_PNG : null;
 setSessionsBridgeAdapter(mock.adapter);
 
 const composer: ComposerSnapshotDto = {
@@ -78,7 +83,28 @@ const composer: ComposerSnapshotDto = {
   submissionSequence: 1,
   deliveryHint: null,
   deferredHint: false,
-  attachments: [],
+  attachments: [
+    {
+      id: "att-img-1",
+      label: "Clipboard image",
+      mime: "image/png",
+      sizeText: "71.1 KB",
+      isImage: true,
+      loading: false,
+      failedMessage: null,
+      removable: true,
+    },
+    {
+      id: "att-file-1",
+      label: "notes.txt",
+      mime: "text/plain",
+      sizeText: "1.2 KB",
+      isImage: false,
+      loading: false,
+      failedMessage: null,
+      removable: true,
+    },
+  ],
   completion: {
     items: [
       {
@@ -204,12 +230,12 @@ const composer: ComposerSnapshotDto = {
       loading: false,
       error: null,
       choices: [
-        { id: "m1", label: "Sonnet 4", description: null, tooltip: null, group: null, selected: true, enabled: true },
-        { id: "m2", label: "Opus 4", description: null, tooltip: null, group: null, selected: false, enabled: true },
-        { id: "m3", label: "Haiku 4", description: null, tooltip: null, group: null, selected: false, enabled: true },
-        { id: "m4", label: "GPT-5", description: null, tooltip: null, group: null, selected: false, enabled: true },
-        { id: "m5", label: "Gemini Pro", description: null, tooltip: null, group: null, selected: false, enabled: true },
-        { id: "m6", label: "Gemini Flash", description: "Fast model", tooltip: null, group: null, selected: false, enabled: true },
+        { id: "m1", label: "Sonnet 4", description: null, tooltip: null, group: "Anthropic", selected: true, enabled: true },
+        { id: "m2", label: "Opus 4", description: null, tooltip: null, group: "Anthropic", selected: false, enabled: true },
+        { id: "m3", label: "Haiku 4", description: null, tooltip: null, group: "Anthropic", selected: false, enabled: true },
+        { id: "m4", label: "GPT-5", description: null, tooltip: null, group: "OpenAI", selected: false, enabled: true },
+        { id: "m5", label: "Gemini Pro", description: null, tooltip: null, group: "Google", selected: false, enabled: true },
+        { id: "m6", label: "Gemini Flash", description: "Fast model", tooltip: null, group: "Google", selected: false, enabled: true },
       ],
     },
     thinking: {
@@ -245,19 +271,39 @@ const host = mock.createHost();
 
 function ComposerFixture() {
   return (
-    <View class="flex-1 flex-col justify-end bg-pane">
-      <View class="p-2 border-b border-border/40 bg-inset">
-        <Text testID="last-command-text">{lastCommand()}</Text>
-        <Text testID="last-editor-event">{lastEditorEvent()}</Text>
-        <Text testID="last-send-event">{lastSendEvent()}</Text>
-        <Text testID="command-count-text">{String(commandCount())}</Text>
+    <View class="flex-1 flex-col bg-pane">
+      <View class="flex-none p-2 border-b border-border/40 bg-inset flex-row items-center justify-between gap-2">
+        <View class="flex-col flex-1 min-w-0">
+          <Text testID="last-command-text">{lastCommand()}</Text>
+          <Text testID="last-editor-event">{lastEditorEvent()}</Text>
+          <Text testID="last-send-event">{lastSendEvent()}</Text>
+          <Text testID="command-count-text">{String(commandCount())}</Text>
+        </View>
+        <View class="flex-row items-center gap-1 flex-none">
+          <BaseButton
+            testID="fixture-locale-en"
+            onPress={() => mock.setLocale("en-US")}
+            class="px-2 py-1 rounded-[6px] bg-foreground/8 hover:bg-foreground/14"
+          >
+            <Text class="text-[11px] text-foreground">EN</Text>
+          </BaseButton>
+          <BaseButton
+            testID="fixture-locale-zh"
+            onPress={() => mock.setLocale("zh-CN")}
+            class="px-2 py-1 rounded-[6px] bg-foreground/8 hover:bg-foreground/14"
+          >
+            <Text class="text-[11px] text-foreground">中文</Text>
+          </BaseButton>
+        </View>
       </View>
-      <ComposerPanel
-        sessionKeyJson={() => TEST_SESSION_KEY}
-        composer={() => composer}
-        agentMarkKey={() => "pi"}
-        host={host}
-      />
+      <View class="flex-1 min-h-0 flex-col justify-end">
+        <ComposerPanel
+          sessionKeyJson={() => TEST_SESSION_KEY}
+          composer={() => composer}
+          agentMarkKey={() => "pi"}
+          host={host}
+        />
+      </View>
     </View>
   );
 }

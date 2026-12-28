@@ -503,6 +503,8 @@ export function useSessionSnapshot(
   let readerAdapter: SessionsBridgeAdapter | null = null;
   let readerKey: string | null = null;
   let cachedRows: TranscriptRowDto[] = [];
+  let cachedMeta: ReturnType<SessionReaderHandle["meta"]> | null = null;
+  let cachedSnapshot: SessionConversationSnapshotDto | null = null;
 
   const disposeReader = () => {
     if (reader) {
@@ -516,6 +518,8 @@ export function useSessionSnapshot(
     readerAdapter = null;
     readerKey = null;
     cachedRows = [];
+    cachedMeta = null;
+    cachedSnapshot = null;
   };
 
   cleanup(disposeReader);
@@ -540,10 +544,18 @@ export function useSessionSnapshot(
       }
     }
     try {
-      const meta = reader.meta();
+      const nextMeta =
+        typeof reader.metaIfChanged === "function"
+          ? reader.metaIfChanged()
+          : reader.meta();
       const delta = reader.pullTranscriptDelta();
+      if (nextMeta === null && delta.unchanged && cachedSnapshot !== null) {
+        return cachedSnapshot;
+      }
+      const meta = nextMeta ?? cachedMeta ?? reader.meta();
+      cachedMeta = meta;
       cachedRows = applyTranscriptDelta(cachedRows, delta);
-      return {
+      cachedSnapshot = {
         status: meta.status,
         statusMessage: meta.statusMessage,
         sessionKeyJson: meta.sessionKeyJson,
@@ -559,6 +571,7 @@ export function useSessionSnapshot(
         navigation: meta.navigation,
         composer: meta.composer,
       };
+      return cachedSnapshot;
     } catch {
       return emptySessionSnapshot(key);
     }

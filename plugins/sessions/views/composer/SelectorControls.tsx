@@ -1,19 +1,32 @@
 import {
   AgentIcon,
-  Button,
+  GLASS_CLASS,
+  glassLiftedShadow,
+  glassShadow,
   Icon,
   isTouchCompact,
-  ListRow,
   MOTION_CLASS,
   Spinner,
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { effect, keyboardFrame, safeArea, Scroll, signal, Text, token, View } from "nsh";
+import {
+  effect,
+  Keyboard,
+  keyboardFrame,
+  safeArea,
+  Scroll,
+  signal,
+  Text,
+  token,
+  View,
+  windowSize,
+} from "nsh";
 import { Button as BaseButton, Input, Popover, Sheet, Slider } from "nsh/base";
 import { trCommon, trSession } from "../state/i18n";
 import { dispatchSessionCommand } from "../state/store";
 import type {
+  ActionResultDto,
   SelectorsSnapshotDto,
   SettingChoiceDto,
   SettingControlDto,
@@ -95,6 +108,7 @@ function DesktopSettingPicker(props: {
   slot: SelectorSlot;
   label: string;
   control: () => SettingControlDto;
+  selectorsEnabled?: () => boolean;
   showAgentIcon?: boolean;
   isPill?: boolean;
   host?: HostContext;
@@ -102,61 +116,125 @@ function DesktopSettingPicker(props: {
   const open = signal(false);
   const query = signal("");
 
+  const isDisabled = () =>
+    (props.selectorsEnabled ? !props.selectorsEnabled() : false) ||
+    !props.control().enabled ||
+    props.control().loading;
+
   const filteredChoices = () =>
     props.control().choices.filter((c) => matchesChoiceQuery(query(), c));
 
+  const groupedChoices = () => groupChoices(filteredChoices());
   const selectedLabel = () => selectedLabelFor(props.control(), props.label);
+  const hasRichContent = () => {
+    const choices = props.control().choices;
+    return (
+      choices.length >= SEARCH_THRESHOLD ||
+      choices.some((c) => Boolean(c.description) || Boolean(c.group))
+    );
+  };
+  const popupWidthClass = () => (hasRichContent() ? "w-[264px]" : "w-[208px]");
 
   const pickerBody = () => (
-    <View class="flex-col gap-[5px] w-full">
+    <View class="flex-col w-full">
       <If when={props.control().choices.length >= SEARCH_THRESHOLD}>
-        <Input
-          testID={`session-picker-search-${props.slot}`}
-          value={query()}
-          placeholder={trSession("session-model-search", undefined, props.host)}
-          onChange={(e) => query.set(e.value)}
-          style={{ placeholderColor: token("muted-foreground") }}
-          class="h-[30px] w-full rounded-[7px] border border-border/70 bg-inset px-2.5 text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:border-ring/60 focus:bg-composer"
-        />
+        <View class="flex-col">
+          <View class="h-[32px] w-full flex-row items-center gap-2 rounded-[9px] bg-foreground/6 focus-within:bg-foreground/9 px-2.5 transition-colors duration-[110ms] ease-out motion-reduce:transition-none">
+            <Icon name="search" size={13} tintColor={token("muted-foreground")} />
+            <Input
+              testID={`session-picker-search-${props.slot}`}
+              value={query()}
+              placeholder={trSession("session-model-search", undefined, props.host)}
+              onChange={(e) => query.set(e.value)}
+              style={{ placeholderColor: token("muted-foreground") }}
+              class="flex-1 min-w-0 bg-transparent text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none"
+            />
+            <If when={query().length > 0}>
+              <BaseButton
+                accessibilityLabel={trCommon(props.host, "common-close", "Clear")}
+                onPress={() => query.set("")}
+                class="w-[18px] h-[18px] flex-none items-center justify-center rounded-full bg-foreground/10 hover:bg-foreground/18"
+              >
+                <Icon name="close" size={10} tintColor={token("muted-foreground")} />
+              </BaseButton>
+            </If>
+          </View>
+          <View class="h-px bg-border/45 mx-1 my-[4px]" />
+        </View>
       </If>
-      <Scroll class="max-h-[280px]" contentClass="gap-[2px]">
+      <Scroll
+        class="max-h-[280px]"
+        contentClass="gap-[2px]"
+        fadingEdgeLength={{ start: 10, end: 10 }}
+      >
         <If when={filteredChoices().length === 0}>
           <Text class={`${TYPE.secondary} text-muted-foreground px-2 py-3 text-center`}>
             {trSession("session-models-no-match", undefined, props.host)}
           </Text>
         </If>
-        <Each of={filteredChoices()} key={(c) => c.id}>
-          {(choice) => (
-            <ListRow
-              testID={`session-picker-opt-${props.slot}-${choice().id}`}
-              title={choice().label}
-              subtitle={choice().description ?? undefined}
-              selected={choice().selected}
-              disabled={!choice().enabled}
-              leading={
-                props.showAgentIcon ? (
-                  <AgentIcon name={agentBrandKey(choice())} size={15} />
-                ) : undefined
-              }
-              trailing={
-                choice().selected ? (
-                  <Icon name="check" size={14} tintColor={token("icon-active")} />
-                ) : undefined
-              }
-              onPress={() => {
-                dispatchSessionCommand(
-                  {
-                    type: "composerSelectSetting",
-                    sessionKeyJson: props.sessionKeyJson(),
-                    slot: props.slot,
-                    choiceId: choice().id,
-                  },
-                  props.host,
-                );
-                open.set(false);
-                query.set("");
-              }}
-            />
+        <Each of={groupedChoices()} key={(g) => g.group ?? "__default__"}>
+          {(group) => (
+            <View class="flex-col gap-[2px]">
+              <If when={Boolean(group().group)}>
+                <Text class="px-2.5 pt-2 pb-1 text-[10.5px] leading-[13px] font-medium text-muted-foreground">
+                  {group().group ?? ""}
+                </Text>
+              </If>
+              <Each of={group().items} key={(c) => c.id}>
+                {(choice) => (
+                  <BaseButton
+                    testID={`session-picker-opt-${props.slot}-${choice().id}`}
+                    selected={choice().selected}
+                    disabled={!choice().enabled}
+                    onPress={() => {
+                      dispatchSessionCommand(
+                        {
+                          type: "composerSelectSetting",
+                          sessionKeyJson: props.sessionKeyJson(),
+                          slot: props.slot,
+                          choiceId: choice().id,
+                        },
+                        props.host,
+                      );
+                      open.set(false);
+                      query.set("");
+                    }}
+                    class={`w-full flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] ${MOTION_CLASS.row} ${
+                      choice().selected
+                        ? "bg-selected-row"
+                        : "hover:bg-foreground/6 active:bg-foreground/9"
+                    } ${!choice().enabled ? "opacity-45" : "opacity-100"}`}
+                  >
+                    <If when={Boolean(props.showAgentIcon)}>
+                      <AgentIcon name={agentBrandKey(choice())} size={15} />
+                    </If>
+                    <View class="flex-1 min-w-0 flex-col items-start gap-[1px]">
+                      <Text
+                        class={`${TYPE.pickerOption} w-full truncate ${
+                          choice().selected
+                            ? "font-medium text-foreground"
+                            : "text-popover-foreground/90"
+                        }`}
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {choice().label}
+                      </Text>
+                      <If when={Boolean(choice().description)}>
+                        <Text
+                          class={`${TYPE.caption} w-full text-muted-foreground truncate`}
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {choice().description ?? ""}
+                        </Text>
+                      </If>
+                    </View>
+                    <If when={choice().selected}>
+                      <Icon name="check" size={14} tintColor={token("primary")} />
+                    </If>
+                  </BaseButton>
+                )}
+              </Each>
+            </View>
           )}
         </Each>
       </Scroll>
@@ -165,12 +243,10 @@ function DesktopSettingPicker(props: {
 
   const triggerClass = () => {
     if (props.isPill) {
-      return `h-[28px] flex-row items-center gap-1.5 rounded-full px-2.5 ${
-        open() ? "bg-foreground/9" : "bg-foreground/5 hover:bg-foreground/8"
-      } ${MOTION_CLASS.button}`;
+      return `h-[28px] flex-row items-center gap-1.5 px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`;
     }
-    return `h-[30px] flex-row items-center gap-1 rounded-[8px] px-[7px] ${
-      open() ? "bg-foreground/8" : "bg-transparent hover:bg-foreground/6"
+    return `h-[28px] flex-row items-center gap-1 rounded-full px-2.5 ${
+      open() ? "bg-foreground/9" : "bg-transparent hover:bg-foreground/6"
     } ${MOTION_CLASS.button}`;
   };
 
@@ -184,13 +260,17 @@ function DesktopSettingPicker(props: {
       placement="top"
       align="start"
       offset={6}
-      popupClass="w-[260px] rounded-[12px] border border-border/70 bg-popover p-[5px] shadow-lg"
+      popupClass={`${popupWidthClass()} rounded-[14px] border-[0.5px] border-glass-edge bg-popover p-[6px] shadow-xl ${MOTION_CLASS.menuPopup}`}
+      popupStartingClass={MOTION_CLASS.menuStartingUp}
+      popupEndingClass={MOTION_CLASS.menuEndingUp}
+      popupStyle={{ boxShadow: glassLiftedShadow() }}
       trigger={
         <BaseButton
           testID={`session-picker-${props.slot}`}
           accessibilityLabel={`${props.label}: ${selectedLabel()}`}
-          disabled={!props.control().enabled || props.control().loading}
+          disabled={isDisabled()}
           class={triggerClass()}
+          style={props.isPill ? { boxShadow: glassShadow() } : undefined}
         >
           <If when={props.control().loading}>
             <Spinner size={12} />
@@ -211,7 +291,9 @@ function DesktopSettingPicker(props: {
           >
             {selectedLabel()}
           </Text>
-          <Icon name="chevron-down" size={12} tintColor={token("icon")} />
+          <View class={`${MOTION_CLASS.chevron} ${open() ? "rotate-180" : "rotate-0"}`}>
+            <Icon name="chevron-down" size={12} tintColor={token("icon")} />
+          </View>
         </BaseButton>
       }
     >
@@ -309,7 +391,7 @@ function MobileUnifiedSelector(props: {
     return trSession("composer-agent-settings", undefined, props.host);
   };
 
-  const selectChoice = (slot: SelectorSlot, choiceId: string) => {
+  const selectChoice = (slot: SelectorSlot, choiceId: string): ActionResultDto =>
     dispatchSessionCommand(
       {
         type: "composerSelectSetting",
@@ -319,7 +401,6 @@ function MobileUnifiedSelector(props: {
       },
       props.host,
     );
-  };
 
   const sheetTitle = () => {
     const p = page();
@@ -398,7 +479,8 @@ function MobileUnifiedSelector(props: {
     return (
       <View
         testID="mobile-sheet-thinking-card"
-        class="w-full min-w-0 flex-col rounded-[14px] border border-border/45 bg-card p-[14px] gap-[10px]"
+        class="w-full min-w-0 flex-col rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 p-[14px] gap-[10px]"
+        style={{ boxShadow: glassShadow() }}
       >
         <View class="flex-row items-center gap-2">
           <Icon name="brain" size={18} tintColor={token("icon-active")} />
@@ -549,7 +631,8 @@ function MobileUnifiedSelector(props: {
     return (
       <View
         testID="mobile-sheet-options-card"
-        class="w-full min-w-0 flex-col rounded-[14px] border border-border/45 bg-card overflow-hidden"
+        class="w-full min-w-0 flex-col rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 overflow-hidden"
+        style={{ boxShadow: glassShadow() }}
       >
         <If
           when={useDrilldown()}
@@ -638,96 +721,136 @@ function MobileUnifiedSelector(props: {
     );
   };
 
-  const renderChoiceList = () => {
-    const ctx = currentChoiceContext();
-    if (!ctx) return null;
-    const baseItems =
-      ctx.groupFilter !== undefined
-        ? ctx.control.choices.filter((c) => (c.group ?? null) === ctx.groupFilter)
-        : ctx.control.choices;
-    const filtered = baseItems.filter((c) => matchesChoiceQuery(query(), c));
-    const grouped = groupChoices(filtered);
-    const showGroupHeaders = ctx.groupFilter === undefined;
+interface MobileChoiceContext {
+  slot: "agent" | "model" | "options";
+  control: SettingControlDto;
+  groupFilter?: string | null;
+}
 
-    return (
-      <View class="flex-1 min-h-0 flex-col">
-        <If when={baseItems.length >= SEARCH_THRESHOLD}>
-          <View class="px-[16px] pt-[12px] pb-[4px] flex-none">
-            <View class="h-[40px] w-full flex-row items-center gap-2 rounded-[10px] border border-border/50 bg-card px-3">
-              <Icon name="search" size={15} tintColor={token("icon")} />
-              <Input
-                testID={`session-picker-search-${ctx.slot}`}
-                value={query()}
-                placeholder={trSession("session-model-search", undefined, props.host)}
-                onChange={(e) => query.set(e.value)}
-                style={{ placeholderColor: token("muted-foreground") }}
-                class={`flex-1 min-w-0 bg-transparent ${TYPE.mobileUi} text-foreground placeholder:text-muted-foreground`}
-              />
-            </View>
+function MobileChoiceList(props: {
+  context: () => MobileChoiceContext | null;
+  selectorsEnabled: () => boolean;
+  query: () => string;
+  onQueryChange: (next: string) => void;
+  onSelect: (slot: "agent" | "model" | "options", choiceId: string, alreadySelected: boolean) => void;
+  host?: HostContext;
+}) {
+  const slot = () => props.context()?.slot ?? "model";
+  const isLoading = () => Boolean(props.context()?.control.loading);
+  const controlEnabled = () =>
+    props.selectorsEnabled() && Boolean(props.context()?.control.enabled);
+  const baseItems = () => {
+    const ctx = props.context();
+    if (!ctx) return [];
+    return ctx.groupFilter !== undefined
+      ? ctx.control.choices.filter((c) => (c.group ?? null) === ctx.groupFilter)
+      : ctx.control.choices;
+  };
+  const filtered = () => baseItems().filter((c) => matchesChoiceQuery(props.query(), c));
+  const grouped = () => groupChoices(filtered());
+  const showGroupHeaders = () => props.context()?.groupFilter === undefined;
+
+  return (
+    <View class="flex-1 min-h-0 flex-col">
+      <If when={baseItems().length >= SEARCH_THRESHOLD}>
+        <View class="px-[16px] pt-[12px] pb-[4px] flex-none">
+          <View class="h-[42px] w-full flex-row items-center gap-2 rounded-[12px] bg-foreground/6 focus-within:bg-foreground/9 px-3 transition-colors duration-[110ms] ease-out motion-reduce:transition-none">
+            <Icon name="search" size={15} tintColor={token("muted-foreground")} />
+            <Input
+              testID={`session-picker-search-${slot()}`}
+              value={props.query()}
+              placeholder={trSession("session-model-search", undefined, props.host)}
+              onChange={(e) => props.onQueryChange(e.value)}
+              style={{ placeholderColor: token("muted-foreground") }}
+              class={`flex-1 min-w-0 bg-transparent ${TYPE.mobileUi} text-foreground placeholder:text-muted-foreground`}
+            />
+            <If when={props.query().length > 0}>
+              <BaseButton
+                accessibilityLabel={trCommon(props.host, "common-close", "Clear")}
+                onPress={() => props.onQueryChange("")}
+                class="w-[22px] h-[22px] flex-none items-center justify-center rounded-full bg-foreground/10 active:bg-foreground/18"
+              >
+                <Icon name="close" size={12} tintColor={token("muted-foreground")} />
+              </BaseButton>
+            </If>
+          </View>
+        </View>
+      </If>
+
+      <Scroll
+        class="flex-1 min-h-0"
+        contentClass="px-[16px] py-[12px] gap-[12px]"
+        fadingEdgeLength={{ start: 8, end: 8 }}
+      >
+        <If when={isLoading() && baseItems().length === 0}>
+          <View class="flex-row items-center justify-center gap-2 py-6">
+            <Spinner size={14} />
+            <Text class={`${TYPE.mobileMeta} text-muted-foreground`}>
+              {trSession("composer-loading-choices", undefined, props.host)}
+            </Text>
           </View>
         </If>
-
-        <Scroll class="flex-1 min-h-0" contentClass="px-[16px] py-[12px] gap-[12px]">
-          <If when={grouped.length === 0}>
-            <Text class={`${TYPE.mobileMeta} text-muted-foreground px-2 py-4 text-center`}>
-              {trSession("session-models-no-match", undefined, props.host)}
-            </Text>
-          </If>
-          <Each of={grouped} key={(g) => g.group ?? "__default__"}>
-            {(group) => (
-              <View class="flex-col gap-1">
-                <If when={showGroupHeaders && Boolean(group().group)}>
-                  <Text class="text-[11px] font-medium text-muted-foreground px-2 pt-1 pb-0.5">
-                    {group().group ?? ""}
-                  </Text>
-                </If>
-                <Each of={group().items} key={(c) => c.id}>
-                  {(choice) => (
-                    <BaseButton
-                      testID={`session-picker-opt-${ctx.slot}-${choice().id}`}
-                      disabled={!choice().enabled}
-                      onPress={() => {
-                        selectChoice(ctx.slot, choice().id);
-                        page.set({ kind: "overview" });
-                        query.set("");
-                      }}
-                      class={`w-full min-h-[46px] flex-row items-center gap-2.5 rounded-[12px] px-3 py-2 ${
-                        choice().selected
-                          ? "bg-primary/12"
-                          : "hover:bg-foreground/5 active:bg-foreground/8"
-                      } ${!choice().enabled ? "opacity-45" : "opacity-100"}`}
-                    >
-                      <If when={ctx.slot === "agent"}>
-                        <AgentIcon name={agentBrandKey(choice())} size={18} />
-                      </If>
-                      <View class="flex-1 min-w-0 flex-col items-start">
+        <If when={!(isLoading() && baseItems().length === 0) && grouped().length === 0}>
+          <Text class={`${TYPE.mobileMeta} text-muted-foreground px-2 py-4 text-center`}>
+            {trSession("session-models-no-match", undefined, props.host)}
+          </Text>
+        </If>
+        <Each of={grouped()} key={(g) => g.group ?? "__default__"}>
+          {(group) => (
+            <View class="flex-col gap-1">
+              <If when={showGroupHeaders() && Boolean(group().group)}>
+                <Text class="text-[11px] font-medium text-muted-foreground px-2 pt-1 pb-0.5">
+                  {group().group ?? ""}
+                </Text>
+              </If>
+              <Each of={group().items} key={(c) => c.id}>
+                {(choice) => (
+                  <BaseButton
+                    testID={`session-picker-opt-${slot()}-${choice().id}`}
+                    disabled={!controlEnabled() || isLoading() || !choice().enabled}
+                    onPress={() => props.onSelect(slot(), choice().id, choice().selected)}
+                    class={`w-full min-h-[48px] flex-row items-center gap-2.5 rounded-[12px] px-3 py-2 ${MOTION_CLASS.row} ${
+                      choice().selected
+                        ? "bg-selected-row"
+                        : "hover:bg-foreground/5 active:bg-foreground/8"
+                    } ${!controlEnabled() || isLoading() || !choice().enabled ? "opacity-45" : "opacity-100"}`}
+                  >
+                    <If when={slot() === "agent"}>
+                      <AgentIcon name={agentBrandKey(choice())} size={18} />
+                    </If>
+                    <View class="flex-1 min-w-0 flex-col items-start">
+                      <Text
+                        class={`${TYPE.mobileUi} ${choice().selected ? "font-medium" : ""} text-foreground truncate`}
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {choice().label}
+                      </Text>
+                      <If when={Boolean(choice().description)}>
                         <Text
-                          class={`${TYPE.mobileUi} text-foreground truncate`}
+                          class={`${TYPE.mobileMeta} text-muted-foreground truncate`}
                           style={{ numberOfLines: 1 }}
                         >
-                          {choice().label}
+                          {choice().description ?? ""}
                         </Text>
-                        <If when={Boolean(choice().description)}>
-                          <Text
-                            class={`${TYPE.mobileMeta} text-muted-foreground truncate`}
-                            style={{ numberOfLines: 1 }}
-                          >
-                            {choice().description ?? ""}
-                          </Text>
-                        </If>
-                      </View>
-                      <If when={choice().selected}>
-                        <Icon name="check" size={16} tintColor={token("icon-active")} />
                       </If>
-                    </BaseButton>
-                  )}
-                </Each>
-              </View>
-            )}
-          </Each>
-        </Scroll>
-      </View>
-    );
+                    </View>
+                    <If when={choice().selected}>
+                      <Icon name="check" size={16} tintColor={token("primary")} />
+                    </If>
+                  </BaseButton>
+                )}
+              </Each>
+            </View>
+          )}
+        </Each>
+      </Scroll>
+    </View>
+  );
+}
+
+  const sheetHeight = () => {
+    const avail = Math.max(260, windowSize().height - keyboardFrame().height);
+    return Math.round(Math.max(280, Math.min(620, avail * 0.68)));
   };
 
   return (
@@ -737,10 +860,12 @@ function MobileUnifiedSelector(props: {
           testID="mobile-agent-settings-trigger"
           accessibilityLabel={`${trSession("composer-agent-settings", undefined, props.host)}: ${displayLabel()}`}
           onPress={() => {
+            Keyboard.dismiss();
             reset();
             open.set(true);
           }}
-          class={`h-[34px] max-w-full flex-row items-center gap-[6px] rounded-full px-2.5 bg-foreground/5 active:bg-foreground/9 ${MOTION_CLASS.button}`}
+          class={`h-[34px] max-w-full flex-row items-center gap-[6px] px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+          style={{ boxShadow: glassShadow() }}
         >
           <If when={Boolean(props.selectors().model?.loading)}>
             <Spinner size={13} />
@@ -776,16 +901,11 @@ function MobileUnifiedSelector(props: {
             <View class="w-[36px] h-[4px] rounded-full bg-border" />
           }
           backdropClass="bg-black/40"
-          popupClass="flex-col w-full rounded-t-[20px] rounded-b-none bg-popover overflow-hidden shadow-xl"
-          popupStyle={
-            page().kind === "overview"
-              ? { maxHeight: "85%" }
-              : {
-                  height: keyboardFrame().height > 0 ? "82%" : "68%",
-                  minHeight: 280,
-                  maxHeight: keyboardFrame().height > 0 ? "92%" : "85%",
-                }
-          }
+          popupClass="flex-col w-full rounded-t-[24px] rounded-b-none border-t-[0.5px] border-glass-edge bg-popover overflow-hidden shadow-xl"
+          popupStyle={{
+            height: sheetHeight(),
+            maxHeight: keyboardFrame().height > 0 ? "92%" : "85%",
+          }}
           accessibilityLabel={trSession("composer-agent-settings", undefined, props.host)}
           onOpenChange={(e) => {
             open.set(e.open);
@@ -794,7 +914,7 @@ function MobileUnifiedSelector(props: {
         >
           <View
             testID="mobile-agent-settings-sheet"
-            class={`flex-col w-full min-h-0 ${page().kind === "overview" ? "" : "flex-1"}`}
+            class="flex-1 flex-col w-full min-h-0"
             style={{
               paddingBottom:
                 keyboardFrame().height > 0 ? 8 : Math.max(16, safeArea().bottom),
@@ -810,7 +930,8 @@ function MobileUnifiedSelector(props: {
                       page.set({ kind: "overview" });
                       query.set("");
                     }}
-                    class="w-[32px] h-[32px] flex-none items-center justify-center rounded-full bg-foreground/7 hover:bg-foreground/12 active:bg-foreground/16"
+                    class={`w-[36px] h-[36px] flex-none items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                    style={{ boxShadow: glassShadow() }}
                   >
                     <Icon name="chevron-left" size={16} tintColor={token("icon")} />
                   </BaseButton>
@@ -829,7 +950,8 @@ function MobileUnifiedSelector(props: {
                 testID="mobile-agent-settings-close"
                 accessibilityLabel={trSession("session-list-close", undefined, props.host)}
                 onPress={closeSheet}
-                class="w-[32px] h-[32px] flex-none items-center justify-center rounded-full bg-foreground/7 hover:bg-foreground/12 active:bg-foreground/16"
+                class={`w-[36px] h-[36px] flex-none items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                style={{ boxShadow: glassShadow() }}
               >
                 <Icon name="close" size={16} tintColor={token("icon")} />
               </BaseButton>
@@ -837,8 +959,8 @@ function MobileUnifiedSelector(props: {
 
             <View class="w-full h-px bg-border/45 flex-none" />
 
-            <If when={page().kind === "overview"} else={renderChoiceList()}>
-              <View class="w-full flex-col px-[16px] pt-[14px] pb-[8px] gap-[12px]">
+            <If when={page().kind === "overview"}>
+              <Scroll class="flex-1 min-h-0" contentClass="px-[16px] pt-[14px] pb-[8px] gap-[12px]">
                 <If when={Boolean(props.selectors().agent)}>
                   <BaseButton
                     testID="mobile-sheet-agent-row"
@@ -847,7 +969,8 @@ function MobileUnifiedSelector(props: {
                       query.set("");
                       page.set({ kind: "choices", slot: "agent" });
                     }}
-                    class="w-full min-h-[52px] flex-row items-center gap-3 rounded-[14px] border border-border/45 bg-card px-[14px] py-[10px] hover:bg-foreground/5 active:bg-foreground/8"
+                    class={`w-full min-h-[52px] flex-row items-center gap-3 rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 px-[14px] py-[10px] hover:bg-card active:bg-foreground/6 ${MOTION_CLASS.row}`}
+                    style={{ boxShadow: glassShadow() }}
                   >
                     <Icon name="layers" size={18} tintColor={token("icon")} />
                     <Text class={`${TYPE.mobileUi} font-medium text-foreground flex-none`}>
@@ -883,12 +1006,16 @@ function MobileUnifiedSelector(props: {
                       query.set("");
                       page.set({ kind: "choices", slot: "model" });
                     }}
-                    class="w-full min-h-[52px] flex-row items-center gap-3 rounded-[14px] border border-border/45 bg-card px-[14px] py-[10px] hover:bg-foreground/5 active:bg-foreground/8"
+                    class={`w-full min-h-[52px] flex-row items-center gap-3 rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 px-[14px] py-[10px] hover:bg-card active:bg-foreground/6 ${MOTION_CLASS.row}`}
+                    style={{ boxShadow: glassShadow() }}
                   >
                     <Text class={`${TYPE.mobileUi} font-medium text-foreground flex-none`}>
                       {trSession("workspace-draft-model", undefined, props.host)}
                     </Text>
                     <View class="flex-1 min-w-0 flex-row items-center justify-end gap-1.5">
+                      <If when={props.selectors().model!.loading}>
+                        <Spinner size={13} />
+                      </If>
                       <Text
                         class={`${TYPE.mobileUi} min-w-0 shrink text-right text-muted-foreground truncate`}
                         style={{ numberOfLines: 1 }}
@@ -915,7 +1042,29 @@ function MobileUnifiedSelector(props: {
                 <If when={Boolean(props.selectors().options && props.selectors().options!.choices.length > 0)}>
                   {renderOptionsCard(() => props.selectors().options!)}
                 </If>
-              </View>
+              </Scroll>
+            </If>
+
+            <If when={page().kind !== "overview"}>
+              <MobileChoiceList
+                context={currentChoiceContext}
+                selectorsEnabled={() => props.selectors().enabled}
+                query={query}
+                onQueryChange={(next) => query.set(next)}
+                onSelect={(slot, choiceId, alreadySelected) => {
+                  if (alreadySelected) {
+                    page.set({ kind: "overview" });
+                    query.set("");
+                    return;
+                  }
+                  const res = selectChoice(slot, choiceId);
+                  if (res.ok) {
+                    page.set({ kind: "overview" });
+                    query.set("");
+                  }
+                }}
+                host={props.host}
+              />
             </If>
           </View>
         </Sheet>
@@ -937,6 +1086,7 @@ export function AgentSelectorPill(props: {
         slot="agent"
         label={trSession("session-agent-select", undefined, props.host)}
         control={() => props.selectors().agent!}
+        selectorsEnabled={() => props.selectors().enabled}
         showAgentIcon
         isPill
         host={props.host}
@@ -955,32 +1105,47 @@ export function ConnectBanner(props: {
     <If when={Boolean(props.selectors().connect)}>
       <View
         testID="session-connect-banner"
-        class="flex-row items-center justify-between gap-2 rounded-[10px] border border-border/50 bg-inset px-3 py-2"
+        class={`flex-row items-center justify-between gap-2 border-[0.5px] border-glass-edge bg-card/90 px-3 py-2 ${
+          isTouchCompact() ? "rounded-[16px]" : "rounded-[12px]"
+        }`}
+        style={{ boxShadow: glassShadow() }}
       >
-        <Text class={`${TYPE.secondary} text-muted-foreground flex-1`}>
-          {props.selectors().connect?.error ||
-            trSession(
-              props.selectors().connect?.loading
-                ? "session-settings-connecting"
-                : "session-settings-connect",
-              undefined,
-              props.host,
-            )}
-        </Text>
-        <Button
+        <View class="flex-row items-center gap-2 flex-1 min-w-0">
+          <View class="w-[24px] h-[24px] flex-none items-center justify-center rounded-[7px] bg-foreground/7">
+            <Icon name="server" size={13} tintColor={token("icon")} />
+          </View>
+          <Text class={`${TYPE.secondary} text-muted-foreground flex-1 min-w-0`}>
+            {props.selectors().connect?.error ||
+              trSession(
+                props.selectors().connect?.loading
+                  ? "session-settings-connecting"
+                  : "session-settings-connect",
+                undefined,
+                props.host,
+              )}
+          </Text>
+        </View>
+        <BaseButton
           testID="session-settings-connect-button"
-          size="sm"
-          variant="primary"
-          loading={Boolean(props.selectors().connect?.loading)}
+          accessibilityLabel={trSession("session-settings-connect", undefined, props.host)}
           disabled={!props.selectors().connect?.enabled || Boolean(props.selectors().connect?.loading)}
-          label={trSession("session-settings-connect", undefined, props.host)}
           onPress={() => {
             dispatchSessionCommand(
               { type: "composerConnect", sessionKeyJson: props.sessionKeyJson() },
               props.host,
             );
           }}
-        />
+          class={`flex-none flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-3 ${MOTION_CLASS.button} ${
+            isTouchCompact() ? "h-[32px]" : "h-[26px]"
+          } ${!props.selectors().connect?.enabled || Boolean(props.selectors().connect?.loading) ? "opacity-45" : "opacity-100"}`}
+        >
+          <If when={Boolean(props.selectors().connect?.loading)}>
+            <Spinner size={12} tintColor={token("primary-foreground")} />
+          </If>
+          <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+            {trSession("session-settings-connect", undefined, props.host)}
+          </Text>
+        </BaseButton>
       </View>
     </If>
   );
@@ -1022,6 +1187,7 @@ export function SelectorControls(props: {
               slot="model"
               label={trSession("session-model-select", { model: "" }, props.host)}
               control={() => props.selectors().model!}
+              selectorsEnabled={() => props.selectors().enabled}
               host={props.host}
             />
           </If>
@@ -1031,6 +1197,7 @@ export function SelectorControls(props: {
               slot="thinking"
               label={trSession("session-thinking-select", { level: "" }, props.host)}
               control={() => props.selectors().thinking!}
+              selectorsEnabled={() => props.selectors().enabled}
               host={props.host}
             />
           </If>
@@ -1040,6 +1207,7 @@ export function SelectorControls(props: {
               slot="options"
               label={trSession("composer-agent-settings", undefined, props.host)}
               control={() => props.selectors().options!}
+              selectorsEnabled={() => props.selectors().enabled}
               host={props.host}
             />
           </If>

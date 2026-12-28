@@ -3,11 +3,12 @@ import type { HostContext } from "@morino/sdk";
 import {
   effect,
   keymap,
+  Scroll,
   signal,
   token,
-  View,
   type InputRef,
   type PasteEvent,
+  type ScrollRef,
 } from "nsh";
 import { Input } from "nsh/base";
 import { dispatchSessionCommand } from "../state/store";
@@ -46,6 +47,7 @@ interface EmittedState {
 
 export interface SourceEditorHandle {
   commitComposition(): void;
+  focus(): void;
   sendNow(): boolean;
 }
 
@@ -114,6 +116,9 @@ export function SourceEditor(props: {
   const measuredHeight = signal<number | null>(null);
 
   let inputRef: InputRef | null = null;
+  let scrollRef: ScrollRef | null = null;
+  let scrollOffsetY = 0;
+  let scrollViewportH = 0;
   let currentText = "";
   let currentEditable = true;
   let adoptedSessionKey: string | null = null;
@@ -191,6 +196,9 @@ export function SourceEditor(props: {
     commitComposition() {
       inputRef?.commitComposition();
     },
+    focus() {
+      inputRef?.focus();
+    },
     sendNow,
   };
 
@@ -217,6 +225,8 @@ export function SourceEditor(props: {
       queueMicrotask(() => {
         if (adoptedSessionKey === key && currentText.length === 0) {
           measuredHeight.set(null);
+          scrollOffsetY = 0;
+          scrollRef?.scrollTo({ y: 0, animated: false });
         }
       });
     }
@@ -289,10 +299,16 @@ export function SourceEditor(props: {
     const source = adoptedSource;
     const authorityRequest = adoptedAuthority;
     queueMicrotask(() => {
-      text.set(nextText);
-      editable.set(nextEditable);
-      if (nextText.length === 0) {
+      if (nextText !== text()) {
+        text.set(nextText);
+      }
+      if (nextEditable !== editable()) {
+        editable.set(nextEditable);
+      }
+      if (nextText.length === 0 && measuredHeight() !== null) {
         measuredHeight.set(null);
+        scrollOffsetY = 0;
+        scrollRef?.scrollTo({ y: 0, animated: false });
       }
       if (reqSelection) {
         inputRef?.setSelection(reqSelection.anchor, reqSelection.head);
@@ -378,18 +394,29 @@ export function SourceEditor(props: {
     };
   });
 
-  const minHeight = () => (isTouchCompact() ? 28 : 40);
-  const maxHeight = () => (isTouchCompact() ? 140 : 180);
-  const resolvedHeight = () => {
-    const h = measuredHeight();
-    if (h !== null && h > 0) {
-      return Math.min(maxHeight(), Math.max(minHeight(), h + 2));
+  const FADE_PAD = 12;
+  const FADE_LENGTH = 18;
+  const minInnerHeight = () => (isTouchCompact() ? 28 : 40);
+  const maxInnerHeight = () => (isTouchCompact() ? 140 : 180);
+  const minViewportHeight = () => minInnerHeight() + FADE_PAD * 2;
+  const maxViewportHeight = () => maxInnerHeight() + FADE_PAD * 2;
+  const inputHeight = () =>
+    Math.max(minInnerHeight(), measuredHeight() ?? minInnerHeight());
+  const overflowing = () => (measuredHeight() ?? 0) > maxInnerHeight();
+
+  const keepCaretInView = (bounds: { y: number; height: number }) => {
+    const caretTop = bounds.y + FADE_PAD;
+    const caretBottom = caretTop + Math.max(22, bounds.height);
+    const viewH = scrollViewportH > 0 ? scrollViewportH : maxViewportHeight();
+    if (caretBottom > scrollOffsetY + viewH - FADE_PAD) {
+      const nextY = Math.max(0, caretBottom + FADE_PAD - viewH);
+      scrollOffsetY = nextY;
+      scrollRef?.scrollTo({ y: nextY, animated: false });
+    } else if (caretTop < scrollOffsetY + FADE_PAD) {
+      const nextY = Math.max(0, caretTop - FADE_PAD);
+      scrollOffsetY = nextY;
+      scrollRef?.scrollTo({ y: nextY, animated: false });
     }
-    return minHeight();
-  };
-  const overflowing = () => {
-    const h = measuredHeight();
-    return h !== null && h > maxHeight();
   };
 
   const handlePaste = (e: PasteEvent) => {
@@ -474,7 +501,25 @@ export function SourceEditor(props: {
   };
 
   return (
-    <View class="w-full flex-none">
+    <Scroll
+      testID="session-composer-scroll"
+      ref={(r) => {
+        scrollRef = r;
+      }}
+      class="w-full flex-none"
+      style={{
+        minHeight: minViewportHeight(),
+        maxHeight: maxViewportHeight(),
+      }}
+      contentClass="py-[12px]"
+      scrollbar={overflowing()}
+      bounces={false}
+      fadingEdgeLength={{ start: FADE_LENGTH, end: FADE_LENGTH }}
+      onScroll={(e) => {
+        scrollOffsetY = e.offset.y;
+        scrollViewportH = e.size.height;
+      }}
+    >
       <Input
         testID="session-composer-input"
         ref={(r) => {
@@ -487,7 +532,7 @@ export function SourceEditor(props: {
         readonly={!editable()}
         submitBehavior="newline"
         returnKeyType="default"
-        scrollbar={overflowing()}
+        scrollbar={false}
         pasteBehavior="insert"
         pasteMaxSize={MAX_PASTE_IMAGE_BYTES}
         onFocus={() => {
@@ -515,12 +560,26 @@ export function SourceEditor(props: {
           caret = { anchor: e.start, head: e.end };
           emitChanged(currentText, composing());
         }}
+        onCaretMove={(e) => {
+          if (e.bounds.size.height > 0) {
+            keepCaretInView({ y: e.bounds.origin.y, height: e.bounds.size.height });
+          }
+        }}
         onContentSizeChange={(e) => {
-          measuredHeight.set(Math.ceil(e.size.height));
+          const nextH = Math.ceil(e.size.height);
+          measuredHeight.set(nextH);
+          if (nextH > maxInnerHeight() && caret.head >= currentText.length) {
+            queueMicrotask(() => {
+              const targetY = Math.max(0, nextH + FADE_PAD * 2 - maxViewportHeight());
+              scrollOffsetY = targetY;
+              scrollRef?.scrollTo({ y: targetY, animated: false });
+            });
+          }
         }}
         onPaste={handlePaste}
         style={{
-          height: resolvedHeight(),
+          minHeight: minInnerHeight(),
+          height: inputHeight(),
           placeholderColor: token("muted-foreground"),
           caretColor: token("foreground"),
         }}
@@ -528,6 +587,6 @@ export function SourceEditor(props: {
           isTouchCompact() ? TYPE.mobileBody : "text-[14.5px] leading-[22px]"
         } text-foreground placeholder:text-muted-foreground`}
       />
-    </View>
+    </Scroll>
   );
 }

@@ -1,8 +1,8 @@
-import { ActionSheet, Icon, isTouchCompact, MOTION_CLASS, TYPE } from "@morino/kit";
+import { ActionSheet, Button, Dialog, Icon, isTouchCompact, MOTION_CLASS, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { Image, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Popover, TextView } from "nsh/base";
-import { trSession } from "../state/i18n";
+import { trCommon, trSession } from "../state/i18n";
 import {
   dispatchSessionCommand,
   getCachedImageDataUri,
@@ -23,27 +23,50 @@ export function handleMarkdownLink(url: string, host?: HostContext) {
   dispatchSessionCommand({ type: "openFileLink", path: cleaned }, host);
 }
 
-/** User-sent file and image attachment strip with overflow popover/sheet. */
+/** User-sent file and image attachment strip matching the 64×64 square tile design. */
 export function UserAttachmentStrip(props: {
   sessionKeyJson: () => string;
   items: () => SectionDto[];
   host?: HostContext;
 }) {
   const stackOpen = signal(false);
+  const selectedFile = signal<{ name: string; text: string } | null>(null);
   const inlineItems = () => props.items().slice(0, MESSAGE_STYLE.inlineAttachmentLimit);
   const isStacked = () => props.items().length > MESSAGE_STYLE.inlineAttachmentLimit;
+  const tileRadiusClass = () =>
+    isTouchCompact() ? "rounded-[14px]" : "rounded-[10px]";
+
+  const openSection = (section: SectionDto) => {
+    if (section.file) {
+      selectedFile.set({ name: section.file.name, text: section.file.text });
+      return;
+    }
+    openImageLightbox({
+      sessionKeyJson: props.sessionKeyJson(),
+      sectionKey: section.key,
+      label: section.imageLabel ?? "Image",
+    });
+  };
 
   const renderTile = (section: SectionDto) => {
     if (section.file) {
+      const file = section.file;
       return (
-        <View
-          class="flex-row items-center gap-1.5 rounded-[10px] border border-border/50 bg-inset px-2.5 py-1.5 max-w-[200px]"
+        <BaseButton
+          testID={`session-file-${section.key}`}
+          accessibilityLabel={file.name}
+          onPress={() => selectedFile.set({ name: file.name, text: file.text })}
+          style={{ width: MESSAGE_STYLE.mediaTileSize, height: MESSAGE_STYLE.mediaTileSize }}
+          class={`flex-col items-center justify-center gap-1 p-1.5 border border-border/45 hover:border-foreground/25 transition-colors duration-[130ms] ease-out motion-reduce:transition-none bg-inset ${tileRadiusClass()} ${MOTION_CLASS.button}`}
         >
-          <Icon name="file-text" size={14} tintColor={token("icon")} />
-          <Text class={`${TYPE.secondary} text-foreground truncate`} style={{ numberOfLines: 1 }}>
-            {section.file.name}
+          <Icon name="file-text" size={18} tintColor={token("icon")} />
+          <Text
+            class="w-full text-[11px] leading-[14px] text-muted-foreground text-center truncate"
+            style={{ numberOfLines: 1 }}
+          >
+            {file.name}
           </Text>
-        </View>
+        </BaseButton>
       );
     }
     const uri = () => getCachedImageDataUri(props.sessionKeyJson(), section.key);
@@ -51,15 +74,9 @@ export function UserAttachmentStrip(props: {
       <BaseButton
         testID={`session-attachment-${section.key}`}
         accessibilityLabel={section.imageLabel ?? "Image"}
-        onPress={() =>
-          openImageLightbox({
-            sessionKeyJson: props.sessionKeyJson(),
-            sectionKey: section.key,
-            label: section.imageLabel ?? "Image",
-          })
-        }
+        onPress={() => openSection(section)}
         style={{ width: MESSAGE_STYLE.mediaTileSize, height: MESSAGE_STYLE.mediaTileSize }}
-        class={`overflow-hidden rounded-[12px] border border-border/45 hover:border-foreground/25 transition-colors duration-[130ms] ease-out motion-reduce:transition-none bg-inset ${MOTION_CLASS.button}`}
+        class={`overflow-hidden border border-border/45 hover:border-foreground/25 transition-colors duration-[130ms] ease-out motion-reduce:transition-none bg-inset ${tileRadiusClass()} ${MOTION_CLASS.button}`}
       >
         <If
           when={Boolean(uri())}
@@ -76,20 +93,43 @@ export function UserAttachmentStrip(props: {
   };
 
   const stackList = () => (
-    <Scroll class="max-h-[260px]" contentClass="gap-1.5 p-2">
+    <Scroll class="max-h-[320px]" contentClass="gap-1 p-2">
       <Each of={props.items()} key={(s) => s.key}>
-        {(s) => (
-          <View class="flex-row items-center gap-2 rounded-[8px] px-2 py-1.5 bg-inset">
-            <Icon
-              name={s().file ? "file-text" : "file"}
-              size={14}
-              tintColor={token("icon")}
-            />
-            <Text class={`${TYPE.small} text-foreground flex-1 truncate`} style={{ numberOfLines: 1 }}>
-              {s().file?.name ?? s().imageLabel ?? "Image"}
-            </Text>
-          </View>
-        )}
+        {(s) => {
+          const thumb = () =>
+            s().file ? null : getCachedImageDataUri(props.sessionKeyJson(), s().key);
+          return (
+            <BaseButton
+              testID={`session-stack-item-${s().key}`}
+              onPress={() => {
+                stackOpen.set(false);
+                openSection(s());
+              }}
+              class="w-full flex-row items-center gap-2.5 rounded-[10px] px-2 py-1.5 hover:bg-foreground/6 active:bg-foreground/10 transition-colors duration-[130ms] ease-out motion-reduce:transition-none"
+            >
+              <View class="w-[40px] h-[40px] flex-none overflow-hidden rounded-[8px] bg-inset border border-border/40 items-center justify-center">
+                <If
+                  when={Boolean(thumb())}
+                  else={
+                    <Icon
+                      name={s().file ? "file-text" : "file"}
+                      size={16}
+                      tintColor={token("icon")}
+                    />
+                  }
+                >
+                  <Image src={thumb() ?? ""} style={{ objectFit: "cover" }} class="w-full h-full" />
+                </If>
+              </View>
+              <Text
+                class={`${TYPE.small} text-foreground flex-1 min-w-0 text-left`}
+                style={{ numberOfLines: 2 }}
+              >
+                {s().file?.name ?? s().imageLabel ?? "Image"}
+              </Text>
+            </BaseButton>
+          );
+        }}
       </Each>
     </Scroll>
   );
@@ -115,16 +155,16 @@ export function UserAttachmentStrip(props: {
               placement="bottom"
               align="end"
               offset={6}
-              popupClass="w-[240px] rounded-[12px] border border-border/60 bg-popover shadow-md"
+              popupClass="w-[260px] rounded-[12px] border border-border/60 bg-popover shadow-md"
               trigger={
                 <BaseButton
                   testID="session-attachment-stack"
                   style={{ width: MESSAGE_STYLE.mediaTileSize, height: MESSAGE_STYLE.mediaTileSize }}
-                  class={`flex-col items-center justify-center gap-1 rounded-[12px] border border-border/50 hover:border-foreground/25 transition-colors duration-[130ms] ease-out motion-reduce:transition-none bg-inset ${MOTION_CLASS.button}`}
+                  class={`flex-col items-center justify-center gap-1 border border-border/50 hover:border-foreground/25 transition-colors duration-[130ms] ease-out motion-reduce:transition-none bg-inset ${tileRadiusClass()} ${MOTION_CLASS.button}`}
                 >
                   <Icon name="layers" size={18} tintColor={token("icon")} />
                   <Text class={`${TYPE.secondary} font-medium text-foreground`}>
-                    {`+${props.items().length}`}
+                    {String(props.items().length)}
                   </Text>
                 </BaseButton>
               }
@@ -137,11 +177,11 @@ export function UserAttachmentStrip(props: {
             testID="session-attachment-stack-mobile"
             onPress={() => stackOpen.set(true)}
             style={{ width: MESSAGE_STYLE.mediaTileSize, height: MESSAGE_STYLE.mediaTileSize }}
-            class={`flex-col items-center justify-center gap-1 rounded-[12px] border border-border/50 bg-inset ${MOTION_CLASS.button}`}
+            class={`flex-col items-center justify-center gap-1 border border-border/50 bg-inset ${tileRadiusClass()} ${MOTION_CLASS.button}`}
           >
             <Icon name="layers" size={18} tintColor={token("icon")} />
             <Text class={`${TYPE.secondary} font-medium text-foreground`}>
-              {`+${props.items().length}`}
+              {String(props.items().length)}
             </Text>
           </BaseButton>
           <ActionSheet
@@ -153,6 +193,30 @@ export function UserAttachmentStrip(props: {
           </ActionSheet>
         </If>
       </If>
+
+      <Dialog
+        testID="session-file-preview-dialog"
+        open={Boolean(selectedFile())}
+        onOpenChange={(open) => {
+          if (!open) selectedFile.set(null);
+        }}
+        title={selectedFile()?.name ?? ""}
+        class="w-[560px]"
+        footer={
+          <Button
+            size="sm"
+            variant="secondary"
+            label={trCommon(props.host, "common-close", "Close")}
+            onPress={() => selectedFile.set(null)}
+          />
+        }
+      >
+        <Scroll class="max-h-[420px] w-full rounded-[10px] border border-border/45 bg-inset" contentClass="p-3">
+          <Text class={`${TYPE.small} text-foreground font-mono`}>
+            {selectedFile()?.text ?? ""}
+          </Text>
+        </Scroll>
+      </Dialog>
     </View>
   );
 }

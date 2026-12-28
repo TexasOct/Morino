@@ -1,4 +1,4 @@
-import type { HostContext, PanelRenderContext } from "@morino/sdk";
+import { trPlugin, type HostContext, type PanelRenderContext } from "@morino/sdk";
 import { signal } from "nsh";
 import {
   emptyDraftSnapshot,
@@ -38,12 +38,30 @@ export interface MockSessionsController {
   setHeader(next: VcsSummaryDto | null): void;
   setDraft(next: DraftEmptySnapshotDto): void;
   setImage(sectionKey: string, uri: string): void;
+  setLocale(next: string): void;
   createHost(): HostContext;
   createPanelContext(): PanelRenderContext;
 }
 
-export function createMockSessions(): MockSessionsController {
+const COMMON_EN: Record<string, string> = {
+  "common-cancel": "Cancel",
+  "common-close": "Close",
+  "common-save": "Save",
+  "settings-title": "Settings",
+  "shell-back": "Back",
+};
+
+const COMMON_ZH: Record<string, string> = {
+  "common-cancel": "取消",
+  "common-close": "关闭",
+  "common-save": "保存",
+  "settings-title": "设置",
+  "shell-back": "返回",
+};
+
+export function createMockSessions(initialLocale = "en-US"): MockSessionsController {
   const rev = signal(1);
+  const localeSig = signal(initialLocale);
   let ws = emptyWorkspaceSessionsSnapshot();
   let session = emptySessionSnapshot(TEST_SESSION_KEY);
   let header: VcsSummaryDto | null = {
@@ -284,8 +302,15 @@ export function createMockSessions(): MockSessionsController {
       remove: () => {},
     },
     i18n: {
-      locale: () => "en-US",
-      tr: (key) => key,
+      locale: () => localeSig(),
+      tr: (key) => {
+        const locale = localeSig();
+        const common = locale.startsWith("zh") ? COMMON_ZH : COMMON_EN;
+        if (key in common) return common[key]!;
+        return trPlugin(locale, "sessions", key);
+      },
+      trArgs: (key, args) => trPlugin(localeSig(), "sessions", key, args),
+      trPlugin: (pluginId, key, args) => trPlugin(localeSig(), pluginId, key, args),
     },
     events: {
       on: () => () => {},
@@ -349,6 +374,9 @@ export function createMockSessions(): MockSessionsController {
     setImage: (sectionKey, uri) => {
       images.set(sectionKey, uri);
       bump();
+    },
+    setLocale: (next) => {
+      localeSig.set(next);
     },
     createHost,
     createPanelContext,

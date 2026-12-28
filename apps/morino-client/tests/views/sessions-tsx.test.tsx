@@ -8,6 +8,12 @@ test("TSX transcript renders user bubble, tool group disclosure, assistant markd
   });
   await app.waitFor("id:session-transcript-list");
   await app.waitFor("Explain the plugin architecture.");
+  await app.waitFor("id:session-file-1:1:none:0:1");
+  await app.press("id:session-file-1:1:none:0:1");
+  await app.waitFor("id:session-file-preview-dialog");
+  await app.waitFor("# Architecture notes\nKeep attachments compact.");
+  await app.press("Close");
+  await app.waitUntil(() => !app.shows("id:session-file-preview-dialog"));
   await app.waitFor("Explored 2 files");
   await app.waitFor("id:session-history-failed");
   await app.waitFor("id:session-history-retry");
@@ -93,6 +99,43 @@ test("TSX composer renders queue, permission, extension, selectors, completion, 
   await app.waitFor("id:session-queue-clear");
   await app.waitFor("id:session-queue-card-1");
   await app.waitFor("id:session-queue-card-2");
+  await app.waitFor("id:session-queue-media-2");
+  if (app.shows("1 img")) {
+    throw new Error("expected queue media indicator to use icon instead of '1 img' text");
+  }
+
+  // Real Fluent i18n in en-US and live toggle to zh-CN (no raw keys leaking).
+  if (
+    app.shows("text:composer-permission-title") ||
+    app.shows("text:session-queue-resume") ||
+    app.shows("text:session-context-title")
+  ) {
+    throw new Error("expected real i18n labels instead of raw keys in composer");
+  }
+  await app.waitFor("Permission");
+  await app.waitFor("Resume");
+  await app.waitFor("Clear");
+  await app.waitFor("Decline");
+  await app.waitFor("Submit");
+  await app.press("id:session-context-meter");
+  await app.waitFor("Context usage");
+  await app.waitFor("Used");
+  await app.waitFor("Window");
+  await app.waitFor("Remaining");
+  await app.press("id:fixture-locale-zh");
+  await app.waitFor("操作授权");
+  await app.waitFor("继续");
+  await app.waitFor("清空");
+  await app.press("id:session-context-meter");
+  await app.waitFor("上下文用量");
+  await app.waitFor("已用");
+  await app.waitFor("上限");
+  await app.waitFor("剩余");
+  await app.press("id:fixture-locale-en");
+  await app.waitFor("Permission");
+
+  await app.press("id:session-queue-edit-1");
+  await app.waitFor("text:cmd:composerQueueItemAction:edit");
   await app.press("id:session-queue-steer-1");
   await app.waitFor("text:cmd:composerQueueItemAction:sendNow");
   await app.press("id:session-queue-resume");
@@ -125,6 +168,10 @@ test("TSX composer renders queue, permission, extension, selectors, completion, 
   await app.type("id:session-composer-input", "ping");
   await app.waitFor("text:editor:Changed:req=1:auth=7:text=ping");
   await app.waitFor("id:session-context-meter");
+  await app.waitFor("id:session-composer-attachments");
+  await app.waitFor("id:session-composer-attachment-att-img-1");
+  await app.waitFor("id:session-composer-attachment-att-file-1");
+  await app.waitFor("id:session-composer-remove-attachment-att-img-1");
   await app.waitFor("id:session-composer-attach");
   await app.press("id:session-composer-stop");
   await app.waitFor("text:cmd:composerStop:");
@@ -158,8 +205,12 @@ test("TSX mobile composer consolidates selectors into one bottom sheet", async (
   await app.press("id:mobile-sheet-model-row");
   await app.waitFor("id:mobile-agent-settings-back");
   await app.waitFor("id:session-picker-search-model");
+  await app.type("id:session-picker-search-model", "Flash");
+  await app.waitFor("id:session-picker-opt-model-m6");
+  await app.waitUntil(() => app.count("id:session-picker-opt-model-m1") === 0);
   await app.press("id:session-picker-opt-model-m6");
   await app.waitFor("text:cmd:composerSelectSetting:m6");
+  await app.waitFor("id:mobile-sheet-model-row");
 });
 
 test("TSX mobile composer attach button opens photo/file sheet and batch imports", async () => {

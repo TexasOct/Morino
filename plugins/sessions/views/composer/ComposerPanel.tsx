@@ -1,4 +1,7 @@
 import {
+  GLASS_CLASS,
+  glassLiftedShadow,
+  glassShadow,
   Icon,
   isTouchCompact,
   MOTION_CLASS,
@@ -71,11 +74,21 @@ export function ComposerPanel(props: {
   let editorHandle: SourceEditorHandle | null = null;
   const useMobilePicker = () => !platform.desktop;
   const seenNotices = new Set<string>();
+  let lastSessionKey = "";
   effect(() => {
+    const key = props.sessionKeyJson();
+    if (key !== lastSessionKey) {
+      lastSessionKey = key;
+      seenNotices.clear();
+    }
     const comp = props.composer();
     if (!comp || !props.host) return;
     for (const notice of comp.notices) {
       if (seenNotices.has(notice.id)) continue;
+      if (seenNotices.size >= 64) {
+        const oldest = seenNotices.values().next().value;
+        if (oldest !== undefined) seenNotices.delete(oldest);
+      }
       seenNotices.add(notice.id);
       props.host.events.emit("toast", { message: notice.message, level: notice.level });
     }
@@ -253,6 +266,7 @@ export function ComposerPanel(props: {
             <QueueCard
               sessionKeyJson={props.sessionKeyJson}
               queue={() => props.composer()!.queue}
+              onEdit={() => editorHandle?.focus()}
               host={props.host}
             />
           </View>
@@ -275,14 +289,14 @@ export function ComposerPanel(props: {
               );
             }
           }}
-          class={`w-full flex-col border transition duration-[130ms] ease-out motion-reduce:transition-none ${
+          class={`w-full flex-col border-[0.5px] transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
             inputFocused()
-              ? "bg-composer/92 border-foreground/25"
-              : "bg-composer/84 border-composer-border/80"
-          } ${isTouchCompact() ? "rounded-[24px]" : "rounded-[19px]"}`}
+              ? "bg-composer border-foreground/25"
+              : "bg-composer border-glass-edge"
+          } ${isTouchCompact() ? "rounded-[22px]" : "rounded-[19px]"}`}
           style={{ boxShadow: cardShadow() }}
         >
-          <View class={isTouchCompact() ? "px-[16px] pt-[12px] pb-[4px]" : "px-[14px] pt-[12px] pb-[4px]"}>
+          <View class={isTouchCompact() ? "px-[16px]" : "px-[14px]"}>
             <AttachmentsTray
               sessionKeyJson={props.sessionKeyJson}
               attachments={() => props.composer()!.attachments}
@@ -302,21 +316,22 @@ export function ComposerPanel(props: {
 
           <View
             class={`flex-row items-center min-w-0 gap-1.5 ${
-              isTouchCompact() ? "px-[10px] pt-[2px] pb-[7px]" : "px-[10px] pt-[4px] pb-[8px]"
+              isTouchCompact() ? "px-[10px] pt-0 pb-[7px]" : "px-[10px] pt-0 pb-[8px]"
             }`}
           >
             <BaseButton
               testID="session-composer-attach"
               accessibilityLabel={trSession("composer-attachment-add", undefined, props.host)}
               onPress={pickAttachments}
-              class={`flex-none items-center justify-center rounded-full ${MOTION_CLASS.button} ${
-                isTouchCompact() ? "w-[40px] h-[40px]" : "w-[30px] h-[30px]"
+              class={`flex-none items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+                isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
               }`}
             >
               <View
-                class={`items-center justify-center rounded-full bg-foreground/6 hover:bg-foreground/10 active:bg-foreground/14 ${
-                  isTouchCompact() ? "w-[34px] h-[34px]" : "w-[30px] h-[30px]"
+                class={`items-center justify-center ${GLASS_CLASS.pill} ${
+                  isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
                 }`}
+                style={{ boxShadow: glassShadow() }}
               >
                 <Icon
                   name="paperclip"
@@ -356,14 +371,15 @@ export function ComposerPanel(props: {
                       props.host,
                     );
                   }}
-                  class={`items-center justify-center rounded-full ${MOTION_CLASS.button} ${
-                    isTouchCompact() ? "w-[40px] h-[40px]" : "w-[30px] h-[30px]"
+                  class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+                    isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
                   }`}
                 >
                   <View
-                    class={`items-center justify-center rounded-full bg-foreground/7 hover:bg-foreground/12 ${
-                      isTouchCompact() ? "w-[34px] h-[34px]" : "w-[30px] h-[30px]"
+                    class={`items-center justify-center ${GLASS_CLASS.pill} ${
+                      isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
                     } ${props.composer()!.stopDisabled || props.composer()!.stopUnavailable ? "opacity-45" : "opacity-100"}`}
+                    style={{ boxShadow: glassShadow() }}
                   >
                     <View
                       class="rounded-[2px] bg-foreground"
@@ -395,18 +411,24 @@ export function ComposerPanel(props: {
                       );
                     }
                   }}
-                  class={`items-center justify-center rounded-full ${MOTION_CLASS.button} ${
-                    isTouchCompact() ? "w-[40px] h-[40px]" : "w-[30px] h-[30px]"
+                  class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+                    isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
                   }`}
                 >
                   <View
-                    class={`items-center justify-center rounded-full ${
-                      isTouchCompact() ? "w-[34px] h-[34px]" : "w-[30px] h-[30px]"
+                    class={`items-center justify-center ${
+                      isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
                     } ${
                       props.composer()!.sendDisabled && !props.composer()!.sendPending
-                        ? "bg-foreground/7 opacity-100"
-                        : "bg-primary opacity-100"
+                        ? GLASS_CLASS.pill
+                        : "rounded-full bg-primary"
                     }`}
+                    style={{
+                      boxShadow:
+                        props.composer()!.sendDisabled && !props.composer()!.sendPending
+                          ? glassShadow()
+                          : glassLiftedShadow(),
+                    }}
                   >
                     <If
                       when={props.composer()!.sendPending}
@@ -453,7 +475,7 @@ export function ComposerPanel(props: {
             grabberClass="w-full pt-2 pb-1 items-center justify-center"
             grabberContent={<View class="w-[36px] h-[4px] rounded-full bg-border" />}
             backdropClass="bg-black/40"
-            popupClass="flex-col w-full rounded-t-[20px] rounded-b-none bg-popover overflow-hidden shadow-xl"
+            popupClass="flex-col w-full rounded-t-[24px] rounded-b-none border-t-[0.5px] border-glass-edge bg-popover overflow-hidden shadow-xl"
             accessibilityLabel={trSession("composer-attachment-sheet-title", undefined, props.host)}
             onOpenChange={(e) => attachSheetOpen.set(e.open)}
           >
@@ -473,7 +495,8 @@ export function ComposerPanel(props: {
                   testID="session-attach-sheet-close"
                   accessibilityLabel={trSession("composer-attachment-close-preview", undefined, props.host)}
                   onPress={() => attachSheetOpen.set(false)}
-                  class="w-[32px] h-[32px] flex-none items-center justify-center rounded-full bg-foreground/7 hover:bg-foreground/12 active:bg-foreground/16"
+                  class={`w-[36px] h-[36px] flex-none items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                  style={{ boxShadow: glassShadow() }}
                 >
                   <Icon name="close" size={16} tintColor={token("icon")} />
                 </BaseButton>
@@ -486,7 +509,8 @@ export function ComposerPanel(props: {
                   testID="session-attach-photos"
                   accessibilityLabel={trSession("composer-attachment-photos", undefined, props.host)}
                   onPress={() => void pickPhotos()}
-                  class="w-full min-h-[58px] flex-row items-center gap-3 rounded-[14px] border border-border/40 bg-card px-3.5 py-3 active:bg-foreground/6"
+                  class={`w-full min-h-[58px] flex-row items-center gap-3 rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 px-3.5 py-3 hover:bg-card active:bg-foreground/6 ${MOTION_CLASS.row}`}
+                  style={{ boxShadow: glassShadow() }}
                 >
                   <View class="w-[38px] h-[38px] flex-none items-center justify-center rounded-[10px] bg-primary/12">
                     <Icon name="layers" size={18} tintColor={token("icon-active")} />
@@ -506,7 +530,8 @@ export function ComposerPanel(props: {
                   testID="session-attach-files"
                   accessibilityLabel={trSession("composer-attachment-files", undefined, props.host)}
                   onPress={() => void pickFiles()}
-                  class="w-full min-h-[58px] flex-row items-center gap-3 rounded-[14px] border border-border/40 bg-card px-3.5 py-3 active:bg-foreground/6"
+                  class={`w-full min-h-[58px] flex-row items-center gap-3 rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 px-3.5 py-3 hover:bg-card active:bg-foreground/6 ${MOTION_CLASS.row}`}
+                  style={{ boxShadow: glassShadow() }}
                 >
                   <View class="w-[38px] h-[38px] flex-none items-center justify-center rounded-[10px] bg-foreground/7">
                     <Icon name="file-text" size={18} tintColor={token("icon-active")} />

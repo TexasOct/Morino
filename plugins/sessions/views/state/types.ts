@@ -350,6 +350,7 @@ export interface SessionTranscriptDeltaDto {
 
 export interface SessionReaderHandle {
   meta(): SessionMetaSnapshotDto;
+  metaIfChanged?(): SessionMetaSnapshotDto | null;
   pullTranscriptDelta(): SessionTranscriptDeltaDto;
   rowCount(): number;
   rowAt(index: number): TranscriptRowDto | null;

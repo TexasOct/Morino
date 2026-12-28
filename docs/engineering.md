@@ -142,12 +142,14 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
   以 `save: 'false'` 只读消费，避免 Tag/PR 缓存挤占 10 GB 配额或污染 `main` 作用域。
 - **依赖预热方式**：`.github/workflows/warmup_deps.py` 临时将 workspace 成员入口替换为
   空 stub 后执行与打包一致的 `cargo build --profile dist --locked`（Linux 覆盖全量三件套，
-  macOS 覆盖 `morino-daemon` / `morino-supervisor`）；`cache-warmup.yml` 在 macOS 上还会
-  复用根 `CARGO_TARGET_DIR`、`CARGO_PROFILE_RUNNER_LTO=thin` 和
+  macOS 覆盖 `morino-daemon` / `morino-supervisor`）；`cache-warmup.yml` 在 macOS、
+  Android（`aarch64-linux-android`）与 iOS（`aarch64-apple-ios`）上还会复用根
+  `CARGO_TARGET_DIR`、`CARGO_PROFILE_RUNNER_LTO=thin` 和
   `CARGO_PROFILE_RUNNER_CODEGEN_UNITS=4` 预热 `nsh package` runner 三方依赖。结束后由
   `Swatinem/rust-cache` 仅保存三方依赖层。
 - **缓存域与轮换**：按平台分为 `dist-macos-arm64-nsh`、`dist-linux-x64`、
-  `dist-linux-arm64-daemon`（外加 `contracts-dev`）。需要全量作废并重建时，递增
+  `dist-linux-arm64-daemon`、`dist-android-arm64-nsh`、`dist-ios-arm64-nsh`（外加
+  `contracts-dev`）。需要全量作废并重建时，递增
   `.github/actions/rust-dist-cache/action.yml` 中的默认 `prefix`（如 `morino-v2`）并
   在 `main` 触发 `cache-warmup.yml`。
 

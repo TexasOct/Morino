@@ -280,6 +280,106 @@ class ReleaseGates(unittest.TestCase):
         ):
             self.assertIn(f"name: {artifact_name}", release)
 
+    def test_dist_cache_scopes_are_wired_across_warmup_release_and_artifacts(self):
+        def parse_jobs(workflow_path: Path) -> dict[str, str]:
+            text = workflow_path.read_text(encoding="utf-8")
+            jobs: dict[str, list[str]] = {}
+            current = None
+            in_jobs = False
+            for line in text.splitlines():
+                if line == "jobs:":
+                    in_jobs = True
+                    continue
+                if not in_jobs:
+                    continue
+                if re.match(r"^[a-z]", line):
+                    break
+                match = re.match(r"^  ([a-z0-9_-]+):$", line)
+                if match:
+                    current = match.group(1)
+                    jobs[current] = []
+                elif current is not None:
+                    jobs[current].append(line)
+            return {name: "\n".join(lines) for name, lines in jobs.items()}
+
+        def extract_cache_uses(job_text: str) -> list[tuple[str, str]]:
+            return re.findall(
+                r"uses:\s*\./\.github/actions/rust-dist-cache\s*\n"
+                r"\s*with:\s*\n"
+                r"\s*scope:\s*([^\n]+)\n"
+                r"\s*save:\s*'([^']+)'",
+                job_text,
+            )
+
+        workflows = Path(__file__).parent
+        warmup_path = workflows / "cache-warmup.yml"
+        warmup_text = warmup_path.read_text(encoding="utf-8")
+        warmup_jobs = parse_jobs(warmup_path)
+        expected_warmup = {
+            "macos-arm64": "dist-macos-arm64-nsh",
+            "linux-x64": "dist-linux-x64",
+            "linux-arm64-daemon": "dist-linux-arm64-daemon",
+            "android-arm64": "dist-android-arm64-nsh",
+            "ios-arm64": "dist-ios-arm64-nsh",
+        }
+        self.assertEqual(set(warmup_jobs), set(expected_warmup))
+        for target in expected_warmup:
+            self.assertIn(f"          - {target}", warmup_text)
+        for job_name, scope in expected_warmup.items():
+            self.assertEqual(extract_cache_uses(warmup_jobs[job_name]), [(scope, "true")])
+
+        self.assertIn("'.github/actions/setup-nsh/**'", warmup_text)
+        android_warmup = warmup_jobs["android-arm64"]
+        self.assertIn("runs-on: ubuntu-24.04", android_warmup)
+        self.assertIn("ndk;29.0.14206865", android_warmup)
+        for env_line in (
+            "CARGO_TARGET_DIR: ${{ github.workspace }}/target",
+            "CARGO_PROFILE_RUNNER_LTO: thin",
+            "CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'",
+        ):
+            self.assertIn(env_line, android_warmup)
+        self.assertIn(
+            "nsh package --target android --format apk --abi arm64-v8a apps/morino-client",
+            android_warmup,
+        )
+
+        ios_warmup = warmup_jobs["ios-arm64"]
+        self.assertIn("runs-on: macos-26", ios_warmup)
+        self.assertNotIn("MACOSX_DEPLOYMENT_TARGET", ios_warmup)
+        for env_line in (
+            "CARGO_TARGET_DIR: ${{ github.workspace }}/target",
+            "CARGO_PROFILE_RUNNER_LTO: thin",
+            "CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'",
+        ):
+            self.assertIn(env_line, ios_warmup)
+        self.assertIn("nsh package --target ios apps/morino-client", ios_warmup)
+
+        release_jobs = parse_jobs(workflows / "release.yml")
+        expected_release = {
+            "macos": "dist-macos-arm64-nsh",
+            "linux": "${{ matrix.cache_scope }}",
+            "android": "dist-android-arm64-nsh",
+            "ios": "dist-ios-arm64-nsh",
+        }
+        for job_name, scope in expected_release.items():
+            self.assertEqual(
+                extract_cache_uses(release_jobs[job_name]), [(scope, "false")]
+            )
+        self.assertNotIn("MACOSX_DEPLOYMENT_TARGET", release_jobs["ios"])
+
+        artifact_jobs = parse_jobs(workflows / "app-artifacts.yml")
+        expected_artifacts = {
+            "linux-x64": "dist-linux-x64",
+            "macos-arm64": "dist-macos-arm64-nsh",
+            "android-arm64": "dist-android-arm64-nsh",
+            "ios-arm64": "dist-ios-arm64-nsh",
+        }
+        for job_name, scope in expected_artifacts.items():
+            self.assertEqual(
+                extract_cache_uses(artifact_jobs[job_name]), [(scope, "false")]
+            )
+        self.assertNotIn("MACOSX_DEPLOYMENT_TARGET", artifact_jobs["ios-arm64"])
+
 
 if __name__ == "__main__":
     unittest.main()

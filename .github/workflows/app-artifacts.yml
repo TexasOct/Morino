@@ -164,6 +164,11 @@ jobs:
           rustup target add aarch64-linux-android
           rustc --version
           cargo --version
+      - name: Restore dist dependency cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: dist-android-arm64-nsh
+          save: 'false'
       - name: Install Android NDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -200,6 +205,11 @@ jobs:
           rustup target add aarch64-apple-ios
           rustc --version
           cargo --version
+      - name: Restore dist dependency cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: dist-ios-arm64-nsh
+          save: 'false'
       - name: Install nsh CLI
         uses: ./.github/actions/setup-nsh
       - name: Packaging tests

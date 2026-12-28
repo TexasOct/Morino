@@ -12,6 +12,7 @@ on:
       - 'rust-toolchain.toml'
       - '.cargo/config.toml'
       - '.github/actions/rust-dist-cache/**'
+      - '.github/actions/setup-nsh/**'
       - '.github/workflows/cache-warmup.yml'
       - '.github/workflows/warmup_deps.py'
       - '.github/workflows/test_warmup_deps.py'
@@ -29,6 +30,8 @@ on:
           - macos-arm64
           - linux-x64
           - linux-arm64-daemon
+          - android-arm64
+          - ios-arm64
 
 permissions:
   contents: read
@@ -139,3 +142,88 @@ jobs:
       - name: Compile third-party dist dependencies
         if: steps.cache.outputs.cache-hit != 'true'
         run: python3 -B .github/workflows/warmup_deps.py --scope dist-linux-arm64-daemon
+
+  android-arm64:
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'android-arm64'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup target add aarch64-linux-android
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+      - name: Restore or warm dist dependency cache
+        id: cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: dist-android-arm64-nsh
+          save: 'true'
+      - name: Set up JDK 21
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android NDK
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" >/dev/null
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Install nsh CLI
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup-nsh
+      - name: Warm nsh Android runner dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CARGO_PROFILE_RUNNER_LTO: thin
+          CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'
+        run: |
+          out="${{ runner.temp }}/morino-nsh-android-warmup"
+          rm -rf "$out"
+          nsh package --target android --format apk --abi arm64-v8a apps/morino-client --out "$out" --id app.morino.client
+          rm -rf "$out"
+
+  ios-arm64:
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios-arm64'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup install || rustup show active-toolchain
+          rustup target add aarch64-apple-ios
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+      - name: Restore or warm dist dependency cache
+        id: cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: dist-ios-arm64-nsh
+          save: 'true'
+      - name: Install nsh CLI
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup-nsh
+      - name: Warm nsh iOS runner dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CARGO_PROFILE_RUNNER_LTO: thin
+          CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'
+        run: |
+          out="${{ runner.temp }}/morino-nsh-ios-warmup"
+          rm -rf "$out"
+          nsh package --target ios apps/morino-client --out "$out" --id app.morino.client
+          rm -rf "$out"

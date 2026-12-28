@@ -271,6 +271,44 @@ class SyncClientPluginsTests(unittest.TestCase):
             with self.assertRaisesRegex(scp.ManifestError, "width range"):
                 scp.load_and_validate(root)
 
+    def test_dev_only_gates_rust_and_omits_tsx_in_release_catalog(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_repo(root)
+            (root / "plugins/beta/plugin.toml").write_text(
+                RUST_TOML.replace("schema_version = 1", "schema_version = 1\ndev_only = true"),
+                encoding="utf-8",
+            )
+            (root / "plugins/gamma/plugin.toml").write_text(
+                TSX_TOML.replace("schema_version = 1", "schema_version = 1\ndev_only = true"),
+                encoding="utf-8",
+            )
+            manifests = scp.load_and_validate(root)
+            rust_gen = scp.render_rust(manifests)
+            self.assertEqual(rust_gen.count("#[cfg(debug_assertions)]"), 4)
+            self.assertIn("#[cfg(debug_assertions)]\nconst BETA_MANIFEST", rust_gen)
+            self.assertIn("#[cfg(debug_assertions)]\n    ClientPluginEntry {\n        manifest: &BETA_MANIFEST", rust_gen)
+            self.assertIn("#[cfg(debug_assertions)]\nconst GAMMA_MANIFEST", rust_gen)
+            self.assertIn("#[cfg(debug_assertions)]\n    ClientPluginEntry {\n        manifest: &GAMMA_MANIFEST", rust_gen)
+
+            dev_tsx = scp.render_tsx(manifests, include_dev_only=True)
+            self.assertIn("devOnly: false,", dev_tsx)
+            self.assertIn("devOnly: true,", dev_tsx)
+            self.assertIn("@morino/plugin-gamma", dev_tsx)
+
+            rel_tsx = scp.release_tsx_catalog(root)
+            self.assertIn('id: "alpha"', rel_tsx)
+            self.assertNotIn("beta", rel_tsx)
+            self.assertNotIn("gamma", rel_tsx)
+            self.assertNotIn("@morino/plugin-gamma", rel_tsx)
+
+            (root / "plugins/beta/plugin.toml").write_text(
+                RUST_TOML.replace("schema_version = 1", 'schema_version = 1\ndev_only = "yes"'),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(scp.ManifestError, "dev_only: must be a boolean"):
+                scp.load_and_validate(root)
+
 
 if __name__ == "__main__":
     unittest.main()

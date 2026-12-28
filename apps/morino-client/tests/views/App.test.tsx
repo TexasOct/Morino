@@ -25,14 +25,14 @@ test("unified hybrid and Tier 1 pure TSX plugins drive + menu, RetainedLayer, dr
   await app.waitFor("Ask anything to start a session in this workspace.");
   await app.waitFor("id:session-mounts-1");
 
-  // Open Right Drawer and verify default Files tab -> Git -> Inspector
+  // Open Right Drawer and verify default Files tab -> Git (Inspector tab removed)
   await app.press("id:toggle-drawer");
   await app.waitFor("id:files-drawer-host");
   await app.press("id:drawer-tab-git-drawer");
   await app.waitFor("id:git-drawer-host");
-  await app.press("id:drawer-tab-inspector");
-  await app.waitFor("id:inspector-body");
-  await app.waitFor("id:inspector-plugin-count");
+  if (app.count("id:drawer-tab-inspector") !== 0) {
+    throw new Error("inspector drawer tab must be removed");
+  }
 
   // Open Settings and back: verify Session retained mount stays at 1
   await app.press("id:open-settings");

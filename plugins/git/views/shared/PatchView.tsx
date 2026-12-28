@@ -173,11 +173,8 @@ export function PatchView(props: PatchViewProps) {
           <If
             when={Boolean(props.error?.()) && !props.loading?.()}
             else={
-              <View class="flex-1 flex-row items-center justify-center gap-2 p-6">
-                <Spinner size={15} />
-                <Text class={`${TYPE.secondary} text-muted-foreground`}>
-                  {tr(props.host, "git-diff-loading")}
-                </Text>
+              <View class="flex-1 flex-row items-center justify-center p-6">
+                <Spinner size={15} tintColor={token("icon")} />
               </View>
             }
           >

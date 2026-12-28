@@ -1,5 +1,4 @@
 import {
-  Badge,
   Card,
   GLASS_CLASS,
   glassLiftedShadow,
@@ -13,14 +12,12 @@ import {
   TYPE,
   type IconName,
 } from "@morino/kit";
-import { cleanup, computed, effect, reduceMotion, safeArea, Scroll, signal, Text, token, View } from "nsh";
+import { cleanup, computed, effect, reduceMotion, safeArea, signal, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { dispatch } from "@/host/actions";
 import { getHostContext } from "@/host/context";
 import {
   getDrawerSpecs,
-  getPluginDiagnostics,
-  getRegisteredPlugins,
   renderPluginDrawer,
 } from "@/plugins/registry";
 import {
@@ -30,94 +27,11 @@ import {
   isDrawerClosing,
   isDrawerOpen,
   t,
-  workspace,
 } from "@/state";
 import { getActiveDrawerId } from "@/surface/store";
 import { animateTabIndicator } from "@/surface/motion";
 import { ResizeGrip } from "@/surface/views/ResizeGrip";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
-
-function connectionPhaseLabel(): string {
-  const phase = workspace().linkPhase;
-  if (workspace().connected) return t("shell-status-live");
-  if (phase === "connecting" || phase === "reconnecting") return t("shell-reconnecting");
-  if (phase === "syncing") return t("shell-syncing");
-  if (phase === "disconnected" || phase === "unsupported") return t("shell-not-connected");
-  return phase;
-}
-
-function InspectorBody() {
-  const plugins = computed(() => getRegisteredPlugins());
-  const diagnostics = computed(() => getPluginDiagnostics());
-
-  return (
-    <Scroll
-      testID="inspector-body"
-      class="flex-1 min-w-0 min-h-0"
-      scrollbar={false}
-      contentClass="p-3 gap-3"
-      contentStyle={isCompactLayout() ? { paddingBottom: Math.max(16, safeArea().bottom + 12) } : undefined}
-    >
-      <View class="flex-row items-center justify-between gap-2">
-        <Text class={`${TYPE.secondary} font-medium text-muted-foreground`}>{t("shell-workspace-details")}</Text>
-        <Badge
-          dot
-          tone={workspace().connected ? "done" : "running"}
-          label={connectionPhaseLabel()}
-        />
-      </View>
-      <Text class={`${TYPE.small} text-muted-foreground`}>
-        {`${workspace().linkPhase} · ${workspace().status}`}
-      </Text>
-
-      <View class="h-px bg-border/45" />
-
-      <View class="gap-2">
-        <View class="flex-row items-center justify-between">
-          <Text class={`${TYPE.workspaceMetadata} font-semibold text-foreground`}>{t("shell-show-inspector")}</Text>
-          <View testID="inspector-plugin-count"><Badge tone="done" label={String(plugins().length)} /></View>
-        </View>
-        <Each of={plugins()} key={(m) => m.id}>
-          {(m) => (
-            <View class="rounded-[8px] bg-inset p-2.5 gap-1.5 border border-border/40">
-              <View class="flex-row items-center justify-between">
-                <Text class={`${TYPE.small} font-medium text-foreground`}>{m().name}</Text>
-                <Badge
-                  tone={m().rustBackendId ? "idle" : "done"}
-                  label={m().rustBackendId ?? "tsx"}
-                />
-              </View>
-              <If when={m().capabilities.length > 0}>
-                <View class="flex-row flex-wrap gap-1">
-                  <Each of={m().capabilities} key={(cap) => cap}>
-                    {(cap) => (
-                      <Text class={`${TYPE.caption} text-muted-foreground bg-pane px-2 py-0.5 rounded-full border border-border/30`}>
-                        {cap()}
-                      </Text>
-                    )}
-                  </Each>
-                </View>
-              </If>
-            </View>
-          )}
-        </Each>
-      </View>
-
-      <If when={diagnostics().length > 0}>
-        <View class="gap-1.5">
-          <Text class={`${TYPE.secondary} font-semibold text-destructive`}>{t("navigator-status-error")}</Text>
-          <Each of={diagnostics()} key={(d) => `${d.pluginId}:${d.message}`}>
-            {(d) => (
-              <Card surface="inset" class="p-2 border-destructive/40">
-                <Text class={`${TYPE.secondary} text-destructive`}>{d().message}</Text>
-              </Card>
-            )}
-          </Each>
-        </View>
-      </If>
-    </Scroll>
-  );
-}
 
 function DrawerResizeGrip() {
   return (
@@ -138,14 +52,16 @@ function DrawerResizeGrip() {
   );
 }
 
-/** Right drawer rendering the host Inspector and ordered plugin-contributed drawers. */
+/** Right drawer rendering ordered plugin-contributed drawers. */
 export function RightDrawer() {
   const drawerSpecs = computed(() => getDrawerSpecs());
   const selectedId = computed(() => getActiveDrawerId());
   const activePluginDrawers = computed(() => {
+    const specs = drawerSpecs();
     const id = selectedId();
-    if (id === "inspector") return [];
-    return drawerSpecs().filter((spec) => spec.id === id);
+    const matched = specs.filter((spec) => spec.id === id);
+    if (matched.length > 0) return matched;
+    return specs.length > 0 ? [specs[0]] : [];
   });
   const geometry = () => getDrawerGeometry();
 
@@ -228,27 +144,6 @@ export function RightDrawer() {
               }}
             </Each>
           </View>
-          <If when={!isCompactLayout()}>
-            <BaseButton
-              testID="drawer-tab-inspector"
-              selected={selectedId() === "inspector"}
-              accessibilityLabel={t("shell-show-inspector")}
-              onPress={() => {
-                if (selectedId() !== "inspector") animateTabIndicator();
-                void dispatch({ type: "ShowDrawer", drawerId: "inspector" });
-              }}
-              class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-                selectedId() === "inspector" ? "bg-selected-row shadow-sm" : "hover:bg-hover/60"
-              }`}
-              style={{ width: 28, height: 28 }}
-            >
-              <Icon
-                name="info-circle"
-                size={14}
-                tintColor={token("icon")}
-              />
-            </BaseButton>
-          </If>
           <If when={isCompactLayout()}>
             <IconButton
               testID="drawer-sheet-close"
@@ -263,26 +158,19 @@ export function RightDrawer() {
         <View class="w-full flex-none h-px" />
       </View>
 
-      <If
-        when={selectedId() === "inspector"}
-        else={
-          <View class="flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
-            <Each of={activePluginDrawers()} key={(spec) => spec.id}>
-              {(spec) =>
-                renderPluginDrawer(spec().id, {
-                  host: getHostContext(),
-                  workspace: () => activeWorkspace(),
-                  openPanel: (kind: string) => {
-                    void dispatch({ type: "OpenPanel", kind, placement: "reuseOrActive" });
-                  },
-                })
-              }
-            </Each>
-          </View>
-        }
-      >
-        <InspectorBody />
-      </If>
+      <View class="flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
+        <Each of={activePluginDrawers()} key={(spec) => spec.id}>
+          {(spec) =>
+            renderPluginDrawer(spec().id, {
+              host: getHostContext(),
+              workspace: () => activeWorkspace(),
+              openPanel: (kind: string) => {
+                void dispatch({ type: "OpenPanel", kind, placement: "reuseOrActive" });
+              },
+            })
+          }
+        </Each>
+      </View>
     </Card>
   );
 }

@@ -42,11 +42,8 @@ export function DrawerChanges(props: DrawerChangesProps) {
   return (
     <View class="flex-col min-w-0 w-full gap-2 pb-4">
       <If when={showLoading()}>
-        <View class="flex-row items-center justify-center gap-2 py-8">
-          <Spinner size={14} />
-          <Text class={`${TYPE.secondary} text-muted-foreground`}>
-            {tr(props.host, "git-loading")}
-          </Text>
+        <View class="flex-row items-center justify-center py-8">
+          <Spinner size={16} tintColor={token("icon")} />
         </View>
       </If>
 

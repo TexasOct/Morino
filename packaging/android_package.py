@@ -14,6 +14,8 @@ import tempfile
 import time
 import tomllib
 
+from release_plugins import release_tsx_catalog_scope
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "target/distribution/morino-only/android-arm64"
 DEFAULT_BUNDLE_ID = "app.morino.client"
@@ -245,7 +247,8 @@ def package_android(
             version_code=version_code,
         )
         try:
-            exec_cmd(cmd, cwd=root, e=nsh_env)
+            with release_tsx_catalog_scope(root):
+                exec_cmd(cmd, cwd=root, e=nsh_env)
             primary_apk = nsh_stage / "Morino.apk"
             if primary_apk.is_file():
                 selected_apk = primary_apk

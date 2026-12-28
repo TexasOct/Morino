@@ -1,7 +1,8 @@
 import { definePlugin } from "@morino/sdk";
 import { test } from "nsh/test";
 import { getHostContext } from "@/host/context";
-import { installBuiltinPlugins } from "@/plugins/catalog";
+import { installBuiltinPlugins, selectBuiltinPlugins } from "@/plugins/catalog";
+import { BUILTIN_CLIENT_PLUGINS } from "@/plugins/catalog.generated";
 import {
   getPanelContribution,
   getPanelSpec,
@@ -90,6 +91,12 @@ test("single registry unifies hybrid, pure-Rust, and pure-TSX plugins from manif
           entry.capabilities.length === 0,
       ),
       "pure-TSX plugin must have no Rust backend or capabilities",
+    );
+    const releaseEntries = selectBuiltinPlugins(BUILTIN_CLIENT_PLUGINS, false);
+    check(
+      releaseEntries.length === 5 &&
+        !releaseEntries.some((entry) => entry.id === "rust-demo" || entry.id === "sample-pure-tsx"),
+      `release plugin filter must exclude dev-only plugins, got ${releaseEntries.map((e) => e.id).join(", ")}`,
     );
     check(
       getPanelSpec("file")?.title === "Files",

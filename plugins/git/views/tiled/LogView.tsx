@@ -560,10 +560,7 @@ export function LogView(props: LogViewProps) {
                 </Text>
               }
             >
-              <Spinner size={16} />
-              <Text class={`${TYPE.secondary} text-muted-foreground`}>
-                {tr(props.host, "git-loading")}
-              </Text>
+              <Spinner size={16} tintColor={token("icon")} />
             </If>
           </View>
         }

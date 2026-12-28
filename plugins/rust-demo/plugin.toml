@@ -1,4 +1,5 @@
 capabilities   = ["rust-only-plugin", "status-command"]
+dev_only       = true
 id             = "rust-demo"
 kind           = "rust"
 name           = "Rust Demo Plugin"

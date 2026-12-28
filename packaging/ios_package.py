@@ -23,6 +23,7 @@ import tomllib
 import zipfile
 
 import apple_icons
+from release_plugins import release_tsx_catalog_scope
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "target/distribution/morino-only/ios-arm64"
@@ -346,7 +347,8 @@ def package_ios(
                 profile_path=profile_path,
                 icon_path=apple_icons.ICON_BUNDLE,
             )
-            exec_cmd(cmd, cwd=root, e=nsh_env)
+            with release_tsx_catalog_scope(root):
+                exec_cmd(cmd, cwd=root, e=nsh_env)
             dest = out_dir / target_name
             ipas = sorted(nsh_stage.glob("*.ipa"))
             if signing_mode == "signed-ipa":

@@ -1,8 +1,6 @@
 import {
   Button,
   CONTROL_SIZE,
-  Icon,
-  ICON_SIZE,
   isTouchCompact,
   Spinner,
   TYPE,
@@ -66,10 +64,7 @@ export function DrawerLog(props: DrawerLogProps) {
                 </Text>
               }
             >
-              <Spinner size={14} />
-              <Text class={`${TYPE.secondary} text-muted-foreground`}>
-                {tr(props.host, "git-loading")}
-              </Text>
+              <Spinner size={16} tintColor={token("icon")} />
             </If>
           </View>
         }
@@ -167,11 +162,8 @@ export function DrawerLog(props: DrawerLogProps) {
         </List>
       </If>
       <If when={loading() && commits().length > 0}>
-        <View class="flex-row items-center justify-center gap-1.5 py-1.5 border-t border-border/45">
-          <Icon name="loader-circle" size={ICON_SIZE.xs()} tintColor={token("icon")} class="animate-spin" />
-          <Text class={`${isTouchCompact() ? TYPE.secondary : TYPE.caption} text-muted-foreground`}>
-            {tr(props.host, "git-loading")}
-          </Text>
+        <View class="flex-row items-center justify-center py-2 border-t border-border/45">
+          <Spinner size={14} tintColor={token("icon")} />
         </View>
       </If>
     </View>

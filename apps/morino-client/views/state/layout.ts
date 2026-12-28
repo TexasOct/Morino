@@ -32,7 +32,6 @@ const SESSIONS_MAX_HEIGHT = 520;
 const SESSIONS_PROJECTS_MIN = 132;
 const SHELL_RESIZE_STEP = 10;
 
-const INSPECTOR_DRAWER_ID = "inspector";
 const DRAWER_DOCK_THRESHOLD = LAYOUT.drawerDockThreshold;
 const DRAWER_TREE_MIN_WIDTH = 320;
 const DRAWER_DEFAULT_WIDTH = LAYOUT.drawerWidth;
@@ -200,16 +199,15 @@ function clampDrawerWidth(width: number, minWidth: number, maxWidth: number): nu
   return Math.max(minWidth, Math.min(maxWidth, width));
 }
 
-/** Validates a drawer id against registered plugin drawers and the built-in Inspector. */
+/** Validates a drawer id against registered plugin drawers. */
 export function isValidDrawerId(drawerId: string): boolean {
-  if (drawerId === INSPECTOR_DRAWER_ID) return true;
   return getDrawerSpecs().some((spec) => spec.id === drawerId);
 }
 
 export function resolveDrawerToShow(): string | null {
   const active = getActiveDrawerId();
   if (isValidDrawerId(active)) return active;
-  return getDrawerSpecs()[0]?.id ?? INSPECTOR_DRAWER_ID;
+  return getDrawerSpecs()[0]?.id ?? null;
 }
 
 function nodeMinWidth(node: TilingNode): number {

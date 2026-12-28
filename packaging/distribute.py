@@ -22,6 +22,7 @@ from pathlib import Path
 
 import apple_icons
 import prebuilt
+from release_plugins import release_tsx_catalog_scope
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-only"
@@ -389,20 +390,21 @@ def macos(stage, daemon, supervisor, release=None, *,
         # single-threaded fat-LTO bottleneck on 3-core macOS CI runners.
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
-        run(
-            find_nsh(),
-            "package",
-            "--target",
-            "macos",
-            ROOT / "apps/morino-client",
-            "--out",
-            nsh_stage,
-            "--id",
-            bundle_id,
-            "--app-version",
-            VERSION,
-            env=nsh_env,
-        )
+        with release_tsx_catalog_scope(ROOT):
+            run(
+                find_nsh(),
+                "package",
+                "--target",
+                "macos",
+                ROOT / "apps/morino-client",
+                "--out",
+                nsh_stage,
+                "--id",
+                bundle_id,
+                "--app-version",
+                VERSION,
+                env=nsh_env,
+            )
         built_app = nsh_stage / "Morino.app"
         if not built_app.is_dir():
             raise RuntimeError("nsh package did not produce Morino.app")
@@ -812,20 +814,21 @@ def build_prebuilt(output_dir: Path):
             nsh_env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
             nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
             nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
-            run(
-                find_nsh(),
-                "package",
-                "--target",
-                "macos",
-                ROOT / "apps/morino-client",
-                "--out",
-                nsh_stage,
-                "--id",
-                DEFAULT_BUNDLE_ID,
-                "--app-version",
-                VERSION,
-                env=nsh_env,
-            )
+            with release_tsx_catalog_scope(ROOT):
+                run(
+                    find_nsh(),
+                    "package",
+                    "--target",
+                    "macos",
+                    ROOT / "apps/morino-client",
+                    "--out",
+                    nsh_stage,
+                    "--id",
+                    DEFAULT_BUNDLE_ID,
+                    "--app-version",
+                    VERSION,
+                    env=nsh_env,
+                )
             built_app = nsh_stage / "Morino.app"
             if not built_app.is_dir():
                 raise RuntimeError("nsh package did not produce Morino.app")

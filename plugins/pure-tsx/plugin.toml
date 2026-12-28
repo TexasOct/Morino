@@ -1,4 +1,5 @@
 capabilities   = []
+dev_only       = true
 id             = "sample-pure-tsx"
 kind           = "tsx"
 name           = "Pure TSX Notes"

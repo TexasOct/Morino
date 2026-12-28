@@ -178,11 +178,8 @@ export function CommitInspector(props: CommitInspectorProps) {
                   <If
                     when={sel().error && !sel().loading}
                     else={
-                      <View class="flex-row items-center gap-2">
-                        <Spinner size={14} />
-                        <Text class={`${TYPE.secondary} text-muted-foreground`}>
-                          {tr(props.host, "git-loading")}
-                        </Text>
+                      <View class="flex-row items-center justify-center">
+                        <Spinner size={14} tintColor={token("icon")} />
                       </View>
                     }
                   >

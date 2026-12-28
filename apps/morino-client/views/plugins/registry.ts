@@ -74,6 +74,7 @@ export interface ClientPluginManifestEntry {
   id: string;
   name: string;
   kind: ClientPluginKind;
+  devOnly?: boolean;
   capabilities: readonly string[];
   panels: readonly ClientPanelManifest[];
   drawers: readonly ClientDrawerManifest[];

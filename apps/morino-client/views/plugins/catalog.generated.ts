@@ -13,6 +13,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     id: "browser",
     name: "Browser",
     kind: "hybrid",
+    devOnly: false,
     capabilities: ["webview-native-view", "browser-links-rpc"],
     panels: [
       {
@@ -41,6 +42,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     id: "files",
     name: "Files",
     kind: "hybrid",
+    devOnly: false,
     capabilities: ["daemon-worker", "tree-sitter-syntax", "file-draft-store"],
     panels: [
       {
@@ -79,6 +81,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     id: "git",
     name: "Git",
     kind: "hybrid",
+    devOnly: false,
     capabilities: ["daemon-worker", "git-diff-engine", "topology-canvas"],
     panels: [
       {
@@ -117,6 +120,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     id: "sessions",
     name: "Sessions",
     kind: "hybrid",
+    devOnly: false,
     capabilities: ["daemon-worker", "composer-ime", "transcript-projection"],
     panels: [
       {
@@ -145,6 +149,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     id: "terminal",
     name: "Terminal",
     kind: "hybrid",
+    devOnly: false,
     capabilities: ["daemon-worker", "pty-stream", "native-terminal-grid"],
     panels: [
       {
@@ -173,6 +178,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     id: "rust-demo",
     name: "Rust Demo Plugin",
     kind: "rust",
+    devOnly: true,
     capabilities: ["rust-only-plugin", "status-command"],
     panels: [
       {
@@ -201,6 +207,7 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     id: "sample-pure-tsx",
     name: "Pure TSX Notes",
     kind: "tsx",
+    devOnly: true,
     capabilities: [],
     panels: [
       {

@@ -109,6 +109,8 @@ struct Turn {
     evicted: Vec<(String, NormalizedMessage)>,
     order: Vec<String>,
     focus: Option<String>,
+    focus_message_id: Option<String>,
+    steered_focus_alias: Option<(String, String)>,
     segment: u64,
 }
 
@@ -319,15 +321,19 @@ impl StreamProjection {
             evicted: Vec::new(),
             order: Vec::new(),
             focus: None,
+            focus_message_id: None,
+            steered_focus_alias: None,
             segment: 0,
         });
         self.last_receipt = receipt;
         vec![user, SessionEvent::AgentStart, SessionEvent::TurnStart]
     }
 
-    /// Record a steering prompt injected into the active turn. Keeps `turn.id`,
-    /// `turn.segment`, and `turn.focus` intact so continuing chunks on the
-    /// in-progress assistant message stay attached while new steps start cleanly.
+    /// Record a steering prompt injected into the active turn. Finalizes
+    /// already-completed pre-steer assistant segments so they precede the
+    /// steered user entry in both the live stream and parent chain, while
+    /// preserving a single producer-identified focused message so continuing
+    /// chunks stay contiguous across the steer boundary.
     fn commit_steer(&mut self, receipt: u64, prepared: PreparedPrompt) -> Vec<SessionEvent> {
         debug_assert!(receipt > self.last_receipt && self.turn.is_some());
         let PreparedPrompt { raw, blocks } = prepared;
@@ -336,13 +342,54 @@ impl StreamProjection {
         let mut message = NormalizedMessage::new(MessageRole::User, blocks, raw);
         message.producer_message_id = Some(user_id.clone());
         message.state = Some(ActivityState::Succeeded);
-        let user = self.entry(user_id, message);
+        let mut finalized = Vec::new();
         if let Some(turn) = self.turn.as_mut() {
+            let keep_focus = turn
+                .focus
+                .clone()
+                .zip(turn.focus_message_id.clone())
+                .map(|(focused_key, message_id)| (message_id, focused_key));
+            let mut remaining_order = Vec::new();
+            for key in std::mem::take(&mut turn.order) {
+                if Some(&key) == keep_focus.as_ref().map(|(_, focused_key)| focused_key) {
+                    remaining_order.push(key);
+                    continue;
+                }
+                let removed = turn.messages.remove(&key);
+                let pre_steer = removed.or_else(|| self.tools.message(&key).ok().flatten());
+                if let Some(mut msg) = pre_steer {
+                    turn.approx_bytes.remove(&key);
+                    msg.state = Some(ActivityState::Succeeded);
+                    finalized.push((key, msg));
+                } else {
+                    remaining_order.push(key);
+                }
+            }
+            turn.order = remaining_order;
+            turn.segment = turn.segment.saturating_add(1);
+            if let Some((message_id, focused_key)) = keep_focus {
+                turn.focus = Some(focused_key.clone());
+                turn.focus_message_id = Some(message_id.clone());
+                turn.steered_focus_alias = Some((message_id, focused_key));
+            } else {
+                turn.focus = None;
+                turn.focus_message_id = None;
+                turn.steered_focus_alias = None;
+            }
             turn.receipt = receipt;
             turn.in_flight.push(receipt);
         }
+        let mut events = Vec::with_capacity(finalized.len() * 2 + 1);
+        for (key, msg) in finalized {
+            events.push(SessionEvent::MessageEnd {
+                message: msg.clone(),
+            });
+            events.push(self.entry(key, msg));
+        }
+        let user = self.entry(user_id, message);
+        events.push(user);
         self.last_receipt = receipt;
-        vec![user]
+        events
     }
 
     /// Remove a finished prompt receipt from the active turn. Returns `Ok(false)`
@@ -432,6 +479,8 @@ impl StreamProjection {
             // the producer reused its messageId for text on both sides.
             turn.segment = turn.segment.saturating_add(1);
             turn.focus = None;
+            turn.focus_message_id = None;
+            turn.steered_focus_alias = None;
         }
         match &notification.update {
             schema::SessionUpdate::AgentMessageChunk(chunk) => self.chunk(chunk, false),
@@ -485,6 +534,12 @@ impl StreamProjection {
             let id = id.to_string();
             let resumed = if self.replaying && self.continuation_chunk {
                 self.imported_message_keys.get(&id).cloned()
+            } else if !self.replaying {
+                self.turn.as_ref().and_then(|turn| {
+                    let (alias_id, alias_key) = turn.steered_focus_alias.as_ref()?;
+                    (alias_id == &id && turn.focus.as_deref() == Some(alias_key.as_str()))
+                        .then(|| alias_key.clone())
+                })
             } else {
                 None
             };
@@ -567,6 +622,8 @@ impl StreamProjection {
                 message: message.clone(),
             });
             turn.focus = Some(key.clone());
+            turn.focus_message_id = chunk.message_id.as_ref().map(ToString::to_string);
+            turn.steered_focus_alias = None;
         }
         let approx_delta = match &normalized {
             ContentBlock::Text(text) | ContentBlock::Thinking(text) => text
@@ -1319,5 +1376,182 @@ impl AcpStream {
     pub fn poll(&mut self) -> Vec<StreamEvent> {
         self.begin_batch();
         std::iter::from_fn(|| self.next_in_batch()).collect()
+    }
+}
+
+#[cfg(test)]
+mod steer_tests {
+    use super::*;
+
+    fn notification(update: Value) -> SessionNotification {
+        serde_json::from_value(json!({
+            "sessionId": "native",
+            "update": update,
+        }))
+        .expect("valid notification")
+    }
+
+    fn text_chunk(message_id: Option<&str>, text: &str) -> SessionNotification {
+        let mut update = json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": text },
+        });
+        if let Some(id) = message_id {
+            update["messageId"] = json!(id);
+        }
+        notification(update)
+    }
+
+    fn tool_call(id: &str) -> SessionNotification {
+        notification(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": id,
+            "title": "Read",
+            "kind": "read",
+            "status": "completed",
+            "rawInput": { "path": "a.rs" },
+        }))
+    }
+
+    fn prompt_block(text: &str) -> Vec<schema::ContentBlock> {
+        vec![schema::ContentBlock::Text(schema::TextContent::new(text))]
+    }
+
+    fn entry_text(entry: &SessionEntry) -> String {
+        match &entry.kind {
+            SessionEntryKind::Message(msg) => msg
+                .blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::Text(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => String::new(),
+        }
+    }
+
+    #[test]
+    fn commit_steer_finalizes_prior_segments_and_keeps_identified_focus_contiguous() {
+        let mut projection = StreamProjection::new(schema::SessionId::new("native"), "s".into());
+        projection.begin_prompt(1, &prompt_block("initial")).unwrap();
+        projection
+            .notification(&text_chunk(Some("seg-1"), "before tool"))
+            .unwrap();
+        projection.notification(&tool_call("tool-1")).unwrap();
+        projection
+            .notification(&text_chunk(Some("step-1"), "starting"))
+            .unwrap();
+
+        let prepared = projection.prepare_steer(&prompt_block("redirect")).unwrap();
+        let steer_events = projection.commit_steer(2, prepared);
+        let mut finalized_before_user = Vec::new();
+        let mut steered_user = None;
+        for event in &steer_events {
+            if let SessionEvent::EntryAppended { entry } = event {
+                if matches!(&entry.kind, SessionEntryKind::Message(m) if m.role == MessageRole::User)
+                {
+                    steered_user = Some(entry.clone());
+                } else {
+                    finalized_before_user.push(entry.clone());
+                }
+            }
+        }
+        assert_eq!(finalized_before_user.len(), 1);
+        assert_eq!(entry_text(&finalized_before_user[0]), "before tool");
+        let steered_user = steered_user.expect("steered user entry emitted");
+        assert_eq!(
+            steered_user.meta.parent_id.as_deref(),
+            finalized_before_user[0].meta.id.as_deref(),
+            "steered user parent must chain after finalized pre-steer segment"
+        );
+        assert!(
+            steer_events
+                .iter()
+                .any(|e| matches!(e, SessionEvent::MessageEnd { message } if message.blocks.iter().any(|b| matches!(b, ContentBlock::Text(t) if t == "before tool")))),
+            "prior completed segment must emit MessageEnd before steered user"
+        );
+
+        // Continuing chunk on focused messageId stays contiguous across steer.
+        let cont = projection
+            .notification(&text_chunk(Some("step-1"), " continued"))
+            .unwrap();
+        assert!(
+            !cont.iter().any(|e| matches!(e, SessionEvent::MessageStart { .. })),
+            "focused messageId must stay open without restarting: {cont:?}"
+        );
+
+        // Reusing a finalized messageId starts a fresh post-steer segment.
+        let reused = projection
+            .notification(&text_chunk(Some("seg-1"), "post steer"))
+            .unwrap();
+        assert!(
+            reused.iter().any(|e| matches!(e, SessionEvent::MessageStart { .. })),
+            "reused finalized messageId must start a new message: {reused:?}"
+        );
+
+        let finish_superseded = projection
+            .finish_prompt(1, &Ok(PromptResponse::new(schema::StopReason::EndTurn)))
+            .unwrap();
+        assert!(
+            finish_superseded.is_empty(),
+            "turn must stay open while steered receipt 2 is still in flight: {finish_superseded:?}"
+        );
+        let finish = projection
+            .finish_prompt(2, &Ok(PromptResponse::new(schema::StopReason::EndTurn)))
+            .unwrap();
+        let finished_texts = finish
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::EntryAppended { entry } => Some(entry_text(entry)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(finished_texts, ["starting continued", "post steer"]);
+    }
+
+    #[test]
+    fn commit_steer_finalizes_all_entries_when_post_tool_or_anonymous_focus() {
+        // Case 1: focus cleared by tool boundary.
+        let mut post_tool = StreamProjection::new(schema::SessionId::new("native"), "pt".into());
+        post_tool.begin_prompt(1, &prompt_block("init")).unwrap();
+        post_tool
+            .notification(&text_chunk(Some("m1"), "first"))
+            .unwrap();
+        post_tool.notification(&tool_call("t1")).unwrap();
+        let prepared = post_tool.prepare_steer(&prompt_block("steer")).unwrap();
+        let events = post_tool.commit_steer(2, prepared);
+        let entries = events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::EntryAppended { entry } => Some(entry),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entry_text(entries[0]), "first");
+        assert_eq!(entry_text(entries[1]), "steer");
+        assert_eq!(entries[1].meta.parent_id, entries[0].meta.id);
+        assert!(post_tool.turn.as_ref().unwrap().order.is_empty());
+
+        // Case 2: anonymous focused segment (messageId: None).
+        let mut anon = StreamProjection::new(schema::SessionId::new("native"), "an".into());
+        anon.begin_prompt(1, &prompt_block("init")).unwrap();
+        anon.notification(&text_chunk(None, "anon before")).unwrap();
+        let prepared = anon.prepare_steer(&prompt_block("steer")).unwrap();
+        let events = anon.commit_steer(2, prepared);
+        let entries = events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::EntryAppended { entry } => Some(entry),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entry_text(entries[0]), "anon before");
+        assert_eq!(entry_text(entries[1]), "steer");
+        assert_eq!(entries[1].meta.parent_id, entries[0].meta.id);
+        assert!(anon.turn.as_ref().unwrap().order.is_empty());
+        assert!(anon.turn.as_ref().unwrap().focus.is_none());
     }
 }

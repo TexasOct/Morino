@@ -205,6 +205,8 @@ impl StreamProjection {
                             evicted: Vec::new(),
                             order: Vec::new(),
                             focus: None,
+                            focus_message_id: None,
+                            steered_focus_alias: None,
                             segment: 0,
                         });
                     }
@@ -256,6 +258,8 @@ impl StreamProjection {
                             evicted: Vec::new(),
                             order: Vec::new(),
                             focus: None,
+                            focus_message_id: None,
+                            steered_focus_alias: None,
                             segment: 0,
                         });
                     }
@@ -273,6 +277,8 @@ impl StreamProjection {
                             flush_turn(turn, &self.tools, &mut batch, &mut positions)?;
                             turn.segment = turn.segment.saturating_add(1);
                             turn.focus = None;
+                            turn.focus_message_id = None;
+                            turn.steered_focus_alias = None;
                         }
                     }
                     for event in self.notification(&update)? {

@@ -6,8 +6,9 @@ use std::{
 };
 
 use super::{
-    super::reading::SlotId, ConversationState, HistoryEffect, MessageVisibility, NormalizedMessage,
-    SessionEntry, SessionEntryKind, TimelineItem, TimelineSource,
+    super::reading::SlotId, ConversationPhase, ConversationState, HistoryEffect,
+    MessageVisibility, NormalizedMessage, SessionEntry, SessionEntryKind, TimelineItem,
+    TimelineSource,
 };
 
 /// Confirmed and provisional rows share exact source identities. Content-only
@@ -134,7 +135,7 @@ impl ConversationState {
         let durations = self.take_work_boundaries();
         let start = self.timeline.len();
         let mut effects = Vec::new();
-        self.project_appended_entry(entry, &mut effects);
+        self.project_appended_entry(entry, &mut effects, true);
         self.reconcile_history_tail(start, false);
         self.restore_work_boundaries(durations);
         self.restore_timeline_order(&previous_order);
@@ -273,6 +274,7 @@ impl ConversationState {
         &mut self,
         entry: SessionEntry,
         effects: &mut Vec<HistoryEffect>,
+        stamp_live_user: bool,
     ) {
         let Some(id) = entry.meta.id.as_ref().filter(|id| !id.trim().is_empty()) else {
             return;
@@ -288,9 +290,24 @@ impl ConversationState {
         let start = self.timeline.len();
         self.apply_history_entry(entry, effects, true);
         self.stamp_timeline_tail(start);
-        // A visible user prompt appended after AgentEnd belongs to the next
-        // segment; mark its observation boundary so finish_work stays before it.
-        if self.work_end_sequence.is_some() && start > 0 {
+        // A visible user prompt appended after AgentEnd or during an active
+        // observed turn belongs to the current live observation order; stamp
+        // its sequence so it cannot become an unsequenced boundary ahead of
+        // earlier live previews or tool rows.
+        let live_observation_active = stamp_live_user
+            && ((self.work_end_sequence.is_some() && start > 0)
+                || self.streaming.is_some()
+                || !self.suspended_streams.is_empty()
+                || self.work_started_at.is_some()
+                || self.next_observation_sequence > 0
+                || matches!(
+                    self.phase,
+                    ConversationPhase::Streaming
+                        | ConversationPhase::WaitingForInput
+                        | ConversationPhase::Compacting
+                        | ConversationPhase::Retrying
+                ));
+        if live_observation_active {
             for index in start..self.timeline.len() {
                 if self.timeline_sequences[index].is_none()
                     && matches!(

@@ -331,3 +331,59 @@ fn client_message_id_serde_optional_and_inherited_on_history_reconcile() {
         other => panic!("expected history message, got {other:?}"),
     }
 }
+
+#[test]
+fn mid_turn_appended_user_is_stamped_while_idle_pending_user_stays_unsequenced() {
+    // 1. Live appended visible User message arriving mid-turn gets a sequence
+    //    strictly after the active streaming observation.
+    let mut mid_turn = ConversationState::default();
+    mid_turn.apply(SessionEvent::MessageStart {
+        message: message(MessageRole::Assistant, "step-1", "working"),
+    });
+    let assistant_seq = mid_turn
+        .streaming
+        .as_ref()
+        .and_then(|s| s.message.as_ref())
+        .and_then(|m| m.observation_sequence)
+        .expect("streaming assistant has observation sequence");
+    mid_turn.apply_appended_entry(entry(
+        "steer-user",
+        None,
+        message(MessageRole::User, "steer-user", "redirect"),
+    ));
+    let steer_seq = mid_turn.timeline_sequences[0].expect("mid-turn user must be stamped");
+    assert!(
+        steer_seq > assistant_seq,
+        "steer_seq={steer_seq} must follow assistant_seq={assistant_seq}"
+    );
+
+    // 2. An initial idle User prompt appended before streaming stays None and
+    //    must NOT be stamped with a late sequence when replayed as pending
+    //    during apply_history_batch while streaming is active.
+    let mut idle = ConversationState::default();
+    let initial_user = entry(
+        "initial-user",
+        None,
+        message(MessageRole::User, "initial-user", "hello"),
+    );
+    idle.apply_appended_entry(initial_user);
+    assert_eq!(idle.timeline_sequences, [None]);
+    idle.apply(SessionEvent::MessageStart {
+        message: message(MessageRole::Assistant, "reply", "hi"),
+    });
+    idle.apply_history_batch(batch(vec![]), HistoryApplyMode::Incremental);
+    let user_index = idle
+        .timeline
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                TimelineItem::HistoryMessage(m) if m.role == MessageRole::User
+            )
+        })
+        .expect("pending user entry remains in timeline");
+    assert_eq!(
+        idle.timeline_sequences[user_index], None,
+        "replaying pending idle user entry during streaming must not stamp a late sequence"
+    );
+}

@@ -766,7 +766,7 @@ impl ConversationState {
         // A response can have been captured before a newer append observation.
         // Keep unconfirmed entries, but never use them to advance its cursor/leaf.
         for entry in pending {
-            self.project_appended_entry(entry, &mut effects);
+            self.project_appended_entry(entry, &mut effects, false);
         }
         self.reconcile_history_tail(history_timeline_start, mode == HistoryApplyMode::Full);
         // Observations are not ordered history entries. Merge them only after

@@ -992,3 +992,144 @@ fn unsequenced_native_preview_without_a_producer_stays_visible() {
         "an unsequenced legacy preview without producer identity disappeared: {rendered:?}"
     );
 }
+
+#[test]
+fn mid_turn_steered_entry_appended_user_stays_after_earlier_previews_and_tools() {
+    let entry = |id: &str, parent: Option<&str>, mut msg: NormalizedMessage| {
+        msg.source_entry_id = Some(id.into());
+        SessionEntry {
+            meta: EntryMeta::new(Some(id.into()), parent.map(Into::into), None, json!({})),
+            kind: SessionEntryKind::Message(msg),
+        }
+    };
+    let user_msg = |id: &str, text: &str| {
+        let mut msg = NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text(text.into())],
+            json!({"role": "user", "text": text}),
+        );
+        msg.producer_message_id = Some(id.into());
+        msg
+    };
+
+    let mut state = ConversationState::default();
+    let mut presentation = Presentation::default();
+    let start = Instant::now();
+    state.start_work(start);
+    let initial = user_msg("u1", "initial prompt");
+    state.apply(SessionEvent::EntryAppended {
+        entry: entry("u1", None, initial.clone()),
+    });
+    state.apply(SessionEvent::MessageStart {
+        message: identified("seg1", ContentBlock::Text("before tool".into())),
+    });
+    state.apply(SessionEvent::ToolStart {
+        tool_call_id: "tool-1".into(),
+        tool_name: "read".into(),
+        args: json!({"path": "a.rs"}),
+    });
+    state.apply(SessionEvent::MessageStart {
+        message: identified("seg2", ContentBlock::Text("after tool".into())),
+    });
+    let steered = user_msg("u2", "steered redirect");
+    state.apply(SessionEvent::EntryAppended {
+        entry: entry("u2", Some("u1"), steered.clone()),
+    });
+    state.apply(SessionEvent::MessageUpdate {
+        delta: MessageDelta::Text {
+            index: 0,
+            delta: " continued".into(),
+        },
+    });
+    state.apply(SessionEvent::MessageStart {
+        message: identified("seg3", ContentBlock::Text("post steer reply".into())),
+    });
+
+    let assert_ordered = |p: &Presentation, label: &str| {
+        let texts = prose_rows(p);
+        let pos = |needle: &str| {
+            texts
+                .iter()
+                .position(|text| text == needle)
+                .unwrap_or_else(|| panic!("{label}: missing {needle:?} in {texts:?}"))
+        };
+        let u1 = pos("initial prompt");
+        let seg1 = pos("before tool");
+        let seg2 = texts
+            .iter()
+            .position(|text| text.starts_with("after tool"))
+            .unwrap_or_else(|| panic!("{label}: missing seg2 in {texts:?}"));
+        let u2 = pos("steered redirect");
+        let seg3 = pos("post steer reply");
+        assert!(
+            u1 < seg1 && seg1 < seg2 && seg2 < u2 && u2 < seg3,
+            "{label}: wrong order u1={u1} seg1={seg1} seg2={seg2} u2={u2} seg3={seg3}; rows={texts:?}"
+        );
+        let tool_pos = p.tool_rows[0].0;
+        let seg1_row = p
+            .rows
+            .iter()
+            .position(|row| row_text(row) == "before tool")
+            .unwrap();
+        let seg2_row = p
+            .rows
+            .iter()
+            .position(|row| row_text(row).starts_with("after tool"))
+            .unwrap();
+        let u2_row = p
+            .rows
+            .iter()
+            .position(|row| row_text(row) == "steered redirect")
+            .unwrap();
+        assert!(
+            seg1_row < tool_pos && tool_pos < seg2_row && seg2_row < u2_row,
+            "{label}: tool row misplaced seg1={seg1_row} tool={tool_pos} seg2={seg2_row} u2={u2_row}"
+        );
+    };
+
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    assert_ordered(&presentation, "live mid-turn");
+    assert!(matches!(
+        presentation.rows.last().unwrap().body,
+        DisplayBody::LiveWorkTimer
+    ));
+
+    let seg1_final = identified("seg1", ContentBlock::Text("before tool".into()));
+    let seg2_final = identified("seg2", ContentBlock::Text("after tool continued".into()));
+    let seg3_final = identified("seg3", ContentBlock::Text("post steer reply".into()));
+    state.apply(SessionEvent::MessageEnd {
+        message: seg1_final.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: seg2_final.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: seg3_final.clone(),
+    });
+    state.apply_history_batch(
+        HistoryBatch {
+            entries: vec![
+                entry("u1", None, initial),
+                entry("seg1", Some("u1"), seg1_final),
+                entry("seg2", Some("seg1"), seg2_final),
+                entry("u2", Some("seg2"), steered),
+                entry("seg3", Some("u2"), seg3_final),
+            ],
+            leaf_id: Some("seg3".into()),
+            usage: None,
+            hooks: vec![],
+            hook_retention: None,
+        },
+        HistoryApplyMode::Full,
+    );
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    let final_texts = prose_rows(&presentation);
+    let fpos = |needle: &str| final_texts.iter().position(|t| t == needle).unwrap();
+    assert!(
+        fpos("initial prompt") < fpos("before tool")
+            && fpos("before tool") < fpos("after tool continued")
+            && fpos("after tool continued") < fpos("steered redirect")
+            && fpos("steered redirect") < fpos("post steer reply"),
+        "post-history order broken: {final_texts:?}"
+    );
+}

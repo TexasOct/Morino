@@ -201,8 +201,7 @@ export function TranscriptView(props: {
   const showJumpLatest = () =>
     history().detached || history().hasNewer || (!atLatest() && rows().length > 0);
 
-  const columnClass = () =>
-    `w-full mx-auto ${isTouchCompact() ? "px-[16px]" : "px-[12px]"}`;
+  const columnClass = () => "w-full mx-auto px-[16px]";
 
   const hasHistoryHeader = () =>
     history().load !== "idle" || history().detached || history().stale;

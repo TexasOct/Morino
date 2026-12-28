@@ -1187,3 +1187,85 @@ fn history_pager_retain_two_tier_mru_eviction_sheds_projector_then_evicts_coldes
     assert!(pager.sessions.contains_key(&kb));
     assert!(pager.sessions.contains_key(&kc));
 }
+
+#[test]
+fn detached_full_resync_before_paging_resets_seeded_entries_to_new_tail_anchor() {
+    let (service, key) = identity();
+    let make_snapshot = |ids: &[(&str, Option<&str>)], epoch: u64, omitted: u64| {
+        let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
+        let mut state = ConversationState::default();
+        let entries: Vec<SessionEntry> = ids
+            .iter()
+            .map(|(id, parent)| {
+                let mut msg = NormalizedMessage::new(
+                    MessageRole::Assistant,
+                    vec![ContentBlock::Text(format!("msg-{id}"))],
+                    json!({"id": id}),
+                );
+                msg.source_entry_id = Some((*id).into());
+                SessionEntry {
+                    meta: EntryMeta::new(Some((*id).into()), parent.map(str::to_owned), None, json!({})),
+                    kind: SessionEntryKind::Message(msg),
+                }
+            })
+            .collect();
+        let leaf = ids.last().map(|(id, _)| (*id).to_owned());
+        state.apply_history_batch(
+            HistoryBatch {
+                entries,
+                leaf_id: leaf,
+                usage: None,
+                hooks: vec![],
+                hook_retention: None,
+            },
+            HistoryApplyMode::Full,
+        );
+        snapshot.conversation = ConversationSnapshot::from(&state);
+        snapshot.conversation.durable_view.epoch = epoch;
+        snapshot.transcript.sources = epoch;
+        snapshot.reading_window = Some(morino_api::snapshots::ReadingWindow {
+            timeline_start: omitted,
+            omitted_entries: omitted,
+        });
+        snapshot
+    };
+
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
+    // Cold pre-sync window with live-turn IDs (`pages == 0`).
+    let cold = make_snapshot(&[("live-1", Some("live-0")), ("live-2", Some("live-1"))], 1, 5);
+    pager.project(&key, &service, &cold).unwrap();
+    assert_eq!(pager.sessions[&key].pages, 0);
+    assert_eq!(
+        pager.sessions[&key]
+            .entries
+            .iter()
+            .map(|e| e.meta.id.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["live-1", "live-2"]
+    );
+    assert_eq!(pager.sessions[&key].tail_anchor.as_deref(), Some("live-1"));
+
+    // Latch `pages_unsupported` prior to epoch bump and confirm epoch bump clears it.
+    pager.sessions.get_mut(&key).unwrap().pages_unsupported = true;
+
+    // Detached Full resync (e.g. ACP `session/load` replay IDs).
+    let synced = make_snapshot(
+        &[("replay-10", Some("replay-9")), ("replay-11", Some("replay-10"))],
+        2,
+        10,
+    );
+    pager.project(&key, &service, &synced).unwrap();
+    let lane = &pager.sessions[&key];
+    assert_eq!(lane.pages, 0);
+    assert!(!lane.pages_unsupported);
+    assert_eq!(lane.tail_anchor.as_deref(), Some("replay-10"));
+    assert_eq!(
+        lane.entries
+            .iter()
+            .map(|e| e.meta.id.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["replay-10", "replay-11"],
+        "stale pre-sync entries must be replaced on detached full sync"
+    );
+    assert!(lane.has_older());
+}

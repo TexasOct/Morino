@@ -522,6 +522,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                                 payload.images,
                             );
                         }
+                        self.schedule_durable_history_save_including_pending(&session_id);
                         self.state.history.history_refresh.remove(&session_id);
                         self.state.history.history_recovery.remove(&session_id);
                         self.state

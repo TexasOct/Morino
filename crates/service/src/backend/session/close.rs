@@ -302,7 +302,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 .mark_session_closed(&self.state.services.workspace.workspace, id)?;
         }
         self.reject_prompt(id, ErrorCode::NotOpen, "session closed");
-        self.schedule_durable_history_save(id);
+        self.schedule_durable_history_save_including_pending(id);
         self.state.history.durable_fingerprints.remove(id);
         self.state.history.live_coalescer.remove(id);
         self.state.history.deferred_history_reads.remove(id);

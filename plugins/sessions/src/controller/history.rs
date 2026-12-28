@@ -1169,13 +1169,28 @@ impl HistoryPager {
                         true
                     }
                     Err(error)
-                        if direction == HistoryRequest::Older
+                        if (direction == HistoryRequest::Older
                             && !retry_spent
                             && !session.entries.is_empty()
-                            && error.code == ErrorCode::HistoryResetRequired =>
+                            && error.code == ErrorCode::HistoryResetRequired)
+                            || (direction == HistoryRequest::Tail
+                                && !retry_spent
+                                && (session.stale || session.pages == 0)
+                                && error.code == ErrorCode::HistoryResetRequired) =>
                     {
-                        // Silently re-anchor against the current oldest entry
+                        // Silently re-anchor against the fresh synced tail
                         // instead of exposing cursor/view invalidation to the UI.
+                        if direction == HistoryRequest::Tail {
+                            session.entries.clear();
+                            session.parked.clear();
+                            session.view = None;
+                            session.next_older = None;
+                            session.pages = 0;
+                            session.stale = false;
+                            session.tail_unanchored = session.tail_anchor.is_none();
+                            session.chain = session.chain.saturating_add(1);
+                            session.revision = session.revision.saturating_add(1);
+                        }
                         session.read = ReadState::Waiting {
                             due: clock.now(),
                             generation,
@@ -1260,15 +1275,25 @@ impl HistoryPager {
                 if direction == HistoryRequest::Tail
                     && !retry_spent
                     && error.code == ErrorCode::NotFound
-                    && session.pages == 0
-                    && session.entries.is_empty() =>
+                    && (session.pages == 0 || session.stale) =>
             {
-                // The strict tail anchor named an entry the source cannot place
-                // (typically a provisional live entry not in saved history yet).
-                // Nothing installed can be protected, so retry once unanchored:
-                // the source either serves its real saved tail or answers
-                // `Unsupported`/an empty page instead of a retryable failure.
-                session.tail_unanchored = true;
+                // The strict tail anchor named a stale/provisional entry the
+                // synced source cannot place. Reset stale window state and
+                // retry once anchored at the new synced tail boundary (or
+                // unanchored if no boundary exists).
+                let has_stale_entries = !session.entries.is_empty();
+                let retry_anchored = has_stale_entries && session.tail_anchor.is_some();
+                if has_stale_entries || session.stale {
+                    session.entries.clear();
+                    session.parked.clear();
+                    session.view = None;
+                    session.next_older = None;
+                    session.pages = 0;
+                    session.stale = false;
+                    session.chain = session.chain.saturating_add(1);
+                    session.revision = session.revision.saturating_add(1);
+                }
+                session.tail_unanchored = !retry_anchored;
                 session.read = ReadState::Waiting {
                     due: clock.now(),
                     generation,
@@ -1514,6 +1539,8 @@ impl HistoryPager {
                     session.next_older = None;
                     session.tail_unanchored = false;
                     session.observed_history_epoch = 0;
+                    session.pages_unsupported = false;
+                    session.pages_unsupported_before_confirmation = false;
                     session.revision = session.revision.saturating_add(1);
                     session.join = HistoryJoin::NoBoundary;
                     session.jump_pending = true;
@@ -1759,6 +1786,8 @@ impl HistoryPager {
             session.view = None;
             session.next_older = None;
             session.tail_unanchored = false;
+            session.pages_unsupported = false;
+            session.pages_unsupported_before_confirmation = false;
             session.stale = session.pages > 0;
         }
     }
@@ -1835,6 +1864,9 @@ impl HistoryPager {
                 .latest
                 .as_ref()
                 .is_some_and(|latest| !session.same_recovery_source(latest));
+        let current_history_epoch = snapshot.conversation.durable_view.epoch;
+        let epoch_changed = session.observed_history_epoch > 0
+            && current_history_epoch != session.observed_history_epoch;
         let absorption = if changed_source {
             session.recovery = Recovery::Unavailable;
             window::Absorption::Detached
@@ -1847,7 +1879,7 @@ impl HistoryPager {
             let absorbed = window::absorb(
                 &mut session.entries,
                 &mut session.parked,
-                published,
+                published.clone(),
                 MAX_WINDOW_ENTRIES,
             );
             if absorbed == window::Absorption::Joined {
@@ -1858,17 +1890,56 @@ impl HistoryPager {
                     MAX_WINDOW_BYTES,
                     estimate_entry_bytes,
                 );
+                absorbed
+            } else if absorbed == window::Absorption::Detached
+                && epoch_changed
+                && session.pages == 0
+                && !session.entries.is_empty()
+            {
+                // A full history sync bumped `durable_view.epoch` while no
+                // older page was loaded yet, so `session.entries` only holds
+                // the previous pre-sync seed. Reset it so subsequent older
+                // reads anchor on the newly synced tail instead of stale IDs.
+                session.entries.clear();
+                session.parked.clear();
+                session.view = None;
+                session.next_older = None;
+                session.tail_unanchored = false;
+                session.recovery = Recovery::Idle;
+                session.confirmed_source = snapshot.read_state.latest.clone();
+                session.error = None;
+                session.read = ReadState::Idle;
+                session.stale = false;
+                session.pages_unsupported = false;
+                session.pages_unsupported_before_confirmation = false;
+                session.chain = session.chain.saturating_add(1);
+                session.revision = session.revision.saturating_add(1);
+                let reabsorbed = window::absorb(
+                    &mut session.entries,
+                    &mut session.parked,
+                    published,
+                    MAX_WINDOW_ENTRIES,
+                );
+                if reabsorbed == window::Absorption::Joined {
+                    window::trim_absorb_bytes(
+                        &mut session.entries,
+                        &mut session.parked,
+                        MIN_WINDOW_ENTRIES,
+                        MAX_WINDOW_BYTES,
+                        estimate_entry_bytes,
+                    );
+                }
+                reabsorbed
+            } else {
+                absorbed
             }
-            absorbed
         };
-        let current_history_epoch = snapshot.conversation.durable_view.epoch;
-        if session.pages > 0
-            && session.observed_history_epoch > 0
-            && current_history_epoch != session.observed_history_epoch
-            && !session.stale
-            && !session.pages_unsupported
-        {
-            session.stale = true;
+        if epoch_changed {
+            session.pages_unsupported = false;
+            session.pages_unsupported_before_confirmation = false;
+            if session.pages > 0 && !session.stale {
+                session.stale = true;
+            }
         }
         session.observed_history_epoch = current_history_epoch;
         if absorption == window::Absorption::Joined {

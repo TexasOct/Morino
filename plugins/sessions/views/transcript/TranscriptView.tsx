@@ -164,9 +164,8 @@ export function TranscriptView(props: {
     }
   });
 
-  const requestEarlier = () => {
+  const dispatchOlder = () => {
     const snap = props.snapshot();
-    if (!snap.history.hasEarlier || snap.history.load !== "idle") return;
     dispatchSessionCommand(
       {
         type: "requestHistory",
@@ -177,6 +176,19 @@ export function TranscriptView(props: {
       },
       props.host,
     );
+  };
+
+  const requestEarlier = () => {
+    const snap = props.snapshot();
+    if (!snap.history.hasEarlier || snap.history.load !== "idle") return;
+    if (atLatest() && contentHeight > viewportHeight + AT_LATEST_TOLERANCE) return;
+    dispatchOlder();
+  };
+
+  const retryEarlier = () => {
+    const snap = props.snapshot();
+    if (!snap.history.hasEarlier || snap.history.load === "loading") return;
+    dispatchOlder();
   };
 
   const jumpToLatest = () => {
@@ -230,7 +242,7 @@ export function TranscriptView(props: {
             size="sm"
             variant="secondary"
             label={trSession("composer-retry-connection", undefined, props.host)}
-            onPress={requestEarlier}
+            onPress={retryEarlier}
           />
         </View>
       </If>

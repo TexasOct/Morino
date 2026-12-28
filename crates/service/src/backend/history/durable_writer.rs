@@ -244,6 +244,25 @@ impl DurableHistoryWriter {
             state = condvar.wait(state).unwrap_or_else(|e| e.into_inner());
         }
     }
+
+    pub(in crate::backend) fn flush_all(&self, timeout: std::time::Duration) {
+        let deadline = std::time::Instant::now() + timeout;
+        let (lock, condvar) = &*self.inner;
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !state.pending.is_empty() || !state.in_flight_sessions.is_empty() {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let (next, wait) = condvar
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            state = next;
+            if wait.timed_out() {
+                break;
+            }
+        }
+    }
 }
 
 impl Drop for DurableHistoryWriter {
@@ -342,6 +361,21 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     }
 
     pub(in crate::backend) fn schedule_durable_history_save(&mut self, id: &SessionId) {
+        self.schedule_durable_history_save_with_policy(id, false);
+    }
+
+    pub(in crate::backend) fn schedule_durable_history_save_including_pending(
+        &mut self,
+        id: &SessionId,
+    ) {
+        self.schedule_durable_history_save_with_policy(id, true);
+    }
+
+    fn schedule_durable_history_save_with_policy(
+        &mut self,
+        id: &SessionId,
+        include_pending: bool,
+    ) {
         if !self
             .state
             .services
@@ -357,9 +391,10 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         let Some(resource) = self.state.sessions.sessions.get(id) else {
             return;
         };
-        let entries = crate::backend::history::durable_pages::snapshot_confirmed_entries(
+        let entries = crate::backend::history::durable_pages::snapshot_entries_for_durable_save(
             resource.conversation(),
             INDEX_RECORDS,
+            include_pending,
         );
         if entries.is_empty() {
             return;

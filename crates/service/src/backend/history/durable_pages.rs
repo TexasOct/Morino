@@ -40,13 +40,19 @@ fn map_durable_error(outcome: DurablePageOutcome) -> HistoryPageError {
     }
 }
 
-/// Captures an immutable snapshot of confirmed message entries for durable
-/// persistence and bounded page reads. Control records and pending entries stay out.
-pub(in crate::backend) fn snapshot_confirmed_entries(
+/// Captures an immutable snapshot of message entries for durable persistence
+/// and bounded page reads. Control records stay out; pending entries are only
+/// included during teardown/force-stop flushes when `get_entries` cannot run.
+pub(in crate::backend) fn snapshot_entries_for_durable_save(
     conversation: &ConversationState,
     max_records: usize,
+    include_pending: bool,
 ) -> Vec<EntryMeta> {
-    let pending: HashSet<&str> = conversation.pending_history_ids().collect();
+    let pending: HashSet<&str> = if include_pending {
+        HashSet::new()
+    } else {
+        conversation.pending_history_ids().collect()
+    };
     let mut entries: Vec<EntryMeta> = conversation
         .history_entries
         .iter()
@@ -61,6 +67,15 @@ pub(in crate::backend) fn snapshot_confirmed_entries(
         entries.drain(..excess);
     }
     entries
+}
+
+/// Captures an immutable snapshot of confirmed message entries for durable
+/// persistence and bounded page reads. Control records and pending entries stay out.
+pub(in crate::backend) fn snapshot_confirmed_entries(
+    conversation: &ConversationState,
+    max_records: usize,
+) -> Vec<EntryMeta> {
+    snapshot_entries_for_durable_save(conversation, max_records, false)
 }
 
 /// Whether `anchor` names a live/provisional boundary rather than a confirmed

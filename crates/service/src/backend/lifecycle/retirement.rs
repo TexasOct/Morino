@@ -196,6 +196,16 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         // handle, matching the existing Expired lookup behavior.
         commands.retain(|id, _| admission.outcomes.contains_key(id));
         queries.reclaim();
+        drop(commands);
+        drop(queries);
+        let runtime_history_ids: Vec<_> = self.state.sessions.sessions.keys().cloned().collect();
+        for id in runtime_history_ids {
+            self.schedule_durable_history_save_including_pending(&id);
+        }
+        self.state
+            .history
+            .durable_writer
+            .flush_all(std::time::Duration::from_millis(500));
         self.state.history.pages = Default::default();
         admission.retired = true;
         drop(admission);

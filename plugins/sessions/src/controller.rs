@@ -41,6 +41,8 @@ pub mod mailbox;
 pub mod sync;
 
 pub use custody::SessionHandle;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use input::test_snapshot;
 pub use input::{
     AgentIntent, AgentTarget, AgentView, AttachmentContent, AttachmentSource, AttachmentView,
     ClearIntent, CommandInventory, CompletionView, ComposerView, ConfirmedSend, CreatedSession,
@@ -50,8 +52,6 @@ pub use input::{
     SettingsSubmission, SettingsView, StopIntent, StopTarget, StopView, advertised,
     load_workspace_attachment, next_client_message_id,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use input::test_snapshot;
 pub use interactions::{
     DecisionIntent, ExtensionIntent, ExtensionTarget, ExtensionView, PermissionTarget,
     PermissionView,

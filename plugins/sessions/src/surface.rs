@@ -1,9 +1,5 @@
 //! Session panels share a scoped store and mailbox.
-use morino_ui_kit::{
-    brand::AgentMark,
-    design::FeedbackLevel,
-    style::StatusLight,
-};
+use morino_ui_kit::{brand::AgentMark, design::FeedbackLevel, style::StatusLight};
 use morino_ui_surface::{
     frame::{
         close::{CloseJob, CloseKind, ClosePromptItem},

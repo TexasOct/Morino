@@ -10,8 +10,8 @@ use crate::{
         creation::{FirstPromptReceipt, FirstSession},
         mailbox::HistoryRequest,
     },
-    reading::history::{HistoryDemand, HistoryTrigger, ReadingSource},
     plugin::SessionsHandle,
+    reading::history::{HistoryDemand, HistoryTrigger, ReadingSource},
 };
 
 fn navigation_intent(namespace: u64, action: Navigation) -> NavigationIntent {

@@ -1,9 +1,7 @@
 //! Borrowed stream inputs and retained revision identity, independent of the host.
 use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
-use morino_api::{
-    RequestId, SessionHistoryPreviewSource, snapshots::SessionSnapshot,
-};
+use morino_api::{RequestId, SessionHistoryPreviewSource, snapshots::SessionSnapshot};
 use morino_domain::{
     ActivityItem, ConversationPhase, TimelineItem,
     session::{

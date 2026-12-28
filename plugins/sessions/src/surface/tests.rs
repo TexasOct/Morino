@@ -163,7 +163,7 @@ fn the_session_plugin_owns_demand_guard_and_close() {
     let session_key = key();
     let store = state.window.store;
     let scope_sig = state.scope;
-    let published = computed(move || {
+    let read_published: Rc<dyn Fn() -> crate::window::HostModel> = Rc::new(move || {
         let scope = scope_sig.get();
         store.with(|store| crate::window::HostModel {
             request: scope.request,
@@ -182,7 +182,7 @@ fn the_session_plugin_owns_demand_guard_and_close() {
         |_| true,
         || crate::window::ComposerHostContext {
             owner: nsh_core::prelude::Owner::current(),
-            published,
+            read_published,
             project: Rc::new(|model, id, retired| {
                 crate::window::HostModel::project(
                     model.request,
@@ -231,7 +231,6 @@ fn the_session_plugin_owns_demand_guard_and_close() {
     assert!(!host.guards().is_active(GuardKind::ImeComposition));
     assert_eq!(host.demands().references(&demand), 0);
 }
-
 
 #[test]
 fn session_tab_status_lights_follow_runtime_completion_read_decay_and_workspace_rollup() {
@@ -430,7 +429,6 @@ fn sessions_slot_snapshot_if_rehydrates_matching_scope_after_pending_consumed() 
             .is_none()
     );
 }
-
 
 #[test]
 fn provider_prioritizes_attention_running_and_recent_sessions_and_caps_initial_hydration() {
@@ -693,4 +691,3 @@ fn newly_synced_live_tab_waits_for_worker_snapshot_before_retiring() {
     });
     assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
 }
-

@@ -298,8 +298,14 @@ impl Transcripts {
         revisions: (u64, u64),
         identity: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
-        let (rows, join, _) =
-            self.project_committed_with_local(service, snapshot, committed, revisions, identity, &[]);
+        let (rows, join, _) = self.project_committed_with_local(
+            service,
+            snapshot,
+            committed,
+            revisions,
+            identity,
+            &[],
+        );
         (rows, join)
     }
 
@@ -393,13 +399,15 @@ impl Transcripts {
                         .bind_wire_client_key(&local.wire_client_message_id, reserved);
                 }
                 let matched_exact = local.state.is_sending_like()
-                    && visible_user_indices.iter().any(|&idx| match &timeline[idx] {
-                        TimelineItem::Message(m) | TimelineItem::HistoryMessage(m) => {
-                            m.client_message_id.as_deref()
-                                == Some(local.wire_client_message_id.as_str())
-                        }
-                        _ => false,
-                    });
+                    && visible_user_indices
+                        .iter()
+                        .any(|&idx| match &timeline[idx] {
+                            TimelineItem::Message(m) | TimelineItem::HistoryMessage(m) => {
+                                m.client_message_id.as_deref()
+                                    == Some(local.wire_client_message_id.as_str())
+                            }
+                            _ => false,
+                        });
                 if matched_exact {
                     confirmed_release_keys
                         .push((local.id.clone(), local.wire_client_message_id.clone()));

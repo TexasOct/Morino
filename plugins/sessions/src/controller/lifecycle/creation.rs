@@ -400,21 +400,19 @@ mod tests {
         assert!(
             matches!(&commands[0], Command::CreateSessionInitialized { workspace, .. } if workspace == &key.workspace)
         );
-        assert!(
-            matches!(
-                &commands[1],
-                Command::PromptWithImages {
-                    session,
-                    text,
-                    images,
-                    mode: PromptMode::Prompt,
-                    client_message_id,
-                } if session == &key
-                    && text == "original prompt"
-                    && images.is_empty()
-                    && client_message_id.as_deref() == Some(first_dispatched.client_message_id.as_str())
-            )
-        );
+        assert!(matches!(
+            &commands[1],
+            Command::PromptWithImages {
+                session,
+                text,
+                images,
+                mode: PromptMode::Prompt,
+                client_message_id,
+            } if session == &key
+                && text == "original prompt"
+                && images.is_empty()
+                && client_message_id.as_deref() == Some(first_dispatched.client_message_id.as_str())
+        ));
         drop(commands);
         assert!(replacement.commands.lock_or_recover().is_empty());
 

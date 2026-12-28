@@ -361,7 +361,10 @@ fn local_user_row_transfers_exact_rowid_to_confirmed_message() {
         sending_rows[0].delivery_state,
         Some(rows::RowDeliveryState::Sending)
     );
-    assert_eq!(sending_rows[0].client_message_id.as_deref(), Some("local-1"));
+    assert_eq!(
+        sending_rows[0].client_message_id.as_deref(),
+        Some("local-1")
+    );
 
     // Now the confirmed user message arrives with matching client_message_id.
     let mut confirmed_msg = NormalizedMessage::new(
@@ -383,6 +386,9 @@ fn local_user_row_transfers_exact_rowid_to_confirmed_message() {
         owner.project_committed_with_local(&service, &snapshot, &[], (0, 0), 1, &[local]);
     assert_eq!(confirmed, vec!["local-1".to_owned()]);
     assert_eq!(confirmed_rows.len(), 1);
-    assert_eq!(confirmed_rows[0].id, local_id, "RowId must stay identical across confirmation");
+    assert_eq!(
+        confirmed_rows[0].id, local_id,
+        "RowId must stay identical across confirmation"
+    );
     assert_eq!(confirmed_rows[0].delivery_state, None);
 }

@@ -1580,9 +1580,9 @@ impl SessionInbox {
             let (transcript, namespace) = if let (Some(service), Some(snapshot)) =
                 (service, reading)
             {
-                if let Some((rows, namespace, confirmed_ids)) = self
-                    .history
-                    .project_with_local(&row.key, service, snapshot, &local_messages)
+                if let Some((rows, namespace, confirmed_ids)) =
+                    self.history
+                        .project_with_local(&row.key, service, snapshot, &local_messages)
                 {
                     if !confirmed_ids.is_empty() {
                         session.confirm_local_messages(&row.key, &confirmed_ids);
@@ -2509,8 +2509,9 @@ mod tests {
                         "second exact\n".into(),
                     )
                     .unwrap();
-                let source =
-                    crate::controller::input::AttachmentSource::Path(directory.path().join("same.txt"));
+                let source = crate::controller::input::AttachmentSource::Path(
+                    directory.path().join("same.txt"),
+                );
                 std::fs::write(directory.path().join("same.txt"), file.text.as_ref()).unwrap();
                 f.handle
                     .import_attachments(

@@ -15,9 +15,12 @@ pub(super) struct CachedSessionEntry {
     pub(super) source_row_count: usize,
     pub(super) source_incarnation: Option<u64>,
     pub(super) source_has_row: bool,
+    pub(super) meta_rev: u64,
     pub(super) transcript_rev: u64,
     pub(super) rows: Arc<Vec<types::TranscriptRowDto>>,
     pub(super) meta: types::SessionMetaSnapshotDto,
+    pub(super) transcript_images: HashMap<String, (String, Arc<[u8]>)>,
+    pub(super) composer_attachment_images: HashMap<String, (String, Arc<str>)>,
 }
 
 /// Plain non-signal typed DTO cache read by synchronous `#[module]` / `#[class]`
@@ -32,8 +35,6 @@ pub(super) struct PlainBridgeCache {
     pub(super) vcs_by_workspace: HashMap<WorkspaceKey, types::VcsSummaryDto>,
     pub(super) sessions: HashMap<SessionKey, CachedSessionEntry>,
     pub(super) default_draft: types::DraftEmptySnapshotDto,
-    pub(super) transcript_images: HashMap<(SessionKey, String), (String, Arc<[u8]>)>,
-    pub(super) composer_attachment_images: HashMap<(SessionKey, String), (String, Arc<str>)>,
 }
 
 pub(super) fn refresh_cache(
@@ -55,11 +56,18 @@ pub(super) fn refresh_cache(
     let mut sessions = HashMap::with_capacity(keys.len());
 
     for key in keys {
-        let prev = prev_sessions.remove(&key);
+        let mut prev = prev_sessions.remove(&key);
         let source_stamp = rt.binding.window.store.with_untracked(|store| {
             store
                 .row(&key)
-                .map(|row| (true, row.publication(), row.transcript.len(), row.incarnation))
+                .map(|row| {
+                    (
+                        true,
+                        row.publication(),
+                        row.transcript.len(),
+                        row.incarnation,
+                    )
+                })
                 .unwrap_or((false, 0, 0, None))
         });
 
@@ -70,27 +78,55 @@ pub(super) fn refresh_cache(
                 && entry.source_incarnation == source_stamp.3
         });
 
-        let (rows, transcript_rev) = if unchanged_rows {
-            let entry = prev.as_ref().expect("checked above");
-            (Arc::clone(&entry.rows), entry.transcript_rev)
+        let (rows, transcript_rev, transcript_images) = if unchanged_rows {
+            let entry = prev.as_mut().expect("checked above");
+            (
+                Arc::clone(&entry.rows),
+                entry.transcript_rev,
+                std::mem::take(&mut entry.transcript_images),
+            )
         } else {
-            let projected = rt.binding.window.store.with_untracked(|store| {
-                store
-                    .row(&key)
-                    .map(|row| projection::project_transcript_rows(&row.transcript))
-                    .unwrap_or_default()
+            let (projected, images) = rt.binding.window.store.with_untracked(|store| {
+                if let Some(row) = store.row(&key) {
+                    let mut images = HashMap::new();
+                    projection::collect_row_images(&row.transcript, &mut images);
+                    (projection::project_transcript_rows(&row.transcript), images)
+                } else {
+                    (Vec::new(), HashMap::new())
+                }
             });
             let next_rev = prev
                 .as_ref()
                 .map(|entry| entry.transcript_rev.wrapping_add(1).max(1))
                 .unwrap_or(1);
-            (Arc::new(projected), next_rev)
+            (Arc::new(projected), next_rev, images)
         };
 
-        let meta = projection::project_session_meta(rt, &key, transcript_rev, rows.len() as u32);
+        let composer_attachment_images = if unchanged_rows {
+            let entry = prev.as_mut().expect("checked above");
+            std::mem::take(&mut entry.composer_attachment_images)
+        } else {
+            rt.binding.window.store.with_untracked(|store| {
+                let mut images = HashMap::new();
+                if let Some(row) = store.row(&key) {
+                    projection::collect_session_composer_images(row, &mut images);
+                }
+                images
+            })
+        };
+
+        let mut meta =
+            projection::project_session_meta(rt, &key, transcript_rev, rows.len() as u32);
+        let meta_rev = match prev.as_ref() {
+            Some(entry) if entry.meta == meta => entry.meta_rev,
+            Some(entry) => entry.meta_rev.wrapping_add(1).max(1),
+            None => 1,
+        };
         if let Some(vcs) = meta.vcs.clone() {
             vcs_by_workspace.insert(key.workspace.clone(), vcs);
         }
+        // Keep `meta.transcript_rev` aligned with the cached rows revision.
+        meta.transcript_rev = transcript_rev;
         sessions.insert(
             key,
             CachedSessionEntry {
@@ -98,16 +134,15 @@ pub(super) fn refresh_cache(
                 source_row_count: source_stamp.2,
                 source_incarnation: source_stamp.3,
                 source_has_row: source_stamp.0,
+                meta_rev,
                 transcript_rev,
                 rows,
                 meta,
+                transcript_images,
+                composer_attachment_images,
             },
         );
     }
-
-    let mut transcript_images = HashMap::new();
-    let mut composer_attachment_images = HashMap::new();
-    projection::collect_cache_images(rt, &mut transcript_images, &mut composer_attachment_images);
 
     let default_draft = projection::project_draft_snapshot(rt, None);
 
@@ -120,8 +155,6 @@ pub(super) fn refresh_cache(
         vcs_by_workspace,
         sessions,
         default_draft,
-        transcript_images,
-        composer_attachment_images,
     }
 }
 

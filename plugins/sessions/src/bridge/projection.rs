@@ -193,11 +193,7 @@ pub(crate) fn project_transcript_rows(rows: &[TranscriptRow]) -> Vec<TranscriptR
         .enumerate()
         .map(|(idx, row)| {
             let turn_break_after = idx + 1 < rows.len() && user_flags[idx] != user_flags[idx + 1];
-            project_transcript_row(
-                row,
-                turn_break_after,
-                reply_copies.get(&row.id).cloned(),
-            )
+            project_transcript_row(row, turn_break_after, reply_copies.get(&row.id).cloned())
         })
         .collect()
 }
@@ -807,16 +803,12 @@ pub(crate) fn project_session_snapshot(
     rt: &BridgeRuntime,
     key: &SessionKey,
 ) -> SessionConversationSnapshotDto {
-    let rows = rt
-        .binding
-        .window
-        .store
-        .with_untracked(|store| {
-            store
-                .row(key)
-                .map(|row| project_transcript_rows(&row.transcript))
-                .unwrap_or_default()
-        });
+    let rows = rt.binding.window.store.with_untracked(|store| {
+        store
+            .row(key)
+            .map(|row| project_transcript_rows(&row.transcript))
+            .unwrap_or_default()
+    });
     let meta = project_session_meta(rt, key, 1, rows.len() as u32);
     SessionConversationSnapshotDto {
         status: meta.status,
@@ -860,40 +852,33 @@ pub(crate) fn project_draft_snapshot(
 
 pub(crate) fn collect_row_images(
     rows: &[TranscriptRow],
-    session_key: &SessionKey,
-    out: &mut HashMap<(SessionKey, String), (String, std::sync::Arc<[u8]>)>,
+    out: &mut HashMap<String, (String, std::sync::Arc<[u8]>)>,
 ) {
     for row in rows {
         for section in &row.sections {
             if let Some(image) = section.image.as_ref() {
                 out.insert(
-                    (session_key.clone(), format_section_key(section.key)),
+                    format_section_key(section.key),
                     (image.format().mime_type().to_owned(), image.shared_bytes()),
                 );
             }
         }
-        collect_row_images(&row.children, session_key, out);
+        collect_row_images(&row.children, out);
     }
 }
 
-pub(crate) fn collect_cache_images(
-    rt: &BridgeRuntime,
-    transcript_images: &mut HashMap<(SessionKey, String), (String, std::sync::Arc<[u8]>)>,
-    composer_images: &mut HashMap<(SessionKey, String), (String, std::sync::Arc<str>)>,
+pub(crate) fn collect_session_composer_images(
+    row: &SessionRow,
+    out: &mut HashMap<String, (String, std::sync::Arc<str>)>,
 ) {
-    rt.binding.window.store.with_untracked(|store| {
-        for row in &store.rows {
-            collect_row_images(&row.transcript, &row.key, transcript_images);
-            for att in &row.composer.attachments {
-                if let AttachmentContent::Image(image) = &att.content {
-                    composer_images.insert(
-                        (row.key.clone(), att.occurrence.to_string()),
-                        (image.mime_type.clone(), image.data.clone()),
-                    );
-                }
-            }
+    for att in &row.composer.attachments {
+        if let AttachmentContent::Image(image) = &att.content {
+            out.insert(
+                att.occurrence.to_string(),
+                (image.mime_type.clone(), image.data.clone()),
+            );
         }
-    });
+    }
 }
 
 fn find_section_by_key<'a>(rows: &'a [TranscriptRow], target: &str) -> Option<&'a Section> {

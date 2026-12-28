@@ -11,8 +11,8 @@ use morino_api::{
 };
 use morino_domain::session::DraftMode;
 
-use crate::controller::custody::SessionHandle;
 use crate::composer::edits::EditAck;
+use crate::controller::custody::SessionHandle;
 
 mod attachment_draft;
 pub(crate) mod composer;
@@ -222,7 +222,15 @@ impl SessionHandle {
         receipt: crate::controller::lifecycle::creation::FirstPromptReceipt,
     ) -> Result<(), String> {
         self.with_composers(|owner| {
-            owner.seed_local_message(key, service, client_message_id, text, images, handle, receipt)
+            owner.seed_local_message(
+                key,
+                service,
+                client_message_id,
+                text,
+                images,
+                handle,
+                receipt,
+            )
         })?
     }
 }

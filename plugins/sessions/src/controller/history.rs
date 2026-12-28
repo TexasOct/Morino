@@ -1889,16 +1889,14 @@ impl HistoryPager {
         };
         session.sync_display();
         let committed = session.committed_slice();
-        let (candidate, join, confirmed_local_ids) = self
-            .transcripts
-            .project_committed_with_local(
-                service,
-                snapshot,
-                committed,
-                (session.revision, reader),
-                session.identity,
-                local_messages,
-            );
+        let (candidate, join, confirmed_local_ids) = self.transcripts.project_committed_with_local(
+            service,
+            snapshot,
+            committed,
+            (session.revision, reader),
+            session.identity,
+            local_messages,
+        );
         let join = match absorption {
             window::Absorption::Detached => HistoryJoin::Invalid,
             window::Absorption::NoEvidence if previous_join == HistoryJoin::Invalid => {

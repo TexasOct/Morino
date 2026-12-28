@@ -28,7 +28,9 @@ use super::{
         self, AttachmentContent, AttachmentView, Attachments, ImportAttachments, ImportJob,
         RemoveAttachment, delivery_text,
     },
-    outbox::{LocalDeliveryState, LocalMessageView, OutboxEntry, next_client_message_id, now_unix_ms},
+    outbox::{
+        LocalDeliveryState, LocalMessageView, OutboxEntry, next_client_message_id, now_unix_ms,
+    },
 };
 use crate::reading::context_usage::ContextUsage;
 
@@ -3745,8 +3747,10 @@ mod tests {
             ..Composers::without_persistence()
         };
         let snapshot = test_snapshot(&key);
-        let (queue, receiver) =
-            RequestQueue::<(), CommandResult>::bounded(service.clone(), NonZeroUsize::new(2).unwrap());
+        let (queue, receiver) = RequestQueue::<(), CommandResult>::bounded(
+            service.clone(),
+            NonZeroUsize::new(2).unwrap(),
+        );
         let handle = queue.submit(()).unwrap();
         let request = receiver.try_recv().unwrap();
         request.completion.begin_execution().unwrap();
@@ -3818,8 +3822,10 @@ mod tests {
             states: HashMap::from([(key.clone(), state)]),
             ..Composers::without_persistence()
         };
-        let (queue, receiver) =
-            RequestQueue::<(), CommandResult>::bounded(service.clone(), NonZeroUsize::new(1).unwrap());
+        let (queue, receiver) = RequestQueue::<(), CommandResult>::bounded(
+            service.clone(),
+            NonZeroUsize::new(1).unwrap(),
+        );
         let handle = queue.submit(()).unwrap();
         let req = receiver.try_recv().unwrap();
         req.completion.begin_execution().unwrap();
@@ -3851,7 +3857,10 @@ mod tests {
             composers.local_messages(&key)[0].state,
             LocalDeliveryState::Failed(_)
         ));
-        assert!(composers.tick().is_empty(), "failed message never auto-retries");
+        assert!(
+            composers.tick().is_empty(),
+            "failed message never auto-retries"
+        );
         composers.dismiss_local_message(&key, "local-f1").unwrap();
         assert!(composers.local_messages(&key).is_empty());
     }
@@ -3869,8 +3878,10 @@ mod tests {
                 backend: key.workspace.backend.clone(),
                 epoch,
             };
-            let (queue, receiver) =
-                morino_api::requests::RequestQueue::bounded(service.clone(), 16.try_into().unwrap());
+            let (queue, receiver) = morino_api::requests::RequestQueue::bounded(
+                service.clone(),
+                16.try_into().unwrap(),
+            );
             std::sync::Arc::new(Self {
                 service,
                 queue,
@@ -3893,15 +3904,15 @@ mod tests {
             panic!("no capability lookup needed")
         }
 
-        fn command(
-            &self,
-            command: Command,
-        ) -> Result<RequestHandle<CommandResult>, BackendError> {
+        fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
             self.commands.lock().unwrap().push(command.clone());
             self.queue.submit(command)
         }
 
-        fn query(&self, _: morino_api::Query) -> Result<RequestHandle<morino_api::QueryResult>, BackendError> {
+        fn query(
+            &self,
+            _: morino_api::Query,
+        ) -> Result<RequestHandle<morino_api::QueryResult>, BackendError> {
             panic!("no query needed")
         }
 
@@ -3913,7 +3924,10 @@ mod tests {
             panic!("no snapshot subscribe needed")
         }
 
-        fn cancel(&self, _: &morino_api::RequestId) -> Result<morino_api::Cancellation, BackendError> {
+        fn cancel(
+            &self,
+            _: &morino_api::RequestId,
+        ) -> Result<morino_api::Cancellation, BackendError> {
             panic!("no cancel needed")
         }
     }
@@ -3988,11 +4002,8 @@ mod tests {
         // wire correlation id rotates.
         let req = transport.next();
         req.begin_execution().unwrap();
-        req.complete(Err(BackendError::new(
-            ErrorCode::UnknownOutcome,
-            "dropped",
-        )))
-        .unwrap();
+        req.complete(Err(BackendError::new(ErrorCode::UnknownOutcome, "dropped")))
+            .unwrap();
         composers.tick();
         assert!(matches!(
             composers.states[&key].outbox[0].state,

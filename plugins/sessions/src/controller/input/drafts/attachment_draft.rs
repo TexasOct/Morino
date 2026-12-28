@@ -695,7 +695,11 @@ mod tests {
         };
         assert_eq!(image.mime_type, "image/png");
         assert_eq!(image.display_name.as_deref(), Some("photo1.png"));
-        assert!(thumbnail(&png).unwrap().starts_with("data:image/png;base64,"));
+        assert!(
+            thumbnail(&png)
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
 
         // Valid UTF-8 text file
         let text_b64 = base64::engine::general_purpose::STANDARD.encode("hello\n世界");

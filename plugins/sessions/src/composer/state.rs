@@ -593,7 +593,7 @@ impl Composer {
         self.try_session_settings(intent);
     }
 
-    pub(super) fn try_session_settings(&self, mut intent: SettingsSubmission) -> bool {
+    pub(crate) fn try_session_settings(&self, mut intent: SettingsSubmission) -> bool {
         if self.session_settings_disabled(&intent) {
             return false;
         }

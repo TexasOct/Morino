@@ -19,7 +19,7 @@ type HostProjection = Rc<dyn Fn(&ComposerModel, &HostId, bool) -> HostModel>;
 
 pub struct ComposerHostContext {
     pub owner: Owner,
-    pub published: Memo<ComposerModel>,
+    pub read_published: Rc<dyn Fn() -> ComposerModel>,
     pub project: HostProjection,
     pub publish_error: Rc<dyn Fn(String)>,
     pub composition_ended: Rc<dyn Fn(&HostId)>,
@@ -104,19 +104,25 @@ impl SessionsWindowState {
             let end_alive = alive.clone();
             let end_id = id.clone();
             let (owner, (model, composer, retired)) = create_root(|| {
-                let initial = context
-                    .published
-                    .with_untracked(|m| (context.project)(m, &id, false));
+                let initial = untracked(|| {
+                    let published = (context.read_published)();
+                    (context.project)(&published, &id, false)
+                });
                 let model = signal(initial);
                 let retired = signal(false);
                 let selected = signal(Some(id.key.clone()));
                 let filter_id = id.clone();
-                let published = context.published;
+                let read_published = context.read_published;
                 let project = Rc::clone(&context.project);
                 effect(move || {
                     let retired = retired.get();
-                    let next = published.with(|m| project(m, &filter_id, retired));
-                    untracked(|| model.set(next));
+                    let published = read_published();
+                    let next = project(&published, &filter_id, retired);
+                    untracked(|| {
+                        if model.with_untracked(|current| current != &next) {
+                            model.set(next);
+                        }
+                    });
                 });
                 let publish_error = context.publish_error;
                 effect(move || {
@@ -223,7 +229,7 @@ mod tests {
             let ctx_owner = Owner::current();
             let make_context = || ComposerHostContext {
                 owner: ctx_owner,
-                published: computed(ComposerModel::default),
+                read_published: Rc::new(ComposerModel::default),
                 project: Rc::new(|model, _, _| model.clone()),
                 publish_error: Rc::new(|_| {}),
                 composition_ended: Rc::new(|_| {}),

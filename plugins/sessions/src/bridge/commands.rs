@@ -8,12 +8,13 @@ use morino_api::{
 };
 use morino_domain::session::{DraftMode, permission::PermissionDecision};
 use morino_ui_surface::plugin::HostCommand;
-use nsh_core::prelude::*;
 
 use super::{BridgeRuntime, parse_session_key, types::*};
 use crate::{
     composer::protocol::{AttachmentPaste, CompletionEvent, EditorEvent, EditorMeasure},
-    controller::{DecisionIntent, SettingsInput, SettingsSlot, SettingsSubmission},
+    controller::{
+        AgentIntent, DecisionIntent, SettingsInput, SettingsSlot, SettingsSubmission, advertised,
+    },
     message::navigation::Navigation,
     reading::history::{HistoryDemand, HistoryTrigger},
     window::{ComposerHostContext, HostModel},
@@ -37,18 +38,6 @@ pub(crate) fn ensure_composer_for_session(rt: &BridgeRuntime, key: &SessionKey) 
     let collect_window = rt.binding.window.clone();
     let owner = rt.owner;
     owner.run(|| {
-        let published = computed(move || {
-            let scope = scope_sig.get();
-            store.with(|store| HostModel {
-                request: scope.request,
-                connected: scope.service.is_some(),
-                workspace: scope.workspace,
-                service: scope.service,
-                permission_submission: store.watermarks.permission,
-                error: None,
-                sessions: store.row(&published_key).cloned().into_iter().collect(),
-            })
-        });
         rt.binding.window.ensure_composer(
             key,
             incarnation,
@@ -56,30 +45,61 @@ pub(crate) fn ensure_composer_for_session(rt: &BridgeRuntime, key: &SessionKey) 
                 store.with_untracked(|s| collect_window.collect_retired_composers(&s.rows));
             },
             move |id| id.key == required_key || required_window.is_session_visible(&id.key),
-            || ComposerHostContext {
-                owner,
-                published,
-                project: Rc::new(|model, id, retired| {
-                    HostModel::project(
-                        model.request,
-                        model.connected,
-                        model.workspace.as_ref(),
-                        model.service.as_ref(),
-                        model.permission_submission,
-                        model.error.as_deref(),
-                        &model.sessions,
-                        id,
-                        retired,
-                    )
-                }),
-                publish_error: Rc::new(|_| {}),
-                composition_ended: Rc::new(|_| {}),
-                render: copy.map(|c| {
-                    Rc::new(move |text: &morino_plugin_sdk::i18n::message::UiText| {
-                        c.with(|i| i.borrow_mut().render(text))
+            || {
+                let stripped_cache: std::cell::RefCell<
+                    Option<(u64, crate::reading::row::SessionRow)>,
+                > = std::cell::RefCell::new(None);
+                let read_published: Rc<dyn Fn() -> HostModel> = Rc::new(move || {
+                    let scope = scope_sig.get();
+                    store.with(|store| {
+                        let session = store.row(&published_key).map(|row| {
+                            let pub_id = row.publication();
+                            let mut cache = stripped_cache.borrow_mut();
+                            if let Some((cached_pub, cached_row)) = cache.as_ref()
+                                && *cached_pub == pub_id
+                            {
+                                return cached_row.clone();
+                            }
+                            let stripped = row.without_transcript();
+                            *cache = Some((pub_id, stripped.clone()));
+                            stripped
+                        });
+                        HostModel {
+                            request: scope.request,
+                            connected: scope.service.is_some(),
+                            workspace: scope.workspace,
+                            service: scope.service,
+                            permission_submission: store.watermarks.permission,
+                            error: None,
+                            sessions: session.into_iter().collect(),
+                        }
                     })
-                        as Rc<dyn Fn(&morino_plugin_sdk::i18n::message::UiText) -> String>
-                }),
+                });
+                ComposerHostContext {
+                    owner,
+                    read_published,
+                    project: Rc::new(|model, id, retired| {
+                        HostModel::project(
+                            model.request,
+                            model.connected,
+                            model.workspace.as_ref(),
+                            model.service.as_ref(),
+                            model.permission_submission,
+                            model.error.as_deref(),
+                            &model.sessions,
+                            id,
+                            retired,
+                        )
+                    }),
+                    publish_error: Rc::new(|_| {}),
+                    composition_ended: Rc::new(|_| {}),
+                    render: copy.map(|c| {
+                        Rc::new(move |text: &morino_plugin_sdk::i18n::message::UiText| {
+                            c.with(|i| i.borrow_mut().render(text))
+                        })
+                            as Rc<dyn Fn(&morino_plugin_sdk::i18n::message::UiText) -> String>
+                    }),
+                }
             },
         );
     });
@@ -495,25 +515,71 @@ pub(crate) fn dispatch(rt: &BridgeRuntime, raw: &str) -> ActionResultDto {
                 "options" => SettingsSlot::Options,
                 other => return ActionResultDto::err(format!("Unknown setting slot: {other}")),
             };
-            let submission = rt.binding.window.store.with_untracked(|store| {
+            let action = rt.binding.window.store.with_untracked(|store| {
                 let row = store.row(&key)?;
+                if settings_slot == SettingsSlot::Agent
+                    && let Some(choice) = row
+                        .agent
+                        .control
+                        .as_ref()
+                        .and_then(|c| c.choices.iter().find(|c| c.id == choice_id))
+                        .or_else(|| {
+                            row.session_settings
+                                .agent
+                                .as_ref()
+                                .and_then(|c| c.choices.iter().find(|c| c.id == choice_id))
+                        })
+                    && matches!(
+                        choice.action,
+                        morino_api::snapshots::SettingAction::NewAgentSession { .. }
+                    )
+                {
+                    if !advertised(&row.agent, choice) {
+                        return Some(Err("New agent session choice unavailable"));
+                    }
+                    let target = row.agent.target.clone()?;
+                    return Some(Ok(Ok((target, choice.clone()))));
+                }
                 let target = row.session_settings.target.clone()?;
                 let control = row.session_settings.control(settings_slot)?;
                 let choice = control.choices.iter().find(|c| c.id == choice_id)?.clone();
-                Some(SettingsSubmission {
+                Some(Ok(Err(SettingsSubmission {
                     target,
                     input: SettingsInput::Choice {
                         slot: settings_slot,
                         choice,
                     },
                     submission: 0,
-                })
+                })))
             });
-            let Some(intent) = submission else {
-                return ActionResultDto::err("Setting choice unavailable");
-            };
-            composer.session_settings(intent);
-            Ok(())
+            match action {
+                Some(Ok(Ok((target, choice)))) => {
+                    let Some(port) = composer.port().cloned() else {
+                        return ActionResultDto::err("Session port unavailable");
+                    };
+                    let request = composer.model().with_untracked(|m| m.request());
+                    let Some(submission) = composer.next_permission_submission(0) else {
+                        return ActionResultDto::err("Submission sequence exhausted");
+                    };
+                    port.new_agent_session(
+                        request,
+                        AgentIntent {
+                            target,
+                            choice,
+                            submission,
+                        },
+                    )
+                }
+                Some(Ok(Err(intent))) => {
+                    if composer.try_session_settings(intent) {
+                        Ok(())
+                    } else {
+                        Err("Setting change unavailable".to_owned())
+                    }
+                }
+                Some(Err(msg)) => Err(msg.to_owned()),
+                None => return ActionResultDto::err("Setting choice unavailable"),
+            }
         }
         SessionBridgeCommand::ComposerConnect { session_key_json } => {
             let Some(key) = parse_session_key(&session_key_json) else {

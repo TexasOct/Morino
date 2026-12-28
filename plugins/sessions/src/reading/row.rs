@@ -85,6 +85,17 @@ impl SessionRow {
         Arc::ptr_eq(&self.record, &other.record)
     }
 
+    /// Returns a shallow copy with an empty transcript while preserving `publication`,
+    /// so composer hosts never retain historical transcript rows or image bytes.
+    pub fn without_transcript(&self) -> Self {
+        let mut record = (*self.record).clone();
+        record.transcript = Arc::default();
+        Self {
+            record: Arc::new(record),
+            publication: self.publication,
+        }
+    }
+
     /// Observed facts only. Feature views start empty and are filled by the
     /// owner of their originals; a fresh row never implies an editable draft.
     pub fn from_snapshot(

@@ -424,7 +424,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        controller::{input::drafts::composer::test_snapshot, sync::workspace::client::tests::CommandBackend},
+        controller::{
+            input::drafts::composer::test_snapshot, sync::workspace::client::tests::CommandBackend,
+        },
         reading::row::SessionRow,
     };
 

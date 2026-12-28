@@ -31,8 +31,8 @@ use super::{
 };
 use crate::{
     controller::mailbox::SessionMailbox,
-    reading::row::SessionRow,
     plugin::{SessionsHandle, SessionsWorkspaceOwner},
+    reading::row::SessionRow,
     window::{
         SessionsWindowState, identity,
         tab::{SessionActivityTracker, SessionTab},

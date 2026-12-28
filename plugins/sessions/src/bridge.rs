@@ -42,7 +42,7 @@ pub(crate) struct BridgeRuntime {
     pub(crate) demands: DemandLedger,
     pub(crate) services: ServiceContainer,
     pub(crate) owner: Owner,
-    reading_handles: RefCell<HashMap<String, (DemandHandle, Signal<bool>)>>,
+    reading_handles: RefCell<HashMap<String, (Owner, DemandHandle, Signal<bool>)>>,
     engine: Option<EngineId>,
 }
 
@@ -108,6 +108,9 @@ pub(crate) fn refresh_cache_from_engine() {
     if !in_matching_engine() {
         return;
     }
+    if SUBSCRIBE_WIRED.with(|flag| *flag.borrow()) {
+        return;
+    }
     with_runtime(refresh_cache);
 }
 
@@ -148,7 +151,14 @@ pub(crate) fn clear_runtime() {
     PENDING_COMMANDS.with(|queue| queue.borrow_mut().clear());
     PENDING_VISIBILITY.with(|queue| queue.borrow_mut().clear());
     BRIDGE_CACHE.with(|slot| *slot.borrow_mut() = PlainBridgeCache::default());
-    RUNTIME.with(|slot| *slot.borrow_mut() = None);
+    let runtime = RUNTIME.with(|slot| slot.borrow_mut().take());
+    if let Some(rt) = runtime {
+        for (_, (token_owner, handle, active)) in rt.reading_handles.borrow_mut().drain() {
+            untracked(|| active.set(false));
+            drop(handle);
+            token_owner.dispose();
+        }
+    }
     SUBSCRIBE_WIRED.with(|flag| *flag.borrow_mut() = false);
 }
 
@@ -230,24 +240,29 @@ fn sync_reading_demands(rt: &BridgeRuntime) {
         .cloned()
         .collect();
     for token in stale {
-        if let Some((_, active)) = handles.remove(&token) {
+        if let Some((token_owner, handle, active)) = handles.remove(&token) {
             untracked(|| active.set(false));
+            drop(handle);
+            token_owner.dispose();
         }
     }
     for (token, key) in desired {
-        if let Some((_, active)) = handles.get(&token) {
+        if let Some((_, _, active)) = handles.get(&token) {
             if !active.get_untracked() {
                 untracked(|| active.set(true));
             }
             continue;
         }
         let resource_key = crate::window::identity::key_text(&key);
-        let active = signal(true);
-        let handle = rt.demands.declare(
-            DemandKey::new("session_reading", resource_key),
-            computed(move || active.get()),
-        );
-        handles.insert(token, (handle, active));
+        let (token_owner, (handle, active)) = create_root(|| {
+            let active = signal(true);
+            let handle = rt.demands.declare(
+                DemandKey::new("session_reading", resource_key),
+                computed(move || active.get()),
+            );
+            (handle, active)
+        });
+        handles.insert(token, (token_owner, handle, active));
     }
 }
 
@@ -320,6 +335,7 @@ pub(crate) fn bump_subscriber() {
 pub struct SessionReader {
     key: Option<SessionKey>,
     session_key_json: String,
+    last_meta_rev: u64,
     last_transcript_rev: u64,
     last_rows: Option<Arc<Vec<types::TranscriptRowDto>>>,
 }
@@ -357,19 +373,72 @@ impl SessionReader {
         Self {
             key,
             session_key_json,
+            last_meta_rev: 0,
             last_transcript_rev: 0,
             last_rows: None,
         }
     }
 
-    fn current_entry_parts(&self) -> (types::SessionMetaSnapshotDto, u64, Arc<Vec<types::TranscriptRowDto>>) {
+    fn current_source_stamp(&self) -> Option<(bool, u64, usize, Option<u64>)> {
+        let key = self.key.as_ref()?;
+        if !in_matching_engine() {
+            return None;
+        }
+        with_runtime(|rt| {
+            rt.binding.window.store.with_untracked(|store| {
+                store
+                    .row(key)
+                    .map(|row| {
+                        (
+                            true,
+                            row.publication(),
+                            row.transcript.len(),
+                            row.incarnation,
+                        )
+                    })
+                    .unwrap_or((false, 0, 0, None))
+            })
+        })
+    }
+
+    fn current_entry_parts(
+        &self,
+    ) -> (
+        types::SessionMetaSnapshotDto,
+        u64,
+        u64,
+        Arc<Vec<types::TranscriptRowDto>>,
+    ) {
         let Some(key) = &self.key else {
             return (
                 types::SessionMetaSnapshotDto::unavailable(&self.session_key_json),
                 0,
+                0,
                 Arc::new(Vec::new()),
             );
         };
+        let live_stamp = self.current_source_stamp();
+        let cached = BRIDGE_CACHE.with(|slot| {
+            let cache = slot.borrow();
+            let entry = cache.sessions.get(key)?;
+            if let Some(stamp) = live_stamp
+                && (entry.source_has_row != stamp.0
+                    || entry.source_publication != stamp.1
+                    || entry.source_row_count != stamp.2
+                    || entry.source_incarnation != stamp.3)
+            {
+                return None;
+            }
+            Some((
+                entry.meta.clone(),
+                entry.meta_rev,
+                entry.transcript_rev,
+                Arc::clone(&entry.rows),
+            ))
+        });
+        if let Some(entry) = cached {
+            return entry;
+        }
         if in_matching_engine()
             && let Some((rows, rev, meta)) = with_runtime(|rt| {
                 let rows = rt.binding.window.store.with_untracked(|store| {
@@ -383,15 +452,21 @@ impl SessionReader {
                 (Arc::new(rows), rev, meta)
             })
         {
-            return (meta, rev, rows);
+            return (meta, self.last_meta_rev.wrapping_add(1).max(1), rev, rows);
         }
         BRIDGE_CACHE.with(|slot| {
             let cache = slot.borrow();
             if let Some(entry) = cache.sessions.get(key) {
-                (entry.meta.clone(), entry.transcript_rev, Arc::clone(&entry.rows))
+                (
+                    entry.meta.clone(),
+                    entry.meta_rev,
+                    entry.transcript_rev,
+                    Arc::clone(&entry.rows),
+                )
             } else {
                 (
                     fallback_meta(&cache, Some(key), &self.session_key_json),
+                    0,
                     0,
                     Arc::new(Vec::new()),
                 )
@@ -407,10 +482,30 @@ impl SessionReader {
         let Some(key) = &self.key else {
             return types::SessionMetaSnapshotDto::unavailable(&self.session_key_json);
         };
+        let live_stamp = self.current_source_stamp();
+        let cached = BRIDGE_CACHE.with(|slot| {
+            let cache = slot.borrow();
+            let entry = cache.sessions.get(key)?;
+            if let Some(stamp) = live_stamp
+                && (entry.source_has_row != stamp.0
+                    || entry.source_publication != stamp.1
+                    || entry.source_row_count != stamp.2
+                    || entry.source_incarnation != stamp.3)
+            {
+                return None;
+            }
+            Some(entry.meta.clone())
+        });
+        if let Some(meta) = cached {
+            return meta;
+        }
         if in_matching_engine()
             && let Some(meta) = with_runtime(|rt| {
                 let row_count = rt.binding.window.store.with_untracked(|store| {
-                    store.row(key).map(|row| row.transcript.len() as u32).unwrap_or(0)
+                    store
+                        .row(key)
+                        .map(|row| row.transcript.len() as u32)
+                        .unwrap_or(0)
                 });
                 projection::project_session_meta(rt, key, self.last_transcript_rev, row_count)
             })
@@ -427,9 +522,46 @@ impl SessionReader {
         })
     }
 
+    /// Returns metadata only when `meta_rev` advanced since the previous pull.
+    pub fn meta_if_changed(&mut self) -> Option<types::SessionMetaSnapshotDto> {
+        let Some(key) = &self.key else {
+            if self.last_meta_rev == 0 {
+                self.last_meta_rev = 1;
+                return Some(types::SessionMetaSnapshotDto::unavailable(
+                    &self.session_key_json,
+                ));
+            }
+            return None;
+        };
+        let live_stamp = self.current_source_stamp();
+        let cached = BRIDGE_CACHE.with(|slot| {
+            let cache = slot.borrow();
+            let entry = cache.sessions.get(key)?;
+            if let Some(stamp) = live_stamp
+                && (entry.source_has_row != stamp.0
+                    || entry.source_publication != stamp.1
+                    || entry.source_row_count != stamp.2
+                    || entry.source_incarnation != stamp.3)
+            {
+                return None;
+            }
+            if self.last_meta_rev != 0 && self.last_meta_rev == entry.meta_rev {
+                return Some((entry.meta_rev, None));
+            }
+            Some((entry.meta_rev, Some(entry.meta.clone())))
+        });
+        if let Some((rev, maybe_meta)) = cached {
+            self.last_meta_rev = rev;
+            return maybe_meta;
+        }
+        let meta = self.meta();
+        self.last_meta_rev = self.last_meta_rev.wrapping_add(1).max(1);
+        Some(meta)
+    }
+
     /// Computes and returns the minimal transcript delta since the previous pull.
     pub fn pull_transcript_delta(&mut self) -> types::SessionTranscriptDeltaDto {
-        let (_, rev, rows) = self.current_entry_parts();
+        let (_, _, rev, rows) = self.current_entry_parts();
         if self.last_rows.is_some() && self.last_transcript_rev == rev {
             return types::SessionTranscriptDeltaDto {
                 unchanged: true,
@@ -698,7 +830,8 @@ impl MorinoSessions {
         }
         BRIDGE_CACHE.with(|slot| {
             let cache = slot.borrow();
-            let (mime, bytes) = cache.transcript_images.get(&(key, section_key))?;
+            let entry = cache.sessions.get(&key)?;
+            let (mime, bytes) = entry.transcript_images.get(&section_key)?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
             Some(format!("data:{mime};base64,{encoded}"))
         })
@@ -718,9 +851,8 @@ impl MorinoSessions {
         }
         BRIDGE_CACHE.with(|slot| {
             let cache = slot.borrow();
-            let (mime, data) = cache
-                .composer_attachment_images
-                .get(&(key, attachment_id))?;
+            let entry = cache.sessions.get(&key)?;
+            let (mime, data) = entry.composer_attachment_images.get(&attachment_id)?;
             Some(format!("data:{mime};base64,{data}"))
         })
     }
@@ -760,5 +892,6 @@ impl MorinoSessions {
 }
 
 pub(crate) fn register(registry: &mut Registry) {
+    crate::i18n::register();
     registry.module::<MorinoSessions>().class::<SessionReader>();
 }

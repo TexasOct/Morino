@@ -118,7 +118,11 @@ fn transcript_delta_covers_initial_unchanged_patch_append_and_reset() {
     assert_eq!(initial.tail_rows.len(), 2);
 
     // Unchanged fast-path.
-    let unchanged = compute_transcript_delta(Some(&[r1.clone(), r2.clone()]), &[r1.clone(), r2.clone()], 1);
+    let unchanged = compute_transcript_delta(
+        Some(&[r1.clone(), r2.clone()]),
+        &[r1.clone(), r2.clone()],
+        1,
+    );
     assert!(unchanged.unchanged);
     assert!(!unchanged.reset);
     assert!(unchanged.patches.is_empty());
@@ -152,11 +156,7 @@ fn transcript_delta_covers_initial_unchanged_patch_append_and_reset() {
     assert_eq!(appended.patches[0].index, 1);
 
     // History prepend changes leading IDs -> full reset.
-    let prepended = compute_transcript_delta(
-        Some(&[r1.clone(), r2.clone()]),
-        &[r0, r1, r2],
-        4,
-    );
+    let prepended = compute_transcript_delta(Some(&[r1.clone(), r2.clone()]), &[r0, r1, r2], 4);
     assert!(prepended.reset);
     assert_eq!(prepended.tail_rows.len(), 3);
 }
@@ -269,8 +269,8 @@ fn transcript_row_projection_preserves_structure_and_turn_breaks() {
 
 #[test]
 fn sending_to_confirmed_delta_is_sparse_patch_not_reset() {
-    let mut sending = projection::project_transcript_rows(&[TranscriptRow::from_test_record(
-        RowRecord {
+    let mut sending =
+        projection::project_transcript_rows(&[TranscriptRow::from_test_record(RowRecord {
             id: RowId::new(9, DisplayKey(10)),
             presentation: RowPresentation::User,
             activity_visual: ActivityVisual::Other,
@@ -301,8 +301,7 @@ fn sending_to_confirmed_delta_is_sparse_patch_not_reset() {
             delivery_error: None,
             client_message_id: Some("local-9".to_owned()),
             local_created_at_ms: Some(1234),
-        },
-    )]);
+        })]);
     assert_eq!(sending[0].delivery_state, "sending");
     let mut confirmed = sending.clone();
     confirmed[0].delivery_state = "confirmed".to_owned();
@@ -310,7 +309,10 @@ fn sending_to_confirmed_delta_is_sparse_patch_not_reset() {
     confirmed[0].local_created_at_ms = None;
 
     let delta = super::cache::compute_transcript_delta(Some(&sending), &confirmed, 2);
-    assert!(!delta.reset, "confirmation must patch in place without resetting list");
+    assert!(
+        !delta.reset,
+        "confirmation must patch in place without resetting list"
+    );
     assert_eq!(delta.patches.len(), 1);
     assert_eq!(delta.patches[0].index, 0);
     assert_eq!(delta.patches[0].row.delivery_state, "confirmed");
@@ -381,7 +383,9 @@ fn composer_stays_present_across_dormant_to_running_incarnation_transition() {
             ServiceContainer::default(),
         );
         super::TSX_READING_TOKENS.with(|tokens| {
-            tokens.borrow_mut().insert("reader-1".to_owned(), key.clone());
+            tokens
+                .borrow_mut()
+                .insert("reader-1".to_owned(), key.clone());
         });
 
         super::with_runtime(|rt| {
@@ -431,6 +435,415 @@ fn composer_stays_present_across_dormant_to_running_incarnation_transition() {
             });
         }
 
+        super::clear_runtime();
+    });
+    owner.dispose();
+}
+
+#[test]
+fn session_row_without_transcript_clears_rows_and_preserves_publication() {
+    use morino_domain::RuntimeState;
+
+    use crate::reading::row::{RowRecord as SessionRowRecord, SessionRow};
+
+    let key = sample_key();
+    let row = TranscriptRow::from_test_record(RowRecord {
+        id: RowId::new(1, DisplayKey(1)),
+        presentation: RowPresentation::Assistant,
+        activity_visual: ActivityVisual::Other,
+        alert: None,
+        title: "Hello".to_owned(),
+        status: String::new(),
+        status_is_activity: false,
+        compact_info: false,
+        status_only: false,
+        command_group: false,
+        activity_state: None,
+        activity_status: String::new(),
+        execution_duration: None,
+        summary: String::new(),
+        expandable: false,
+        disclosure: false,
+        sources: Vec::new(),
+        accessibility_label: String::new(),
+        error: false,
+        repeat_count: 1,
+        sections: Vec::new(),
+        sent_at: None,
+        work_started_at: None,
+        work_footer: false,
+        group: false,
+        children: Vec::new(),
+        delivery_state: None,
+        delivery_error: None,
+        client_message_id: None,
+        local_created_at_ms: None,
+    });
+    let full = SessionRow::from_record(SessionRowRecord {
+        key,
+        title: "With transcript".to_owned(),
+        state: RuntimeState::Idle,
+        revision: 3,
+        generation: Some(1),
+        incarnation: Some(2),
+        transcript: Arc::new(vec![row]),
+        reading_namespace: 5,
+        composer: Default::default(),
+        completion: Default::default(),
+        agent: Default::default(),
+        session_settings: Default::default(),
+        subagents: Default::default(),
+        stop: Default::default(),
+        queue: Default::default(),
+        recovery_status: String::new(),
+        permissions: Vec::new(),
+        extension: None,
+        permission_timeout: None,
+        history_error: None,
+    });
+    let stripped = full.without_transcript();
+    assert_eq!(full.transcript.len(), 1);
+    assert!(stripped.transcript.is_empty());
+    assert_eq!(stripped.publication(), full.publication());
+    assert_eq!(stripped.title, full.title);
+    assert_eq!(stripped.incarnation, full.incarnation);
+}
+
+#[test]
+fn cached_session_entry_preserves_meta_rev_and_reader_skips_redundant_polls() {
+    use morino_api::ServiceId;
+    use morino_domain::RuntimeState;
+    use morino_ui_core::runtime::scope::ScopeStamp;
+    use morino_ui_surface::plugin::{DemandLedger, ServiceContainer};
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    use crate::{
+        reading::row::{RowRecord, SessionRow},
+        surface::SessionBinding,
+    };
+
+    let key = sample_key();
+    let key_json = serde_json::to_string(&key).expect("key json");
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let binding = SessionBinding::new(None);
+        binding.scope.set(ScopeStamp {
+            request: 1,
+            workspace: Some(key.workspace.clone()),
+            service: Some(ServiceId {
+                backend: key.workspace.backend.clone(),
+                epoch: 1,
+            }),
+            ..Default::default()
+        });
+        let make_row = |title: &str| {
+            SessionRow::from_record(RowRecord {
+                key: key.clone(),
+                title: title.to_owned(),
+                state: RuntimeState::Idle,
+                revision: 1,
+                generation: Some(1),
+                incarnation: Some(1),
+                transcript: Arc::new(Vec::new()),
+                reading_namespace: 1,
+                composer: Default::default(),
+                completion: Default::default(),
+                agent: Default::default(),
+                session_settings: Default::default(),
+                subagents: Default::default(),
+                stop: Default::default(),
+                queue: Default::default(),
+                recovery_status: String::new(),
+                permissions: Vec::new(),
+                extension: None,
+                permission_timeout: None,
+                history_error: None,
+            })
+        };
+        binding.window.store.update(|store| {
+            store.rows = vec![make_row("Alpha")];
+        });
+
+        super::install_runtime(
+            binding.clone(),
+            DemandLedger::default(),
+            ServiceContainer::default(),
+        );
+        let mut reader = super::SessionReader::open(key_json);
+        super::with_runtime(super::refresh_cache);
+        let first_meta = reader.meta_if_changed();
+        assert!(first_meta.is_some());
+        assert_eq!(first_meta.as_ref().unwrap().title, "Alpha");
+        let first_rev = super::BRIDGE_CACHE.with(|c| c.borrow().sessions[&key].meta_rev);
+
+        // Redundant refresh without any changes keeps meta_rev stable and returns None.
+        super::with_runtime(super::refresh_cache);
+        let second_rev = super::BRIDGE_CACHE.with(|c| c.borrow().sessions[&key].meta_rev);
+        assert_eq!(second_rev, first_rev);
+        assert!(reader.meta_if_changed().is_none());
+
+        // Real metadata update advances meta_rev and delivers updated snapshot.
+        binding.window.store.update(|store| {
+            store.rows = vec![make_row("Beta")];
+        });
+        super::with_runtime(super::refresh_cache);
+        let third_rev = super::BRIDGE_CACHE.with(|c| c.borrow().sessions[&key].meta_rev);
+        assert_ne!(third_rev, first_rev);
+        let updated = reader.meta_if_changed();
+        assert_eq!(updated.as_ref().map(|m| m.title.as_str()), Some("Beta"));
+        assert!(reader.meta_if_changed().is_none());
+
+        drop(reader);
+        super::clear_runtime();
+    });
+    owner.dispose();
+}
+
+#[test]
+fn sync_reading_demands_disposes_token_owners_on_release() {
+    use morino_ui_surface::plugin::{DemandKey, DemandLedger, ServiceContainer};
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    use crate::surface::SessionBinding;
+
+    let key = sample_key();
+    let resource_key = crate::window::identity::key_text(&key);
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let binding = SessionBinding::new(None);
+        let demands = DemandLedger::default();
+        super::install_runtime(binding, demands.clone(), ServiceContainer::default());
+
+        super::TSX_READING_TOKENS.with(|tokens| {
+            tokens.borrow_mut().insert("tok-1".to_owned(), key.clone());
+        });
+        super::with_runtime(super::sync_reading_demands);
+        let demand_key = DemandKey::new("session_reading", resource_key);
+        assert_eq!(demands.references(&demand_key), 1);
+
+        let token_owner =
+            super::with_runtime(|rt| rt.reading_handles.borrow()["tok-1"].0).expect("token owner");
+        assert!(token_owner.is_live());
+
+        super::TSX_READING_TOKENS.with(|tokens| {
+            tokens.borrow_mut().remove("tok-1");
+        });
+        super::with_runtime(super::sync_reading_demands);
+        assert_eq!(demands.references(&demand_key), 0);
+        assert!(
+            !token_owner.is_live(),
+            "released demand owner must be disposed"
+        );
+
+        super::clear_runtime();
+    });
+    owner.dispose();
+}
+
+#[test]
+fn composer_select_setting_propagates_refusal_and_dispatches_new_agent_session() {
+    use morino_api::{
+        BackendId, ServiceId,
+        commands::{ModelChoice, SettingsIntent},
+        snapshots::{SettingAction, SettingChoice, SettingControl},
+    };
+    use morino_domain::{RuntimeState, workspace::ProjectId};
+    use morino_ui_core::runtime::scope::ScopeStamp;
+    use morino_ui_surface::plugin::{DemandLedger, ServiceContainer};
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    use crate::{
+        composer::port::SessionPort,
+        controller::{
+            AgentIntent, AgentTarget, AgentView, DecisionIntent, DiscoveryIntent, RemoveAttachment,
+            SendIntent, StopIntent,
+        },
+        reading::row::{RowRecord, SessionRow},
+        surface::SessionBinding,
+    };
+
+    #[derive(Default)]
+    struct StubPort {
+        new_agents: std::cell::RefCell<Vec<AgentIntent>>,
+    }
+    impl SessionPort for StubPort {
+        fn edit(
+            &self,
+            _: SessionKey,
+            _: morino_domain::session::DraftMode,
+            _: u64,
+            _: u64,
+            _: String,
+        ) -> Result<u64, String> {
+            Ok(1)
+        }
+        fn take_applied_edits(&self) -> Vec<crate::composer::edits::EditAck> {
+            Vec::new()
+        }
+        fn acknowledge_binding(&self, _: u64, _: SessionKey, _: u64, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn send(&self, _: u64, _: SendIntent) -> Result<(), String> {
+            Ok(())
+        }
+        fn stop_work(&self, _: u64, _: StopIntent) -> Result<(), String> {
+            Ok(())
+        }
+        fn remove_attachment(&self, _: RemoveAttachment) -> Result<(), String> {
+            Ok(())
+        }
+        fn discover_commands(&self, _: u64, _: DiscoveryIntent) -> Result<(), String> {
+            Ok(())
+        }
+        fn decide(&self, _: u64, _: DecisionIntent) -> Result<(), String> {
+            Ok(())
+        }
+        fn new_agent_session(&self, _: u64, intent: AgentIntent) -> Result<(), String> {
+            self.new_agents.borrow_mut().push(intent);
+            Ok(())
+        }
+        fn session_settings(&self, _: crate::controller::SettingsSubmission) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let key = sample_key();
+    let key_json = serde_json::to_string(&key).expect("key json");
+    let project =
+        ProjectId::from_persisted_path(std::path::Path::new("/tmp/morino-test")).expect("project");
+    let service = ServiceId {
+        backend: BackendId::parse("local").expect("backend"),
+        epoch: 1,
+    };
+    let target = AgentTarget {
+        service: service.clone(),
+        session: key.clone(),
+        incarnation: 1,
+        generation: Some(1),
+        revision: 1,
+        connection: 1,
+        project: project.clone(),
+    };
+    let new_agent_choice = SettingChoice::new(
+        "session-agent-option-codex",
+        "Codex",
+        SettingAction::NewAgentSession {
+            project,
+            agent: "codex".to_owned(),
+        },
+    );
+    let disabled_model_choice = {
+        let mut c = SettingChoice::new(
+            "m-disabled",
+            "Disabled",
+            SettingAction::Settings(SettingsIntent::Model(ModelChoice {
+                provider: "p".to_owned(),
+                id: "m".to_owned(),
+            })),
+        );
+        c.enabled = false;
+        c
+    };
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let port = std::rc::Rc::new(StubPort::default());
+        let binding = SessionBinding::new(None);
+        *binding.window.port.borrow_mut() = Some(port.clone());
+        binding.scope.set(ScopeStamp {
+            request: 1,
+            workspace: Some(key.workspace.clone()),
+            service: Some(service),
+            ..Default::default()
+        });
+        let mut row = RowRecord {
+            key: key.clone(),
+            title: "Settings".to_owned(),
+            state: RuntimeState::Idle,
+            revision: 1,
+            generation: Some(1),
+            incarnation: Some(1),
+            transcript: Arc::new(Vec::new()),
+            reading_namespace: 1,
+            composer: Default::default(),
+            completion: Default::default(),
+            agent: AgentView {
+                target: Some(target.clone()),
+                control: Some(SettingControl::new(
+                    "Claude",
+                    true,
+                    vec![new_agent_choice.clone()],
+                )),
+                enabled: true,
+                status: String::new(),
+            },
+            session_settings: Arc::new(crate::controller::SettingsView {
+                target: Some(target),
+                model: Some(SettingControl::new(
+                    "Current",
+                    true,
+                    vec![disabled_model_choice],
+                )),
+                enabled: true,
+                ..Default::default()
+            }),
+            subagents: Default::default(),
+            stop: Default::default(),
+            queue: Default::default(),
+            recovery_status: String::new(),
+            permissions: Vec::new(),
+            extension: None,
+            permission_timeout: None,
+            history_error: None,
+        };
+        row.session_settings = Arc::new({
+            let mut s = (*row.session_settings).clone();
+            s.agent = Some(SettingControl::new("Claude", true, vec![new_agent_choice]));
+            s
+        });
+        binding.window.store.update(|store| {
+            store.rows = vec![SessionRow::from_record(row)];
+        });
+
+        super::install_runtime(
+            binding,
+            DemandLedger::default(),
+            ServiceContainer::default(),
+        );
+        super::with_runtime(|rt| {
+            // Disabled model choice must report an error instead of returning Ok.
+            let refused_cmd = serde_json::json!({
+                "type": "composerSelectSetting",
+                "sessionKeyJson": key_json,
+                "slot": "model",
+                "choiceId": "m-disabled",
+            })
+            .to_string();
+            let refused = super::commands::dispatch(rt, &refused_cmd);
+            assert!(!refused.ok, "refused setting change must return ok=false");
+
+            // NewAgentSession choice dispatches through SessionPort::new_agent_session.
+            let agent_cmd = serde_json::json!({
+                "type": "composerSelectSetting",
+                "sessionKeyJson": key_json,
+                "slot": "agent",
+                "choiceId": "session-agent-option-codex",
+            })
+            .to_string();
+            let accepted = super::commands::dispatch(rt, &agent_cmd);
+            assert!(
+                accepted.ok,
+                "expected new agent session ok, got {:?}",
+                accepted.error
+            );
+        });
+        assert_eq!(port.new_agents.borrow().len(), 1);
+        assert_eq!(
+            port.new_agents.borrow()[0].choice.id,
+            "session-agent-option-codex"
+        );
         super::clear_runtime();
     });
     owner.dispose();

@@ -720,7 +720,9 @@ mod tests {
             let mut composers = Composers::without_persistence();
             let port = Arc::new(CountingDraftPort(AtomicUsize::new(0)));
             for key in [lease.session.clone(), raw.lease.session.clone()] {
-                let snapshot = Arc::new(crate::controller::input::drafts::composer::test_snapshot(&key));
+                let snapshot = Arc::new(crate::controller::input::drafts::composer::test_snapshot(
+                    &key,
+                ));
                 composers.insert_loaded_test_draft(
                     key.clone(),
                     port.clone(),
@@ -798,7 +800,8 @@ mod tests {
                 },
             );
             let observer = stops.originals[0].handle.id().clone();
-            let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&lease.session);
+            let mut snapshot =
+                crate::controller::input::drafts::composer::test_snapshot(&lease.session);
             snapshot.runtime = RuntimeState::Running;
             snapshot.generation = Some(lease.generation);
             snapshot.opening.as_mut().unwrap().incarnation = 2;

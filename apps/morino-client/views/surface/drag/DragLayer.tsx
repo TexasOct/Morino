@@ -6,7 +6,10 @@ import { getPanelSpec } from "@/plugins/registry";
 import { isSinglePaneLayout } from "@/state";
 import { getMainPageId, getPanelById, retainedPanels } from "@/surface/store";
 import {
+  type TabDragSettleState,
   type TabDragState,
+  finishTabDragSettle,
+  getTabDragSettleState,
   getTabDragState,
 } from "@/surface/drag/coordinator";
 
@@ -85,7 +88,8 @@ function DragGhost(props: { state: Accessor<TabDragState> }) {
   const startY = anchor.fromCard ? anchor.cardRect.y : initialPoint.y;
   const x = createAnimatedValue(reduce ? initialPoint.x : startX);
   const y = createAnimatedValue(reduce ? initialPoint.y : startY);
-  const scale = createAnimatedValue(reduce ? anchor.liftScale : 1);
+  const scaleX = createAnimatedValue(reduce ? anchor.liftScale : 1);
+  const scaleY = createAnimatedValue(reduce ? anchor.liftScale : 1);
   const rotateZ = createAnimatedValue(0);
 
   effect(() => {
@@ -97,13 +101,15 @@ function DragGhost(props: { state: Accessor<TabDragState> }) {
       if (reduceMotion()) {
         x.set(point.x);
         y.set(point.y);
-        scale.set(anchor.liftScale);
+        scaleX.set(anchor.liftScale);
+        scaleY.set(anchor.liftScale);
         rotateZ.set(0);
         return;
       }
       void x.spring(point.x, { stiffness: MOTION.dragFollowStiffness, damping: MOTION.dragFollowDamping });
       void y.spring(point.y, { stiffness: MOTION.dragFollowStiffness, damping: MOTION.dragFollowDamping });
-      void scale.spring(anchor.liftScale, { stiffness: MOTION.dragScaleStiffness, damping: MOTION.dragScaleDamping });
+      void scaleX.spring(anchor.liftScale, { stiffness: MOTION.dragScaleStiffness, damping: MOTION.dragScaleDamping });
+      void scaleY.spring(anchor.liftScale, { stiffness: MOTION.dragScaleStiffness, damping: MOTION.dragScaleDamping });
       void rotateZ.spring(tilt.rotateZ, { stiffness: MOTION.dragTiltStiffness, damping: MOTION.dragTiltDamping });
     });
   });
@@ -125,7 +131,73 @@ function DragGhost(props: { state: Accessor<TabDragState> }) {
         transform: [
           { translateX: x },
           { translateY: y },
-          { scale },
+          { scaleX },
+          { scaleY },
+          { rotate: rotateZ },
+        ],
+      }}
+    >
+      <If when={panel() !== null}>
+        <LiftedCardHeader panel={panel()!} />
+      </If>
+      <View class="flex-1 bg-pane" />
+    </View>
+  );
+}
+
+function SettleGhost(props: { state: Accessor<TabDragSettleState> }) {
+  const initial = props.state();
+  const dx = initial.fromRect.x - initial.toRect.x;
+  const dy = initial.fromRect.y - initial.toRect.y;
+  const sx = initial.fromRect.width / Math.max(1, initial.toRect.width);
+  const sy = initial.fromRect.height / Math.max(1, initial.toRect.height);
+  const x = createAnimatedValue(reduceMotion() ? 0 : dx);
+  const y = createAnimatedValue(reduceMotion() ? 0 : dy);
+  const scaleX = createAnimatedValue(reduceMotion() ? 1 : sx);
+  const scaleY = createAnimatedValue(reduceMotion() ? 1 : sy);
+  const rotateZ = createAnimatedValue(reduceMotion() ? 0 : initial.fromRotateZ);
+
+  effect(() => {
+    const settleId = props.state().id;
+    queueMicrotask(() => {
+      if (reduceMotion()) {
+        finishTabDragSettle(settleId);
+        return;
+      }
+      const springOpts = { stiffness: 440, damping: 38 };
+      void Promise.all([
+        x.spring(0, springOpts),
+        y.spring(0, springOpts),
+        scaleX.spring(1, springOpts),
+        scaleY.spring(1, springOpts),
+        rotateZ.spring(0, springOpts),
+      ]).then(() => {
+        finishTabDragSettle(settleId);
+      });
+    });
+  });
+
+  const panel = () => getPanelById(props.state().panelId);
+
+  return (
+    <View
+      testID="dock-drag-settle"
+      class="absolute flex-col overflow-hidden bg-pane border border-border/45 shadow-lg"
+      style={{
+        left: props.state().toRect.x,
+        top: props.state().toRect.y,
+        width: props.state().toRect.width,
+        height: props.state().toRect.height,
+        backgroundColor: token("pane"),
+        borderRadius: LAYOUT.paneRadius,
+        borderCurve: "continuous",
+        opacity: 1,
+        transformOrigin: [0, 0],
+        transform: [
+          { translateX: x },
+          { translateY: y },
+          { scaleX },
+          { scaleY },
           { rotate: rotateZ },
         ],
       }}
@@ -187,11 +259,17 @@ export function DropPreviewLayer() {
   );
 }
 
-/** Spring-following drag ghost for non-retained (inline) panels. */
+/** Spring-following drag ghost and expand-to-target settle layer for non-retained (inline) panels. */
 export function DragGhostLayer() {
   const ghosts = computed(() => {
     const state = getTabDragState();
     if (!state?.geometry || !state.pointer) return [];
+    if (isPanelLiftedInRetainedLayer(state.panelId)) return [];
+    return [state];
+  });
+  const settles = computed(() => {
+    const state = getTabDragSettleState();
+    if (!state) return [];
     if (isPanelLiftedInRetainedLayer(state.panelId)) return [];
     return [state];
   });
@@ -204,6 +282,11 @@ export function DragGhostLayer() {
       <If when={ghosts().length > 0}>
         <Each of={ghosts()} key={(state) => String(state.id)}>
           {(state) => <DragGhost state={state} />}
+        </Each>
+      </If>
+      <If when={settles().length > 0}>
+        <Each of={settles()} key={(state) => `settle:${state.id}`}>
+          {(state) => <SettleGhost state={state} />}
         </Each>
       </If>
     </View>

@@ -19,7 +19,7 @@ import { asIconName } from "@morino/kit";
 import { FocusBoundary } from "@/surface/views/FocusBoundary";
 import { PaneHeader } from "@/surface/views/PaneHeader";
 import { dispatch } from "@/host/actions";
-import { getTabDragState } from "@/surface/drag/coordinator";
+import { getActivePreview, getTabDragSettleState, getTabDragState } from "@/surface/drag/coordinator";
 import { collectLeaves, findLeaf } from "@/surface/model";
 import {
   createPanelRenderContext,
@@ -89,10 +89,13 @@ export function PaneCard(props: { leafId: string }) {
       (drag.preview?.hideSourceLeaf || drag.panelId === activeTab()?.id),
     );
   };
+  const settlingSelf = () => {
+    const settle = getTabDragSettleState();
+    return Boolean(settle && settle.panelId === activeTab()?.id);
+  };
   const previewing = () => {
     if (isSinglePaneLayout()) return false;
-    const drag = getTabDragState();
-    return Boolean(drag?.preview?.leafRects);
+    return Boolean(getActivePreview()?.leafRects);
   };
   const activeRetainedPanels = computed<PanelInstance[]>(() => {
     const panel = activeTab();
@@ -104,7 +107,10 @@ export function PaneCard(props: { leafId: string }) {
       ref={target}
       testID={previewing() ? undefined : `pane-leaf-${props.leafId}`}
       surface="pane"
-      style={{ opacity: draggedAway() || previewing() ? 0 : 1, pointerEvents: draggedAway() ? "none" : "auto" }}
+      style={{
+        opacity: draggedAway() || previewing() || settlingSelf() ? 0 : 1,
+        pointerEvents: draggedAway() || settlingSelf() ? "none" : "auto",
+      }}
       class={`flex-1 flex-col min-w-0 min-h-0 overflow-hidden shadow-sm ${
         isCompactLayout()
           ? "rounded-t-[20px] rounded-b-none border-x-0 border-b-0 border-border/45"

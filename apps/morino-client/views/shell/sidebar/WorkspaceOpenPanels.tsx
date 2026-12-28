@@ -1,5 +1,5 @@
 import { asIconName, glassLiftedShadow, glassShadow, Icon, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
-import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
+import { computed, effect, reduceMotion, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelSidebarLeading, CorePanelSidebarStatus, MorinoCore } from "morino-client/native";
 import { dispatch } from "@/host/actions";
@@ -266,11 +266,11 @@ export function WorkspaceOpenPanels() {
   const addEntries = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
 
   return (
-    <View class="flex-col w-full min-w-0 gap-1">
+    <View class="flex-1 flex-col w-full min-w-0 min-h-0">
       <If when={hasWorkspace()}>
         <View
           testID="sidebar-workspace-sessions"
-          class="flex-row items-center justify-between gap-1 pt-[10px] pb-[4px] pl-[12px] pr-[4px]"
+          class="flex-none flex-row items-center justify-between gap-1 pt-[10px] pb-[2px] pl-[22px] pr-[14px]"
         >
           <Text
             class={`flex-1 min-w-0 truncate ${TYPE.workspaceMetadata} text-muted-foreground`}
@@ -310,52 +310,60 @@ export function WorkspaceOpenPanels() {
         </View>
       </If>
 
-      <If when={hasWorkspace() && groups().length === 0}>
-        <Text
-          class={`px-3 py-1 ${TYPE.secondary} text-muted-foreground`}
-          style={uiTypeStyle("secondary")}
-        >
-          {t("shell-no-sessions-detail")}
-        </Text>
-      </If>
+      <Scroll
+        testID="sidebar-workspace-sessions-scroll"
+        class="flex-1 min-w-0 min-h-0"
+        contentClass="flex-col gap-1 px-[10px] pt-[8px] pb-[18px]"
+        scrollbar={false}
+        fadingEdgeLength={{ start: 18, end: 18 }}
+      >
+        <If when={hasWorkspace() && groups().length === 0}>
+          <Text
+            class={`px-3 py-1 ${TYPE.secondary} text-muted-foreground`}
+            style={uiTypeStyle("secondary")}
+          >
+            {t("shell-no-sessions-detail")}
+          </Text>
+        </If>
 
-      <Each of={groups()} key={(group) => group.stageId}>
-        {(group) => {
-          const groupMeta = () => ({
-            stageId: group().stageId,
-            stageIndex: group().stageIndex,
-            firstResource: group().items[0]?.panel.id ?? null,
-          });
-          const groupRef = sidebarGroupTarget(groupMeta);
-          const highlighted = () =>
-            getSidebarDragVisual()?.preview?.highlightGroup === group().stageId;
-          return (
-            <View
-              ref={(node) => {
-                if (group().split) groupRef(node);
-              }}
-              testID={group().split ? "sidebar-split-group" : undefined}
-              class={group().split
-                ? `flex-col gap-[2px] rounded-[12px] border-[0.5px] border-glass-edge p-[3px] ${
-                    highlighted() ? "bg-primary/10" : "bg-glass-fill"
-                  }`
-                : `flex-col gap-1 ${highlighted() ? "rounded-[10px] bg-primary/10" : ""}`}
-              style={group().split ? { boxShadow: glassShadow() } : undefined}
-            >
-              <Each of={group().items} key={(item) => item.panel.id}>
-                {(item) => (
-                  <WorkspacePanelRow
-                    item={item}
-                    stageId={() => group().stageId}
-                    stageIndex={() => group().stageIndex}
-                    grouped={() => group().split}
-                  />
-                )}
-              </Each>
-            </View>
-          );
-        }}
-      </Each>
+        <Each of={groups()} key={(group) => group.stageId}>
+          {(group) => {
+            const groupMeta = () => ({
+              stageId: group().stageId,
+              stageIndex: group().stageIndex,
+              firstResource: group().items[0]?.panel.id ?? null,
+            });
+            const groupRef = sidebarGroupTarget(groupMeta);
+            const highlighted = () =>
+              getSidebarDragVisual()?.preview?.highlightGroup === group().stageId;
+            return (
+              <View
+                ref={(node) => {
+                  if (group().split) groupRef(node);
+                }}
+                testID={group().split ? "sidebar-split-group" : undefined}
+                class={group().split
+                  ? `flex-col gap-[2px] rounded-[12px] border-[0.5px] border-glass-edge p-[3px] ${
+                      highlighted() ? "bg-primary/10" : "bg-glass-fill"
+                    }`
+                  : `flex-col gap-1 ${highlighted() ? "rounded-[10px] bg-primary/10" : ""}`}
+                style={group().split ? { boxShadow: glassShadow() } : undefined}
+              >
+                <Each of={group().items} key={(item) => item.panel.id}>
+                  {(item) => (
+                    <WorkspacePanelRow
+                      item={item}
+                      stageId={() => group().stageId}
+                      stageIndex={() => group().stageIndex}
+                      grouped={() => group().split}
+                    />
+                  )}
+                </Each>
+              </View>
+            );
+          }}
+        </Each>
+      </Scroll>
     </View>
   );
 }

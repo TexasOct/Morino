@@ -27,7 +27,7 @@ import { getPanelSpec, hasPluginEmptyRenderer, renderPluginEmpty } from "@/plugi
 import { getHostContext } from "@/host/context";
 import { DragGhostLayer, DropPreviewLayer } from "@/surface/drag/DragLayer";
 import { MainPage } from "@/surface/views/MainPage";
-import { getTabDragState } from "@/surface/drag/coordinator";
+import { getActivePreview } from "@/surface/drag/coordinator";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
 
 function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
@@ -225,7 +225,7 @@ function PreviewTilingLayer() {
     }
   };
   const entries = computed(() => {
-    const preview = getTabDragState()?.preview;
+    const preview = getActivePreview();
     if (!preview?.laneSize || isSinglePaneLayout()) return [];
     return Object.entries(preview.leafRects)
       .filter(([leafId]) => findLeaf(getTilingRoot(), leafId) !== null)

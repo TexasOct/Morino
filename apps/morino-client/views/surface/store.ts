@@ -190,16 +190,17 @@ function mapNode(node: CoreSurfaceNode, nextCache: Map<string, TilingNode>): Til
 }
 
 function mapPanel(panel: CoreSurfacePanel, nextCache: Map<string, PanelInstance>): PanelInstance {
-  const specTitle = getPanelSpec(panel.kind)?.title;
+  const spec = getPanelSpec(panel.kind);
+  const specTitle = spec?.title;
   const mapped: PanelInstance = {
     id: panel.id,
     pluginId: getPanelOwner(panel.kind) ?? panel.kind,
     kind: panel.kind,
     resourceKey: panel.resourceKey,
     title: panel.title && panel.title !== panel.kind ? panel.title : (specTitle ?? panel.title),
-    icon: panel.icon || getPanelSpec(panel.kind)?.icon || "stack",
+    icon: panel.icon || spec?.icon || "stack",
     workspaceKey: panel.workspaceKey ?? null,
-    mountMode: panel.mountMode === "retained" ? "retained" : "inline",
+    mountMode: panel.mountMode === "retained" || spec?.mountMode === "retained" ? "retained" : "inline",
     dirty: panel.dirty,
     status: panel.status as PanelInstance["status"],
     nativeChrome: panel.nativeChrome,
@@ -275,8 +276,14 @@ function applyAction(
   payload: Record<string, unknown> = {},
 ): CoreSurfaceSnapshot {
   readSnapshot();
-  const next = MorinoSurface.apply(action, JSON.stringify(payload));
+  let next = MorinoSurface.apply(action, JSON.stringify(payload));
   flushSurfaceCore();
+  try {
+    const flushed = MorinoSurface.snapshot();
+    if (flushed.revision > next.revision) next = flushed;
+  } catch {
+    // Isolated previews may omit snapshot sync.
+  }
   return updateSnapshot(next);
 }
 
@@ -399,6 +406,7 @@ export function splitLeafWithExistingPanel(
   axis: SplitAxis,
   panelId: string,
   placement: "first" | "second" = "second",
+  animate = true,
 ): boolean {
   const next = applyAction("split_leaf_with_existing_panel", {
     targetLeafId,
@@ -406,16 +414,17 @@ export function splitLeafWithExistingPanel(
     panelId,
     placement,
   });
-  if (next.ok) animateLayout(MOTION.fastMs);
+  if (next.ok && animate) animateLayout(MOTION.fastMs);
   return next.ok;
 }
 
 export function splitRootWithPanel(
   panelId: string,
   edge: "left" | "right" | "top" | "bottom",
+  animate = true,
 ): boolean {
   const next = applyAction("split_root_with_panel", { panelId, edge });
-  if (next.ok) animateLayout(MOTION.fastMs);
+  if (next.ok && animate) animateLayout(MOTION.fastMs);
   return next.ok;
 }
 
@@ -539,6 +548,7 @@ export const getActiveDrawerId = () => readSnapshot().activeDrawerId;
 export const getMainPageId = () => readSnapshot().mainPageId ?? null;
 export const getStages = () => readStages();
 export const getActiveStageId = () => readSnapshot().activeStageId;
+export const getSurfaceRevision = () => readSnapshot().revision;
 export const getMaximizedLeafId = () => readSnapshot().maximizedLeafId ?? null;
 export const getFrameLaneSize = () => frameLaneSize();
 

@@ -4,7 +4,7 @@ import { MorinoOcclusion } from "morino-client/native";
 import { getPanelContribution, renderPluginPanel } from "@/plugins/registry";
 import { FocusBoundary } from "@/surface/views/FocusBoundary";
 import { isOcclusionActive } from "@/surface/guards/occlusion";
-import { getTabDragState } from "@/surface/drag/coordinator";
+import { finishTabDragSettle, getActivePreview, getTabDragSettleState, getTabDragState } from "@/surface/drag/coordinator";
 import { LiftedCardHeader, isPanelLiftedInRetainedLayer } from "@/surface/drag/DragLayer";
 import {
   isCompactLayout,
@@ -80,9 +80,11 @@ export function RetainedLayer() {
           const ctx = createPanelRenderContext(panel);
           const x = createAnimatedValue(0);
           const y = createAnimatedValue(0);
-          const scale = createAnimatedValue(1);
+          const scaleX = createAnimatedValue(1);
+          const scaleY = createAnimatedValue(1);
           const rotateZ = createAnimatedValue(0);
           let activeDragId: number | null = null;
+          let activeSettleId: number | null = null;
 
           const dragStateForSelf = computed(() => {
             const s = getTabDragState();
@@ -90,47 +92,103 @@ export function RetainedLayer() {
             return isPanelLiftedInRetainedLayer(panel().id) ? s : null;
           });
 
+          const settleStateForSelf = computed(() => {
+            const s = getTabDragSettleState();
+            if (!s || s.panelId !== panel().id) return null;
+            return isPanelLiftedInRetainedLayer(panel().id) ? s : null;
+          });
+
+          const lifted = () => dragStateForSelf() !== null || settleStateForSelf() !== null;
+
           effect(() => {
             const s = dragStateForSelf();
-            if (!s) {
-              if (activeDragId !== null) {
-                activeDragId = null;
-                x.set(0);
-                y.set(0);
-                scale.set(1);
+            const settle = settleStateForSelf();
+            if (s) {
+              activeSettleId = null;
+              const anchor = s.geometry!.anchor;
+              const laneOrigin = s.geometry!.laneOrigin;
+              const targetX = s.pointer!.x - laneOrigin.x - anchor.anchorX;
+              const targetY = s.pointer!.y - laneOrigin.y - anchor.anchorY;
+              const tilt = s.tilt;
+              const dragId = s.id;
+              if (activeDragId !== dragId) {
+                activeDragId = dragId;
+                const startX = anchor.fromCard ? anchor.cardRect.x : targetX;
+                const startY = anchor.fromCard ? anchor.cardRect.y : targetY;
+                x.set(startX);
+                y.set(startY);
+                const startScale = reduceMotion() ? anchor.liftScale : 1;
+                scaleX.set(startScale);
+                scaleY.set(startScale);
                 rotateZ.set(0);
               }
+              queueMicrotask(() => {
+                if (activeDragId !== dragId) return;
+                if (reduceMotion()) {
+                  x.set(targetX);
+                  y.set(targetY);
+                  scaleX.set(anchor.liftScale);
+                  scaleY.set(anchor.liftScale);
+                  rotateZ.set(0);
+                  return;
+                }
+                void x.spring(targetX, { stiffness: MOTION.dragFollowStiffness, damping: MOTION.dragFollowDamping });
+                void y.spring(targetY, { stiffness: MOTION.dragFollowStiffness, damping: MOTION.dragFollowDamping });
+                void scaleX.spring(anchor.liftScale, { stiffness: MOTION.dragScaleStiffness, damping: MOTION.dragScaleDamping });
+                void scaleY.spring(anchor.liftScale, { stiffness: MOTION.dragScaleStiffness, damping: MOTION.dragScaleDamping });
+                void rotateZ.spring(tilt.rotateZ, { stiffness: MOTION.dragTiltStiffness, damping: MOTION.dragTiltDamping });
+              });
               return;
             }
-            const anchor = s.geometry!.anchor;
-            const laneOrigin = s.geometry!.laneOrigin;
-            const targetX = s.pointer!.x - laneOrigin.x - anchor.anchorX;
-            const targetY = s.pointer!.y - laneOrigin.y - anchor.anchorY;
-            const tilt = s.tilt;
-            const dragId = s.id;
-            if (activeDragId !== dragId) {
-              activeDragId = dragId;
-              const startX = anchor.fromCard ? anchor.cardRect.x : targetX;
-              const startY = anchor.fromCard ? anchor.cardRect.y : targetY;
-              x.set(startX);
-              y.set(startY);
-              scale.set(reduceMotion() ? anchor.liftScale : 1);
+            if (settle) {
+              activeDragId = null;
+              const settleId = settle.id;
+              if (activeSettleId === settleId) return;
+              activeSettleId = settleId;
+              const dx = settle.fromRect.x - settle.toRect.x;
+              const dy = settle.fromRect.y - settle.toRect.y;
+              const sx = settle.fromRect.width / Math.max(1, settle.toRect.width);
+              const sy = settle.fromRect.height / Math.max(1, settle.toRect.height);
+              x.set(dx);
+              y.set(dy);
+              scaleX.set(sx);
+              scaleY.set(sy);
+              rotateZ.set(settle.fromRotateZ);
+              queueMicrotask(() => {
+                if (activeSettleId !== settleId) return;
+                if (reduceMotion()) {
+                  x.set(0);
+                  y.set(0);
+                  scaleX.set(1);
+                  scaleY.set(1);
+                  rotateZ.set(0);
+                  finishTabDragSettle(settleId);
+                  return;
+                }
+                const springOpts = { stiffness: 440, damping: 38 };
+                void Promise.all([
+                  x.spring(0, springOpts),
+                  y.spring(0, springOpts),
+                  scaleX.spring(1, springOpts),
+                  scaleY.spring(1, springOpts),
+                  rotateZ.spring(0, springOpts),
+                ]).then(() => {
+                  if (activeSettleId === settleId) {
+                    finishTabDragSettle(settleId);
+                  }
+                });
+              });
+              return;
+            }
+            if (activeDragId !== null || activeSettleId !== null) {
+              activeDragId = null;
+              activeSettleId = null;
+              x.set(0);
+              y.set(0);
+              scaleX.set(1);
+              scaleY.set(1);
               rotateZ.set(0);
             }
-            queueMicrotask(() => {
-              if (activeDragId !== dragId) return;
-              if (reduceMotion()) {
-                x.set(targetX);
-                y.set(targetY);
-                scale.set(anchor.liftScale);
-                rotateZ.set(0);
-                return;
-              }
-              void x.spring(targetX, { stiffness: MOTION.dragFollowStiffness, damping: MOTION.dragFollowDamping });
-              void y.spring(targetY, { stiffness: MOTION.dragFollowStiffness, damping: MOTION.dragFollowDamping });
-              void scale.spring(anchor.liftScale, { stiffness: MOTION.dragScaleStiffness, damping: MOTION.dragScaleDamping });
-              void rotateZ.spring(tilt.rotateZ, { stiffness: MOTION.dragTiltStiffness, damping: MOTION.dragTiltDamping });
-            });
           });
 
           const panelId = panel().id;
@@ -141,8 +199,7 @@ export function RetainedLayer() {
             if (isSinglePaneLayout()) return { left: 0, top: 0, width: 1, height: 1 };
             const leaf = ownerLeaf();
             if (!leaf) return { left: 0, top: 0, width: 1, height: 1 };
-            const drag = getTabDragState();
-            const preview = drag?.preview;
+            const preview = getActivePreview();
             if (preview?.laneSize) {
               const projected = preview.leafRects[leaf.id];
               if (projected) {
@@ -167,11 +224,10 @@ export function RetainedLayer() {
                 getMainPageId() === null
               );
             }
-            const drag = getTabDragState();
-            const preview = drag?.preview;
+            const preview = getActivePreview();
             if (preview?.leafRects && !preview.leafRects[leaf.id]) return false;
             return leaf.activeTabId === panel().id && getMainPageId() === null &&
-              !(preview?.hideSourceLeaf && drag?.sourceLeafId === leaf.id);
+              !(preview?.hideSourceLeaf && preview.sourceLeafId === leaf.id);
           };
           const headerVisible = () => {
             if (!isCompactLayout()) return true;
@@ -183,10 +239,18 @@ export function RetainedLayer() {
 
           return (
             <View
-              testID={dragStateForSelf() ? "dock-drag-ghost" : undefined}
+              testID={
+                dragStateForSelf()
+                  ? "dock-drag-ghost"
+                  : settleStateForSelf()
+                    ? "dock-drag-settle"
+                    : undefined
+              }
               class={dragStateForSelf()
                 ? "flex-col min-w-0 min-h-0 overflow-hidden bg-pane border border-foreground/14 shadow-2xl"
-                : "flex-col min-w-0 min-h-0"}
+                : settleStateForSelf()
+                  ? "flex-col min-w-0 min-h-0 overflow-hidden bg-pane border border-border/45 shadow-lg"
+                  : "flex-col min-w-0 min-h-0"}
               style={dragStateForSelf()
                 ? {
                     position: "absolute",
@@ -208,33 +272,57 @@ export function RetainedLayer() {
                     transform: [
                       { translateX: x },
                       { translateY: y },
-                      { scale },
+                      { scaleX },
+                      { scaleY },
                       { rotate: rotateZ },
                     ],
                   }
-                : {
-                    position: "absolute",
-                    left: `${rect().left * 100}%`,
-                    top: `${rect().top * 100}%`,
-                    width: `${rect().width * 100}%`,
-                    height: `${rect().height * 100}%`,
-                    display: visible() ? "flex" : "none",
-                    zIndex: 0,
-                    opacity: 1,
-                    backgroundColor: undefined,
-                    borderRadius: 0,
-                    transform: "none",
-                    pointerEvents: "box-none",
-                  }}
+                : settleStateForSelf()
+                  ? {
+                      position: "absolute",
+                      left: settleStateForSelf()!.toRect.x,
+                      top: settleStateForSelf()!.toRect.y,
+                      width: settleStateForSelf()!.toRect.width,
+                      height: settleStateForSelf()!.toRect.height,
+                      display: "flex",
+                      zIndex: 100,
+                      opacity: 1,
+                      backgroundColor: token("pane"),
+                      borderRadius: LAYOUT.paneRadius,
+                      borderCurve: "continuous",
+                      pointerEvents: "none",
+                      transformOrigin: [0, 0],
+                      transform: [
+                        { translateX: x },
+                        { translateY: y },
+                        { scaleX },
+                        { scaleY },
+                        { rotate: rotateZ },
+                      ],
+                    }
+                  : {
+                      position: "absolute",
+                      left: `${rect().left * 100}%`,
+                      top: `${rect().top * 100}%`,
+                      width: `${rect().width * 100}%`,
+                      height: `${rect().height * 100}%`,
+                      display: visible() ? "flex" : "none",
+                      zIndex: 0,
+                      opacity: 1,
+                      backgroundColor: undefined,
+                      borderRadius: 0,
+                      transform: "none",
+                      pointerEvents: "box-none",
+                    }}
             >
               <View
                 style={{
-                  height: dragStateForSelf() ? LAYOUT.paneHeaderHeight : headerOffset(),
+                  height: lifted() ? LAYOUT.paneHeaderHeight : headerOffset(),
                   flexShrink: 0,
                   pointerEvents: "none",
                 }}
               >
-                <If when={dragStateForSelf() !== null}>
+                <If when={lifted()}>
                   <LiftedCardHeader panel={panel()} />
                 </If>
               </View>
@@ -242,12 +330,14 @@ export function RetainedLayer() {
                 testID={`retained-panel-${panel().id}`}
                 class={dragStateForSelf()
                   ? "flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[13px] bg-pane"
-                  : "flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px]"}
+                  : settleStateForSelf()
+                    ? "flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px] bg-pane"
+                    : "flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px]"}
                 style={{
                   marginLeft: 1,
                   marginRight: 1,
                   marginBottom: 1,
-                  pointerEvents: dragStateForSelf() ? "none" : "auto",
+                  pointerEvents: lifted() ? "none" : "auto",
                 }}
               >
                 <FocusBoundary resource={panelId} class="flex-1 flex-col min-w-0 min-h-0">

@@ -208,6 +208,31 @@ test("held tab drag renders the spring ghost and live tiling preview, then swaps
   check(after.x > before.x + 100, "dropping onto sibling should swap the leaves");
 });
 
+test("releasing a dragged tab settles directly into final bounds without re-entering", async () => {
+  const app = await open("../../App.tsx", { width: 1180, height: 780, clock: {} });
+  await app.waitFor("id:pane-split-menu");
+  await app.press("id:pane-split-menu");
+  await app.press("id:pane-menu-split-horizontal");
+  await app.waitFor("id:pane-leaf-leaf-2");
+  const before = app.layout("id:pane-leaf-leaf-1")!;
+  const targetBefore = app.layout("id:pane-leaf-leaf-2")!;
+  await app.dragAndHold("id:top-tab-split-segment >> nth=0", "id:pane-leaf-leaf-2");
+  await app.waitFor("id:dock-drag-ghost");
+  app.clock!.pause();
+  await app.drop();
+  check(app.count("id:dock-drag-ghost") === 0, "drag ghost clears immediately on drop");
+  check(app.count("id:dock-drag-settle") === 1, "settle card mounts immediately on drop");
+  const settleBox = app.layout("id:dock-drag-settle")!;
+  check(
+    Math.abs(settleBox.x - targetBefore.x) <= 2 && Math.abs(settleBox.width - targetBefore.width) <= 2,
+    `settle card should already lay out at final target rect (got ${settleBox.x}..${settleBox.width}, expected ${targetBefore.x}..${targetBefore.width})`,
+  );
+  await app.clock!.runFor(500);
+  check(app.count("id:dock-drag-settle") === 0, "settle card clears after settle spring completes");
+  const after = app.layout("id:pane-leaf-leaf-1")!;
+  check(after.x > before.x + 100, "dropped leaf remains swapped at final bounds after settle");
+});
+
 test("tucked split segment can start a drag without a mounted source pane", async () => {
   const app = await open("../../App.tsx", { width: 1180, height: 780 });
   await app.waitFor("id:pane-split-menu");

@@ -17,10 +17,13 @@ import {
   getActiveStageId,
   getOpenPanels,
   getStages,
+  getSurfaceRevision,
+  getVisibleRoot,
   moveTab,
   splitLeafWithExistingPanel,
   splitRootWithPanel,
 } from "@/surface/store";
+import { isSinglePaneLayout } from "@/state";
 import { findStageForLeaf, findStageForPanel } from "@/surface/stages";
 import { registerFrameTransientReset } from "@/surface/guards/transientReset";
 
@@ -107,13 +110,78 @@ export interface TabDragState {
   targetIndex?: number;
 }
 
+export interface TabDragSettleState {
+  id: number;
+  panelId: string;
+  fromRect: DragRect;
+  toRect: DragRect;
+  fromRotateZ: number;
+  /** Optional held preview rects for non-dragged panes during the 1-frame async Rust flush. */
+  holdPreview: {
+    preDropRevision: number;
+    leafRects: Record<string, DragRect>;
+    laneSize: { width: number; height: number };
+  } | null;
+}
+
+export interface ActivePreview {
+  leafRects: Record<string, DragRect>;
+  laneSize: { width: number; height: number };
+  hideSourceLeaf: boolean;
+  sourceLeafId: string;
+}
+
 const dragState = signal<TabDragState | null>(null);
+const settleState = signal<TabDragSettleState | null>(null);
 let nextDragId = 1;
 let preparedGeometry: DragGeometrySnapshot | null = null;
 let lastPointer: { x: number; y: number; at: number } | null = null;
 let tiltDecayTimer: ReturnType<typeof setTimeout> | null = null;
+let settleSafetyTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const getTabDragState = () => dragState();
+export const getTabDragSettleState = () => settleState();
+
+/** Returns the active tiling preview during drag or while Rust flushes the drop commit. */
+export function getActivePreview(): ActivePreview | null {
+  const drag = dragState();
+  if (drag?.preview?.laneSize) {
+    return {
+      leafRects: drag.preview.leafRects,
+      laneSize: drag.preview.laneSize,
+      hideSourceLeaf: drag.preview.hideSourceLeaf,
+      sourceLeafId: drag.sourceLeafId,
+    };
+  }
+  const settle = settleState();
+  if (settle?.holdPreview && getSurfaceRevision() === settle.holdPreview.preDropRevision) {
+    return {
+      leafRects: settle.holdPreview.leafRects,
+      laneSize: settle.holdPreview.laneSize,
+      hideSourceLeaf: true,
+      sourceLeafId: "",
+    };
+  }
+  return null;
+}
+
+function clearSettleTimer() {
+  if (settleSafetyTimer !== null) {
+    clearTimeout(settleSafetyTimer);
+    settleSafetyTimer = null;
+  }
+}
+
+function clearTabDragSettle() {
+  clearSettleTimer();
+  if (settleState() !== null) settleState.set(null);
+}
+
+export function finishTabDragSettle(id: number) {
+  if (settleState()?.id !== id) return;
+  clearSettleTimer();
+  settleState.set(null);
+}
 
 registerFrameTransientReset(() => {
   cancelTabDrag();
@@ -154,6 +222,7 @@ function dragTilt(vx: number, _vy: number): DragTilt {
 
 export function startTabDrag(panelId: string, sourceLeafId: string) {
   clearTiltTimer();
+  clearTabDragSettle();
   lastPointer = null;
   const geometry = preparedGeometry;
   preparedGeometry = null;
@@ -574,15 +643,8 @@ function panelForLeaf(leafId: string): string | null {
   return findPanelForLeaf(leafId);
 }
 
-function finishDrop(): boolean {
-  clearTiltTimer();
-  lastPointer = null;
-  const current = dragState();
-  dragState.set(null);
-  if (!current) return false;
-
+function applyDropMutation(current: TabDragState): boolean {
   if (current.target) {
-    animatePaneReflow();
     const target = current.target;
     switch (target.kind) {
       case "tab":
@@ -615,10 +677,11 @@ function finishDrop(): boolean {
           axis,
           current.panelId,
           target.edge === "left" || target.edge === "top" ? "first" : "second",
+          false,
         );
       }
       case "globalSplit":
-        return splitRootWithPanel(current.panelId, target.edge);
+        return splitRootWithPanel(current.panelId, target.edge, false);
       case "topStageReorder":
         return executeLayoutAction({
           type: "ReorderStages",
@@ -685,7 +748,101 @@ function finishDrop(): boolean {
   if (!isSplitEdge(current.zone)) return false;
   const axis = current.zone === "left" || current.zone === "right" ? "horizontal" : "vertical";
   const placement = current.zone === "left" || current.zone === "top" ? "first" : "second";
-  return splitLeafWithExistingPanel(current.targetLeafId, axis, current.panelId, placement);
+  return splitLeafWithExistingPanel(current.targetLeafId, axis, current.panelId, placement, false);
+}
+
+function resolveSettleTargetRect(current: TabDragState): DragRect | null {
+  if (!current.geometry) return null;
+  const { panes, laneSize } = current.geometry;
+  if (current.target) {
+    switch (current.target.kind) {
+      case "swap":
+        return current.preview?.dropWell ?? panes.get(current.target.leafId) ?? null;
+      case "split":
+      case "globalSplit":
+        return current.preview?.dropWell ?? null;
+      case "tab":
+        return panes.get(current.target.leafId) ?? null;
+      case "topDetachToStage":
+        return { x: 0, y: 0, width: laneSize.width, height: laneSize.height };
+      case "topSplitSwap": {
+        const root = stageRoot(current.target.stageId);
+        if (!root) return null;
+        const swapped = swapLeaves(root, current.sourceLeafId, current.target.targetLeaf);
+        if (!swapped) return null;
+        return pixelRects(swapped, laneSize)[current.sourceLeafId] ?? null;
+      }
+      case "topStageMerge":
+      case "topSplitMerge": {
+        const isHorizontal = current.target.edge === "left" || current.target.edge === "right";
+        const first = current.target.edge === "left" || current.target.edge === "top";
+        if (isHorizontal) {
+          const w = Math.max(1, (laneSize.width - 6) * 0.5);
+          return { x: first ? 0 : w + 6, y: 0, width: w, height: laneSize.height };
+        }
+        const h = Math.max(1, (laneSize.height - 6) * 0.5);
+        return { x: 0, y: first ? 0 : h + 6, width: laneSize.width, height: h };
+      }
+      case "topStageReorder":
+      case "topSplitReorder":
+        return null;
+    }
+  }
+  if (current.targetLeafId && current.zone) {
+    return panes.get(current.targetLeafId) ?? panes.get(current.sourceLeafId) ?? null;
+  }
+  return panes.get(current.sourceLeafId) ?? null;
+}
+
+function finishDrop(): boolean {
+  clearTiltTimer();
+  lastPointer = null;
+  const current = dragState();
+  if (!current) return false;
+
+  const preDropRevision = getSurfaceRevision();
+  let fromRect: DragRect | null = null;
+  let toRect: DragRect | null = null;
+  if (current.geometry && current.pointer && !reduceMotion()) {
+    const { anchor, laneOrigin } = current.geometry;
+    const curX = current.pointer.x - laneOrigin.x - anchor.anchorX;
+    const curY = current.pointer.y - laneOrigin.y - anchor.anchorY;
+    const curScale = anchor.liftScale;
+    fromRect = {
+      x: curX + anchor.anchorX * (1 - curScale),
+      y: curY + anchor.anchorY * (1 - curScale),
+      width: Math.max(1, anchor.width * curScale),
+      height: Math.max(1, anchor.height * curScale),
+    };
+    toRect = resolveSettleTargetRect(current);
+  }
+
+  const result = applyDropMutation(current);
+
+  if (fromRect && toRect && !isSinglePaneLayout()) {
+    const holdPreview =
+      current.preview?.laneSize && getSurfaceRevision() === preDropRevision
+        ? {
+            preDropRevision,
+            leafRects: current.preview.leafRects,
+            laneSize: current.preview.laneSize,
+          }
+        : null;
+    clearSettleTimer();
+    settleState.set({
+      id: current.id,
+      panelId: current.panelId,
+      fromRect,
+      toRect,
+      fromRotateZ: current.tilt.rotateZ,
+      holdPreview,
+    });
+    const settleId = current.id;
+    settleSafetyTimer = setTimeout(() => finishTabDragSettle(settleId), 340);
+  }
+
+  dragState.set(null);
+  return result;
 }
 
 export function commitTabDrop(): boolean {
@@ -694,6 +851,7 @@ export function commitTabDrop(): boolean {
 
 export function cancelTabDrag() {
   clearTiltTimer();
+  clearTabDragSettle();
   lastPointer = null;
   preparedGeometry = null;
   dragState.set(null);

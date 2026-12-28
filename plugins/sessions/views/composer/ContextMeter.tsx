@@ -6,6 +6,7 @@ import {
   isTouchCompact,
   MOTION_CLASS,
   ProgressRing,
+  scaleUiRole,
   TYPE,
   type StatusTone,
 } from "@morino/kit";
@@ -108,7 +109,7 @@ export function ContextMeter(props: {
             </View>
             <Text
               class={`${TYPE.bodySmall} font-semibold text-popover-foreground flex-1 min-w-0 truncate`}
-              style={{ numberOfLines: 1 }}
+              style={scaleUiRole("bodySmall", { numberOfLines: 1 })}
             >
               {trSession("session-context-title", undefined, props.host)}
             </Text>
@@ -119,10 +120,10 @@ export function ContextMeter(props: {
               >
                 <Text
                   class={`${TYPE.secondary} font-semibold`}
-                  style={{
+                  style={scaleUiRole("secondary", {
                     color: token(percentColorToken()),
                     fontVariant: ["tabular-nums"],
-                  }}
+                  })}
                 >
                   {percentText() ?? ""}
                 </Text>
@@ -158,7 +159,7 @@ export function ContextMeter(props: {
               <View class="w-full rounded-[9px] border-[0.5px] border-border/45 bg-inset/75 px-2.5 py-2">
                 <Text
                   class={`${TYPE.secondary} text-muted-foreground`}
-                  style={{ fontVariant: ["tabular-nums"] }}
+                  style={scaleUiRole("secondary", { fontVariant: ["tabular-nums"] })}
                 >
                   {props.usage()?.label ||
                     trSession("session-context-unavailable", undefined, props.host)}
@@ -179,13 +180,13 @@ export function ContextMeter(props: {
               >
                 <Text
                   class={`${TYPE.caption} text-muted-foreground truncate`}
-                  style={{ numberOfLines: 1 }}
+                  style={scaleUiRole("caption", { numberOfLines: 1 })}
                 >
                   {trSession("session-context-used-label", undefined, props.host)}
                 </Text>
                 <Text
                   class={`${TYPE.bodySmall} font-semibold text-popover-foreground`}
-                  style={{ fontVariant: ["tabular-nums"] }}
+                  style={scaleUiRole("bodySmall", { fontVariant: ["tabular-nums"] })}
                 >
                   {formatCompactCount(props.usage()?.used ?? 0)}
                 </Text>
@@ -196,13 +197,13 @@ export function ContextMeter(props: {
               >
                 <Text
                   class={`${TYPE.caption} text-muted-foreground truncate`}
-                  style={{ numberOfLines: 1 }}
+                  style={scaleUiRole("caption", { numberOfLines: 1 })}
                 >
                   {trSession("session-context-window-label", undefined, props.host)}
                 </Text>
                 <Text
                   class={`${TYPE.bodySmall} font-semibold text-popover-foreground`}
-                  style={{ fontVariant: ["tabular-nums"] }}
+                  style={scaleUiRole("bodySmall", { fontVariant: ["tabular-nums"] })}
                 >
                   {formatCompactCount(props.usage()?.window ?? 0)}
                 </Text>
@@ -214,16 +215,16 @@ export function ContextMeter(props: {
                 >
                   <Text
                     class={`${TYPE.caption} text-muted-foreground truncate`}
-                    style={{ numberOfLines: 1 }}
+                    style={scaleUiRole("caption", { numberOfLines: 1 })}
                   >
                     {trSession("session-context-remaining-label", undefined, props.host)}
                   </Text>
                   <Text
                     class={`${TYPE.bodySmall} font-semibold`}
-                    style={{
+                    style={scaleUiRole("bodySmall", {
                       color: token(percentColorToken()),
                       fontVariant: ["tabular-nums"],
-                    }}
+                    })}
                   >
                     {formatCompactCount(remaining() ?? 0)}
                   </Text>

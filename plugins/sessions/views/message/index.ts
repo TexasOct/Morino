@@ -22,6 +22,7 @@ export {
   markdownClasses,
   markdownStyles,
   MESSAGE_STYLE,
+  MOBILE_STREAM_TYPO,
   outcomeToneToken,
   resolveRowVisual,
   statusToneClass,

@@ -1,4 +1,14 @@
-import { ActionSheet, Button, Dialog, Icon, isTouchCompact, MOTION_CLASS, TYPE } from "@morino/kit";
+import {
+  ActionSheet,
+  Button,
+  Dialog,
+  Icon,
+  isTouchCompact,
+  MOTION_CLASS,
+  scaleMonoFont,
+  scaleUiFont,
+  TYPE,
+} from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { Image, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Popover, TextView } from "nsh/base";
@@ -10,7 +20,7 @@ import {
 } from "../state/store";
 import type { SectionDto } from "../state/types";
 import { CopyIconButton } from "./CopyButton";
-import { markdownClasses, markdownStyles, MESSAGE_STYLE } from "./styles";
+import { markdownClasses, markdownStyles, MESSAGE_STYLE, MOBILE_STREAM_TYPO } from "./styles";
 
 /** Routes Markdown links to external browser or workspace file opener. */
 export function handleMarkdownLink(url: string, host?: HostContext) {
@@ -212,7 +222,10 @@ export function UserAttachmentStrip(props: {
         }
       >
         <Scroll class="max-h-[420px] w-full rounded-[10px] border border-border/45 bg-inset" contentClass="p-3">
-          <Text class={`${TYPE.small} text-foreground font-mono`}>
+          <Text
+            class={`${TYPE.small} text-foreground font-mono`}
+            style={scaleMonoFont(isTouchCompact() ? 12.5 : 12, isTouchCompact() ? 18 : 18)}
+          >
             {selectedFile()?.text ?? ""}
           </Text>
         </Scroll>
@@ -228,7 +241,13 @@ export function CodeSectionCard(props: { section: () => SectionDto; host?: HostC
     <View class="w-full min-w-0 flex-col overflow-hidden rounded-[12px] border border-border/60 hover:border-foreground/20 transition-colors duration-[130ms] ease-out motion-reduce:transition-none bg-card">
       <If when={Boolean(props.section().label || props.section().codeLanguage)}>
         <View class="flex-row items-center justify-between gap-2 border-b border-border/45 px-3 py-1.5">
-          <Text class={`${TYPE.secondary} font-medium text-muted-foreground`}>
+          <Text
+            class={`${TYPE.secondary} font-medium text-muted-foreground`}
+            style={scaleUiFont(
+              isTouchCompact() ? MOBILE_STREAM_TYPO.codeLabel.size : 11,
+              isTouchCompact() ? MOBILE_STREAM_TYPO.codeLabel.lineHeight : 16,
+            )}
+          >
             {props.section().label || props.section().codeLanguage || ""}
           </Text>
           <If when={Boolean(props.host)}>
@@ -239,9 +258,13 @@ export function CodeSectionCard(props: { section: () => SectionDto; host?: HostC
           </If>
         </View>
       </If>
-      <Scroll horizontal scrollbar={false} contentClass="p-3">
+      <Scroll horizontal scrollbar={false} contentClass={isTouchCompact() ? "p-2.5" : "p-3"}>
         <Text
-          class={`${isTouchCompact() ? "text-[13.5px] leading-[21px]" : "text-[12.5px] leading-[19px]"} text-foreground font-mono`}
+          class={`${isTouchCompact() ? "text-[12px] leading-[18px]" : "text-[12.5px] leading-[19px]"} text-foreground font-mono`}
+          style={scaleMonoFont(
+            isTouchCompact() ? MOBILE_STREAM_TYPO.codeBlock.size : 12.5,
+            isTouchCompact() ? MOBILE_STREAM_TYPO.codeBlock.lineHeight : 19,
+          )}
         >
           {codeText()}
         </Text>
@@ -292,6 +315,17 @@ export function SectionView(props: {
             props.compact
               ? `${TYPE.bodySmall} text-muted-foreground`
               : `${TYPE.body} text-foreground`
+          }
+          style={
+            props.compact
+              ? scaleUiFont(
+                  isTouchCompact() ? MOBILE_STREAM_TYPO.plainCompact.size : 13,
+                  isTouchCompact() ? MOBILE_STREAM_TYPO.plainCompact.lineHeight : 18,
+                )
+              : scaleUiFont(
+                  isTouchCompact() ? MOBILE_STREAM_TYPO.body.size : 14.5,
+                  isTouchCompact() ? MOBILE_STREAM_TYPO.body.lineHeight : 23.2,
+                )
           }
         >
           {props.section().text}

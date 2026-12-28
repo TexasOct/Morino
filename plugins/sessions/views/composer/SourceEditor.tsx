@@ -1,4 +1,4 @@
-import { isTouchCompact, TYPE } from "@morino/kit";
+import { isTouchCompact, scaleUiFont, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import {
   effect,
@@ -604,6 +604,7 @@ export function SourceEditor(props: {
         style={{
           minHeight: minInnerHeight(),
           height: inputHeight(),
+          ...scaleUiFont(isTouchCompact() ? 16 : 14.5, isTouchCompact() ? 24 : 22),
           placeholderColor: token("muted-foreground"),
           caretColor: token("foreground"),
         }}

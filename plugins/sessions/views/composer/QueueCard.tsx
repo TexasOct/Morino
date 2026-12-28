@@ -5,6 +5,7 @@ import {
   IconButton,
   isTouchCompact,
   MOTION_CLASS,
+  scaleUiRole,
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
@@ -139,7 +140,7 @@ export function QueueCard(props: {
   };
 
   return (
-    <If when={props.queue().paused || props.queue().cards.length > 0}>
+    <If when={props.queue().cards.length > 0}>
       <View testID="session-queue-stack" class="w-full flex-col gap-1.5">
         <If when={props.queue().paused}>
           <View
@@ -153,7 +154,7 @@ export function QueueCard(props: {
               <View class="w-[22px] h-[22px] flex-none items-center justify-center rounded-full bg-status-warning/14">
                 <Icon name="alert-circle" size={13} tintColor={token("status-warning")} />
               </View>
-              <Text class={`${TYPE.secondary} text-foreground flex-1 min-w-0`}>
+              <Text class={`${TYPE.secondary} text-foreground flex-1 min-w-0`} style={scaleUiRole("secondary")}>
                 {trSession(pauseReasonKey(props.queue().pauseReason), undefined, props.host)}
               </Text>
             </View>
@@ -171,7 +172,7 @@ export function QueueCard(props: {
                     isTouchCompact() ? "h-[32px]" : "h-[26px]"
                   } ${!props.queue().resumable || props.queue().busy ? "opacity-45" : "opacity-100"}`}
                 >
-                  <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+                  <Text class={`${TYPE.secondary} font-medium text-primary-foreground`} style={scaleUiRole("secondary")}>
                     {trSession("session-queue-resume", undefined, props.host)}
                   </Text>
                 </BaseButton>
@@ -192,7 +193,7 @@ export function QueueCard(props: {
                   } ${!props.queue().clearable || props.queue().busy ? "opacity-45" : "opacity-100"}`}
                   style={{ boxShadow: glassShadow() }}
                 >
-                  <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                  <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
                     {trSession("session-queue-clear", undefined, props.host)}
                   </Text>
                 </BaseButton>
@@ -241,7 +242,7 @@ export function QueueCard(props: {
                           />
                           <Text
                             class={`${TYPE.caption} text-muted-foreground font-medium`}
-                            style={{ fontVariant: ["tabular-nums"] }}
+                            style={scaleUiRole("caption", { fontVariant: ["tabular-nums"] })}
                           >
                             {String(card().imageCount)}
                           </Text>
@@ -251,7 +252,9 @@ export function QueueCard(props: {
                         class={`${TYPE.bodySmall} text-foreground flex-1 min-w-0 ${
                           isExpanded(card().id) ? "" : "truncate"
                         }`}
-                        style={{ numberOfLines: isExpanded(card().id) ? undefined : 1 }}
+                        style={scaleUiRole("bodySmall", {
+                          numberOfLines: isExpanded(card().id) ? undefined : 1,
+                        })}
                       >
                         {card().text}
                       </Text>
@@ -273,7 +276,7 @@ export function QueueCard(props: {
                               startingClass="opacity-0 transition-none"
                               endingClass="opacity-0 duration-100 ease-in"
                             >
-                              <Text class={`${TYPE.secondary} text-popover-foreground`}>
+                              <Text class={`${TYPE.secondary} text-popover-foreground`} style={scaleUiRole("secondary")}>
                                 {trSession("session-queue-steer-now", undefined, props.host)}
                               </Text>
                             </Tooltip>

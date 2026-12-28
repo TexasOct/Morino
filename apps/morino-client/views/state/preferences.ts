@@ -1,4 +1,4 @@
-import { TYPO, type AppearanceMode, type ThemePresetId } from "@morino/kit";
+import { setUnifiedTypography, TYPO, type AppearanceMode, type ThemePresetId } from "@morino/kit";
 import { effect, platform, setTheme, signal, token, type InputStyle, type TextStyle } from "nsh";
 import {
   type Accessor,
@@ -10,7 +10,20 @@ import {
 import { dispatch } from "@/host/actions";
 import { emitHostEvent } from "@/host/events";
 
+function syncUnifiedTypography(next: PreferencesSnapshot) {
+  const uiFontStack = (next.uiFontStack || next.uiFontFamily || "system-ui").trim() || "system-ui";
+  const uiFontScale =
+    typeof next.uiFontScale === "number" && Number.isFinite(next.uiFontScale) && next.uiFontScale > 0
+      ? next.uiFontScale
+      : 1;
+  const rawMono = (next.fileFontFamily || next.terminalFontFamily || "monospace").trim() || "monospace";
+  const monoFontStack = rawMono.toLowerCase().includes("monospace") ? rawMono : `${rawMono}, monospace`;
+  const monoFontScale = (next.fileFontSize > 0 ? next.fileFontSize : 12) / 12;
+  setUnifiedTypography({ uiFontStack, uiFontScale, monoFontStack, monoFontScale });
+}
+
 export const preferences = signal<PreferencesSnapshot>(MorinoPreferences.snapshot());
+syncUnifiedTypography(preferences());
 export const locales = signal<LocaleEntry[]>(MorinoI18n.supportedLocales());
 export const localeVersion = signal(0);
 
@@ -66,12 +79,14 @@ export function uiInputStyle(role: keyof typeof TYPO, extra?: InputStyle): Input
 }
 
 export function applyRustTheme(next: PreferencesSnapshot) {
+  syncUnifiedTypography(next);
   const uiStack = (next.uiFontStack || next.uiFontFamily || "system-ui").trim() || "system-ui";
   const key = [
     next.preset,
     uiStack,
     String(next.uiFontScale ?? 1),
     next.fileFontFamily,
+    String(next.fileFontSize ?? 12),
     next.terminalFontFamily,
   ].join("|");
   if (key === appliedThemeKey) return;

@@ -5,6 +5,8 @@ import {
   Icon,
   isTouchCompact,
   MOTION_CLASS,
+  scaleMonoFont,
+  scaleUiRole,
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
@@ -36,7 +38,10 @@ export function PermissionBanner(props: {
             <View class="w-[26px] h-[26px] flex-none items-center justify-center rounded-[8px] bg-status-warning/14">
               <Icon name="alert-circle" size={14} tintColor={token("status-warning")} />
             </View>
-            <Text class={`${TYPE.bodySmall} font-semibold text-foreground flex-1 min-w-0 truncate`} style={{ numberOfLines: 1 }}>
+            <Text
+              class={`${TYPE.bodySmall} font-semibold text-foreground flex-1 min-w-0 truncate`}
+              style={scaleUiRole("bodySmall", { numberOfLines: 1 })}
+            >
               {trSession("composer-permission-title", undefined, props.host)}
             </Text>
             <If when={Boolean(perm().tool)}>
@@ -44,7 +49,10 @@ export function PermissionBanner(props: {
                 class="flex-none rounded-full border-[0.5px] border-glass-edge bg-glass-fill px-2 py-0.5"
                 style={{ boxShadow: glassShadow() }}
               >
-                <Text class="font-mono text-[11px] leading-[14px] text-muted-foreground">
+                <Text
+                  class="font-mono text-[11px] leading-[14px] text-muted-foreground"
+                  style={scaleMonoFont(11, 14)}
+                >
                   {perm().tool}
                 </Text>
               </View>
@@ -54,7 +62,9 @@ export function PermissionBanner(props: {
             <View class="w-full rounded-[9px] border-[0.5px] border-border/45 bg-inset/85 px-2.5 py-2">
               <Text
                 class={`${TYPE.bodySmall} text-foreground font-mono`}
-                style={{ userSelect: "text" }}
+                style={scaleMonoFont(isTouchCompact() ? 15 : 13, isTouchCompact() ? 20 : 18, {
+                  userSelect: "text",
+                })}
               >
                 {perm().title}
               </Text>
@@ -65,7 +75,7 @@ export function PermissionBanner(props: {
               <If when={Boolean(perm().status)}>
                 <Text
                   class={`${TYPE.secondary} text-muted-foreground truncate`}
-                  style={{ numberOfLines: 1 }}
+                  style={scaleUiRole("secondary", { numberOfLines: 1 })}
                 >
                   {perm().status}
                 </Text>
@@ -92,7 +102,7 @@ export function PermissionBanner(props: {
                 }`}
                 style={{ boxShadow: glassShadow() }}
               >
-                <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
                   {trCommon(props.host, "common-cancel", "Cancel")}
                 </Text>
               </BaseButton>
@@ -143,6 +153,7 @@ export function PermissionBanner(props: {
                               ? "text-destructive"
                               : "text-foreground"
                         }`}
+                        style={scaleUiRole("secondary")}
                       >
                         {opt().label}
                       </Text>

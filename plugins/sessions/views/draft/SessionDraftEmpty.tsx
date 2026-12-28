@@ -2,6 +2,7 @@ import {
   BrandLogo,
   IconButton,
   isTouchCompact,
+  scaleUiFont,
   Spinner,
   TYPE,
 } from "@morino/kit";
@@ -131,6 +132,7 @@ export function SessionDraftEmpty(props: { host: HostContext }) {
             style={{
               minHeight: minHeight(),
               maxHeight: maxHeight(),
+              ...scaleUiFont(isTouchCompact() ? 16 : 14.5, isTouchCompact() ? 24 : 22),
               placeholderColor: token("muted-foreground"),
               caretColor: token("foreground"),
             }}

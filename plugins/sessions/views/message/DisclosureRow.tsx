@@ -4,6 +4,8 @@ import {
   ICON_SIZE,
   isTouchCompact,
   MOTION_CLASS,
+  scaleMonoFont,
+  scaleUiFont,
   TYPE,
   WaveDots,
   type IconName,
@@ -41,6 +43,7 @@ import {
   disclosureIconName,
   iconToneToken,
   MESSAGE_STYLE,
+  MOBILE_STREAM_TYPO,
   outcomeToneToken,
   resolveRowVisual,
   statusToneClass,
@@ -350,7 +353,13 @@ export function WorkFooterRow(props: {
                 <LiveWorkClock initialMs={() => props.row().workStartedAtMs ?? 0} />
               </If>
               <If when={Boolean(props.row().title) && props.row().workStartedAtMs === null}>
-                <Text class={`${isTouchCompact() ? "text-[12.5px] leading-[17px] text-muted-foreground/85" : `${TYPE.secondary} text-muted-foreground`}`}>
+                <Text
+                  class={`${isTouchCompact() ? "text-[11.5px] leading-[16px] text-muted-foreground/85" : `${TYPE.secondary} text-muted-foreground`}`}
+                  style={scaleUiFont(
+                    isTouchCompact() ? MOBILE_STREAM_TYPO.workFooterMuted.size : 11,
+                    isTouchCompact() ? MOBILE_STREAM_TYPO.workFooterMuted.lineHeight : 16,
+                  )}
+                >
                   {props.row().title}
                 </Text>
               </If>
@@ -375,9 +384,13 @@ export function WorkFooterRow(props: {
               tintColor={token(hovered() || expanded() ? "icon-active" : "icon")}
             />
             <Text
-              class={`${isTouchCompact() ? "text-[14px] leading-[20px]" : TYPE.secondary} ${
+              class={`${isTouchCompact() ? "text-[12.5px] leading-[18px]" : TYPE.secondary} ${
                 hovered() || expanded() ? "text-foreground" : "text-muted-foreground"
               }`}
+              style={scaleUiFont(
+                isTouchCompact() ? MOBILE_STREAM_TYPO.workFooterTitle.size : 11,
+                isTouchCompact() ? MOBILE_STREAM_TYPO.workFooterTitle.lineHeight : 16,
+              )}
             >
               {props.row().title}
             </Text>
@@ -505,7 +518,7 @@ export function DisclosureRow(props: {
   };
 
   const metaTextClass = () =>
-    isTouchCompact() ? "text-[12px] leading-[16px]" : "text-[11px] leading-[17px]";
+    isTouchCompact() ? "text-[11.5px] leading-[15px]" : "text-[11px] leading-[17px]";
 
   const showVisibleStatus = () =>
     Boolean(visual().visibleStatus) && !(isGroup() && !expanded());
@@ -528,8 +541,12 @@ export function DisclosureRow(props: {
             tintColor={token("icon")}
           />
           <Text
-            class={`${isTouchCompact() ? "text-[13px] leading-[18px]" : "text-[12.75px] leading-[19.75px]"} text-muted-foreground flex-1 truncate`}
-            style={{ numberOfLines: 1 }}
+            class={`${isTouchCompact() ? "text-[12px] leading-[17px]" : "text-[12.75px] leading-[19.75px]"} text-muted-foreground flex-1 truncate`}
+            style={scaleUiFont(
+              isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.size : 12.75,
+              isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.lineHeight : 19.75,
+              { numberOfLines: 1 },
+            )}
           >
             {props.row().title}
           </Text>
@@ -579,11 +596,15 @@ export function DisclosureRow(props: {
             <View class="flex-1 flex-row items-center min-w-0 gap-[4px]">
               <Text
                 class={`${
-                  isTouchCompact() ? "text-[13px] leading-[18px]" : "text-[12.75px] leading-[19.75px]"
+                  isTouchCompact() ? "text-[12px] leading-[17px]" : "text-[12.75px] leading-[19.75px]"
                 } ${titleToneClass(visual().titleTone, emphasized())} ${
                   isGroup() ? "flex-1 truncate" : "flex-none"
                 }`}
-                style={{ numberOfLines: 1 }}
+                style={scaleUiFont(
+                  isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.size : 12.75,
+                  isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.lineHeight : 19.75,
+                  { numberOfLines: 1 },
+                )}
               >
                 {props.row().title}
               </Text>
@@ -591,10 +612,26 @@ export function DisclosureRow(props: {
                 <Text
                   class={
                     visual().summaryMono
-                      ? "font-mono text-[12px] leading-[18.6px] text-muted-foreground flex-1 min-w-0 truncate"
-                      : "text-[12.75px] leading-[19.75px] text-muted-foreground/80 flex-1 min-w-0 truncate"
+                      ? isTouchCompact()
+                        ? "font-mono text-[11.5px] leading-[16.5px] text-muted-foreground flex-1 min-w-0 truncate"
+                        : "font-mono text-[12px] leading-[18.6px] text-muted-foreground flex-1 min-w-0 truncate"
+                      : isTouchCompact()
+                        ? "text-[12px] leading-[17px] text-muted-foreground/80 flex-1 min-w-0 truncate"
+                        : "text-[12.75px] leading-[19.75px] text-muted-foreground/80 flex-1 min-w-0 truncate"
                   }
-                  style={{ numberOfLines: 1 }}
+                  style={
+                    visual().summaryMono
+                      ? scaleMonoFont(
+                          isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureSummaryMono.size : 12,
+                          isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureSummaryMono.lineHeight : 18.6,
+                          { numberOfLines: 1 },
+                        )
+                      : scaleUiFont(
+                          isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.size : 12.75,
+                          isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.lineHeight : 19.75,
+                          { numberOfLines: 1 },
+                        )
+                  }
                 >
                   {props.row().summary}
                 </Text>

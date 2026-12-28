@@ -6,6 +6,8 @@ import {
   Icon,
   isTouchCompact,
   MOTION_CLASS,
+  scaleUiFont,
+  scaleUiRole,
   Spinner,
   TYPE,
 } from "@morino/kit";
@@ -95,7 +97,7 @@ function CountPill(props: { count: number }) {
     <View class="flex-none rounded-full bg-foreground/7 px-[6px] py-[1px]">
       <Text
         class="text-[11px] leading-[15px] text-muted-foreground"
-        style={{ fontVariant: ["tabular-nums"] }}
+        style={scaleUiFont(11, 15, { fontVariant: ["tabular-nums"] })}
       >
         {String(props.count)}
       </Text>
@@ -110,11 +112,13 @@ function DesktopSettingPicker(props: {
   control: () => SettingControlDto;
   selectorsEnabled?: () => boolean;
   showAgentIcon?: boolean;
+  leadingAgentKey?: () => string | null;
   isPill?: boolean;
   host?: HostContext;
 }) {
   const open = signal(false);
   const query = signal("");
+  const leadingAgent = () => props.leadingAgentKey?.() ?? null;
 
   const isDisabled = () =>
     (props.selectorsEnabled ? !props.selectorsEnabled() : false) ||
@@ -146,7 +150,7 @@ function DesktopSettingPicker(props: {
               value={query()}
               placeholder={trSession("session-model-search", undefined, props.host)}
               onChange={(e) => query.set(e.value)}
-              style={{ placeholderColor: token("muted-foreground") }}
+              style={{ ...scaleUiFont(12.5, 18), placeholderColor: token("muted-foreground") }}
               class="flex-1 min-w-0 bg-transparent text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none"
             />
             <If when={query().length > 0}>
@@ -168,7 +172,7 @@ function DesktopSettingPicker(props: {
         fadingEdgeLength={{ start: 10, end: 10 }}
       >
         <If when={filteredChoices().length === 0}>
-          <Text class={`${TYPE.secondary} text-muted-foreground px-2 py-3 text-center`}>
+          <Text class={`${TYPE.secondary} text-muted-foreground px-2 py-3 text-center`} style={scaleUiRole("secondary")}>
             {trSession("session-models-no-match", undefined, props.host)}
           </Text>
         </If>
@@ -176,7 +180,7 @@ function DesktopSettingPicker(props: {
           {(group) => (
             <View class="flex-col gap-[2px]">
               <If when={Boolean(group().group)}>
-                <Text class="px-2.5 pt-2 pb-1 text-[10.5px] leading-[13px] font-medium text-muted-foreground">
+                <Text class="px-2.5 pt-2 pb-1 text-[10.5px] leading-[13px] font-medium text-muted-foreground" style={scaleUiFont(10.5, 13)}>
                   {group().group ?? ""}
                 </Text>
               </If>
@@ -215,14 +219,14 @@ function DesktopSettingPicker(props: {
                             ? "font-medium text-foreground"
                             : "text-popover-foreground/90"
                         }`}
-                        style={{ numberOfLines: 1 }}
+                        style={scaleUiRole("pickerOption", { numberOfLines: 1 })}
                       >
                         {choice().label}
                       </Text>
                       <If when={Boolean(choice().description)}>
                         <Text
                           class={`${TYPE.caption} w-full text-muted-foreground truncate`}
-                          style={{ numberOfLines: 1 }}
+                          style={scaleUiRole("caption", { numberOfLines: 1 })}
                         >
                           {choice().description ?? ""}
                         </Text>
@@ -245,7 +249,8 @@ function DesktopSettingPicker(props: {
     if (props.isPill) {
       return `h-[28px] flex-row items-center gap-1.5 px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`;
     }
-    return `h-[28px] flex-row items-center gap-1 rounded-full px-2.5 ${
+    const padClass = leadingAgent() ? "pl-1.5 pr-2.5" : "px-2.5";
+    return `h-[28px] flex-row items-center gap-1 rounded-full ${padClass} ${
       open() ? "bg-foreground/9" : "bg-transparent hover:bg-foreground/6"
     } ${MOTION_CLASS.button}`;
   };
@@ -278,6 +283,14 @@ function DesktopSettingPicker(props: {
           <If when={!props.control().loading && Boolean(props.showAgentIcon)}>
             <AgentIcon name={selectedAgentBrandKey(props.control())} size={14} />
           </If>
+          <If when={!props.control().loading && !props.showAgentIcon && Boolean(leadingAgent())}>
+            <View
+              testID="session-composer-agent-mark"
+              class="flex-none items-center justify-center"
+            >
+              <AgentIcon name={leadingAgent() ?? ""} size={15} />
+            </View>
+          </If>
           <If when={!props.control().loading && props.slot === "thinking"}>
             <Icon name="brain" size={14} tintColor={token("icon")} />
           </If>
@@ -287,7 +300,7 @@ function DesktopSettingPicker(props: {
                 ? "text-foreground"
                 : "text-muted-foreground"
             }`}
-            style={{ numberOfLines: 1 }}
+            style={scaleUiFont(12.5, 18, { numberOfLines: 1 })}
           >
             {selectedLabel()}
           </Text>
@@ -484,7 +497,7 @@ function MobileUnifiedSelector(props: {
       >
         <View class="flex-row items-center gap-2">
           <Icon name="brain" size={18} tintColor={token("icon-active")} />
-          <Text class={`${TYPE.mobileUi} font-medium text-foreground`}>
+          <Text class={`${TYPE.mobileUi} font-medium text-foreground`} style={scaleUiRole("mobileUi")}>
             {trSession("workspace-draft-thinking", undefined, props.host)}
           </Text>
           <View class="flex-1 min-w-0" />
@@ -492,7 +505,7 @@ function MobileUnifiedSelector(props: {
             testID="mobile-sheet-thinking-badge"
             class="flex-none rounded-full bg-primary/14 px-[10px] py-[2px]"
           >
-            <Text class={`${TYPE.secondary} font-semibold text-primary`}>
+            <Text class={`${TYPE.secondary} font-semibold text-primary`} style={scaleUiRole("secondary")}>
               {activeLabel()}
             </Text>
           </View>
@@ -502,7 +515,7 @@ function MobileUnifiedSelector(props: {
           when={count() >= 2}
           else={
             <If when={choices().length > 0}>
-              <Text class={`${TYPE.secondary} text-muted-foreground`}>
+              <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
                 {choices()[0]?.label ?? ""}
               </Text>
             </If>
@@ -568,10 +581,10 @@ function MobileUnifiedSelector(props: {
                   testID="mobile-sheet-thinking-stops"
                   class="w-full flex-row items-center justify-between"
                 >
-                  <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                  <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
                     {choices()[0]?.label ?? ""}
                   </Text>
-                  <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                  <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
                     {choices()[count() - 1]?.label ?? ""}
                   </Text>
                 </View>
@@ -608,7 +621,7 @@ function MobileUnifiedSelector(props: {
                               ? "font-semibold text-primary"
                               : "text-muted-foreground"
                           }`}
-                          style={{ numberOfLines: 1 }}
+                          style={scaleUiRole("secondary", { numberOfLines: 1 })}
                         >
                           {stop().label}
                         </Text>
@@ -641,7 +654,7 @@ function MobileUnifiedSelector(props: {
               <Each of={groups()} key={(g) => g.group ?? "__default__"}>
                 {(group) => (
                   <View class="flex-col gap-1">
-                    <Text class="text-[11px] font-medium text-muted-foreground px-1">
+                    <Text class="text-[11px] font-medium text-muted-foreground px-1" style={scaleUiFont(11, 15)}>
                       {group().group ?? trCommon(props.host, "settings-title", "Settings")}
                     </Text>
                     <Each of={group().items} key={(c) => c.id}>
@@ -656,11 +669,11 @@ function MobileUnifiedSelector(props: {
                           }`}
                         >
                           <View class="flex-1 min-w-0 flex-col items-start">
-                            <Text class={`${TYPE.mobileUi} text-foreground truncate`}>
+                            <Text class={`${TYPE.mobileUi} text-foreground truncate`} style={scaleUiRole("mobileUi")}>
                               {choice().label}
                             </Text>
                             <If when={Boolean(choice().description)}>
-                              <Text class={`${TYPE.mobileMeta} text-muted-foreground truncate`}>
+                              <Text class={`${TYPE.mobileMeta} text-muted-foreground truncate`} style={scaleUiRole("mobileMeta")}>
                                 {choice().description ?? ""}
                               </Text>
                             </If>
@@ -696,13 +709,13 @@ function MobileUnifiedSelector(props: {
                     }}
                     class="w-full min-h-[52px] flex-row items-center gap-3 px-[14px] py-[10px] hover:bg-foreground/5 active:bg-foreground/8"
                   >
-                    <Text class={`${TYPE.mobileUi} font-medium text-foreground flex-none`}>
+                    <Text class={`${TYPE.mobileUi} font-medium text-foreground flex-none`} style={scaleUiRole("mobileUi")}>
                       {heading()}
                     </Text>
                     <View class="flex-1 min-w-0 flex-row items-center justify-end gap-1.5">
                       <Text
                         class={`${TYPE.mobileUi} min-w-0 shrink text-right text-muted-foreground truncate`}
-                        style={{ numberOfLines: 1 }}
+                        style={scaleUiRole("mobileUi", { numberOfLines: 1 })}
                       >
                         {selectedLbl()}
                       </Text>
@@ -761,7 +774,7 @@ function MobileChoiceList(props: {
               value={props.query()}
               placeholder={trSession("session-model-search", undefined, props.host)}
               onChange={(e) => props.onQueryChange(e.value)}
-              style={{ placeholderColor: token("muted-foreground") }}
+              style={{ ...scaleUiRole("mobileUi"), placeholderColor: token("muted-foreground") }}
               class={`flex-1 min-w-0 bg-transparent ${TYPE.mobileUi} text-foreground placeholder:text-muted-foreground`}
             />
             <If when={props.query().length > 0}>
@@ -785,13 +798,13 @@ function MobileChoiceList(props: {
         <If when={isLoading() && baseItems().length === 0}>
           <View class="flex-row items-center justify-center gap-2 py-6">
             <Spinner size={14} />
-            <Text class={`${TYPE.mobileMeta} text-muted-foreground`}>
+            <Text class={`${TYPE.mobileMeta} text-muted-foreground`} style={scaleUiRole("mobileMeta")}>
               {trSession("composer-loading-choices", undefined, props.host)}
             </Text>
           </View>
         </If>
         <If when={!(isLoading() && baseItems().length === 0) && grouped().length === 0}>
-          <Text class={`${TYPE.mobileMeta} text-muted-foreground px-2 py-4 text-center`}>
+          <Text class={`${TYPE.mobileMeta} text-muted-foreground px-2 py-4 text-center`} style={scaleUiRole("mobileMeta")}>
             {trSession("session-models-no-match", undefined, props.host)}
           </Text>
         </If>
@@ -799,7 +812,7 @@ function MobileChoiceList(props: {
           {(group) => (
             <View class="flex-col gap-1">
               <If when={showGroupHeaders() && Boolean(group().group)}>
-                <Text class="text-[11px] font-medium text-muted-foreground px-2 pt-1 pb-0.5">
+                <Text class="text-[11px] font-medium text-muted-foreground px-2 pt-1 pb-0.5" style={scaleUiFont(11, 15)}>
                   {group().group ?? ""}
                 </Text>
               </If>
@@ -821,14 +834,14 @@ function MobileChoiceList(props: {
                     <View class="flex-1 min-w-0 flex-col items-start">
                       <Text
                         class={`${TYPE.mobileUi} ${choice().selected ? "font-medium" : ""} text-foreground truncate`}
-                        style={{ numberOfLines: 1 }}
+                        style={scaleUiRole("mobileUi", { numberOfLines: 1 })}
                       >
                         {choice().label}
                       </Text>
                       <If when={Boolean(choice().description)}>
                         <Text
                           class={`${TYPE.mobileMeta} text-muted-foreground truncate`}
-                          style={{ numberOfLines: 1 }}
+                          style={scaleUiRole("mobileMeta", { numberOfLines: 1 })}
                         >
                           {choice().description ?? ""}
                         </Text>
@@ -880,7 +893,7 @@ function MobileChoiceList(props: {
           </If>
           <Text
             class="min-w-0 shrink truncate text-[13.5px] leading-[18px] font-medium text-foreground/85"
-            style={{ numberOfLines: 1 }}
+            style={scaleUiFont(13.5, 18, { numberOfLines: 1 })}
           >
             {displayLabel()}
           </Text>
@@ -941,7 +954,7 @@ function MobileChoiceList(props: {
                 </If>
                 <Text
                   class={`${TYPE.mobileBarTitle} font-semibold text-foreground truncate`}
-                  style={{ numberOfLines: 1 }}
+                  style={scaleUiRole("mobileBarTitle", { numberOfLines: 1 })}
                 >
                   {sheetTitle()}
                 </Text>
@@ -973,7 +986,7 @@ function MobileChoiceList(props: {
                     style={{ boxShadow: glassShadow() }}
                   >
                     <Icon name="layers" size={18} tintColor={token("icon")} />
-                    <Text class={`${TYPE.mobileUi} font-medium text-foreground flex-none`}>
+                    <Text class={`${TYPE.mobileUi} font-medium text-foreground flex-none`} style={scaleUiRole("mobileUi")}>
                       {trSession("workspace-draft-agent", undefined, props.host)}
                     </Text>
                     <View class="flex-1 min-w-0 flex-row items-center justify-end gap-1.5">
@@ -983,7 +996,7 @@ function MobileChoiceList(props: {
                       />
                       <Text
                         class={`${TYPE.mobileUi} min-w-0 shrink text-right text-muted-foreground truncate`}
-                        style={{ numberOfLines: 1 }}
+                        style={scaleUiRole("mobileUi", { numberOfLines: 1 })}
                       >
                         {selectedLabelFor(
                           props.selectors().agent!,
@@ -1009,7 +1022,7 @@ function MobileChoiceList(props: {
                     class={`w-full min-h-[52px] flex-row items-center gap-3 rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 px-[14px] py-[10px] hover:bg-card active:bg-foreground/6 ${MOTION_CLASS.row}`}
                     style={{ boxShadow: glassShadow() }}
                   >
-                    <Text class={`${TYPE.mobileUi} font-medium text-foreground flex-none`}>
+                    <Text class={`${TYPE.mobileUi} font-medium text-foreground flex-none`} style={scaleUiRole("mobileUi")}>
                       {trSession("workspace-draft-model", undefined, props.host)}
                     </Text>
                     <View class="flex-1 min-w-0 flex-row items-center justify-end gap-1.5">
@@ -1018,7 +1031,7 @@ function MobileChoiceList(props: {
                       </If>
                       <Text
                         class={`${TYPE.mobileUi} min-w-0 shrink text-right text-muted-foreground truncate`}
-                        style={{ numberOfLines: 1 }}
+                        style={scaleUiRole("mobileUi", { numberOfLines: 1 })}
                       >
                         {props.selectors().model!.loading
                           ? trSession("composer-loading-choices", undefined, props.host)
@@ -1114,7 +1127,7 @@ export function ConnectBanner(props: {
           <View class="w-[24px] h-[24px] flex-none items-center justify-center rounded-[7px] bg-foreground/7">
             <Icon name="server" size={13} tintColor={token("icon")} />
           </View>
-          <Text class={`${TYPE.secondary} text-muted-foreground flex-1 min-w-0`}>
+          <Text class={`${TYPE.secondary} text-muted-foreground flex-1 min-w-0`} style={scaleUiRole("secondary")}>
             {props.selectors().connect?.error ||
               trSession(
                 props.selectors().connect?.loading
@@ -1142,7 +1155,7 @@ export function ConnectBanner(props: {
           <If when={Boolean(props.selectors().connect?.loading)}>
             <Spinner size={12} tintColor={token("primary-foreground")} />
           </If>
-          <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+          <Text class={`${TYPE.secondary} font-medium text-primary-foreground`} style={scaleUiRole("secondary")}>
             {trSession("session-settings-connect", undefined, props.host)}
           </Text>
         </BaseButton>
@@ -1173,7 +1186,7 @@ export function SelectorControls(props: {
       when={isTouchCompact()}
       else={
         <View class="flex-1 min-w-0 flex-row flex-wrap items-center gap-1">
-          <If when={Boolean(effectiveAgentKey()) && !props.selectors().agent}>
+          <If when={Boolean(effectiveAgentKey()) && !props.selectors().agent && !props.selectors().model}>
             <View
               testID="session-composer-agent-mark"
               class="h-[24px] flex-none items-center justify-center pl-1 pr-0.5"
@@ -1188,6 +1201,7 @@ export function SelectorControls(props: {
               label={trSession("session-model-select", { model: "" }, props.host)}
               control={() => props.selectors().model!}
               selectorsEnabled={() => props.selectors().enabled}
+              leadingAgentKey={() => (!props.selectors().agent ? effectiveAgentKey() : null)}
               host={props.host}
             />
           </If>

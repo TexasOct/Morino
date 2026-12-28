@@ -7,6 +7,7 @@ import {
   Icon,
   isTouchCompact,
   MOTION_CLASS,
+  scaleUiRole,
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
@@ -35,7 +36,7 @@ export function CompletionPopup(props: {
           <View class="flex-row items-center justify-between gap-2 border-b border-border/45 bg-inset/80 px-3 py-1.5">
             <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
               <Icon name="alert-circle" size={13} tintColor={token("status-warning")} />
-              <Text class={`${TYPE.secondary} text-muted-foreground flex-1 min-w-0`}>
+              <Text class={`${TYPE.secondary} text-muted-foreground flex-1 min-w-0`} style={scaleUiRole("secondary")}>
                 {props.completion()?.warning ?? ""}
               </Text>
             </View>
@@ -54,7 +55,7 @@ export function CompletionPopup(props: {
               style={{ boxShadow: glassShadow() }}
             >
               <Icon name="refresh-cw" size={11} tintColor={token("icon")} />
-              <Text class={`${TYPE.caption} font-medium text-foreground`}>
+              <Text class={`${TYPE.caption} font-medium text-foreground`} style={scaleUiRole("caption")}>
                 {trSession("composer-retry-connection", undefined, props.host)}
               </Text>
             </BaseButton>
@@ -124,13 +125,14 @@ export function CompletionPopup(props: {
                 </If>
                 <Text
                   class={`${isTouchCompact() ? TYPE.mobileUi : TYPE.bodySmall} font-medium text-foreground flex-none`}
+                  style={scaleUiRole(isTouchCompact() ? "mobileUi" : "bodySmall")}
                 >
                   {item().primaryLabel}
                 </Text>
                 <If when={Boolean(item().description)}>
                   <Text
                     class={`${TYPE.secondary} text-muted-foreground flex-1 min-w-0 truncate`}
-                    style={{ numberOfLines: 1 }}
+                    style={scaleUiRole("secondary", { numberOfLines: 1 })}
                   >
                     {item().description}
                   </Text>

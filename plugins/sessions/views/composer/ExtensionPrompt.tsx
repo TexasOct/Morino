@@ -5,6 +5,7 @@ import {
   Icon,
   isTouchCompact,
   MOTION_CLASS,
+  scaleUiRole,
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
@@ -72,7 +73,7 @@ export function ExtensionPrompt(props: {
             </View>
             <Text
               class={`${TYPE.bodySmall} font-semibold text-foreground flex-1 min-w-0 truncate`}
-              style={{ numberOfLines: 1 }}
+              style={scaleUiRole("bodySmall", { numberOfLines: 1 })}
             >
               {currentExt()?.title || trSession("session-extension-request", undefined, props.host)}
             </Text>
@@ -83,7 +84,7 @@ export function ExtensionPrompt(props: {
               >
                 <Text
                   class={`${TYPE.caption} text-muted-foreground`}
-                  style={{ fontVariant: ["tabular-nums"] }}
+                  style={scaleUiRole("caption", { fontVariant: ["tabular-nums"] })}
                 >
                   {trSession(
                     "session-extension-expires",
@@ -95,7 +96,7 @@ export function ExtensionPrompt(props: {
             </If>
           </View>
           <If when={Boolean(currentExt()?.message)}>
-            <Text class={`${TYPE.bodySmall} text-muted-foreground`}>
+            <Text class={`${TYPE.bodySmall} text-muted-foreground`} style={scaleUiRole("bodySmall")}>
               {currentExt()?.message ?? ""}
             </Text>
           </If>
@@ -127,7 +128,7 @@ export function ExtensionPrompt(props: {
                   >
                     <Text
                       class={`${isTouchCompact() ? TYPE.mobileUi : TYPE.bodySmall} text-foreground flex-1 min-w-0 truncate`}
-                      style={{ numberOfLines: 1 }}
+                      style={scaleUiRole(isTouchCompact() ? "mobileUi" : "bodySmall", { numberOfLines: 1 })}
                     >
                       {opt()}
                     </Text>
@@ -152,7 +153,7 @@ export function ExtensionPrompt(props: {
             multiline={currentExt()?.method === "editor"}
             readonly={!currentExt()?.enabled}
             onChange={(e) => draftValue.set(e.value)}
-            style={{ placeholderColor: token("muted-foreground") }}
+            style={{ ...scaleUiRole("bodySmall"), placeholderColor: token("muted-foreground") }}
             class={`w-full border-[0.5px] border-border/60 bg-composer px-3 py-2 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[130ms] ease-out motion-reduce:transition-none focus:border-ring/65 ${
               isTouchCompact() ? "rounded-[12px]" : "rounded-[10px]"
             } ${currentExt()?.method === "editor" ? "min-h-[84px]" : "h-[36px]"}`}
@@ -164,7 +165,7 @@ export function ExtensionPrompt(props: {
             <If when={Boolean(currentExt()?.status)}>
               <Text
                 class={`${TYPE.secondary} text-muted-foreground truncate`}
-                style={{ numberOfLines: 1 }}
+                style={scaleUiRole("secondary", { numberOfLines: 1 })}
               >
                 {currentExt()?.status ?? ""}
               </Text>
@@ -181,7 +182,7 @@ export function ExtensionPrompt(props: {
               }`}
               style={{ boxShadow: glassShadow() }}
             >
-              <Text class={`${TYPE.secondary} text-muted-foreground`}>
+              <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
                 {trSession("session-decline", undefined, props.host)}
               </Text>
             </BaseButton>
@@ -195,7 +196,7 @@ export function ExtensionPrompt(props: {
                   !currentExt()?.enabled ? "opacity-45" : "opacity-100"
                 }`}
               >
-                <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+                <Text class={`${TYPE.secondary} font-medium text-primary-foreground`} style={scaleUiRole("secondary")}>
                   {trSession("session-submit", undefined, props.host)}
                 </Text>
               </BaseButton>
@@ -210,7 +211,7 @@ export function ExtensionPrompt(props: {
                   !currentExt()?.enabled ? "opacity-45" : "opacity-100"
                 }`}
               >
-                <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+                <Text class={`${TYPE.secondary} font-medium text-primary-foreground`} style={scaleUiRole("secondary")}>
                   {trSession("session-submit", undefined, props.host)}
                 </Text>
               </BaseButton>

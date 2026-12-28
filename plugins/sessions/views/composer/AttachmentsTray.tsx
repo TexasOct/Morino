@@ -1,4 +1,4 @@
-import { Button, Dialog, glassShadow, Icon, isTouchCompact, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { Button, Dialog, glassShadow, Icon, isTouchCompact, MOTION_CLASS, scaleUiFont, scaleUiRole, Spinner, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { Image, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -87,7 +87,7 @@ export function AttachmentsTray(props: {
                         <Icon name="file-text" size={18} tintColor={token("icon")} />
                         <Text
                           class="max-w-full text-[9.5px] leading-[12px] text-muted-foreground text-center truncate"
-                          style={{ numberOfLines: 1 }}
+                          style={scaleUiFont(9.5, 12, { numberOfLines: 1 })}
                         >
                           {att().label}
                         </Text>
@@ -155,12 +155,12 @@ export function AttachmentsTray(props: {
         >
           <View class="w-full">
             <If when={Boolean(previewItem()?.failedMessage)}>
-              <Text class={`${TYPE.bodySmall} text-destructive`}>
+              <Text class={`${TYPE.bodySmall} text-destructive`} style={scaleUiRole("bodySmall")}>
                 {previewItem()?.failedMessage ?? ""}
               </Text>
             </If>
             <If when={!previewItem()?.failedMessage && Boolean(previewItem())}>
-              <Text class={`${TYPE.bodySmall} text-muted-foreground`}>
+              <Text class={`${TYPE.bodySmall} text-muted-foreground`} style={scaleUiRole("bodySmall")}>
                 {`${previewItem()!.mime} · ${previewItem()!.sizeText}`}
               </Text>
             </If>

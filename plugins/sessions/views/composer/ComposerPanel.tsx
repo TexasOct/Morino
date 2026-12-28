@@ -5,6 +5,7 @@ import {
   Icon,
   isTouchCompact,
   MOTION_CLASS,
+  scaleUiRole,
   Spinner,
   TYPE,
 } from "@morino/kit";
@@ -223,7 +224,6 @@ export function ComposerPanel(props: {
       c.extension ||
       c.selectors.connect ||
       c.permissions.length > 0 ||
-      c.queue.paused ||
       c.queue.cards.length > 0,
     );
   };
@@ -458,7 +458,7 @@ export function ComposerPanel(props: {
 
         <If when={props.composer()!.deferredHint}>
           <View class="flex-row items-center justify-between px-2 pt-1">
-            <Text class={`${TYPE.caption} text-muted-foreground`}>
+            <Text class={`${TYPE.caption} text-muted-foreground`} style={scaleUiRole("caption")}>
               {trSession("session-deferred-send-hint", undefined, props.host)}
             </Text>
           </View>
@@ -487,7 +487,7 @@ export function ComposerPanel(props: {
               <View class="flex-row items-center justify-between px-[16px] py-[8px] gap-2">
                 <Text
                   class={`${TYPE.mobileBarTitle} font-semibold text-foreground truncate`}
-                  style={{ numberOfLines: 1 }}
+                  style={scaleUiRole("mobileBarTitle", { numberOfLines: 1 })}
                 >
                   {trSession("composer-attachment-sheet-title", undefined, props.host)}
                 </Text>
@@ -516,10 +516,10 @@ export function ComposerPanel(props: {
                     <Icon name="layers" size={18} tintColor={token("icon-active")} />
                   </View>
                   <View class="flex-1 min-w-0 flex-col items-start gap-0.5">
-                    <Text class={`${TYPE.mobileUi} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
+                    <Text class={`${TYPE.mobileUi} font-medium text-foreground`} style={scaleUiRole("mobileUi", { numberOfLines: 1 })}>
                       {trSession("composer-attachment-photos", undefined, props.host)}
                     </Text>
-                    <Text class={`${TYPE.mobileMeta} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                    <Text class={`${TYPE.mobileMeta} text-muted-foreground`} style={scaleUiRole("mobileMeta", { numberOfLines: 1 })}>
                       {trSession("composer-attachment-photos-hint", undefined, props.host)}
                     </Text>
                   </View>
@@ -537,10 +537,10 @@ export function ComposerPanel(props: {
                     <Icon name="file-text" size={18} tintColor={token("icon-active")} />
                   </View>
                   <View class="flex-1 min-w-0 flex-col items-start gap-0.5">
-                    <Text class={`${TYPE.mobileUi} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
+                    <Text class={`${TYPE.mobileUi} font-medium text-foreground`} style={scaleUiRole("mobileUi", { numberOfLines: 1 })}>
                       {trSession("composer-attachment-files", undefined, props.host)}
                     </Text>
-                    <Text class={`${TYPE.mobileMeta} text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                    <Text class={`${TYPE.mobileMeta} text-muted-foreground`} style={scaleUiRole("mobileMeta", { numberOfLines: 1 })}>
                       {trSession("composer-attachment-files-hint", undefined, props.host)}
                     </Text>
                   </View>

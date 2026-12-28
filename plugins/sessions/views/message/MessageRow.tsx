@@ -1,4 +1,4 @@
-import { Icon, isTouchCompact, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { Icon, isTouchCompact, MOTION_CLASS, scaleUiFont, Spinner, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { cleanup, effect, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -14,7 +14,7 @@ import {
   SENDING_INDICATOR_DELAY_MS,
 } from "./motion";
 import { SectionView, UserAttachmentStrip } from "./SectionView";
-import { MESSAGE_STYLE } from "./styles";
+import { MESSAGE_STYLE, MOBILE_STREAM_TYPO } from "./styles";
 
 /** Right-aligned user prompt bubble with optional attachments, optimistic delivery state, and actions. */
 export function UserMessageRow(props: {
@@ -177,7 +177,7 @@ export function UserMessageRow(props: {
                   : "border-border/20"
             } ${
               isTouchCompact()
-                ? "rounded-tl-[20px] rounded-tr-[20px] rounded-bl-[20px] rounded-br-[6px] px-[14px] py-[9px]"
+                ? "rounded-tl-[18px] rounded-tr-[18px] rounded-bl-[18px] rounded-br-[6px] px-[13px] py-[8px]"
                 : "rounded-tl-[24px] rounded-tr-[24px] rounded-bl-[24px] rounded-br-[6px] px-[20px] py-[12px]"
             }`}
           >
@@ -186,10 +186,14 @@ export function UserMessageRow(props: {
                 <Text
                   class={
                     isTouchCompact()
-                      ? "text-[15.5px] leading-[22px] text-foreground"
+                      ? "text-[14px] leading-[20px] text-foreground"
                       : "text-[13.5px] leading-[21.6px] text-foreground"
                   }
-                  style={{ fontWeight: 480 }}
+                  style={scaleUiFont(
+                    isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.size : 13.5,
+                    isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.lineHeight : 21.6,
+                    { fontWeight: 480 },
+                  )}
                 >
                   {s().text}
                 </Text>
@@ -298,7 +302,7 @@ export function UserMessageRow(props: {
           </If>
           <If when={!isSending() && Boolean(props.row().sentAtText)}>
             <Text
-              class={`${isTouchCompact() ? "text-[12px] leading-[16px] text-muted-foreground/85" : `${TYPE.secondary} text-muted-foreground`}`}
+              class={`${isTouchCompact() ? "text-[11.5px] leading-[15px] text-muted-foreground/85" : `${TYPE.secondary} text-muted-foreground`}`}
               style={{ fontVariant: ["tabular-nums"] }}
             >
               {props.row().sentAtText ?? ""}

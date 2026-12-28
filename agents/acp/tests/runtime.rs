@@ -640,8 +640,31 @@ fn session_free_catalog_reads_what_acp_only_names_at_session_new() {
     );
     // ACP scopes thinking levels to the selected model, so the probe switches to
     // each advertised model and records only that model's own list.
-    // Enrichment is background work: the base catalog is returned first and
-    // the cached answer converges once per-model thinking levels arrive.
+    // Fast ACP agents return per-model thinking enrichment on the very first read.
+    assert_eq!(
+        first
+            .capabilities
+            .iter()
+            .find(|capability| capability.model.id == "model-a")
+            .map(|capability| {
+                capability
+                    .levels
+                    .iter()
+                    .map(ThinkingLevel::as_str)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+        ["balanced", "deep"],
+        "fast probe enrichment completes before returning the initial catalog"
+    );
+    assert!(
+        first.models.iter().all(|model| model.reasoning),
+        "a model with an advertised list declares reasoning on the first read"
+    );
+    assert_eq!(
+        catalog.cached_model_catalog(project.path()),
+        Some(first.clone())
+    );
     let mut enriched = first.clone();
     let deadline = Instant::now() + Duration::from_secs(3);
     while enriched
@@ -707,6 +730,10 @@ fn catalog_publishes_base_controls_before_slow_thinking_enrichment() {
         base.default.model.as_ref().map(|model| model.id.as_str()),
         Some("model-b")
     );
+    assert!(
+        catalog.cached_model_catalog(project.path()).is_none(),
+        "incomplete slow enrichment must not be exposed as a cached complete catalog"
+    );
     let current = base
         .capabilities
         .iter()
@@ -733,6 +760,10 @@ fn catalog_publishes_base_controls_before_slow_thinking_enrichment() {
     assert_eq!(
         model_a.levels,
         [ThinkingLevel::from("balanced"), ThinkingLevel::from("deep")]
+    );
+    assert_eq!(
+        catalog.cached_model_catalog(project.path()),
+        Some(full.clone())
     );
 }
 

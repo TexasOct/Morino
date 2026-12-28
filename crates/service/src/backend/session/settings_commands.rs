@@ -296,6 +296,17 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             .as_ref()
             .is_none_or(|profile| profile.capabilities().supports(Capability::ThinkingLevels));
         let prompt_waits_for_reads = self.prompt_waits_for_reads(&session.session);
+        let cached_catalog = self
+            .workspace_root(&session.workspace)
+            .ok()
+            .and_then(|root| {
+                self.state
+                    .services
+                    .runtime
+                    .session_catalog(&session.session)
+                    .ok()
+                    .and_then(|catalog| catalog.cached_model_catalog(&root))
+            });
         let resource = self
             .state
             .sessions
@@ -343,6 +354,24 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             ));
         }
         let mut next = resource.settings.clone();
+        if next.catalog_loaded
+            && let Some(fresh) = cached_catalog
+        {
+            next.models = fresh.models;
+            next.local_capabilities = fresh.capabilities;
+            next.local_default = Some(fresh.default);
+            next.catalog_options = fresh.session_options;
+            if !next.catalog_options.is_empty() {
+                next.local_options.retain(|change| {
+                    next.catalog_options
+                        .iter()
+                        .any(|option| option.id == change.id && option.accepts(&change.value))
+                });
+            }
+            if matches!(intent, SettingsIntent::Thinking(_)) {
+                next.sync_local_levels();
+            }
+        }
         let settings = &mut next;
         let option_only = matches!(&intent, SettingsIntent::Option(_));
         let result = match intent {

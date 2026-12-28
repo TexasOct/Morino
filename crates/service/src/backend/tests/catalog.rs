@@ -1,7 +1,9 @@
 use morino_agent_protocol::{
-    AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, ModelIdentity,
-    NativeSessionRef, RecordedSelection, SavedHistory, SavedOpening, SavedSession, ThinkingLevel,
+    AgentCatalog, AgentCatalogError, AvailableModel, CapturedHistory, ModelCapabilities,
+    ModelCatalog, ModelDefaults, ModelIdentity, NativeSessionRef, RecordedSelection, SavedHistory,
+    SavedOpening, SavedSession, ThinkingLevel,
 };
+use morino_api::commands::{CommandResult, ModelChoice, SettingsIntent, ThinkingChoice};
 use morino_domain::session::history::HistoryBatch;
 
 use super::*;
@@ -10,6 +12,8 @@ use super::*;
 struct MemoryCatalog {
     calls: Mutex<Vec<String>>,
     foreign: bool,
+    initial_catalog: Option<ModelCatalog>,
+    cached_catalog: Mutex<Option<ModelCatalog>>,
 }
 impl AgentCatalog for MemoryCatalog {
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
@@ -82,7 +86,13 @@ impl AgentCatalog for MemoryCatalog {
     }
     fn model_catalog(&self, _: &Path) -> Result<ModelCatalog, AgentCatalogError> {
         self.calls.lock().unwrap().push("models".into());
-        Ok(read_test_offline_settings())
+        Ok(self
+            .initial_catalog
+            .clone()
+            .unwrap_or_else(read_test_offline_settings))
+    }
+    fn cached_model_catalog(&self, _: &Path) -> Option<ModelCatalog> {
+        self.cached_catalog.lock().unwrap().clone()
     }
     fn read_captured(
         &self,
@@ -182,4 +192,164 @@ fn injected_catalog_cannot_adopt_a_foreign_opening_identity() {
             .is_none()
     );
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+}
+
+#[test]
+fn local_model_choice_adopts_completed_cached_model_catalog_enrichment() {
+    let orchestrator = AvailableModel {
+        provider: "agy".into(),
+        id: "orchestrator".into(),
+        name: "Orchestrator".into(),
+        reasoning: false,
+        metadata: Default::default(),
+    };
+    let helium_base = AvailableModel {
+        provider: "agy".into(),
+        id: "gemini-helium".into(),
+        name: "Gemini Helium".into(),
+        reasoning: false,
+        metadata: Default::default(),
+    };
+    let base_catalog = ModelCatalog {
+        models: vec![orchestrator.clone(), helium_base],
+        capabilities: vec![
+            ModelCapabilities {
+                model: orchestrator.identity(),
+                levels: vec![ThinkingLevel::Off],
+                default_thinking: ThinkingLevel::Off,
+                continuation_thinking: ThinkingLevel::Off,
+                virtual_model: false,
+            },
+            ModelCapabilities {
+                model: ModelIdentity::new("agy", "gemini-helium"),
+                levels: vec![ThinkingLevel::Off],
+                default_thinking: ThinkingLevel::Off,
+                continuation_thinking: ThinkingLevel::Off,
+                virtual_model: false,
+            },
+        ],
+        default: ModelDefaults {
+            model: Some(orchestrator.identity()),
+            thinking: None,
+        },
+        session_options: Vec::new(),
+    };
+    let helium_enriched = AvailableModel {
+        provider: "agy".into(),
+        id: "gemini-helium".into(),
+        name: "Gemini Helium".into(),
+        reasoning: true,
+        metadata: Default::default(),
+    };
+    let enriched_catalog = ModelCatalog {
+        models: vec![orchestrator.clone(), helium_enriched],
+        capabilities: vec![
+            ModelCapabilities {
+                model: orchestrator.identity(),
+                levels: vec![ThinkingLevel::Off],
+                default_thinking: ThinkingLevel::Off,
+                continuation_thinking: ThinkingLevel::Off,
+                virtual_model: false,
+            },
+            ModelCapabilities {
+                model: ModelIdentity::new("agy", "gemini-helium"),
+                levels: vec![
+                    ThinkingLevel::Low,
+                    ThinkingLevel::Medium,
+                    ThinkingLevel::High,
+                    ThinkingLevel::Xhigh,
+                ],
+                default_thinking: ThinkingLevel::High,
+                continuation_thinking: ThinkingLevel::High,
+                virtual_model: false,
+            },
+        ],
+        default: ModelDefaults {
+            model: Some(orchestrator.identity()),
+            thinking: None,
+        },
+        session_options: Vec::new(),
+    };
+    let catalog = Arc::new(MemoryCatalog {
+        initial_catalog: Some(base_catalog),
+        ..Default::default()
+    });
+    let mut h = harness_with_catalog_policy(None, None, None, Some(catalog.clone()));
+    let create = h
+        .backend
+        .command(Command::CreateSession {
+            workspace: h.workspace.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(key))) = create.try_poll().unwrap()
+    else {
+        panic!("expected created session");
+    };
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    h.worker.settle_opening();
+    assert!(
+        h.worker.state.sessions.sessions[&key.session]
+            .settings
+            .catalog_loaded
+    );
+
+    *catalog.cached_catalog.lock().unwrap() = Some(enriched_catalog);
+    let set_model = h
+        .backend
+        .command(Command::Settings {
+            session: key.clone(),
+            intent: SettingsIntent::Model(ModelChoice::new("agy", "gemini-helium")),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        set_model.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+
+    let snapshot = h.worker.session_snapshot(&key).expect("session snapshot");
+    let thinking = snapshot
+        .settings
+        .controls
+        .thinking
+        .expect("thinking control must appear after adopting cached enrichment");
+    assert!(thinking.enabled);
+    assert_eq!(thinking.value, "High");
+    assert_eq!(
+        thinking
+            .choices
+            .iter()
+            .map(|choice| choice.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Low", "Medium", "High", "Xhigh"]
+    );
+
+    let set_thinking = h
+        .backend
+        .command(Command::Settings {
+            session: key.clone(),
+            intent: SettingsIntent::Thinking(ThinkingChoice("xhigh".into())),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        set_thinking.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let snapshot = h.worker.session_snapshot(&key).expect("session snapshot");
+    assert_eq!(
+        snapshot.settings.controls.thinking.unwrap().value,
+        "Xhigh"
+    );
 }

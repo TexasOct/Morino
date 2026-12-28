@@ -962,6 +962,9 @@ impl Run {
     }
 
     fn pause_inputs(&mut self, reason: QueuePauseReason) {
+        if self.inputs.is_empty() {
+            return;
+        }
         if self.inputs.pause.is_some_and(|current| current != reason) {
             return;
         }
@@ -970,6 +973,9 @@ impl Run {
     }
 
     fn publish_queue_state(&mut self) {
+        if self.inputs.is_empty() && !self.inputs.held() {
+            self.inputs.pause = None;
+        }
         let state = QueueState::new(self.inputs.pause);
         if self.published_queue_state != Some(state) && self.queue.len() < CAPACITY {
             self.published_queue_state = Some(state);
@@ -1535,7 +1541,9 @@ impl AgentRuntimeHost for SessionHost {
             // Preserve the reserved Abort response even at ordinary pressure.
             // Cancel acceptance acknowledges transport dispatch without closing
             // the live turn or cancelling future turns.
-            run.inputs.pause = Some(QueuePauseReason::Cancelled);
+            if !run.inputs.is_empty() {
+                run.inputs.pause = Some(QueuePauseReason::Cancelled);
+            }
             let already_cancelling = run.active.last().copied().is_some_and(|active_id| {
                 matches!(
                     run.cancel_state,
@@ -1612,6 +1620,9 @@ impl AgentRuntimeHost for SessionHost {
                 run.active.push(id);
                 run.cancel_state = None;
                 run.streaming = true;
+                if run.inputs.pause.take().is_some() {
+                    run.publish_queue_state();
+                }
                 ResponsePayload::Prompt { queued: false }
             }
             SessionIntent::Prompt {
@@ -2925,6 +2936,87 @@ mod tests {
                     AgentEvent::Session(SessionEvent::AgentStart)
                 ))
             );
+            host.release(&session, 1);
+            host.stop(&session, Duration::from_secs(3));
+        }
+
+        #[test]
+        fn cancelled_turn_with_empty_queue_does_not_pause() {
+            let (mut host, session, _directory) = host("cancel");
+            host.send(&session, prompt("active", PromptDelivery::Now))
+                .unwrap();
+            let gate = host.dispatch_gate(&session, 1).unwrap();
+            gate.set_authority(
+                Some(host.run.as_ref().unwrap().controls.facts().revision),
+                true,
+            );
+            host.send(&session, SessionIntent::Abort).unwrap();
+            let events = until(&mut host, |host, _| {
+                host.run.as_ref().unwrap().active.is_empty()
+            });
+            assert_eq!(host.run.as_ref().unwrap().inputs.pause, None);
+            assert!(
+                !events.iter().any(|event| matches!(
+                    event.kind,
+                    AgentEvent::QueueStateChanged(state) if state.pause.is_some()
+                )),
+                "cancelling a turn with no queued items must not emit a paused queue state"
+            );
+
+            // Follow-up queued after cancelling an empty queue must dispatch immediately without getting stuck paused.
+            let queued = host
+                .send(&session, prompt("follow", PromptDelivery::FollowUp))
+                .unwrap();
+            let follow_events = until(&mut host, |_, events| {
+                events.iter().any(|event| {
+                    matches!(&event.kind, AgentEvent::PromptDispatched { receipt } if receipt == &queued)
+                })
+            });
+            assert!(follow_events.iter().any(|event| {
+                matches!(&event.kind, AgentEvent::PromptDispatched { receipt } if receipt == &queued)
+            }));
+            host.stop(&session, Duration::from_secs(3));
+        }
+
+        #[test]
+        fn clearing_last_paused_item_clears_pause_after_hold_release() {
+            let (mut host, session, _directory) = host("cancel");
+            host.send(&session, prompt("active", PromptDelivery::Now))
+                .unwrap();
+            host.send(&session, prompt("waiting", PromptDelivery::FollowUp))
+                .unwrap();
+            let gate = host.dispatch_gate(&session, 1).unwrap();
+            gate.set_authority(
+                Some(host.run.as_ref().unwrap().controls.facts().revision),
+                true,
+            );
+            host.send(&session, SessionIntent::Abort).unwrap();
+            until(&mut host, |host, _| {
+                host.run.as_ref().unwrap().active.is_empty()
+            });
+            assert_eq!(
+                host.run.as_ref().unwrap().inputs.pause,
+                Some(QueuePauseReason::Cancelled)
+            );
+
+            let hold = host.hold_dispatch(&session, 1).unwrap();
+            assert!(host.reserve(&session, 1));
+            let clear = host.send(&session, SessionIntent::ClearQueue).unwrap();
+            let events = host.poll();
+            assert_eq!(response(&events, &clear).cleared().follow_up, ["waiting"]);
+            assert_eq!(
+                host.run.as_ref().unwrap().inputs.pause,
+                Some(QueuePauseReason::Cancelled),
+                "pause stays preserved while backend rebuild hold is active"
+            );
+
+            drop(hold);
+            let cleared_events = host.poll();
+            assert_eq!(host.run.as_ref().unwrap().inputs.pause, None);
+            assert!(cleared_events.iter().any(|event| matches!(
+                event.kind,
+                AgentEvent::QueueStateChanged(state) if state.pause.is_none()
+            )));
             host.release(&session, 1);
             host.stop(&session, Duration::from_secs(3));
         }

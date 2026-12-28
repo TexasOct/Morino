@@ -617,6 +617,13 @@ impl AgentCatalog for DirectoryCatalog {
             .map_err(|e| e.as_catalog_error())?
             .model_catalog(workspace)
     }
+    fn cached_model_catalog(&self, workspace: &Path) -> Option<ModelCatalog> {
+        self.0
+            .registry
+            .catalog(self.1.as_ref().unwrap_or(&self.0.default_agent))
+            .ok()?
+            .cached_model_catalog(workspace)
+    }
     fn read_captured(
         &self,
         workspace: &Path,

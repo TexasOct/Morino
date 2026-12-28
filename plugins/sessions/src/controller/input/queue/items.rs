@@ -148,7 +148,12 @@ impl Items {
             .any(|o| o.blocked || !o.restored)
             || awaiting_snapshot;
         let capabilities = snapshot.input_capabilities.unwrap_or_default();
-        let pause_reason = snapshot.queue_state.and_then(|s| s.pause);
+        let has_items = !snapshot.queue.is_empty();
+        let pause_reason = if has_items {
+            snapshot.queue_state.and_then(|s| s.pause)
+        } else {
+            None
+        };
         let paused = pause_reason.is_some();
         let can_resume_cap = capabilities.queue_resume
             && !snapshot.settings.pending
@@ -1040,5 +1045,15 @@ mod tests {
         items.originals[0].terminal = false;
         items.prune(None);
         assert_eq!(items.originals.len(), 1);
+    }
+
+    #[test]
+    fn empty_queue_never_projects_paused_banner() {
+        let (backend, mut snapshot, _item) = fixture();
+        snapshot.queue.clear();
+        snapshot.queue_state = Some(QueueState::new(Some(QueuePauseReason::Cancelled)));
+        let view = Items::default().view(&snapshot, Some(&backend.service));
+        assert!(!view.paused);
+        assert_eq!(view.pause_reason, None);
     }
 }

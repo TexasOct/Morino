@@ -67,6 +67,10 @@ struct ProbeState {
 }
 
 const PROBE_RETRY: Duration = Duration::from_secs(60);
+/// Bounded wait after base catalog publish so fast ACP agents (e.g. `agy`,
+/// ~50ms total) return per-model thinking capabilities on the first read,
+/// while slow agents still return base controls well within 1s.
+const PROBE_INITIAL_ENRICH_WAIT: Duration = Duration::from_millis(350);
 
 impl Catalog {
     pub fn new(product: Product, mut config: AcpAgentConfig) -> Self {
@@ -420,20 +424,44 @@ impl AgentCatalog for Catalog {
     /// continues in the background and updates the same cache.
     fn model_catalog(&self, _: &Path) -> Result<ModelCatalog, AgentCatalogError> {
         let (lock, ready) = &*self.settings;
+        let mut spawned = false;
         loop {
             let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(probed) = &state.value {
-                let fresh_failure = probed.catalog.is_err() && probed.at.elapsed() < PROBE_RETRY;
-                if probed.catalog.is_ok() || fresh_failure {
+                if probed.catalog.is_ok() {
+                    if !probed.complete && state.running {
+                        let remaining =
+                            PROBE_INITIAL_ENRICH_WAIT.saturating_sub(probed.at.elapsed());
+                        if !remaining.is_zero() {
+                            let (guard, timeout) = ready
+                                .wait_timeout(state, remaining)
+                                .unwrap_or_else(|e| e.into_inner());
+                            if !timeout.timed_out() {
+                                continue;
+                            }
+                            return Ok(guard
+                                .value
+                                .as_ref()
+                                .and_then(|p| p.catalog.clone().ok())
+                                .unwrap_or_default());
+                        }
+                    }
                     return Ok(probed.catalog.clone().unwrap_or_default());
+                }
+                if probed.at.elapsed() < PROBE_RETRY {
+                    return Ok(ModelCatalog::default());
                 }
             }
             if state.running {
                 let _guard = ready.wait(state).unwrap_or_else(|e| e.into_inner());
                 continue;
             }
+            if spawned {
+                return Ok(ModelCatalog::default());
+            }
             state.running = true;
             state.value = None;
+            spawned = true;
             drop(state);
             let config = match self.process_config() {
                 Ok(config) => config,
@@ -472,37 +500,46 @@ impl AgentCatalog for Catalog {
                 let result = probe(config, &provider, auto_approve, publish);
                 let (lock, ready) = &*shared;
                 let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-                if let Err(error) = result {
-                    if state.value.is_none() {
-                        state.value = Some(Probed {
-                            catalog: Err(error.to_string()),
-                            complete: true,
-                            at: Instant::now(),
-                        });
-                    } else if let Some(probed) = state.value.as_mut() {
-                        // Keep the already-published base controls; only mark
-                        // enrichment finished so the failure is not reprobed.
-                        probed.complete = true;
-                        probed.at = Instant::now();
+                match result {
+                    Ok(catalog) => {
+                        if state.value.is_none() {
+                            state.value = Some(Probed {
+                                catalog: Ok(catalog),
+                                complete: true,
+                                at: Instant::now(),
+                            });
+                        } else if let Some(probed) = state.value.as_mut() {
+                            probed.complete = true;
+                        }
                     }
-                } else if let Some(probed) = state.value.as_mut() {
-                    probed.complete = true;
+                    Err(error) => {
+                        if state.value.is_none() {
+                            state.value = Some(Probed {
+                                catalog: Err(error.to_string()),
+                                complete: true,
+                                at: Instant::now(),
+                            });
+                        } else if let Some(probed) = state.value.as_mut() {
+                            // Keep the already-published base controls; only mark
+                            // enrichment finished so the failure is not reprobed.
+                            probed.complete = true;
+                            probed.at = Instant::now();
+                        }
+                    }
                 }
                 state.running = false;
                 ready.notify_all();
             });
-            // Return base controls as soon as the probe publishes them.
-            loop {
-                let state = lock.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(probed) = &state.value {
-                    return Ok(probed.catalog.clone().unwrap_or_default());
-                }
-                if !state.running {
-                    return Ok(ModelCatalog::default());
-                }
-                let _guard = ready.wait(state).unwrap_or_else(|e| e.into_inner());
-            }
         }
+    }
+    fn cached_model_catalog(&self, _: &Path) -> Option<ModelCatalog> {
+        let (lock, _) = &*self.settings;
+        let state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .value
+            .as_ref()
+            .filter(|probed| probed.complete)
+            .and_then(|probed| probed.catalog.clone().ok())
     }
     fn retained_history(
         &self,
@@ -699,10 +736,16 @@ fn probe(
 }
 
 /// What one probe session learned: the options `session/new` published and, per
-/// advertised model, the thinking levels the agent scopes to that model.
+/// advertised model, the thinking levels and default the agent scopes to that model.
+#[derive(Clone, Default)]
+struct ProbedThinking {
+    levels: Vec<ThinkingLevel>,
+    default: Option<ThinkingLevel>,
+}
+
 struct Inventory {
     response: NewSessionResponse,
-    levels: Vec<(String, Vec<ThinkingLevel>)>,
+    levels: Vec<(String, ProbedThinking)>,
 }
 
 /// The model select an agent advertises, flattened out of its groups.
@@ -763,13 +806,14 @@ fn select_choices(select: &SessionConfigSelect) -> Vec<&SessionConfigSelectOptio
     }
 }
 
-fn thought_levels(options: &[SessionConfigOption]) -> Vec<ThinkingLevel> {
+fn thought_levels(options: &[SessionConfigOption]) -> ProbedThinking {
     select_of(options, SessionConfigOptionCategory::ThoughtLevel)
-        .map(|select| {
-            select_choices(select)
+        .map(|select| ProbedThinking {
+            levels: select_choices(select)
                 .into_iter()
                 .map(|choice| ThinkingLevel::from(choice.value.to_string()))
-                .collect()
+                .collect(),
+            default: Some(ThinkingLevel::from(select.current_value.to_string())),
         })
         .unwrap_or_default()
 }
@@ -777,7 +821,7 @@ fn thought_levels(options: &[SessionConfigOption]) -> Vec<ThinkingLevel> {
 fn catalog_from_parts(
     provider: &str,
     response: &NewSessionResponse,
-    levels: &[(String, Vec<ThinkingLevel>)],
+    levels: &[(String, ProbedThinking)],
     auto_approve: Option<AutoApproveMode>,
 ) -> ModelCatalog {
     let inventory = Inventory {
@@ -808,8 +852,8 @@ fn catalog_from(provider: &str, inventory: &Inventory) -> ModelCatalog {
                         name: choice.name.clone(),
                         // A model with an advertised thinking list supports it; an
                         // empty list is the agent saying this one has none.
-                        reasoning: inventory.levels.iter().any(|(value, levels)| {
-                            value == &choice.value.to_string() && !levels.is_empty()
+                        reasoning: inventory.levels.iter().any(|(value, probed)| {
+                            value == &choice.value.to_string() && !probed.levels.is_empty()
                         }),
                         metadata: Default::default(),
                     })
@@ -828,11 +872,13 @@ fn catalog_from(provider: &str, inventory: &Inventory) -> ModelCatalog {
     let capabilities = models
         .iter()
         .map(|model| {
-            let advertised = inventory
+            let probed = inventory
                 .levels
                 .iter()
                 .find(|(value, _)| value == &model.id)
-                .map(|(_, levels)| levels.clone())
+                .map(|(_, probed)| probed);
+            let advertised = probed
+                .map(|probed| probed.levels.clone())
                 .unwrap_or_default();
             // A model that advertises no thinking list is stated as `off`, the
             // same contract the other adapters use for a model without reasoning:
@@ -842,10 +888,16 @@ fn catalog_from(provider: &str, inventory: &Inventory) -> ModelCatalog {
             } else {
                 (
                     advertised.clone(),
-                    current_thinking
-                        .as_ref()
+                    probed
+                        .and_then(|p| p.default.as_ref())
                         .filter(|level| advertised.contains(level))
                         .cloned()
+                        .or_else(|| {
+                            current_thinking
+                                .as_ref()
+                                .filter(|level| advertised.contains(level))
+                                .cloned()
+                        })
                         .or_else(|| advertised.first().cloned())
                         .unwrap_or(ThinkingLevel::Off),
                 )
@@ -1136,7 +1188,13 @@ mod tests {
                 }]
             }))
             .unwrap(),
-            levels: vec![("gemini".into(), vec![ThinkingLevel::from("high")])],
+            levels: vec![(
+                "gemini".into(),
+                ProbedThinking {
+                    levels: vec![ThinkingLevel::from("high")],
+                    default: Some(ThinkingLevel::from("high")),
+                },
+            )],
         };
         let catalog = catalog_from("agy", &inventory);
         let sonnet = ModelIdentity::new("agy", "sonnet");

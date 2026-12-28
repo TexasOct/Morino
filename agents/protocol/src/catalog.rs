@@ -220,6 +220,12 @@ pub trait AgentCatalog: Send + Sync {
         native: &NativeSessionRef,
     ) -> Result<SavedOpening, AgentCatalogError>;
     fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError>;
+    /// Non-blocking read of an already-cached model catalog, if this adapter
+    /// populates enrichment asynchronously after `model_catalog` returned.
+    /// Never spawns processes or performs blocking IO.
+    fn cached_model_catalog(&self, _workspace: &Path) -> Option<ModelCatalog> {
+        None
+    }
     /// Validate identity/workspace/format and decode this captured source only.
     /// Implementations must not re-open the transcript or run a legacy migrator.
     fn read_captured(

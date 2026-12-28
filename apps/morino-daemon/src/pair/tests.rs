@@ -58,6 +58,7 @@ fn spawn_test_daemon(
         backend_id: state.info().backend_id.clone(),
         epoch: state.info().epoch,
         hostname: Some("fedora-test".into()),
+        app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
     };
 
     let acceptor = UnixAcceptor::bind(&socket_path).unwrap();

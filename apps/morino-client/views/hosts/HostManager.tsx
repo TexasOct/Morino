@@ -15,56 +15,71 @@ import {
   findHostForTarget,
   isSubdialogPage,
   parseClientPairingSnapshot,
+  parseHostUpdateEnvelope,
   parsePairingEnvelope,
   parseProfileCatalog,
-  parseTransportEnvelope,
+  parseTransportsEnvelope,
+  parseTransportUpsertEnvelope,
   type ClientPairingSnapshot,
   type HostPage,
   type HostTarget,
+  type HostTransportEntryStatus,
+  type HostTransportsSnapshot,
+  type HostUpdateSnapshot,
   type PairedDevice,
   type PairingSession,
   type PairReturn,
   type PendingPair,
   type ProfileEntry,
-  type TransportSnapshot,
 } from "@/hosts/model";
 import { HostRail } from "@/hosts/HostRail";
 import { HostDetails } from "@/hosts/HostDetails";
 import {
   DevicesSubpage,
+  DirectConfigSubpage,
   ProjectsSubpage,
-  TransportSubpage,
-  type TransportSavePayload,
+  TransportEntrySubpage,
+  TransportsSubpage,
 } from "@/hosts/HostSubpages";
 import {
+  AddTransportDialogBody,
   EditProfileDialogBody,
   PairClientDialogBody,
   PairHostDialogBody,
   RemoveProfileDialogBody,
   RenameDialogBody,
+  TailscaleAuthDialogBody,
+  UpgradeHostDialogBody,
 } from "@/hosts/HostSubdialogs";
 
 const page = signal<HostPage>({ kind: "details", target: { kind: "local" } });
 const selectedTarget = signal<HostTarget>({ kind: "local" });
 const showArchived = signal(false);
 const profiles = signal<ProfileEntry[] | null>(null);
+const localColor = signal<string | null>(null);
 const profileRevision = signal(0);
 const busy = signal(false);
 const error = signal<string | null>(null);
 
+// Per-host SWR caches with monotonic sequence guards against out-of-order responses.
+const transportsByHost = signal<Record<string, HostTransportsSnapshot>>({});
+const devicesByHost = signal<Record<string, PairedDevice[]>>({});
+const updateByHost = signal<Record<string, HostUpdateSnapshot>>({});
+const reqSeq = new Map<string, number>();
+
 const pairingSession = signal<PairingSession | null>(null);
 const pairingPending = signal<PendingPair | null>(null);
-const pairingDevices = signal<PairedDevice[]>([]);
 const pairingRemaining = signal(0);
 const pairingTotal = signal(180);
 const pairingTarget = signal<HostTarget | null>(null);
-const transportSnapshot = signal<TransportSnapshot | null>(null);
+
 const transportSaving = signal(false);
 const transportError = signal<string | null>(null);
 const probingLatency = signal(false);
 
 const clientPairing = signal<ClientPairingSnapshot>({
   discovering: false,
+  permissionState: "waiting",
   hosts: [],
   waitingHost: null,
   completedHost: null,
@@ -72,16 +87,25 @@ const clientPairing = signal<ClientPairingSnapshot>({
 });
 const clientDeviceName = signal("");
 
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pairPollTimer: ReturnType<typeof setInterval> | null = null;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 let clientPollTimer: ReturnType<typeof setInterval> | null = null;
-let latencyTimer: ReturnType<typeof setInterval> | null = null;
+let updatePollTimer: ReturnType<typeof setInterval> | null = null;
 let latencySpinTimer: ReturnType<typeof setTimeout> | null = null;
+let pairPollInFlight = false;
+let updatePollInFlight = false;
+let lastRouteSyncSeq = -1;
+
+function nextSeq(slot: string): number {
+  const next = (reqSeq.get(slot) ?? 0) + 1;
+  reqSeq.set(slot, next);
+  return next;
+}
 
 function stopTimers() {
-  if (pollTimer !== null) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+  if (pairPollTimer !== null) {
+    clearInterval(pairPollTimer);
+    pairPollTimer = null;
   }
   if (countdownTimer !== null) {
     clearInterval(countdownTimer);
@@ -91,14 +115,16 @@ function stopTimers() {
     clearInterval(clientPollTimer);
     clientPollTimer = null;
   }
-  if (latencyTimer !== null) {
-    clearInterval(latencyTimer);
-    latencyTimer = null;
+  if (updatePollTimer !== null) {
+    clearInterval(updatePollTimer);
+    updatePollTimer = null;
   }
   if (latencySpinTimer !== null) {
     clearTimeout(latencySpinTimer);
     latencySpinTimer = null;
   }
+  pairPollInFlight = false;
+  updatePollInFlight = false;
 }
 
 function probeLatency() {
@@ -137,34 +163,68 @@ function hostDisplayName(target: HostTarget): string {
   return t("navigator-host-remote");
 }
 
-function loadProfiles() {
+function setHostTransports(key: string, snap: HostTransportsSnapshot) {
+  transportsByHost.set({ ...transportsByHost(), [key]: snap });
+}
+
+function setHostDevices(key: string, devices: PairedDevice[]) {
+  devicesByHost.set({ ...devicesByHost(), [key]: devices });
+}
+
+function setHostUpdate(key: string, snap: HostUpdateSnapshot) {
+  updateByHost.set({ ...updateByHost(), [key]: snap });
+}
+
+async function loadProfiles() {
+  const seq = nextSeq("profiles");
   try {
-    const parsed = parseProfileCatalog(MorinoHosts.loadProfiles());
+    const parsed = parseProfileCatalog(await MorinoHosts.loadProfiles());
+    if (reqSeq.get("profiles") !== seq) return;
     if (parsed.ok) {
       profileRevision.set(parsed.revision);
+      localColor.set(parsed.localColor);
       profiles.set(parsed.profiles);
       error.set(null);
     } else {
       profiles.set(null);
     }
   } catch {
-    profiles.set(null);
+    if (reqSeq.get("profiles") === seq) profiles.set(null);
   }
 }
 
-function refreshPairingStatus(target: HostTarget) {
+async function refreshTransports(target: HostTarget) {
   const key = hostKeyFor(target);
   if (!key) return;
   const host = findHostForTarget(workspace(), target);
   if (!host?.connected || !host.canManagePairing) return;
+  const seq = nextSeq(`transports:${key}`);
   try {
-    const parsed = parsePairingEnvelope(MorinoHosts.pairingStatus(key));
+    const parsed = parseTransportsEnvelope(await MorinoHosts.transportsGet(key));
+    if (reqSeq.get(`transports:${key}`) !== seq) return;
+    if (parsed.ok && parsed.transports) {
+      setHostTransports(key, parsed.transports);
+      transportError.set(null);
+    } else if (parsed.error) {
+      transportError.set(parsed.error);
+    }
+  } catch {
+    // Keep cached snapshot.
+  }
+}
+
+async function refreshPairingStatus(target: HostTarget) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  const host = findHostForTarget(workspace(), target);
+  if (!host?.connected || !host.canManagePairing) return;
+  const seq = nextSeq(`pairing:${key}`);
+  try {
+    const parsed = parsePairingEnvelope(await MorinoHosts.pairingStatus(key));
+    if (reqSeq.get(`pairing:${key}`) !== seq) return;
     if (parsed.ok && parsed.status) {
-      pairingDevices.set(parsed.status.devices);
+      setHostDevices(key, parsed.status.devices);
       pairingPending.set(parsed.status.pending);
-      if (parsed.status.transport) {
-        transportSnapshot.set(parsed.status.transport);
-      }
       if (parsed.status.active) {
         pairingSession.set(parsed.status.active);
         pairingRemaining.set(parsed.status.active.expiresInSecs);
@@ -174,55 +234,202 @@ function refreshPairingStatus(target: HostTarget) {
       }
     }
   } catch {
-    // Keep last status in offline/test harnesses.
+    // Keep cached snapshot.
   }
 }
 
-function refreshTransport(target: HostTarget) {
+async function refreshUpdateStatus(target: HostTarget) {
   const key = hostKeyFor(target);
   if (!key) return;
   const host = findHostForTarget(workspace(), target);
-  if (!host?.connected || !host.canManagePairing) {
-    transportSnapshot.set(null);
-    return;
-  }
+  if (!host?.connected) return;
+  const seq = nextSeq(`update:${key}`);
   try {
-    const parsed = parseTransportEnvelope(MorinoHosts.pairingTransportGet(key));
-    if (parsed.ok && parsed.transport) {
-      transportSnapshot.set(parsed.transport);
-      transportError.set(null);
-    } else if (parsed.error) {
-      transportError.set(parsed.error);
+    const parsed = parseHostUpdateEnvelope(await MorinoHosts.hostUpdateStatus(key));
+    if (reqSeq.get(`update:${key}`) !== seq) return;
+    if (parsed.ok && parsed.update) {
+      setHostUpdate(key, parsed.update);
     }
   } catch {
-    // Keep last snapshot in offline/test harnesses.
+    // Keep cached snapshot.
   }
 }
 
-function handleSaveTransport(target: HostTarget, payload: TransportSavePayload) {
+async function handleCheckUpdate(target: HostTarget) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  const prev = updateByHost()[key];
+  if (prev) {
+    setHostUpdate(key, { ...prev, state: { state: "checking" } });
+  }
+  try {
+    const parsed = parseHostUpdateEnvelope(await MorinoHosts.hostUpdateCheck(key));
+    if (parsed.ok && parsed.update) {
+      setHostUpdate(key, parsed.update);
+      if (parsed.update.state.state === "up_to_date") {
+        void dispatch({ type: "ShowToast", message: t("navigator-host-update-up-to-date"), level: "info" });
+      }
+    } else if (parsed.error) {
+      void dispatch({ type: "ShowToast", message: parsed.error, level: "error" });
+    }
+  } catch {
+    void dispatch({ type: "ShowToast", message: t("navigator-host-update-failed"), level: "error" });
+  }
+}
+
+async function handleApplyUpdate(target: HostTarget, targetVersion: string) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  busy.set(true);
+  error.set(null);
+  try {
+    const parsed = parseHostUpdateEnvelope(await MorinoHosts.hostUpdateApply(key, targetVersion));
+    if (parsed.ok && parsed.update) {
+      setHostUpdate(key, parsed.update);
+      dismissSubdialog();
+    } else {
+      error.set(parsed.error ?? t("navigator-host-update-failed"));
+    }
+  } catch {
+    error.set(t("navigator-host-update-failed"));
+  } finally {
+    busy.set(false);
+  }
+}
+
+async function handleDirectSet(target: HostTarget, payload: { enabled?: boolean; advertiseHosts?: string[] }) {
   const key = hostKeyFor(target);
   if (!key) return;
   transportSaving.set(true);
   transportError.set(null);
   try {
-    const parsed = parseTransportEnvelope(
-      MorinoHosts.pairingTransportSet(key, JSON.stringify(payload)),
+    const parsed = parseTransportsEnvelope(
+      await MorinoHosts.transportDirectSet(key, JSON.stringify(payload)),
     );
-    if (parsed.ok && parsed.transport) {
-      transportSnapshot.set(parsed.transport);
-      loadProfiles();
-      refreshPairingStatus(target);
-      if (parsed.syncError) {
-        transportError.set(parsed.syncError);
-      } else {
-        void dispatch({
-          type: "ShowToast",
-          message: t("navigator-transport-updated"),
-          level: "info",
-        });
-      }
+    if (parsed.ok && parsed.transports) {
+      setHostTransports(key, parsed.transports);
+      void dispatch({ type: "ShowToast", message: t("navigator-transport-channel-updated"), level: "info" });
     } else {
       transportError.set(parsed.error ?? t("navigator-transport-unavailable"));
+    }
+  } catch {
+    transportError.set(t("navigator-transport-unavailable"));
+  } finally {
+    transportSaving.set(false);
+  }
+}
+
+async function handleTransportUpsert(target: HostTarget, payload: Record<string, unknown>, returnToPair?: boolean) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  transportSaving.set(true);
+  error.set(null);
+  try {
+    const parsed = parseTransportUpsertEnvelope(
+      await MorinoHosts.transportUpsert(key, JSON.stringify(payload)),
+    );
+    if (parsed.ok && parsed.transports) {
+      setHostTransports(key, parsed.transports);
+      void dispatch({ type: "ShowToast", message: t("navigator-transport-channel-updated"), level: "info" });
+      if (returnToPair) {
+        void beginHostPairing(target, "details");
+      } else {
+        page.set({ kind: "host_transports", target });
+      }
+    } else {
+      error.set(parsed.error ?? t("navigator-transport-unavailable"));
+    }
+  } catch {
+    error.set(t("navigator-transport-unavailable"));
+  } finally {
+    transportSaving.set(false);
+  }
+}
+
+async function handleTransportUpdate(target: HostTarget, payload: Record<string, unknown>) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  transportSaving.set(true);
+  transportError.set(null);
+  try {
+    const parsed = parseTransportsEnvelope(
+      await MorinoHosts.transportUpdate(key, JSON.stringify(payload)),
+    );
+    if (parsed.ok && parsed.transports) {
+      setHostTransports(key, parsed.transports);
+      void dispatch({ type: "ShowToast", message: t("navigator-transport-channel-updated"), level: "info" });
+    } else {
+      transportError.set(parsed.error ?? t("navigator-transport-unavailable"));
+    }
+  } catch {
+    transportError.set(t("navigator-transport-unavailable"));
+  } finally {
+    transportSaving.set(false);
+  }
+}
+
+async function handleTransportRemove(target: HostTarget, endpointId: string) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  transportSaving.set(true);
+  transportError.set(null);
+  try {
+    const parsed = parseTransportsEnvelope(await MorinoHosts.transportRemove(key, endpointId));
+    if (parsed.ok && parsed.transports) {
+      setHostTransports(key, parsed.transports);
+      void dispatch({ type: "ShowToast", message: t("navigator-transport-channel-removed"), level: "info" });
+      page.set({ kind: "host_transports", target });
+    } else {
+      transportError.set(parsed.error ?? t("navigator-transport-unavailable"));
+    }
+  } catch {
+    transportError.set(t("navigator-transport-unavailable"));
+  } finally {
+    transportSaving.set(false);
+  }
+}
+
+async function handleMovePriority(target: HostTarget, entry: HostTransportEntryStatus, direction: -1 | 1) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  const snap = transportsByHost()[key];
+  if (!snap) return;
+  const sorted = snap.transports
+    .slice()
+    .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+  const idx = sorted.findIndex((item) => item.id === entry.id);
+  const swapIdx = idx + direction;
+  if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) return;
+  if (sorted[idx]!.managedByEnv || sorted[swapIdx]!.managedByEnv) return;
+  const reordered = sorted.slice();
+  const moved = reordered[idx]!;
+  reordered[idx] = reordered[swapIdx]!;
+  reordered[swapIdx] = moved;
+  const updates = reordered
+    .map((item, position) => ({ item, nextPriority: (position + 1) * 10 }))
+    .filter(({ item, nextPriority }) => !item.managedByEnv && item.priority !== nextPriority);
+  if (updates.length === 0) return;
+
+  transportSaving.set(true);
+  transportError.set(null);
+  try {
+    let latest: HostTransportsSnapshot | null = null;
+    for (const { item, nextPriority } of updates) {
+      const parsed = parseTransportsEnvelope(
+        await MorinoHosts.transportUpdate(
+          key,
+          JSON.stringify({ endpointId: item.id, priority: nextPriority }),
+        ),
+      );
+      if (!parsed.ok || !parsed.transports) {
+        transportError.set(parsed.error ?? t("navigator-transport-unavailable"));
+        break;
+      }
+      latest = parsed.transports;
+    }
+    if (latest) {
+      setHostTransports(key, latest);
+      void dispatch({ type: "ShowToast", message: t("navigator-transport-channel-updated"), level: "info" });
     }
   } catch {
     transportError.set(t("navigator-transport-unavailable"));
@@ -240,16 +447,13 @@ function cancelActivePairing() {
   if (active && target) {
     const key = hostKeyFor(target);
     if (key) {
-      try {
-        MorinoHosts.pairingCancel(key);
-      } catch {
-        // Safe cleanup.
-      }
+      // Fire-and-forget async cancel; never blocks UI thread.
+      void MorinoHosts.pairingCancel(key).catch(() => {});
     }
   }
 }
 
-function beginHostPairing(target: HostTarget, returnTo: PairReturn) {
+async function beginHostPairing(target: HostTarget, returnTo: PairReturn) {
   const key = hostKeyFor(target);
   if (!key) return;
   error.set(null);
@@ -258,12 +462,12 @@ function beginHostPairing(target: HostTarget, returnTo: PairReturn) {
   busy.set(true);
   page.set({ kind: "pairHost", target, returnTo });
   try {
-    const parsed = parsePairingEnvelope(MorinoHosts.pairingBegin(key));
+    const parsed = parsePairingEnvelope(await MorinoHosts.pairingBegin(key));
     if (parsed.ok && parsed.session) {
       pairingSession.set(parsed.session);
       pairingRemaining.set(parsed.session.expiresInSecs);
       pairingTotal.set(Math.max(1, parsed.session.expiresInSecs));
-      refreshPairingStatus(target);
+      void refreshTransports(target);
     } else {
       error.set(parsed.error ?? t("navigator-pair-unavailable"));
     }
@@ -283,6 +487,7 @@ function startClientPairing() {
   } catch {
     clientPairing.set({
       discovering: false,
+      permissionState: "waiting",
       hosts: [],
       waitingHost: null,
       completedHost: null,
@@ -312,37 +517,44 @@ function dismissSubdialog() {
     } catch {
       // Safe cleanup.
     }
-    if (isCompactLayout()) {
-      page.set({ kind: "list" });
+    page.set(isCompactLayout() ? { kind: "list" } : { kind: "details", target: selectedTarget() });
+    return;
+  }
+  if (current.kind === "addTransport") {
+    if (current.returnToPair) {
+      void beginHostPairing(current.target, "details");
     } else {
-      page.set({ kind: "details", target: selectedTarget() });
+      page.set({ kind: "host_transports", target: current.target });
     }
+    return;
+  }
+  if (current.kind === "tailscaleAuth") {
+    page.set({ kind: "host_transports", target: current.target });
     return;
   }
   if (current.kind === "name") {
-    if (current.projectId !== null) {
-      page.set({ kind: "projects", target: current.target });
-    } else {
-      page.set({ kind: "details", target: current.target });
-    }
+    page.set(
+      current.projectId !== null
+        ? { kind: "projects", target: current.target }
+        : { kind: "details", target: current.target },
+    );
     return;
   }
-  if (current.kind === "edit" || current.kind === "remove") {
-    if (isCompactLayout()) {
-      page.set({ kind: "list" });
-    } else {
-      page.set({ kind: "details", target: selectedTarget() });
-    }
+  if (current.kind === "edit" || current.kind === "remove" || current.kind === "upgradeHost") {
+    page.set(isCompactLayout() ? { kind: "list" } : { kind: "details", target: selectedTarget() });
   }
 }
 
 function subdialogTitle(p: HostPage): string {
   switch (p.kind) {
     case "pairHost": return t("navigator-pair-new-device");
-    case "pairClient": return t("navigator-pair-with-host");
-    case "transport": return t("navigator-transport-title");
+    case "pairClient": return t("navigator-host-add");
+    case "addTransport": return t("navigator-transport-add");
+    case "tailscaleAuth":
+      return t(p.scope === "host" ? "navigator-transport-ts-auth-host-title" : "navigator-transport-ts-auth-client-title");
     case "edit": return t("navigator-host-edit");
     case "remove": return t("navigator-host-delete");
+    case "upgradeHost": return t("navigator-host-upgrade-title");
     case "name": return t(p.projectId ? "navigator-rename-project" : "navigator-host-name");
     default: return t("navigator-host-manage");
   }
@@ -368,6 +580,16 @@ registerHostManagerEscapeHandler(() => {
   return true;
 });
 
+function isDetailSubpage(p: HostPage): boolean {
+  return (
+    p.kind === "devices" ||
+    p.kind === "projects" ||
+    p.kind === "host_transports" ||
+    p.kind === "direct_config" ||
+    p.kind === "transport_entry"
+  );
+}
+
 export function HostManager() {
   const open = () => hostManagerOpen();
   useOcclusion("host-manager", open);
@@ -388,34 +610,30 @@ export function HostManager() {
         cancelled = true;
       };
     }
+    // 0ms SWR open: paint immediately from snapshot, hydrate asynchronously.
     queueMicrotask(() => {
       if (cancelled) return;
       selectedTarget.set({ kind: "local" });
       showArchived.set(false);
       error.set(null);
+      transportError.set(null);
+      lastRouteSyncSeq = workspace().routeSyncSeq ?? 0;
       page.set(compact ? { kind: "list" } : { kind: "details", target: { kind: "local" } });
-      loadProfiles();
+      void loadProfiles();
       probeLatency();
-      refreshPairingStatus({ kind: "local" });
-      refreshTransport({ kind: "local" });
+      void refreshUpdateStatus({ kind: "local" });
     });
 
     stopTimers();
-    latencyTimer = setInterval(() => {
-      if (!open()) return;
-      probeLatency();
-    }, 3000);
-    pollTimer = setInterval(() => {
-      if (!open()) return;
+    // Only poll pairing status when an active pairHost session is open (with in-flight guard).
+    pairPollTimer = setInterval(() => {
+      if (!open() || pairPollInFlight) return;
       const current = page();
-      if (
-        current.kind === "pairHost" ||
-        current.kind === "devices" ||
-        current.kind === "details" ||
-        current.kind === "transport"
-      ) {
-        refreshPairingStatus(current.target);
-      }
+      if (current.kind !== "pairHost") return;
+      pairPollInFlight = true;
+      void refreshPairingStatus(current.target).finally(() => {
+        pairPollInFlight = false;
+      });
     }, 1500);
     countdownTimer = setInterval(() => {
       if (!open() || pairingSession() === null) return;
@@ -435,10 +653,51 @@ export function HostManager() {
         // Ignore in offline test harnesses.
       }
     }, 200);
+    // Poll update status only while an active async check/download/install/restart is in flight.
+    updatePollTimer = setInterval(() => {
+      if (!open() || updatePollInFlight) return;
+      const tgt = selectedTarget();
+      const key = hostKeyFor(tgt);
+      if (!key) return;
+      const cur = updateByHost()[key];
+      const st = cur?.state.state;
+      if (st !== "checking" && st !== "downloading" && st !== "installing" && st !== "restarting") {
+        return;
+      }
+      updatePollInFlight = true;
+      void refreshUpdateStatus(tgt)
+        .then(() => {
+          const next = updateByHost()[key];
+          const nextState = next?.state;
+          if (!nextState) return;
+          if (st === "checking" && nextState.state === "up_to_date") {
+            void dispatch({ type: "ShowToast", message: t("navigator-host-update-up-to-date"), level: "info" });
+          } else if (nextState.state === "failed") {
+            void dispatch({
+              type: "ShowToast",
+              message: nextState.message || t("navigator-host-update-failed"),
+              level: "error",
+            });
+          }
+        })
+        .finally(() => {
+          updatePollInFlight = false;
+        });
+    }, 500);
     return () => {
       cancelled = true;
       stopTimers();
     };
+  });
+
+  // Event-driven route sync refresh (replaces unconditional 1500ms background polling).
+  effect(() => {
+    const seq = workspace().routeSyncSeq ?? 0;
+    if (!open() || seq === lastRouteSyncSeq) return;
+    lastRouteSyncSeq = seq;
+    const tgt = selectedTarget();
+    void refreshTransports(tgt);
+    void refreshPairingStatus(tgt);
   });
 
   const selectTarget = (target: HostTarget) => {
@@ -448,8 +707,7 @@ export function HostManager() {
     transportError.set(null);
     page.set({ kind: "details", target });
     probeLatency();
-    refreshPairingStatus(target);
-    refreshTransport(target);
+    void refreshUpdateStatus(target);
   };
 
   const handleConnect = (hostKeyOrProfileId: string) => {
@@ -460,27 +718,35 @@ export function HostManager() {
     }
   };
 
-  const handleDisconnect = (profileId: string) => {
-    try {
-      MorinoHosts.disconnectHost(profileId);
-    } catch {
-      // Ignore in offline test harnesses.
-    }
-  };
-
-  const handleSaveProfile = (profile: ProfileEntry, label: string, address: string) => {
+  const handleSaveHostEdit = async (target: HostTarget, profile: ProfileEntry | null, nextName: string, nextColor: string) => {
     busy.set(true);
     error.set(null);
     try {
-      const parsed = parseProfileCatalog(
-        MorinoHosts.editProfile(profileRevision(), profile.id, label, address),
-      );
-      if (parsed.ok) {
-        profileRevision.set(parsed.revision);
-        profiles.set(parsed.profiles);
+      if (profile === null) {
+        const catalogRes = parseProfileCatalog(await MorinoHosts.editLocalColor(nextColor));
+        if (catalogRes.ok) {
+          profileRevision.set(catalogRes.revision);
+          localColor.set(catalogRes.localColor);
+          profiles.set(catalogRes.profiles);
+        }
+        const host = findHostForTarget(workspace(), target);
+        const currentName = host?.hostname || host?.label || "";
+        if (host?.canEditHostName && nextName && nextName !== currentName) {
+          await MorinoHosts.renameHost(host.key, nextName);
+        }
         dismissSubdialog();
       } else {
-        error.set(parsed.error ?? t("navigator-host-profiles-unavailable"));
+        const parsed = parseProfileCatalog(
+          await MorinoHosts.editHostAppearance(profile.id, nextName, nextColor),
+        );
+        if (parsed.ok) {
+          profileRevision.set(parsed.revision);
+          localColor.set(parsed.localColor);
+          profiles.set(parsed.profiles);
+          dismissSubdialog();
+        } else {
+          error.set(parsed.error ?? t("navigator-host-profiles-unavailable"));
+        }
       }
     } catch {
       error.set(t("navigator-host-profiles-unavailable"));
@@ -489,13 +755,14 @@ export function HostManager() {
     }
   };
 
-  const handleDeleteProfile = (profile: ProfileEntry) => {
+  const handleDeleteProfile = async (profile: ProfileEntry) => {
     busy.set(true);
     error.set(null);
     try {
-      const parsed = parseProfileCatalog(MorinoHosts.deleteProfile(profileRevision(), profile.id));
+      const parsed = parseProfileCatalog(await MorinoHosts.deleteProfile(profileRevision(), profile.id));
       if (parsed.ok) {
         profileRevision.set(parsed.revision);
+        localColor.set(parsed.localColor);
         profiles.set(parsed.profiles);
         const sel = selectedTarget();
         if (sel.kind === "remote" && sel.profileId === profile.id) {
@@ -512,15 +779,15 @@ export function HostManager() {
     }
   };
 
-  const handleRenameSubmit = (target: HostTarget, projectId: string | null, nextName: string) => {
+  const handleRenameSubmit = async (target: HostTarget, projectId: string | null, nextName: string) => {
     const key = hostKeyFor(target);
     if (!key) return;
     busy.set(true);
     error.set(null);
     try {
       const raw = projectId
-        ? MorinoHosts.renameHostProject(key, projectId, nextName)
-        : MorinoHosts.renameHost(key, nextName);
+        ? await MorinoHosts.renameHostProject(key, projectId, nextName)
+        : await MorinoHosts.renameHost(key, nextName);
       const parsed = JSON.parse(raw) as { ok?: boolean; error?: string };
       if (parsed.ok) {
         dismissSubdialog();
@@ -534,13 +801,13 @@ export function HostManager() {
     }
   };
 
-  const handleArchiveProject = (target: HostTarget, project: ProjectSummary, archived: boolean) => {
+  const handleArchiveProject = async (target: HostTarget, project: ProjectSummary, archived: boolean) => {
     const key = hostKeyFor(target);
     if (!key) return;
     busy.set(true);
     try {
       const parsed = JSON.parse(
-        MorinoHosts.archiveHostProject(key, project.id, archived),
+        await MorinoHosts.archiveHostProject(key, project.id, archived),
       ) as { ok?: boolean; error?: string };
       if (!parsed.ok) {
         error.set(parsed.error ?? t("navigator-host-observation-unavailable"));
@@ -552,29 +819,188 @@ export function HostManager() {
     }
   };
 
-  const isDetailSubpage = () => {
-    const p = page();
-    return p.kind === "devices" || p.kind === "projects" || p.kind === "transport";
-  };
-
   const subpageTarget = (): HostTarget => {
     const p = page();
-    if (
-      p.kind === "devices" ||
-      p.kind === "projects" ||
-      p.kind === "details" ||
-      p.kind === "transport"
-    ) {
-      return p.target;
-    }
+    if ("target" in p && p.target) return p.target;
     return selectedTarget();
   };
 
-  const roleHeaderLabel = () => {
-    const tgt = selectedTarget();
-    if (tgt.kind === "local") return t("navigator-host-local");
-    if (tgt.kind === "attached") return t("navigator-host-attached");
-    return t("navigator-host-remote");
+  const currentTransports = (): HostTransportsSnapshot | null => {
+    const key = hostKeyFor(subpageTarget());
+    return key ? (transportsByHost()[key] ?? null) : null;
+  };
+
+  const currentDevices = (): PairedDevice[] => {
+    const key = hostKeyFor(subpageTarget());
+    return key ? (devicesByHost()[key] ?? []) : [];
+  };
+
+  const currentUpdate = (): HostUpdateSnapshot | null => {
+    const key = hostKeyFor(subpageTarget());
+    return key ? (updateByHost()[key] ?? null) : null;
+  };
+
+  const currentHostSummary = () => findHostForTarget(workspace(), subpageTarget());
+
+  const handleBackNavigation = () => {
+    const p = page();
+    if (isSubdialogPage(p)) {
+      dismissSubdialog();
+    } else if (p.kind === "direct_config" || p.kind === "transport_entry") {
+      page.set({ kind: "host_transports", target: p.target });
+    } else if (p.kind === "devices" || p.kind === "projects" || p.kind === "host_transports") {
+      page.set({ kind: "details", target: p.target });
+    } else {
+      page.set({ kind: "list" });
+    }
+  };
+
+  const backLabel = () => {
+    const p = page();
+    if (p.kind === "direct_config" || p.kind === "transport_entry") {
+      return t("navigator-transport-channels-title");
+    }
+    return hostDisplayName(subpageTarget());
+  };
+
+  const renderMainContent = () => {
+    const p = page();
+    if (p.kind === "devices") {
+      return (
+        <DevicesSubpage
+          snapshot={workspace}
+          target={subpageTarget}
+          devices={currentDevices}
+          blocked={busy}
+          onPair={(tgt, returnTo) => void beginHostPairing(tgt, returnTo)}
+          onRevoke={(deviceId) => {
+            const key = hostKeyFor(subpageTarget());
+            if (!key) return;
+            void MorinoHosts.pairingRevoke(key, deviceId).then((ok) => {
+              if (ok) {
+                void dispatch({ type: "ShowToast", message: t("navigator-pair-device-revoked"), level: "info" });
+                void refreshPairingStatus(subpageTarget());
+              }
+            });
+          }}
+        />
+      );
+    }
+    if (p.kind === "projects") {
+      return (
+        <ProjectsSubpage
+          snapshot={workspace}
+          target={subpageTarget}
+          showArchived={showArchived}
+          setShowArchived={(next) => showArchived.set(next)}
+          blocked={busy}
+          onAddProject={() => {
+            const hostKey = hostKeyFor(subpageTarget());
+            closeAll();
+            openAddProjectDialog(hostKey);
+          }}
+          onRenameProject={(tgt, project) => {
+            error.set(null);
+            page.set({ kind: "name", target: tgt, projectId: project.id, currentName: project.title });
+          }}
+          onArchiveProject={(tgt, project, archived) => void handleArchiveProject(tgt, project, archived)}
+        />
+      );
+    }
+    if (p.kind === "host_transports") {
+      return (
+        <TransportsSubpage
+          snapshot={currentTransports}
+          host={currentHostSummary}
+          blocked={() => busy() || transportSaving()}
+          error={transportError}
+          onAddChannel={() => {
+            error.set(null);
+            page.set({ kind: "addTransport", target: subpageTarget() });
+          }}
+          onOpenDirect={() => {
+            transportError.set(null);
+            page.set({ kind: "direct_config", target: subpageTarget() });
+          }}
+          onOpenEntry={(endpointId) => {
+            transportError.set(null);
+            page.set({ kind: "transport_entry", target: subpageTarget(), endpointId });
+          }}
+          onToggleDirect={(enabled) => void handleDirectSet(subpageTarget(), { enabled })}
+          onToggleEntry={(entry, enabled) =>
+            void handleTransportUpdate(subpageTarget(), { endpointId: entry.id, enabled })
+          }
+        />
+      );
+    }
+    if (p.kind === "direct_config") {
+      return (
+        <DirectConfigSubpage
+          hostKey={() => hostKeyFor(subpageTarget()) ?? ""}
+          snapshot={currentTransports}
+          saving={transportSaving}
+          error={transportError}
+          onToggleDirect={(enabled) => void handleDirectSet(subpageTarget(), { enabled })}
+          onSaveAdvertise={(hosts) => void handleDirectSet(subpageTarget(), { advertiseHosts: hosts })}
+        />
+      );
+    }
+    if (p.kind === "transport_entry") {
+      return (
+        <TransportEntrySubpage
+          snapshot={currentTransports}
+          host={currentHostSummary}
+          endpointId={() => p.endpointId}
+          saving={transportSaving}
+          error={transportError}
+          onUpdateEntry={(payload) => void handleTransportUpdate(subpageTarget(), payload)}
+          onMovePriority={(entry, dir) => void handleMovePriority(subpageTarget(), entry, dir)}
+          onDeleteEntry={(endpointId) => void handleTransportRemove(subpageTarget(), endpointId)}
+          onOpenTailscaleAuth={(scope, authUrl) => {
+            page.set({ kind: "tailscaleAuth", target: subpageTarget(), scope, authUrl });
+          }}
+        />
+      );
+    }
+    return (
+      <HostDetails
+        snapshot={workspace}
+        target={subpageTarget}
+        profiles={profiles}
+        update={currentUpdate}
+        probingLatency={probingLatency}
+        onProbeLatency={handleProbeLatency}
+        blocked={busy}
+        onPair={(tgt, returnTo) => void beginHostPairing(tgt, returnTo)}
+        onOpenTransports={(tgt) => {
+          transportError.set(null);
+          void refreshTransports(tgt);
+          page.set({ kind: "host_transports", target: tgt });
+        }}
+        onOpenDevices={(tgt) => {
+          void refreshPairingStatus(tgt);
+          page.set({ kind: "devices", target: tgt });
+        }}
+        onOpenProjects={(tgt) => {
+          showArchived.set(false);
+          page.set({ kind: "projects", target: tgt });
+        }}
+        onCheckUpdate={(tgt) => void handleCheckUpdate(tgt)}
+        onOpenUpgrade={(tgt, targetVersion) => {
+          error.set(null);
+          page.set({ kind: "upgradeHost", target: tgt, targetVersion });
+        }}
+        onConnect={handleConnect}
+        onEditHost={(tgt, prof) => {
+          error.set(null);
+          page.set({ kind: "edit", target: tgt, profile: prof });
+        }}
+        onRemoveProfile={(prof) => {
+          error.set(null);
+          page.set({ kind: "remove", profile: prof });
+        }}
+      />
+    );
   };
 
   const renderSubdialogContent = (p: HostPage) => {
@@ -583,18 +1009,17 @@ export function HostManager() {
         <PairHostDialogBody
           session={pairingSession}
           pending={pairingPending}
-          transport={transportSnapshot}
+          transports={currentTransports}
           remainingSecs={pairingRemaining}
           totalSecs={pairingTotal}
           error={error}
           busy={busy}
-          onOpenTransport={() => {
+          onAddRelay={() => {
             cancelActivePairing();
-            transportError.set(null);
-            refreshTransport(p.target);
-            page.set({ kind: "transport", target: p.target });
+            error.set(null);
+            page.set({ kind: "addTransport", target: p.target, returnToPair: true });
           }}
-          onRegenerate={() => beginHostPairing(p.target, p.returnTo)}
+          onRegenerate={() => void beginHostPairing(p.target, p.returnTo)}
           onCopyLink={() => {
             const uri = pairingSession()?.pairUri;
             if (uri) {
@@ -606,14 +1031,10 @@ export function HostManager() {
             const key = hostKeyFor(p.target);
             if (!key) return;
             busy.set(true);
-            try {
-              MorinoHosts.pairingDecide(key, reqId, approve);
-              refreshPairingStatus(p.target);
-            } finally {
-              busy.set(false);
-            }
+            void MorinoHosts.pairingDecide(key, reqId, approve)
+              .then(() => refreshPairingStatus(p.target))
+              .finally(() => busy.set(false));
           }}
-          onCancel={dismissSubdialog}
         />
       );
     }
@@ -623,13 +1044,6 @@ export function HostManager() {
           state={clientPairing}
           deviceName={clientDeviceName}
           setDeviceName={(v) => clientDeviceName.set(v)}
-          onDiscover={() => {
-            try {
-              clientPairing.set(parseClientPairingSnapshot(MorinoHosts.clientPairingDiscover()));
-            } catch {
-              // Ignore in offline test harnesses.
-            }
-          }}
           onSubmitCode={(pin, code) => {
             try {
               const res = JSON.parse(
@@ -658,13 +1072,41 @@ export function HostManager() {
         />
       );
     }
+    if (p.kind === "addTransport") {
+      return (
+        <AddTransportDialogBody
+          existing={() => currentTransports()?.transports ?? []}
+          busy={transportSaving}
+          error={error}
+          onSubmit={(payload) => void handleTransportUpsert(p.target, {
+            label: payload.label,
+            enabled: true,
+            standbyPolicy: { mode: "auto" },
+            config: payload.config,
+          }, p.returnToPair)}
+          onCancel={dismissSubdialog}
+        />
+      );
+    }
+    if (p.kind === "tailscaleAuth") {
+      return (
+        <TailscaleAuthDialogBody
+          authUrl={p.authUrl}
+          onCancel={dismissSubdialog}
+        />
+      );
+    }
     if (p.kind === "edit") {
+      const host = findHostForTarget(workspace(), p.target);
+      const isLocal = p.profile === null;
       return (
         <EditProfileDialogBody
-          profile={p.profile}
+          initialName={p.profile ? p.profile.label : hostDisplayName(p.target)}
+          initialColor={p.profile ? p.profile.color : (localColor() ?? host?.color ?? "preset:green")}
+          canEditName={isLocal ? host?.canEditHostName === true : true}
           busy={busy}
           error={error}
-          onSave={(label, address) => handleSaveProfile(p.profile, label, address)}
+          onSave={(nextName, nextColor) => void handleSaveHostEdit(p.target, p.profile, nextName, nextColor)}
           onCancel={dismissSubdialog}
         />
       );
@@ -675,7 +1117,25 @@ export function HostManager() {
           profile={p.profile}
           busy={busy}
           error={error}
-          onConfirm={() => handleDeleteProfile(p.profile)}
+          onConfirm={() => void handleDeleteProfile(p.profile)}
+          onCancel={dismissSubdialog}
+        />
+      );
+    }
+    if (p.kind === "upgradeHost") {
+      const host = findHostForTarget(workspace(), p.target);
+      const upd = currentUpdate();
+      return (
+        <UpgradeHostDialogBody
+          hostName={hostDisplayName(p.target)}
+          currentVersion={upd?.currentVersion || host?.appVersion || ""}
+          targetVersion={p.targetVersion}
+          installMode={upd?.installMode || host?.installMode || "external"}
+          canUpgrade={upd?.canUpgrade ?? host?.canUpgrade === true}
+          isRemote={p.target.kind === "remote"}
+          busy={busy}
+          error={error}
+          onConfirm={() => void handleApplyUpdate(p.target, p.targetVersion)}
           onCancel={dismissSubdialog}
         />
       );
@@ -687,7 +1147,7 @@ export function HostManager() {
           initialValue={p.currentName}
           busy={busy}
           error={error}
-          onSave={(nextName) => handleRenameSubmit(p.target, p.projectId, nextName)}
+          onSave={(nextName) => void handleRenameSubmit(p.target, p.projectId, nextName)}
           onCancel={dismissSubdialog}
         />
       );
@@ -714,7 +1174,7 @@ export function HostManager() {
       backdropClass={platform.desktop ? "bg-black/25" : "bg-black/45"}
       class={
         isCompactLayout()
-          ? "mt-auto mx-0 flex-col w-full max-w-full h-[80%] max-h-[92%] overflow-hidden rounded-t-[24px] rounded-b-none border-t border-border/60 bg-popover shadow-xl"
+          ? "mt-auto mx-0 flex-col w-full max-w-full h-[84%] max-h-[92%] overflow-hidden rounded-t-[24px] rounded-b-none border-t border-border/60 bg-popover shadow-xl"
           : "m-auto flex-col w-[760px] max-w-full h-[560px] max-h-full overflow-hidden rounded-[18px] border border-border/60 bg-popover shadow-xl"
       }
     >
@@ -736,17 +1196,8 @@ export function HostManager() {
                     testID="host-subpage-back"
                     disabled={busy()}
                     accessibilityLabel={t("navigator-host-back")}
-                    onPress={() => {
-                      const p = page();
-                      if (isSubdialogPage(p)) {
-                        dismissSubdialog();
-                      } else if (p.kind === "devices" || p.kind === "projects" || p.kind === "transport") {
-                        page.set({ kind: "details", target: p.target });
-                      } else {
-                        page.set({ kind: "list" });
-                      }
-                    }}
-                    class={`h-11 w-11 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
+                    onPress={handleBackNavigation}
+                    class={`h-10 w-10 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                   >
                     <Icon name="chevron-left" size={18} tintColor={token("icon-active")} />
                   </BaseButton>
@@ -764,7 +1215,7 @@ export function HostManager() {
                     disabled={busy()}
                     accessibilityLabel={t("navigator-host-add")}
                     onPress={startClientPairing}
-                    class={`h-11 w-11 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
+                    class={`h-10 w-10 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                   >
                     <Icon name="plus" size={18} tintColor={token("icon-active")} />
                   </BaseButton>
@@ -774,7 +1225,7 @@ export function HostManager() {
                   disabled={busy()}
                   accessibilityLabel={t("navigator-host-manager-close")}
                   onPress={closeAll}
-                  class={`h-11 w-11 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
+                  class={`h-10 w-10 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
                 >
                   <Icon name="close" size={18} tintColor={token("icon")} />
                 </BaseButton>
@@ -784,90 +1235,20 @@ export function HostManager() {
                   <HostRail
                     snapshot={workspace}
                     selected={selectedTarget}
+                    localColor={localColor}
                     profiles={profiles}
                     blocked={busy}
                     onSelect={selectTarget}
                     onAddHost={startClientPairing}
-                    onReloadProfiles={loadProfiles}
-                    onPair={beginHostPairing}
+                    onReloadProfiles={() => void loadProfiles()}
+                    onPair={(tgt, returnTo) => void beginHostPairing(tgt, returnTo)}
                     onConnect={handleConnect}
-                    onDisconnect={handleDisconnect}
-                    onEdit={(prof) => { error.set(null); page.set({ kind: "edit", profile: prof }); }}
+                    onEdit={(tgt, prof) => { error.set(null); page.set({ kind: "edit", target: tgt, profile: prof }); }}
                     onRemove={(prof) => { error.set(null); page.set({ kind: "remove", profile: prof }); }}
                   />
                 </If>
-                <If when={page().kind === "details"}>
-                  <HostDetails
-                    snapshot={workspace}
-                    target={subpageTarget}
-                    profiles={profiles}
-                    deviceCount={() => pairingDevices().length}
-                    transport={transportSnapshot}
-                    probingLatency={probingLatency}
-                    onProbeLatency={handleProbeLatency}
-                    blocked={busy}
-                    onPair={beginHostPairing}
-                    onOpenTransport={(tgt) => {
-                      transportError.set(null);
-                      refreshTransport(tgt);
-                      page.set({ kind: "transport", target: tgt });
-                    }}
-                    onOpenDevices={(tgt) => { refreshPairingStatus(tgt); page.set({ kind: "devices", target: tgt }); }}
-                    onOpenProjects={(tgt) => { showArchived.set(false); page.set({ kind: "projects", target: tgt }); }}
-                    onConnect={handleConnect}
-                    onDisconnect={handleDisconnect}
-                    onEditProfile={(prof) => { error.set(null); page.set({ kind: "edit", profile: prof }); }}
-                    onRemoveProfile={(prof) => { error.set(null); page.set({ kind: "remove", profile: prof }); }}
-                    onRenameHost={(tgt, currentName) => {
-                      error.set(null);
-                      page.set({ kind: "name", target: tgt, projectId: null, currentName });
-                    }}
-                  />
-                </If>
-                <If when={page().kind === "transport"}>
-                  <TransportSubpage
-                    target={subpageTarget}
-                    snapshot={transportSnapshot}
-                    deviceCount={() => pairingDevices().length}
-                    saving={transportSaving}
-                    error={transportError}
-                    onSave={(payload) => handleSaveTransport(subpageTarget(), payload)}
-                  />
-                </If>
-                <If when={page().kind === "projects"}>
-                  <ProjectsSubpage
-                    snapshot={workspace}
-                    target={subpageTarget}
-                    showArchived={showArchived}
-                    setShowArchived={(next) => showArchived.set(next)}
-                    blocked={busy}
-                    onAddProject={() => {
-                      const hostKey = hostKeyFor(subpageTarget());
-                      closeAll();
-                      openAddProjectDialog(hostKey);
-                    }}
-                    onRenameProject={(tgt, project) => {
-                      error.set(null);
-                      page.set({ kind: "name", target: tgt, projectId: project.id, currentName: project.title });
-                    }}
-                    onArchiveProject={handleArchiveProject}
-                  />
-                </If>
-                <If when={page().kind === "devices"}>
-                  <DevicesSubpage
-                    snapshot={workspace}
-                    target={subpageTarget}
-                    devices={pairingDevices}
-                    blocked={busy}
-                    onPair={beginHostPairing}
-                    onRevoke={(deviceId) => {
-                      const key = hostKeyFor(subpageTarget());
-                      if (!key) return;
-                      MorinoHosts.pairingRevoke(key, deviceId);
-                      void dispatch({ type: "ShowToast", message: t("navigator-pair-device-revoked"), level: "info" });
-                      refreshPairingStatus(subpageTarget());
-                    }}
-                  />
+                <If when={page().kind !== "list" && !isSubdialogPage(page())}>
+                  {renderMainContent()}
                 </If>
                 <If when={isSubdialogPage(page())}>
                   {renderSubdialogContent(page())}
@@ -877,191 +1258,117 @@ export function HostManager() {
           }
         >
           <View class="relative flex-1 w-full h-full min-h-0">
-          {/* Desktop Master–Detail Workbench (760 × 560) + layered sub-dialog overlay */}
-          <View class="flex-row w-[760px] max-w-full h-[560px] max-h-full">
-            {/* Left host rail (224px) */}
-            <View class="flex-col flex-none w-[224px] h-full min-h-0 bg-shell border-r border-border/35">
-              <View class="flex-row flex-none items-center gap-2 px-4 pt-3.5 pb-2.5">
-                <Icon name="server" size={13.5} tintColor={token("icon")} />
-                <Text class={`${TYPE.workspace} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
-                  {t("navigator-host-manage")}
-                </Text>
-                <BaseButton
-                  testID="host-manager-add"
-                  disabled={busy()}
-                  accessibilityLabel={t("navigator-host-add")}
-                  onPress={startClientPairing}
-                  class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
-                >
-                  <Icon name="plus" size={13} tintColor={token("icon-active")} />
-                </BaseButton>
-              </View>
-              <Scroll class="flex-1 min-h-0" contentClass="flex-col pb-3">
-                <HostRail
-                  snapshot={workspace}
-                  selected={selectedTarget}
-                  profiles={profiles}
-                  blocked={busy}
-                  onSelect={selectTarget}
-                  onAddHost={startClientPairing}
-                  onReloadProfiles={loadProfiles}
-                  onPair={beginHostPairing}
-                  onConnect={handleConnect}
-                  onDisconnect={handleDisconnect}
-                  onEdit={(prof) => { error.set(null); page.set({ kind: "edit", profile: prof }); }}
-                  onRemove={(prof) => { error.set(null); page.set({ kind: "remove", profile: prof }); }}
-                />
-              </Scroll>
-            </View>
-
-            {/* Right detail pane */}
-            <View class="flex-col flex-1 min-w-0 min-h-0 h-full">
-              <View class="flex-row flex-none items-center justify-between gap-2 h-[46px] pl-[18px] pr-[14px] border-b border-border/35">
-                <If
-                  when={isDetailSubpage()}
-                  else={
-                    <Text class={`${TYPE.secondary} font-medium text-muted-foreground flex-1`} style={{ numberOfLines: 1 }}>
-                      {`${roleHeaderLabel()} · ${hostDisplayName(subpageTarget())}`}
-                    </Text>
-                  }
-                >
-                  <BaseButton
-                    testID="host-subpage-back"
-                    disabled={busy()}
-                    accessibilityLabel={t("navigator-host-back")}
-                    onPress={() => page.set({ kind: "details", target: subpageTarget() })}
-                    class={`h-7 -ml-1.5 px-2.5 flex-row items-center gap-1 rounded-full hover:bg-foreground/6 ${MOTION_CLASS.button}`}
-                  >
-                    <Icon name="chevron-left" size={13} tintColor={token("icon")} />
-                    <Text class={`${TYPE.secondary} font-medium text-muted-foreground`} style={{ numberOfLines: 1 }}>
-                      {hostDisplayName(subpageTarget())}
-                    </Text>
-                  </BaseButton>
-                </If>
-                <BaseButton
-                  testID="host-manager-close"
-                  disabled={busy()}
-                  accessibilityLabel={t("navigator-host-manager-close")}
-                  onPress={closeAll}
-                  class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
-                >
-                  <Icon name="close" size={13} tintColor={token("icon")} />
-                </BaseButton>
-              </View>
-
-              <Scroll class="flex-1 min-h-0" contentClass="flex-col px-5 py-4 gap-4">
-                <If when={busy()}>
-                  <View class="flex-row items-center gap-2 rounded-[10px] bg-inset/60 px-3 py-2">
-                    <Spinner size={13} tintColor={token("icon")} />
-                    <Text class={`${TYPE.secondary} text-muted-foreground`}>
-                      {t("navigator-host-profiles-pending")}
-                    </Text>
-                  </View>
-                </If>
-                <If when={page().kind === "devices"}>
-                  <DevicesSubpage
-                    snapshot={workspace}
-                    target={subpageTarget}
-                    devices={pairingDevices}
-                    blocked={busy}
-                    onPair={beginHostPairing}
-                    onRevoke={(deviceId) => {
-                      const key = hostKeyFor(subpageTarget());
-                      if (!key) return;
-                      MorinoHosts.pairingRevoke(key, deviceId);
-                      void dispatch({ type: "ShowToast", message: t("navigator-pair-device-revoked"), level: "info" });
-                      refreshPairingStatus(subpageTarget());
-                    }}
-                  />
-                </If>
-                <If when={page().kind === "projects"}>
-                  <ProjectsSubpage
-                    snapshot={workspace}
-                    target={subpageTarget}
-                    showArchived={showArchived}
-                    setShowArchived={(next) => showArchived.set(next)}
-                    blocked={busy}
-                    onAddProject={() => {
-                      const hostKey = hostKeyFor(subpageTarget());
-                      closeAll();
-                      openAddProjectDialog(hostKey);
-                    }}
-                    onRenameProject={(tgt, project) => {
-                      error.set(null);
-                      page.set({ kind: "name", target: tgt, projectId: project.id, currentName: project.title });
-                    }}
-                    onArchiveProject={handleArchiveProject}
-                  />
-                </If>
-                <If when={page().kind === "transport"}>
-                  <TransportSubpage
-                    target={subpageTarget}
-                    snapshot={transportSnapshot}
-                    deviceCount={() => pairingDevices().length}
-                    saving={transportSaving}
-                    error={transportError}
-                    onSave={(payload) => handleSaveTransport(subpageTarget(), payload)}
-                  />
-                </If>
-                <If when={page().kind !== "devices" && page().kind !== "projects" && page().kind !== "transport"}>
-                  <HostDetails
-                    snapshot={workspace}
-                    target={subpageTarget}
-                    profiles={profiles}
-                    deviceCount={() => pairingDevices().length}
-                    transport={transportSnapshot}
-                    probingLatency={probingLatency}
-                    onProbeLatency={handleProbeLatency}
-                    blocked={busy}
-                    onPair={beginHostPairing}
-                    onOpenTransport={(tgt) => {
-                      transportError.set(null);
-                      refreshTransport(tgt);
-                      page.set({ kind: "transport", target: tgt });
-                    }}
-                    onOpenDevices={(tgt) => { refreshPairingStatus(tgt); page.set({ kind: "devices", target: tgt }); }}
-                    onOpenProjects={(tgt) => { showArchived.set(false); page.set({ kind: "projects", target: tgt }); }}
-                    onConnect={handleConnect}
-                    onDisconnect={handleDisconnect}
-                    onEditProfile={(prof) => { error.set(null); page.set({ kind: "edit", profile: prof }); }}
-                    onRemoveProfile={(prof) => { error.set(null); page.set({ kind: "remove", profile: prof }); }}
-                    onRenameHost={(tgt, currentName) => {
-                      error.set(null);
-                      page.set({ kind: "name", target: tgt, projectId: null, currentName });
-                    }}
-                  />
-                </If>
-              </Scroll>
-            </View>
-          </View>
-
-          {/* Layered sub-dialog overlay over the desktop workbench */}
-          <If when={isSubdialogPage(page())}>
-            <View class="absolute inset-0 items-center justify-center rounded-[18px]">
-              <BaseButton
-                accessibilityLabel={t("common-cancel")}
-                onPress={() => { if (!busy()) dismissSubdialog(); }}
-                class={`absolute inset-0 rounded-[18px] ${platform.desktop ? "bg-black/25" : "bg-black/45"}`}
-              />
-              <View class="relative w-[420px] max-w-[92%] rounded-[16px] border border-border/60 bg-popover p-[18px] shadow-xl gap-3">
-                <View class="flex-row items-center justify-between gap-2">
-                  <Text class={`${TYPE.heading} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
-                    {subdialogTitle(page())}
+            {/* Desktop Master–Detail Workbench (760 × 560) + layered sub-dialog overlay */}
+            <View class="flex-row w-[760px] max-w-full h-[560px] max-h-full">
+              {/* Left host rail (224px) */}
+              <View class="flex-col flex-none w-[224px] h-full min-h-0 bg-shell border-r border-border/35">
+                <View class="flex-row flex-none items-center gap-2 px-4 pt-3.5 pb-2.5">
+                  <Icon name="server" size={13.5} tintColor={token("icon")} />
+                  <Text class={`${TYPE.workspace} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
+                    {t("navigator-host-manage")}
                   </Text>
                   <BaseButton
-                    testID={page().kind === "pairHost" ? "host-pairing-cancel" : "host-subdialog-close"}
+                    testID="host-manager-add"
                     disabled={busy()}
-                    accessibilityLabel={t("common-cancel")}
-                    onPress={dismissSubdialog}
+                    accessibilityLabel={t("navigator-host-add")}
+                    onPress={startClientPairing}
+                    class={`h-[26px] w-[26px] items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
+                  >
+                    <Icon name="plus" size={13} tintColor={token("icon-active")} />
+                  </BaseButton>
+                </View>
+                <Scroll class="flex-1 min-h-0" contentClass="flex-col pb-3">
+                  <HostRail
+                    snapshot={workspace}
+                    selected={selectedTarget}
+                    localColor={localColor}
+                    profiles={profiles}
+                    blocked={busy}
+                    onSelect={selectTarget}
+                    onAddHost={startClientPairing}
+                    onReloadProfiles={() => void loadProfiles()}
+                    onPair={(tgt, returnTo) => void beginHostPairing(tgt, returnTo)}
+                    onConnect={handleConnect}
+                    onEdit={(tgt, prof) => { error.set(null); page.set({ kind: "edit", target: tgt, profile: prof }); }}
+                    onRemove={(prof) => { error.set(null); page.set({ kind: "remove", profile: prof }); }}
+                  />
+                </Scroll>
+              </View>
+
+              {/* Right detail pane: borderless header, NO duplicate host label on details */}
+              <View class="flex-col flex-1 min-w-0 min-h-0 h-full bg-popover">
+                <View class="flex-row flex-none items-center justify-between gap-2 h-[42px] pl-[18px] pr-[14px]">
+                  <If
+                    when={isDetailSubpage(page())}
+                    else={<View class="flex-1" />}
+                  >
+                    <BaseButton
+                      testID="host-subpage-back"
+                      disabled={busy()}
+                      accessibilityLabel={t("navigator-host-back")}
+                      onPress={handleBackNavigation}
+                      class={`h-7 -ml-1.5 px-2.5 flex-row items-center gap-1 rounded-full hover:bg-foreground/6 ${MOTION_CLASS.button}`}
+                    >
+                      <Icon name="chevron-left" size={13} tintColor={token("icon")} />
+                      <Text class={`${TYPE.secondary} font-medium text-muted-foreground`} style={{ numberOfLines: 1 }}>
+                        {backLabel()}
+                      </Text>
+                    </BaseButton>
+                  </If>
+                  <BaseButton
+                    testID="host-manager-close"
+                    disabled={busy()}
+                    accessibilityLabel={t("navigator-host-manager-close")}
+                    onPress={closeAll}
                     class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
                   >
                     <Icon name="close" size={13} tintColor={token("icon")} />
                   </BaseButton>
                 </View>
-                {renderSubdialogContent(page())}
+
+                <Scroll class="flex-1 min-h-0" contentClass="flex-col px-5 pt-1 pb-5 gap-4">
+                  <If when={busy() && !isSubdialogPage(page())}>
+                    <View class="flex-row items-center gap-2 rounded-[10px] bg-inset/60 px-3 py-2">
+                      <Spinner size={13} tintColor={token("icon")} />
+                      <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                        {t("navigator-host-profiles-pending")}
+                      </Text>
+                    </View>
+                  </If>
+                  {renderMainContent()}
+                </Scroll>
               </View>
             </View>
-          </If>
+
+            {/* Layered sub-dialog overlay over the desktop workbench */}
+            <If when={isSubdialogPage(page())}>
+              <View class="absolute inset-0 items-center justify-center rounded-[18px]">
+                <BaseButton
+                  accessibilityLabel={t("common-cancel")}
+                  onPress={() => { if (!busy()) dismissSubdialog(); }}
+                  class={`absolute inset-0 rounded-[18px] ${platform.desktop ? "bg-black/25" : "bg-black/45"}`}
+                />
+                <View class="relative w-[420px] max-w-[92%] max-h-[92%] flex-col rounded-[16px] border border-border/60 bg-popover p-[18px] shadow-xl gap-3">
+                  <View class="flex-row flex-none items-center justify-between gap-2">
+                    <Text class={`${TYPE.heading} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+                      {subdialogTitle(page())}
+                    </Text>
+                    <BaseButton
+                      testID={page().kind === "pairHost" ? "host-pairing-cancel" : "host-subdialog-close"}
+                      disabled={busy()}
+                      accessibilityLabel={t("common-cancel")}
+                      onPress={dismissSubdialog}
+                      class={`h-7 w-7 items-center justify-center rounded-full hover:bg-foreground/10 ${MOTION_CLASS.iconButton}`}
+                    >
+                      <Icon name="close" size={13} tintColor={token("icon")} />
+                    </BaseButton>
+                  </View>
+                  <Scroll class="min-h-0" contentClass="flex-col gap-3">
+                    {renderSubdialogContent(page())}
+                  </Scroll>
+                </View>
+              </View>
+            </If>
           </View>
         </If>
       </View>

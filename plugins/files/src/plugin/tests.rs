@@ -81,6 +81,7 @@ fn test_requests() -> Arc<Requests> {
             backend_id: "files-plugin".to_owned(),
             epoch: Epoch(1),
             hostname: None,
+            app_version: None,
         },
     ))
 }
@@ -123,6 +124,8 @@ impl FilesWorkspaceOwner for TestOwner {
                 capabilities: WireCapabilities::catalog(),
                 can_manage_host: true,
                 can_manage_pairing: true,
+                route_revision: 0,
+                host_info: Default::default(),
             },
         )
     }

@@ -337,15 +337,39 @@ impl Routing {
                         | wire::pairing::OPERATION_PAIRING_DECIDE
                         | wire::pairing::OPERATION_PAIRING_CANCEL
                         | wire::pairing::OPERATION_PAIRING_REVOKE
-                        | wire::pairing::OPERATION_PAIRING_TRANSPORT_GET
-                        | wire::pairing::OPERATION_PAIRING_TRANSPORT_SET
+                        | wire::pairing::OPERATION_TRANSPORTS_GET
+                        | wire::pairing::OPERATION_TRANSPORT_DIRECT_SET
+                        | wire::pairing::OPERATION_TRANSPORT_UPSERT
+                        | wire::pairing::OPERATION_TRANSPORT_UPDATE
+                        | wire::pairing::OPERATION_TRANSPORT_REMOVE
+                        | wire::pairing::OPERATION_DEVICE_ROUTES_GET
+                        | wire::pairing::OPERATION_DEVICE_ROUTES_OBSERVE
+                        | wire::host_update::OPERATION_HOST_UPDATE_STATUS
+                        | wire::host_update::OPERATION_HOST_UPDATE_CHECK
+                        | wire::host_update::OPERATION_HOST_UPDATE_APPLY
+                        | wire::host_update::OPERATION_HOST_UPDATE_OBSERVE
                 )
             {
                 immediate.send_failed(
                     request.id,
                     WireBackendError::new(
                         WireErrorCode::Rejected,
-                        "pairing management requires an authenticated local or paired device connection",
+                        "pairing and host transport management requires an authenticated local or paired device connection",
+                    ),
+                );
+                return Ok(None);
+            }
+            if matches!(
+                request.name.as_str(),
+                wire::pairing::OPERATION_DEVICE_ROUTES_GET
+                    | wire::pairing::OPERATION_DEVICE_ROUTES_OBSERVE
+            ) && self.origin.state.paired_device_id(self.origin.id).is_none()
+            {
+                immediate.send_failed(
+                    request.id,
+                    WireBackendError::new(
+                        WireErrorCode::Rejected,
+                        "device routes require a paired device connection",
                     ),
                 );
                 return Ok(None);
@@ -360,6 +384,8 @@ impl Routing {
                     | wire::surface::OPERATION_OBSERVE_SURFACE
                     | wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW
                     | wire::files::OPERATION_FILES_TREE
+                    | wire::pairing::OPERATION_DEVICE_ROUTES_OBSERVE
+                    | wire::host_update::OPERATION_HOST_UPDATE_OBSERVE
             ) {
                 return Ok(Some(request));
             }

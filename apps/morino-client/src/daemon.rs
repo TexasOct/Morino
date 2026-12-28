@@ -34,6 +34,59 @@ const MAX_PROFILES: usize = 64;
 pub use morino_ui_core::runtime::profile::{InvalidProfileId, ProfileId};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectEndpointOverride {
+    pub host: String,
+    pub port: u16,
+}
+
+impl DirectEndpointOverride {
+    pub fn validate(&self) -> Result<(), ProfileError> {
+        validate_remote_host(&self.host, self.port)
+    }
+}
+
+/// Client-local host identification color (`preset:<id>` or lowercase `#rrggbb`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct HostColor(String);
+
+impl HostColor {
+    pub const PRESETS: [&'static str; 6] = [
+        "preset:green",
+        "preset:blue",
+        "preset:amber",
+        "preset:cyan",
+        "preset:violet",
+        "preset:rose",
+    ];
+
+    pub fn parse(raw: &str) -> Result<Self, ProfileError> {
+        let trimmed = raw.trim();
+        if let Some(preset) = trimmed.strip_prefix("preset:") {
+            let normalized = format!("preset:{}", preset.to_ascii_lowercase());
+            if Self::PRESETS.contains(&normalized.as_str()) {
+                return Ok(Self(normalized));
+            }
+            return Err(ProfileError::Invalid("unknown host color preset"));
+        }
+        if let Some(hex) = trimmed.strip_prefix('#')
+            && hex.len() == 6
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Ok(Self(format!("#{}", hex.to_ascii_lowercase())));
+        }
+        Err(ProfileError::Invalid(
+            "host color must be preset:<green|blue|amber|cyan|violet|rose> or #RRGGBB",
+        ))
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProfileEndpoint {
     Unix {
@@ -45,12 +98,16 @@ pub enum ProfileEndpoint {
         server_pin: Option<String>,
     },
     PairedTls {
+        #[serde(default)]
         host: String,
+        #[serde(default)]
         port: u16,
         server_pin: String,
         device_id: String,
         #[serde(default)]
         endpoints: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_override: Option<DirectEndpointOverride>,
     },
     Url {
         url: String,
@@ -155,15 +212,23 @@ impl ProfileEndpoint {
                 server_pin,
                 device_id,
                 endpoints,
+                user_override,
             } => {
-                let is_relay_only = *port == 0
-                    && endpoints.iter().all(|ep| ep.trim().is_empty())
-                    && (host.is_empty() || host == "relay");
-                if !is_relay_only {
-                    validate_remote_host(host, *port)?;
-                    for endpoint in endpoints {
-                        validate_remote_host(endpoint, *port)?;
+                // PairedTls identity lives in server_pin + device_id; live routes live
+                // in PairedCredentials. Legacy host/port/endpoints remain optional cache
+                // fields and validate strictly whenever populated.
+                if *port != 0 {
+                    if !host.trim().is_empty() && host != "relay" {
+                        validate_remote_host(host, *port)?;
                     }
+                    for endpoint in endpoints {
+                        if !endpoint.trim().is_empty() {
+                            validate_remote_host(endpoint, *port)?;
+                        }
+                    }
+                }
+                if let Some(override_ep) = user_override {
+                    override_ep.validate()?;
                 }
                 morino_transport::remote_tls::parse_pin_hex(server_pin)
                     .map_err(|_| ProfileError::Invalid("invalid server SPKI pin"))?;
@@ -256,6 +321,8 @@ pub struct ProfileRecord {
     pub revision: u64,
     pub configuration: ProfileDraft,
     pub expected_backend: Option<BackendId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<HostColor>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -263,6 +330,8 @@ pub struct ProfileRecord {
 pub struct ProfileCatalog {
     version: u32,
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_color: Option<HostColor>,
     pub profiles: Vec<ProfileRecord>,
 }
 impl Default for ProfileCatalog {
@@ -270,6 +339,7 @@ impl Default for ProfileCatalog {
         Self {
             version: 1,
             revision: 0,
+            local_color: None,
             profiles: Vec::new(),
         }
     }
@@ -319,6 +389,14 @@ pub enum ProfileEdit {
     Update {
         id: ProfileId,
         configuration: ProfileDraft,
+    },
+    UpdateAppearance {
+        id: ProfileId,
+        label: Option<String>,
+        color: Option<Option<HostColor>>,
+    },
+    SetLocalColor {
+        color: Option<HostColor>,
     },
     Remove {
         id: ProfileId,
@@ -437,7 +515,7 @@ impl ProfileStore {
             match edit {
                 ProfileEdit::Add { id, configuration } => {
                     if catalog.get(&id).is_some() { return Err(ProfileError::Invalid("profile id already exists")); }
-                    catalog.profiles.push(ProfileRecord { id, revision, configuration, expected_backend: None });
+                    catalog.profiles.push(ProfileRecord { id, revision, configuration, expected_backend: None, color: None });
                 }
                 ProfileEdit::Update { id, configuration } => {
                     let record = catalog.profiles.iter_mut().find(|p| p.id == id).ok_or(ProfileError::NotFound)?;
@@ -446,6 +524,23 @@ impl ProfileStore {
                     }
                     record.configuration = configuration;
                     record.revision = revision;
+                }
+                ProfileEdit::UpdateAppearance { id, label, color } => {
+                    let record = catalog.profiles.iter_mut().find(|p| p.id == id).ok_or(ProfileError::NotFound)?;
+                    if let Some(next_label) = label {
+                        let trimmed = next_label.trim();
+                        if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(char::is_control) {
+                            return Err(ProfileError::Invalid("profile label must be nonempty, at most 128 bytes, without control characters"));
+                        }
+                        record.configuration.label = trimmed.to_owned();
+                    }
+                    if let Some(next_color) = color {
+                        record.color = next_color;
+                    }
+                    record.revision = revision;
+                }
+                ProfileEdit::SetLocalColor { color } => {
+                    catalog.local_color = color;
                 }
                 ProfileEdit::Remove { id } => {
                     let Some(pos) = catalog.profiles.iter().position(|p| p.id == id) else {
@@ -518,6 +613,7 @@ impl ProfileStore {
                 revision,
                 configuration,
                 expected_backend: Some(expected_backend),
+                color: None,
             });
             id
         };

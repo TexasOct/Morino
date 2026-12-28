@@ -2,8 +2,8 @@
 use std::time::Instant;
 
 use morino_wire::pairing::{
-    PAIRING_DISCOVERY_PORT, WirePairingSession, WirePendingPair, WireRelayProviderKind,
-    WireRelayStatus, WireTransportMode, WireTransportSnapshot,
+    PAIRING_DISCOVERY_PORT, WireHostTransportsSnapshot, WirePairingSession, WirePendingPair,
+    WireRelayProviderKind, WireRelayStatus,
 };
 use ratatui::{
     Frame,
@@ -387,7 +387,7 @@ fn render_pairing_tab(
 fn build_code_rail(
     session: &WirePairingSession,
     relay: Option<&RelaySummary>,
-    transport: Option<&WireTransportSnapshot>,
+    transport: Option<&WireHostTransportsSnapshot>,
     theme: Theme,
     indent: bool,
 ) -> Vec<Line<'static>> {
@@ -410,8 +410,8 @@ fn build_code_rail(
         theme.muted()
     };
 
-    let is_relay = relay.is_some()
-        || transport.is_some_and(|snapshot| snapshot.mode == WireTransportMode::Relay);
+    let active_entry = transport.and_then(|snap| snap.transports.iter().find(|entry| entry.enabled));
+    let is_relay = relay.is_some();
 
     let mut lines = vec![
         Line::from(vec![rail(), Span::styled("PAIRING CODE", theme.muted())]),
@@ -438,11 +438,11 @@ fn build_code_rail(
 
     if is_relay {
         let mode_label = match relay {
-            Some(RelaySummary::CloudflareWorker { .. }) => "Relay",
+            Some(RelaySummary::MorinoRelay { .. }) => "Relay",
             Some(RelaySummary::Tailscale { .. }) => "Relay · Tailscale",
             None => "Relay",
         };
-        let (status_text, status_style) = match transport.map(|snap| &snap.relay.status) {
+        let (status_text, status_style) = match active_entry.map(|entry| &entry.status) {
             Some(WireRelayStatus::Connected { endpoint_summary }) => {
                 (format!("● Connected · {endpoint_summary}"), theme.success())
             }
@@ -476,11 +476,22 @@ fn build_code_rail(
             Span::styled("Status      ", theme.muted()),
             Span::styled(status_text, status_style),
         ]));
-        lines.push(Line::from(vec![
-            rail(),
-            Span::styled("Inbound     ", theme.muted()),
-            Span::styled("none (0 open ports)", theme.muted()),
-        ]));
+        if !session.endpoints.is_empty() {
+            lines.push(Line::from(vec![
+                rail(),
+                Span::styled("Listen      ", theme.muted()),
+                Span::styled(
+                    format_endpoints(&session.endpoints, session.port),
+                    theme.text(),
+                ),
+            ]));
+        } else {
+            lines.push(Line::from(vec![
+                rail(),
+                Span::styled("Inbound     ", theme.muted()),
+                Span::styled("none (0 open ports)", theme.muted()),
+            ]));
+        }
     } else {
         lines.push(Line::from(vec![
             rail(),
@@ -511,213 +522,159 @@ fn build_code_rail(
 
 fn render_transport_tab(frame: &mut Frame<'_>, area: Rect, state: &PairState, theme: Theme) {
     let form = &state.transport_form;
-    let mode_focused = form.focused == TransportField::Mode;
-    let direct_radio = if form.mode == WireTransportMode::Direct {
-        "(●) Direct"
+    let direct_focused = form.focused == TransportField::DirectEnabled;
+    let on_radio = if form.direct_enabled {
+        "(●) Enabled"
     } else {
-        "( ) Direct"
+        "( ) Enabled"
     };
-    let relay_radio = if form.mode == WireTransportMode::Relay {
-        "(●) Relay"
+    let off_radio = if !form.direct_enabled {
+        "(●) Disabled"
     } else {
-        "( ) Relay"
+        "( ) Disabled"
     };
+    let snap = state.transport.as_ref().map(|item| &item.direct);
+    let listen_label = snap
+        .and_then(|direct| direct.listening_port)
+        .map(|port| format!("● listening :{port}"))
+        .unwrap_or_else(|| "idle".to_owned());
+    let env_managed = snap.is_some_and(|direct| direct.managed_by_env);
+    let adv_focused = form.focused == TransportField::AdvertiseHosts;
+    let adv_cursor = if adv_focused { "█" } else { "" };
+    let adv_value = if form.advertise_input.is_empty() && !adv_focused {
+        "(auto-detect)".to_owned()
+    } else {
+        format!("{}{adv_cursor}", form.advertise_input)
+    };
+
     let mut lines = vec![
         Line::from(""),
         Line::from(vec![
-            Span::styled(if mode_focused { "  ❯ " } else { "    " }, theme.accent()),
-            Span::styled("Mode    ", theme.muted()),
+            Span::styled("  ┃  ", theme.rail()),
+            Span::styled("Direct (LAN / TCP / QUIC)", theme.title()),
+        ]),
+        Line::from(vec![
+            Span::styled("  ┃  ", theme.rail()),
+            Span::styled(if direct_focused { "❯ " } else { "  " }, theme.accent()),
+            Span::styled("Direct       ", theme.muted()),
             Span::styled(
-                direct_radio,
-                if form.mode == WireTransportMode::Direct {
+                on_radio,
+                if form.direct_enabled {
                     theme.tab_active()
                 } else {
                     theme.muted()
                 },
             ),
-            Span::raw("    "),
+            Span::raw("   "),
             Span::styled(
-                relay_radio,
-                if form.mode == WireTransportMode::Relay {
+                off_radio,
+                if !form.direct_enabled {
                     theme.tab_active()
                 } else {
                     theme.muted()
                 },
             ),
-            Span::styled("   ←/→ switch", theme.muted()),
+            Span::styled("   ←/→ toggle", theme.muted()),
+        ]),
+        Line::from(vec![
+            Span::styled("  ┃  ", theme.rail()),
+            Span::styled("  Listener   ", theme.muted()),
+            Span::styled(listen_label, theme.text()),
+        ]),
+        Line::from(vec![
+            Span::styled("  ┃  ", theme.rail()),
+            Span::styled("  Discovery  ", theme.muted()),
+            Span::styled(format!("UDP :{PAIRING_DISCOVERY_PORT}"), theme.text()),
+        ]),
+        Line::from(vec![
+            Span::styled("  ┃  ", theme.rail()),
+            Span::styled(if adv_focused { "❯ " } else { "  " }, theme.accent()),
+            Span::styled("Advertise    ", theme.muted()),
+            Span::styled(
+                adv_value,
+                if adv_focused {
+                    theme.title()
+                } else {
+                    theme.text()
+                },
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("  ┃  ", theme.rail()),
+            Span::styled(
+                if env_managed {
+                    "  Managed by MORINO_PAIR_ADVERTISE_HOSTS (read-only)."
+                } else {
+                    "  Optional comma-separated hostnames or VPN IPs."
+                },
+                theme.muted(),
+            ),
         ]),
         Line::from(""),
+        Line::from(vec![
+            Span::styled("  ┃  ", theme.rail()),
+            Span::styled("Configured Relays & Networks", theme.title()),
+        ]),
     ];
 
-    match form.mode {
-        WireTransportMode::Direct => {
-            let snap = state.transport.as_ref().map(|item| &item.direct);
-            let listen_label = snap
-                .and_then(|direct| direct.listening_port)
-                .map(|port| format!("● listening :{port}"))
-                .unwrap_or_else(|| "idle until applied".to_owned());
-            let env_managed = snap.is_some_and(|direct| direct.managed_by_env);
-            let adv_focused = form.focused == TransportField::AdvertiseHosts;
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled("Direct (LAN / TCP / QUIC)", theme.title()),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled("Listener     ", theme.muted()),
-                Span::styled(listen_label, theme.text()),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled("Discovery    ", theme.muted()),
-                Span::styled(format!("UDP :{PAIRING_DISCOVERY_PORT}"), theme.text()),
-            ]));
-            lines.push(Line::from(vec![Span::styled("  ┃", theme.rail())]));
-            let adv_cursor = if adv_focused { "█" } else { "" };
-            let adv_value = if form.advertise_input.is_empty() && !adv_focused {
-                "(auto-detect)".to_owned()
-            } else {
-                format!("{}{adv_cursor}", form.advertise_input)
+    let entries = state
+        .transport
+        .as_ref()
+        .map(|item| item.transports.as_slice())
+        .unwrap_or(&[]);
+    if entries.is_empty() {
+        lines.push(Line::from(vec![
+            Span::styled("  ┃  ", theme.rail()),
+            Span::styled("  No relay transports configured.", theme.muted()),
+        ]));
+    } else {
+        for entry in entries {
+            let provider = match entry.provider {
+                WireRelayProviderKind::MorinoRelay => "Morino Relay",
+                WireRelayProviderKind::Tailscale => "Tailscale",
+            };
+            let state_text = match &entry.status {
+                WireRelayStatus::Connected { endpoint_summary } => {
+                    format!("● {endpoint_summary}")
+                }
+                WireRelayStatus::Connecting => "⠋ connecting".to_owned(),
+                WireRelayStatus::Reconnecting { attempt, .. } => {
+                    format!("⠋ retry #{attempt}")
+                }
+                WireRelayStatus::NeedsAuth { .. } => "× needs auth".to_owned(),
+                WireRelayStatus::Error { message } => format!("× {message}"),
+                WireRelayStatus::Disabled => "○ disabled".to_owned(),
+            };
+            let state_style = match &entry.status {
+                WireRelayStatus::Connected { .. } => theme.success(),
+                WireRelayStatus::Connecting | WireRelayStatus::Reconnecting { .. } => {
+                    theme.accent()
+                }
+                WireRelayStatus::NeedsAuth { .. } => theme.warning(),
+                WireRelayStatus::Error { .. } => theme.danger(),
+                WireRelayStatus::Disabled => theme.muted(),
             };
             lines.push(Line::from(vec![
                 Span::styled("  ┃  ", theme.rail()),
-                Span::styled(if adv_focused { "❯ " } else { "  " }, theme.accent()),
-                Span::styled("Advertise    ", theme.muted()),
-                Span::styled(
-                    adv_value,
-                    if adv_focused {
-                        theme.title()
-                    } else {
-                        theme.text()
-                    },
-                ),
+                Span::styled(format!("  {} ", entry.label), theme.text()),
+                Span::styled(format!("({provider})  "), theme.muted()),
+                Span::styled(state_text, state_style),
             ]));
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled(
-                    if env_managed {
-                        "  Managed by MORINO_PAIR_ADVERTISE_HOSTS (read-only)."
-                    } else {
-                        "  Optional comma-separated hostnames or Tailscale/VPN IPs."
-                    },
-                    theme.muted(),
-                ),
-            ]));
-        }
-        WireTransportMode::Relay => {
-            let snap = state.transport.as_ref().map(|item| &item.relay);
-            let env_managed = snap.is_some_and(|relay| relay.managed_by_env);
-            let secret_saved = snap.is_some_and(|relay| relay.secret_configured);
-            let prov_focused = form.focused == TransportField::Provider;
-            let url_focused = form.focused == TransportField::RelayUrl;
-            let sec_focused = form.focused == TransportField::RelaySecret;
-
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled("Relay Provider (zero inbound ports)", theme.title()),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled(if prov_focused { "❯ " } else { "  " }, theme.accent()),
-                Span::styled(
-                    if form.provider == WireRelayProviderKind::CloudflareWorker {
-                        "◉ Morino Relay"
-                    } else {
-                        "○ Morino Relay"
-                    },
-                    if form.provider == WireRelayProviderKind::CloudflareWorker {
-                        theme.tab_active()
-                    } else {
-                        theme.muted()
-                    },
-                ),
-                Span::styled("   Self-hosted E2EE relay + P2P", theme.muted()),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled("  ", theme.accent()),
-                Span::styled(
-                    if form.provider == WireRelayProviderKind::Tailscale {
-                        "◉ Tailscale"
-                    } else {
-                        "○ Tailscale"
-                    },
-                    theme.muted(),
-                ),
-                Span::styled(
-                    "           Coming soon (use Direct + Tailscale IP)",
-                    theme.muted(),
-                ),
-            ]));
-            lines.push(Line::from(vec![Span::styled("  ┃", theme.rail())]));
-            let url_cursor = if url_focused { "█" } else { "" };
-            let url_text = if form.relay_url_input.is_empty() && !url_focused {
-                "https://relay.example.com".to_owned()
-            } else {
-                format!("{}{url_cursor}", form.relay_url_input)
-            };
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled(if url_focused { "❯ " } else { "  " }, theme.accent()),
-                Span::styled("Relay URL    ", theme.muted()),
-                Span::styled(
-                    url_text,
-                    if url_focused {
-                        theme.title()
-                    } else {
-                        theme.text()
-                    },
-                ),
-            ]));
-            let sec_cursor = if sec_focused { "█" } else { "" };
-            let sec_display = if !form.relay_secret_input.is_empty() {
-                format!(
-                    "{}{sec_cursor}",
-                    "•".repeat(form.relay_secret_input.chars().count().min(24))
-                )
-            } else if secret_saved {
-                format!("(saved · leave blank to keep){sec_cursor}")
-            } else {
-                format!("(required){sec_cursor}")
-            };
-            lines.push(Line::from(vec![
-                Span::styled("  ┃  ", theme.rail()),
-                Span::styled(if sec_focused { "❯ " } else { "  " }, theme.accent()),
-                Span::styled("Secret       ", theme.muted()),
-                Span::styled(
-                    sec_display,
-                    if sec_focused {
-                        theme.title()
-                    } else {
-                        theme.muted()
-                    },
-                ),
-            ]));
-            if env_managed {
-                lines.push(Line::from(vec![
-                    Span::styled("  ┃  ", theme.rail()),
-                    Span::styled(
-                        "  Managed by MORINO_RELAY_URL / MORINO_RELAY_SECRET (read-only).",
-                        theme.muted(),
-                    ),
-                ]));
-            } else {
-                lines.push(Line::from(vec![
-                    Span::styled("  ┃  ", theme.rail()),
-                    Span::styled(
-                        "  Stored owner-only (0600) in transport.json.",
-                        theme.muted(),
-                    ),
-                ]));
-            }
         }
     }
+    lines.push(Line::from(vec![
+        Span::styled("  ┃  ", theme.rail()),
+        Span::styled(
+            "  Add/edit relays with: morino-daemon pair transport --help",
+            theme.muted(),
+        ),
+    ]));
 
     if form.verifying {
         lines.push(Line::from(""));
         lines.push(Line::from(vec![
             Span::styled(format!("  {}  ", state.spinner_glyph()), theme.accent()),
-            Span::styled("Verifying connection before switching…", theme.text()),
+            Span::styled("Applying direct transport settings…", theme.text()),
         ]));
     } else if let Some(err) = &form.error {
         lines.push(Line::from(""));

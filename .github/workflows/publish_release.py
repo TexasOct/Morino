@@ -12,6 +12,7 @@ import tempfile
 
 import macos_release
 from macos_nightly import (
+    CONTEXT,
     REPO,
     api,
     gh,
@@ -187,6 +188,60 @@ def signer_secret(root):
     return secret, base64.b64encode(public[len(PUBLIC_DER_PREFIX):]).decode()
 
 
+def inject_daemon_manifest_entries(
+    root,
+    latest,
+    signature,
+    secret_file,
+    base_url,
+    daemon_archives,
+):
+    """Add `daemon-<target>` entries with SHA-256 to `latest.json` and re-sign."""
+    doc = json.loads(latest.read_bytes())
+    platforms = doc.setdefault("platforms", {})
+    for key, path in sorted(daemon_archives.items()):
+        platforms[key] = {
+            "url": f"{base_url}/{path.name}",
+            "sha256": sha(path),
+        }
+    raw_json = (json.dumps(doc, indent=2) + "\n").encode("utf-8")
+    latest.write_bytes(raw_json)
+
+    raw_seed = base64.b64decode(secret_file.read_text(encoding="utf-8").strip(), validate=True)
+    require(len(raw_seed) == 32, "Expected 32-byte Ed25519 signing seed")
+    pkcs8_path = root / "manifest-sign.der"
+    framed_path = root / "manifest-framed.bin"
+    sig_bin_path = root / "manifest-sig.bin"
+    try:
+        with open(pkcs8_path, "wb", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
+            stream.write(PRIVATE_PKCS8_PREFIX + raw_seed)
+        framed_path.write_bytes(CONTEXT + raw_json)
+        subprocess.run(
+            [
+                openssl(),
+                "pkeyutl",
+                "-sign",
+                "-rawin",
+                "-inkey",
+                str(pkcs8_path),
+                "-keyform",
+                "DER",
+                "-in",
+                str(framed_path),
+                "-out",
+                str(sig_bin_path),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        encoded_sig = base64.b64encode(sig_bin_path.read_bytes()) + b"\n"
+        signature.write_bytes(encoded_sig)
+    finally:
+        for tmp_path in (pkcs8_path, framed_path, sig_bin_path):
+            tmp_path.unlink(missing_ok=True)
+    verify_manifest(root, raw_json, encoded_sig)
+
+
 def metadata(
     root,
     secret_file,
@@ -196,6 +251,7 @@ def metadata(
     tag,
     archives,
     notes_file,
+    daemon_archives=None,
 ):
     entry_dir = root / "entry"
     entry_dir.mkdir(exist_ok=True)
@@ -238,7 +294,17 @@ def metadata(
     latest = out_dir / "latest.json"
     signature = out_dir / "latest.json.sig"
     require(latest.is_file() and signature.is_file(), "nsh update-manifest produced incomplete output")
-    verify_manifest(root, latest.read_bytes(), signature.read_bytes())
+    if daemon_archives:
+        inject_daemon_manifest_entries(
+            root,
+            latest,
+            signature,
+            secret_file,
+            base_url,
+            daemon_archives,
+        )
+    else:
+        verify_manifest(root, latest.read_bytes(), signature.read_bytes())
     deltas = sorted(out_dir.glob("*.delta"))
     return [latest, signature, *deltas]
 
@@ -405,6 +471,12 @@ def publish():
             notes_file,
         )
         verify_draft(tag, files)
+        daemon_archives = {
+            f"daemon-{target}": path
+            for target in DAEMON_TARGETS
+            for path in files
+            if path.name == f"morino-daemon-{identity}-{target}.tar.gz"
+        }
         manifest_files = metadata(
             root,
             secret_file,
@@ -414,6 +486,7 @@ def publish():
             tag,
             archives,
             notes_file,
+            daemon_archives=daemon_archives,
         )
         gh("release", "upload", tag, *manifest_files, "--repo", REPO)
         verify_draft(tag, [*files, *manifest_files])

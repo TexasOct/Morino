@@ -237,6 +237,7 @@ mod tests {
             backend_id: "local".to_owned(),
             epoch: Epoch(7),
             hostname: None,
+            app_version: None,
         }
     }
 

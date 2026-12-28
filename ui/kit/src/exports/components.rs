@@ -1144,6 +1144,79 @@ pub fn WaveDots(props: WaveDotsProps) -> impl IntoElement {
     .accessibility_elements_hidden(true)
 }
 
+/// Events emitted by [`Switch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Event)]
+pub enum SwitchEvent {
+    /// Requested checked state after user activation.
+    Change(bool),
+}
+
+/// Props for [`Switch`].
+#[derive(Clone, PartialEq, Props)]
+pub struct SwitchProps {
+    /// Controlled on/off state.
+    pub checked: Prop<bool>,
+    /// Whether the switch ignores interaction.
+    #[prop(default = false)]
+    pub disabled: Prop<bool>,
+    /// Accessibility label describing the toggled setting.
+    pub accessibility_label: Prop<Option<SharedString>>,
+}
+
+/// Shared native pill toggle switch wrapping `nsh_base::switch()` and Morino tokens.
+#[component]
+pub fn Switch(props: SwitchProps, cx: Scope<SwitchEvent>) -> impl IntoElement {
+    let checked = props.checked;
+    let disabled = props.disabled;
+    let label = props.accessibility_label;
+    nsh_base::switch()
+        .checked(move || checked.get())
+        .disabled(move || disabled.get())
+        .accessibility_label(move || label.get())
+        .hit_slop(EdgeInsets::all(Points(4.0)))
+        .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
+        .track_class("w-9 h-5 rounded-full p-0.5")
+        .track_style(move |s| {
+            s.bg(style::color(if checked.get() {
+                ColorRole::Accent
+            } else {
+                ColorRole::Border
+            }))
+            .style_when(
+                || !reduce_motion(),
+                |s| {
+                    s.transition_colors()
+                        .duration(motion::FEEDBACK_MS)
+                        .ease_out()
+                },
+            )
+        })
+        .thumb_class(move || {
+            Some(SharedString::from(if reduce_motion() {
+                "w-4 h-4 rounded-full checked:translate-x-4"
+            } else {
+                "w-4 h-4 rounded-full checked:translate-x-4 origin-left checked:origin-right active:scale-x-115"
+            }))
+        })
+        .thumb_style(move |s| {
+            s.bg(style::color(if checked.get() {
+                ColorRole::OnAccent
+            } else {
+                ColorRole::ControlThumb
+            }))
+            .shadow(style::selected_row_shadows())
+            .style_when(
+                || !reduce_motion(),
+                |s| {
+                    s.transition_transform()
+                        .duration(motion::FEEDBACK_MS)
+                        .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                },
+            )
+        })
+        .on_change(move |next: &bool| cx.emit(SwitchEvent::Change(*next)))
+}
+
 pub(crate) fn register(registry: &mut Registry) {
     registry
         .register::<Icon>()
@@ -1161,5 +1234,6 @@ pub(crate) fn register(registry: &mut Registry) {
         .register::<ListRow>()
         .register::<ActionSheet>()
         .register::<Field>()
+        .register::<Switch>()
         .register::<WaveDots>();
 }

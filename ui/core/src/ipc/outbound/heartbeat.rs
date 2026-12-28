@@ -148,8 +148,7 @@ impl Heartbeat {
             if expired {
                 self.snapshot.health = if probe.sent.is_none() {
                     LinkHealth::ControlCongested
-                } else if self.last_received > probe.admitted {
-                    self.complete_wake_verification();
+                } else if !self.wake_probe_active && self.last_received > probe.admitted {
                     LinkHealth::Responsive
                 } else {
                     self.snapshot.consecutive_misses =
@@ -234,8 +233,12 @@ impl Heartbeat {
 
     pub(super) fn received(&mut self, now: Instant) {
         self.last_received = now;
+        if self.wake_probe_active {
+            // Buffered pre-wake / pre-switch inbound frames cannot prove
+            // bidirectional liveness; require the matching wake Pong nonce.
+            return;
+        }
         self.retry_at = now + IDLE;
-        self.complete_wake_verification();
         self.snapshot.health = LinkHealth::Responsive;
         self.snapshot.consecutive_misses = 0;
     }
@@ -248,6 +251,7 @@ impl Heartbeat {
             let started = probe.sent.or(probe.write_started).unwrap_or(probe.admitted);
             self.snapshot.last_round_trip = Some(now.saturating_duration_since(started));
             self.pending = None;
+            self.complete_wake_verification();
             self.received(now);
         }
     }
@@ -669,5 +673,50 @@ mod tests {
                 .tick(now + Duration::from_millis(200), [15; 16])
                 .is_none()
         );
+    }
+
+    #[test]
+    fn buffered_business_frame_does_not_cancel_active_wake_probe() {
+        let now = Instant::now();
+        let start = ClockSample {
+            awake: Duration::from_secs(10),
+            continuous: Duration::from_secs(10),
+        };
+        let mut state = Heartbeat::new_at(now, start);
+        state.request_wake_probe();
+        assert_eq!(state.tick_at(now, start, [21; 16]), Some([21; 16]));
+        state.sent(&[21; 16], now);
+        assert!(state.snapshot.wake_probe_active);
+
+        // A pre-switch / buffered inbound frame must not clear wake_probe_active.
+        state.received(now + Duration::from_millis(50));
+        assert!(state.snapshot.wake_probe_active);
+        assert_eq!(state.snapshot.wake_verified_seq, 0);
+
+        let timed_out = ClockSample {
+            awake: Duration::from_millis(12_500),
+            continuous: Duration::from_millis(12_500),
+        };
+        assert!(
+            state
+                .tick_at(now + WAKE_RESPONSE, timed_out, [22; 16])
+                .is_none()
+        );
+        assert_eq!(state.snapshot.health, LinkHealth::Suspect);
+        assert_eq!(state.snapshot.consecutive_misses, 1);
+
+        let retry = ClockSample {
+            awake: Duration::from_millis(13_000),
+            continuous: Duration::from_millis(13_000),
+        };
+        assert_eq!(
+            state.tick_at(now + WAKE_RESPONSE + WAKE_RETRY, retry, [23; 16]),
+            Some([23; 16])
+        );
+        state.sent(&[23; 16], now + WAKE_RESPONSE + WAKE_RETRY);
+        state.pong(&[23; 16], now + WAKE_RESPONSE + WAKE_RETRY + Duration::from_millis(10));
+        assert!(!state.snapshot.wake_probe_active);
+        assert_eq!(state.snapshot.wake_verified_seq, 1);
+        assert_eq!(state.snapshot.health, LinkHealth::Responsive);
     }
 }

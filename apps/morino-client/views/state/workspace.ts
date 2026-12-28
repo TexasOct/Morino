@@ -27,6 +27,7 @@ const DEFAULT_WORKSPACE: WorkspaceBridgeSnapshot = {
   archiveError: null,
   archiveChips: [],
   archiveEntries: [],
+  routeSyncSeq: 0,
 };
 
 const SIDEBAR_COLLAPSED_KEY = "morino.sidebar.collapsedProjects";

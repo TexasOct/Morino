@@ -145,6 +145,8 @@ impl ScriptedControl {
                         capabilities,
                         can_manage_host: true,
                         can_manage_pairing: true,
+                        route_revision: 0,
+                        host_info: Default::default(),
                     })
                     .unwrap()
                 }
@@ -218,6 +220,8 @@ pub fn scripted_registry_daemon(
                 capabilities: WireCapabilities::catalog(),
                 can_manage_host: true,
                 can_manage_pairing: true,
+                route_revision: 0,
+                host_info: Default::default(),
             })
             .unwrap(),
             OPERATION_REGISTRY_SNAPSHOT => {
@@ -274,6 +278,7 @@ fn serve_script(
             backend_id: service.backend.value.clone(),
             epoch: Epoch(service.epoch),
             hostname,
+            app_version: None,
         },
         Limits::default(),
         WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),

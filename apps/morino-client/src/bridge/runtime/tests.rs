@@ -74,6 +74,14 @@ fn project_snapshot_with_statuses_clears_stale_active_error_and_projects_archive
             socket: "/tmp/d.sock".into(),
         },
         error: None,
+        color: None,
+        app_version: None,
+        install_mode: None,
+        can_upgrade: false,
+        update_channel: None,
+        upstream_auth_endpoint_id: None,
+        upstream_auth_label: None,
+        upstream_auth_url: None,
         member_feed: MemberFeedState::Live,
         link_health: None,
         can_manage_host: true,
@@ -232,6 +240,14 @@ fn host_summary_projects_latency_ms_only_when_connected() {
             socket: "/tmp/d.sock".into(),
         },
         error: None,
+        color: None,
+        app_version: None,
+        install_mode: None,
+        can_upgrade: false,
+        update_channel: None,
+        upstream_auth_endpoint_id: None,
+        upstream_auth_label: None,
+        upstream_auth_url: None,
         member_feed: MemberFeedState::Live,
         link_health: Some(LinkHealthSnapshot {
             health: LinkHealth::Responsive,
@@ -267,7 +283,7 @@ fn host_summary_projects_latency_ms_only_when_connected() {
 }
 
 #[test]
-fn host_endpoint_projects_relay_server_url_with_placeholder_fallback() {
+fn host_endpoint_projects_paired_tls_without_relay_sentinel() {
     use morino_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState};
 
     let make_row = |host: &str| DaemonRow {
@@ -288,6 +304,14 @@ fn host_endpoint_projects_relay_server_url_with_placeholder_fallback() {
             device_id: "dev-1".to_owned(),
         },
         error: None,
+        color: Some("preset:blue".to_owned()),
+        app_version: Some("0.2.3".to_owned()),
+        install_mode: Some("standalone_supervised".to_owned()),
+        can_upgrade: true,
+        update_channel: Some("stable".to_owned()),
+        upstream_auth_endpoint_id: None,
+        upstream_auth_label: None,
+        upstream_auth_url: None,
         member_feed: MemberFeedState::Live,
         link_health: None,
         can_manage_host: true,
@@ -297,35 +321,10 @@ fn host_endpoint_projects_relay_server_url_with_placeholder_fallback() {
         workspaces: Vec::new(),
     };
     let snap = Snapshot::connecting(1);
-
-    assert_eq!(
-        host_summary(&make_row("https://relay.example.com"), &snap, 1).endpoint_address,
-        "https://relay.example.com"
-    );
-    assert_eq!(
-        host_summary(&make_row("https://relay.example.com"), &snap, 1).is_relay,
-        Some(true)
-    );
-    assert_eq!(
-        host_summary(&make_row("relay"), &snap, 1).endpoint_address,
-        "Relay"
-    );
-    assert_eq!(
-        host_summary(&make_row(""), &snap, 1).endpoint_address,
-        "Relay"
-    );
-
-    let mut direct_row = make_row("192.168.1.10");
-    direct_row.endpoint = DaemonEndpointSummary::PairedTls {
-        host: "192.168.1.10".to_owned(),
-        port: 47879,
-        device_id: "dev-1".to_owned(),
-    };
-    assert_eq!(host_summary(&direct_row, &snap, 1).is_relay, None);
-
-    let mut unix_row = make_row("");
-    unix_row.endpoint = DaemonEndpointSummary::Unix {
-        socket: "/tmp/d.sock".into(),
-    };
-    assert_eq!(host_summary(&unix_row, &snap, 0).is_relay, None);
+    let summary = host_summary(&make_row(""), &snap, 1);
+    assert_eq!(summary.endpoint_kind, "pairedTls");
+    assert_eq!(summary.endpoint_address, "");
+    assert_eq!(summary.color.as_deref(), Some("preset:blue"));
+    assert_eq!(summary.app_version.as_deref(), Some("0.2.3"));
+    assert_eq!(summary.can_upgrade, Some(true));
 }

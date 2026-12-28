@@ -438,7 +438,7 @@ impl PairedQuicClient {
     pub async fn connect_business(
         &self,
         write_timeout: Duration,
-    ) -> Result<FrameLane, TransportError> {
+    ) -> Result<(String, FrameLane), TransportError> {
         let network_gen = current_network_generation();
         let preferred = self.preferred_endpoint.lock().ok().and_then(|slot| {
             slot.as_ref()
@@ -461,7 +461,7 @@ impl PairedQuicClient {
         })?;
 
         if let Ok(mut slot) = self.preferred_endpoint.lock() {
-            *slot = Some((network_gen, winner));
+            *slot = Some((network_gen, winner.clone()));
         }
         if let Ok(mut slot) = self.active.lock() {
             if let Some(prev) = slot.replace(ActiveQuicConn {
@@ -472,7 +472,8 @@ impl PairedQuicClient {
                 prev.endpoint.close(0u32.into(), b"replaced");
             }
         }
-        open_bidi_lane(connection, write_timeout).await
+        let lane = open_bidi_lane(connection, write_timeout).await?;
+        Ok((winner, lane))
     }
 
     /// Open a multiplexed bidirectional stream on the current live QUIC connection.
@@ -815,8 +816,8 @@ mod tests {
         )
         .unwrap();
         let resp0 = tokio::task::spawn_blocking(move || {
-            biz.send(&req0).unwrap();
-            let resp = biz.receive_timeout(Duration::from_secs(2)).unwrap();
+            biz.1.send(&req0).unwrap();
+            let resp = biz.1.receive_timeout(Duration::from_secs(2)).unwrap();
             (biz, resp)
         })
         .await
@@ -909,7 +910,7 @@ mod tests {
         )
         .unwrap();
         tokio::task::spawn_blocking(move || {
-            lane.send(&ping).unwrap();
+            lane.1.send(&ping).unwrap();
             lane
         })
         .await

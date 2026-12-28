@@ -1213,6 +1213,8 @@ fn schema_mismatch_is_refused_at_the_request_and_bootstrap() {
         capabilities: WireCapabilities::catalog(),
         can_manage_host: true,
         can_manage_pairing: true,
+        route_revision: 0,
+        host_info: crate::host_update::WireHostAppInfo::default(),
     };
     let error = bootstrap
         .check_schema()

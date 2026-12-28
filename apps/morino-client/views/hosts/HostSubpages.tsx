@@ -1,4 +1,4 @@
-import { Badge, Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
+import { Badge, Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, Switch, TYPE } from "@morino/kit";
 import { effect, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import type { HostSummary, ProjectSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -6,14 +6,14 @@ import { isCompactLayout, t } from "@/state";
 import { animateDisclosure } from "@/surface/motion";
 import {
   findHostForTarget,
-  transportStatusTone,
   type HostTarget,
+  type HostTransportEntryStatus,
+  type HostTransportsSnapshot,
   type PairedDevice,
   type PairReturn,
-  type RelayProviderKind,
-  type TransportMode,
-  type TransportSnapshot,
 } from "@/hosts/model";
+
+const MONO_STYLE = { fontFamily: "var(--font-terminal, var(--font-mono, monospace))" };
 
 export function ProjectsSubpage(props: {
   snapshot: () => WorkspaceBridgeSnapshot;
@@ -45,7 +45,6 @@ export function ProjectsSubpage(props: {
 
   return (
     <View class="flex-col w-full gap-3">
-      {/* Subpage head */}
       <View class="flex-row items-center justify-between gap-2">
         <Text class={`${TYPE.workspace} font-semibold text-foreground`}>{t("navigator-projects")}</Text>
         <If when={host()?.connected === true && !props.showArchived()}>
@@ -64,7 +63,6 @@ export function ProjectsSubpage(props: {
         </If>
       </View>
 
-      {/* Segmented toggle */}
       <View
         testID="host-projects-tabs"
         class={`flex-row w-full p-[3px] gap-[2px] ${GLASS_CLASS.track}`}
@@ -96,7 +94,6 @@ export function ProjectsSubpage(props: {
         </BaseButton>
       </View>
 
-      {/* Project list */}
       <If
         when={visible().length > 0}
         else={
@@ -120,18 +117,20 @@ export function ProjectsSubpage(props: {
                 </If>
                 <View
                   testID={`host-project-row-${project().id}`}
-                  class="flex-row w-full min-h-[44px] items-center gap-2.5 px-4 py-2.5"
+                  class="flex-row w-full min-h-[44px] items-center justify-between gap-2.5 px-4 py-2.5"
                 >
-                  <Icon
-                    name={project().archived ? "archive" : "folder"}
-                    size={14}
-                    tintColor={token("icon")}
-                  />
-                  <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-                    {project().title}
-                  </Text>
+                  <View class="flex-row flex-1 min-w-0 items-center gap-2.5">
+                    <Icon
+                      name={project().archived ? "archive" : "folder"}
+                      size={14}
+                      tintColor={token("icon")}
+                    />
+                    <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
+                      {project().title}
+                    </Text>
+                  </View>
                   <If when={canEdit()}>
-                    <View class="flex-row items-center gap-1 flex-none">
+                    <View class="flex-row items-center gap-1 flex-none ml-auto">
                       <BaseButton
                         testID="host-project-rename"
                         disabled={props.blocked()}
@@ -178,10 +177,9 @@ export function DevicesSubpage(props: {
   onPair: (target: HostTarget, returnTo: PairReturn) => void;
   onRevoke: (deviceId: string) => void;
 }) {
-  const confirmSelfRevoke = signal(false);
+  const confirmSelfRevoke = signal<string | null>(null);
   const host = () => findHostForTarget(props.snapshot(), props.target());
-  const currentDeviceId = () =>
-    ((host() as (HostSummary & { currentDeviceId?: string | null }) | null)?.currentDeviceId) ?? null;
+  const currentDeviceId = () => host()?.currentDeviceId ?? null;
   const canPair = () => host()?.connected === true && host()?.canManagePairing === true;
 
   return (
@@ -226,38 +224,43 @@ export function DevicesSubpage(props: {
             {(device, index) => {
               const isSelf = () =>
                 currentDeviceId() !== null && currentDeviceId() === device().deviceId;
-              const confirming = () => isSelf() && confirmSelfRevoke();
+              const confirming = () => isSelf() && confirmSelfRevoke() === device().deviceId;
               return (
                 <View class="flex-col w-full">
                   <If when={index() > 0}>
                     <View class="h-px w-full bg-border/35" />
                   </If>
-                  <View class="flex-row w-full min-h-[48px] items-center justify-between gap-2.5 px-4 py-3">
-                    <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                      <Icon name="link" size={15} tintColor={token(device().connected ? "status-done" : "icon")} />
-                      <View class="flex-col flex-1 min-w-0 gap-0.5">
-                        <View class="flex-row items-center gap-1.5 min-w-0">
-                          <Text class={`${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-                            {device().deviceName || device().deviceId}
+                  <View class="flex-row w-full min-h-[46px] items-center justify-between gap-2.5 px-4 py-2.5">
+                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                      <View
+                        class="flex-none rounded-full"
+                        style={{
+                          width: 7,
+                          height: 7,
+                          backgroundColor: token(device().connected ? "status-done" : "status-error"),
+                        }}
+                      />
+                      <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`} style={{ numberOfLines: 1 }}>
+                        {device().deviceName || t("navigator-pair-devices-title")}
+                      </Text>
+                      <If when={isSelf()}>
+                        <View class="flex-row flex-none items-center gap-1 rounded-full border border-status-done/30 bg-status-done/14 px-2 py-[2px]">
+                          <Icon name="check" size={10} tintColor={token("status-done")} />
+                          <Text class={`${TYPE.caption} font-medium text-status-done`}>
+                            {t("navigator-pair-this-device")}
                           </Text>
-                          <If when={isSelf()}>
-                            <Badge label={t("navigator-pair-this-device")} tone="done" />
-                          </If>
                         </View>
-                        <Text class={`${TYPE.caption} text-muted-foreground`} style={{ numberOfLines: 1 }}>
-                          {device().fingerprint.slice(0, 16)}
-                        </Text>
-                      </View>
+                      </If>
                     </View>
                     <BaseButton
                       testID={`host-device-revoke-${device().deviceId}`}
                       disabled={props.blocked()}
                       onPress={() => {
-                        if (isSelf() && !confirmSelfRevoke()) {
-                          confirmSelfRevoke.set(true);
+                        if (isSelf() && confirmSelfRevoke() !== device().deviceId) {
+                          confirmSelfRevoke.set(device().deviceId);
                           return;
                         }
-                        confirmSelfRevoke.set(false);
+                        confirmSelfRevoke.set(null);
                         props.onRevoke(device().deviceId);
                       }}
                       class={`flex-none flex-row items-center gap-1 rounded-full border ${isCompactLayout() ? "h-9 px-3.5" : "h-7 px-3"} ${MOTION_CLASS.button} ${
@@ -266,11 +269,6 @@ export function DevicesSubpage(props: {
                           : "border-destructive/35 bg-destructive/10 hover:bg-destructive/18"
                       }`}
                     >
-                      <Icon
-                        name="unlink"
-                        size={11}
-                        tintColor={token(confirming() ? "destructive-foreground" : "destructive")}
-                      />
                       <Text class={`${TYPE.secondary} font-medium ${confirming() ? "text-destructive-foreground" : "text-destructive"}`}>
                         {confirming()
                           ? t("navigator-pair-confirm-revoke-self")
@@ -288,131 +286,48 @@ export function DevicesSubpage(props: {
   );
 }
 
-export interface TransportSavePayload {
-  mode: TransportMode;
-  advertiseHosts?: string[];
-  relay?: {
-    kind: RelayProviderKind;
-    url?: string;
-    secret?: string;
-    hostname?: string;
-  };
-}
-
-export function TransportSubpage(props: {
-  target: () => HostTarget;
-  snapshot: () => TransportSnapshot | null;
-  deviceCount: () => number;
-  saving: () => boolean;
+export function TransportsSubpage(props: {
+  snapshot: () => HostTransportsSnapshot | null;
+  host: () => HostSummary | null;
+  blocked: () => boolean;
   error: () => string | null;
-  onSave: (payload: TransportSavePayload) => void;
+  onAddChannel: () => void;
+  onOpenDirect: () => void;
+  onOpenEntry: (endpointId: string) => void;
+  onToggleDirect: (enabled: boolean) => void;
+  onToggleEntry: (entry: HostTransportEntryStatus, enabled: boolean) => void;
 }) {
-  const draftMode = signal<TransportMode>("direct");
-  const draftProvider = signal<RelayProviderKind>("cloudflare_worker");
-  const draftAdvertise = signal("");
-  const draftUrl = signal("");
-  const draftSecret = signal("");
-  const seeded = signal(false);
-
-  const resetFromSnapshot = (snap: TransportSnapshot | null) => {
-    if (!snap) return;
-    draftMode.set(snap.mode);
-    draftProvider.set(snap.relay.provider ?? "cloudflare_worker");
-    draftAdvertise.set(snap.direct.advertiseHosts.join(", "));
-    draftUrl.set(snap.relay.url ?? "");
-    draftSecret.set("");
+  const direct = () => props.snapshot()?.direct ?? null;
+  const sortedEntries = () =>
+    (props.snapshot()?.transports ?? []).slice().sort((a, b) => a.priority - b.priority);
+  const directSub = () => {
+    const d = direct();
+    if (!d) return "—";
+    const port = d.listeningPort ?? 47879;
+    const base = `${d.endpoints.join(", ") || "0.0.0.0"}:${port}`;
+    return d.advertiseHosts.length > 0 ? `${base} · ${d.advertiseHosts.join(", ")}` : base;
   };
-
-  effect(() => {
-    const snap = props.snapshot();
-    if (snap && !seeded()) {
-      resetFromSnapshot(snap);
-      seeded.set(true);
-    }
-  });
-
-  const badgeLabel = () => {
-    const snap = props.snapshot();
-    if (!snap) return t("navigator-transport-status-disabled");
-    if (snap.mode === "direct") {
-      return snap.direct.listeningPort !== null
-        ? t("navigator-transport-listening-port", { port: String(snap.direct.listeningPort) })
-        : t("navigator-transport-listening");
-    }
-    switch (snap.relay.status.state) {
-      case "connected":
-        return t("navigator-transport-status-connected");
-      case "connecting":
-        return t("navigator-transport-status-connecting");
-      case "reconnecting":
-        return t("navigator-transport-status-reconnecting");
-      case "needs_auth":
-        return t("navigator-transport-status-needs-auth");
-      case "error":
-        return t("navigator-transport-status-error");
-      default:
-        return t("navigator-transport-status-disabled");
-    }
-  };
-
-  const badgeTone = () => {
-    const tone = transportStatusTone(props.snapshot());
-    if (tone === "done") return "done";
-    if (tone === "running") return "running";
-    if (tone === "error") return "error";
-    if (tone === "warning") return "warning";
-    return "muted";
-  };
-
-  const otherDeviceCount = () => Math.max(0, props.deviceCount() - (props.target().kind === "remote" ? 1 : 0));
-  const modeChanged = () => {
-    const snap = props.snapshot();
-    return snap !== null && snap.mode !== draftMode();
-  };
-  const directManagedByEnv = () => props.snapshot()?.direct.managedByEnv === true;
-  const relayManagedByEnv = () => props.snapshot()?.relay.managedByEnv === true;
-  const relaySecretSaved = () => props.snapshot()?.relay.secretConfigured === true;
-
-  const canSubmit = () => {
-    if (props.saving() || !props.snapshot()) return false;
-    if (draftMode() === "direct") return true;
-    if (draftProvider() !== "cloudflare_worker") return false;
-    if (draftUrl().trim().length === 0) return false;
-    if (!relaySecretSaved() && draftSecret().trim().length === 0) return false;
-    return true;
-  };
-
-  const submit = () => {
-    if (!canSubmit()) return;
-    if (draftMode() === "direct") {
-      const hosts = draftAdvertise()
-        .split(",")
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
-      props.onSave({
-        mode: "direct",
-        advertiseHosts: directManagedByEnv() ? undefined : hosts,
-      });
-    } else {
-      const secret = draftSecret().trim();
-      props.onSave({
-        mode: "relay",
-        relay: {
-          kind: "cloudflare_worker",
-          url: draftUrl().trim(),
-          secret: secret.length > 0 ? secret : undefined,
-        },
-      });
-    }
-  };
+  const upstreamBlockedId = () => props.host()?.upstreamAuthEndpointId ?? null;
 
   return (
-    <View testID="host-transport-subpage" class="flex-col w-full gap-3.5">
+    <View testID="host-transport-subpage" class="flex-col w-full gap-3">
+      {/* Header: NO route revision vX pill, NO section label separator */}
       <View class="flex-row items-center justify-between gap-2">
         <Text class={`${TYPE.workspace} font-semibold text-foreground`}>
-          {t("navigator-transport-title")}
+          {t("navigator-transport-channels-title")}
         </Text>
-        <Badge label={badgeLabel()} tone={badgeTone()} dot />
+        <BaseButton
+          testID="host-transport-add-button"
+          disabled={props.blocked()}
+          accessibilityLabel={t("navigator-transport-add")}
+          onPress={props.onAddChannel}
+          class={`flex-row items-center gap-1.5 rounded-full bg-primary hover:opacity-90 ${isCompactLayout() ? "h-10 px-4" : "h-[30px] px-3.5"} ${MOTION_CLASS.button}`}
+        >
+          <Icon name="plus" size={12} tintColor={token("primary-foreground")} />
+          <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+            {t("navigator-transport-add")}
+          </Text>
+        </BaseButton>
       </View>
 
       <If when={Boolean(props.error())}>
@@ -424,200 +339,622 @@ export function TransportSubpage(props: {
         </View>
       </If>
 
-      <View
-        testID="host-transport-mode-switch"
-        class={`flex-row w-full p-[3px] gap-[2px] ${GLASS_CLASS.track}`}
-        style={{ boxShadow: glassShadow() }}
-      >
-        <BaseButton
-          testID="host-transport-mode-direct"
-          disabled={props.saving()}
-          accessibilityLabel={t("navigator-transport-mode-direct")}
-          onPress={() => { animateDisclosure(); draftMode.set("direct"); }}
-          class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${draftMode() === "direct" ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
-          style={{ boxShadow: draftMode() === "direct" ? glassLiftedShadow() : undefined }}
+      <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
+        {/* LAN Direct row */}
+        <View
+          class="flex-row w-full items-center gap-2.5 px-4 py-3"
+          style={{ opacity: direct()?.enabled === false ? 0.62 : 1 }}
         >
-          <Icon name="globe" size={12} tintColor={token(draftMode() === "direct" ? "icon-active" : "icon")} />
-          <Text class={`${TYPE.secondary} ${draftMode() === "direct" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
-            {t("navigator-transport-mode-direct")}
-          </Text>
-        </BaseButton>
-        <BaseButton
-          testID="host-transport-mode-relay"
-          disabled={props.saving()}
-          accessibilityLabel={t("navigator-transport-mode-relay")}
-          onPress={() => { animateDisclosure(); draftMode.set("relay"); }}
-          class={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full ${isCompactLayout() ? "h-9" : "h-7"} ${MOTION_CLASS.button} ${draftMode() === "relay" ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"}`}
-          style={{ boxShadow: draftMode() === "relay" ? glassLiftedShadow() : undefined }}
-        >
-          <Icon name="cloud" size={12} tintColor={token(draftMode() === "relay" ? "icon-active" : "icon")} />
-          <Text class={`${TYPE.secondary} ${draftMode() === "relay" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
-            {t("navigator-transport-mode-relay")}
-          </Text>
-        </BaseButton>
+          <BaseButton
+            testID="host-transport-direct-row"
+            disabled={props.blocked()}
+            onPress={props.onOpenDirect}
+            class="flex-row flex-1 min-w-0 items-center gap-2.5"
+          >
+            <Icon
+              name="wifi"
+              size={15}
+              tintColor={token(direct()?.enabled === false ? "muted-foreground" : "status-done")}
+            />
+            <View class="flex-col flex-1 min-w-0 gap-0.5">
+              <View class="flex-row items-center gap-1.5 min-w-0">
+                <View
+                  class="flex-none rounded-full"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    backgroundColor: token(direct()?.enabled === false ? "muted-foreground" : "status-done"),
+                  }}
+                />
+                <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+                  {t("navigator-transport-lan-direct")}
+                </Text>
+              </View>
+              <Text
+                class={`${TYPE.caption} font-mono text-muted-foreground`}
+                style={{ ...MONO_STYLE, numberOfLines: 1 }}
+              >
+                {directSub()}
+              </Text>
+            </View>
+          </BaseButton>
+          <View class="flex-row flex-none items-center gap-2">
+            <Switch
+              testID="host-transport-direct-switch"
+              checked={direct()?.enabled !== false}
+              disabled={props.blocked() || direct()?.managedByEnv === true}
+              onChange={(event) => props.onToggleDirect(event.value)}
+            />
+            <BaseButton
+              accessibilityLabel={t("navigator-transport-lan-direct")}
+              onPress={props.onOpenDirect}
+              class="p-1"
+            >
+              <Icon name="chevron-right" size={13} tintColor={token("icon")} />
+            </BaseButton>
+          </View>
+        </View>
+
+        {/* Unified relay / overlay entries without label separator */}
+        <Each of={sortedEntries()} key={(entry) => entry.id}>
+          {(entry) => {
+            const isTs = () => entry().provider === "tailscale";
+            const isError = () => entry().status.state === "error";
+            const isBlockedAuth = () =>
+              entry().enabled &&
+              (entry().needsHostAuth || upstreamBlockedId() === entry().id);
+            const dotColor = () => {
+              if (!entry().enabled) return "muted-foreground";
+              if (isBlockedAuth()) return "status-warning";
+              if (isError()) return "status-error";
+              return "status-done";
+            };
+            const subtitle = () => {
+              const e = entry();
+              if (e.provider === "tailscale") {
+                return e.tailnetId ? `${e.hostname ?? ""}.${e.tailnetId}` : (e.hostname ?? "");
+              }
+              const base = (e.publicUrl || e.url || "").replace(/\/+$/, "");
+              return `${base} · ${e.allowP2p ? "P2P · Relay" : "Relay"}`;
+            };
+            return (
+              <View class="flex-col w-full">
+                <View class="h-px w-full bg-border/35" />
+                <View
+                  class="flex-row w-full items-center gap-2.5 px-4 py-3"
+                  style={{ opacity: entry().enabled ? 1 : 0.62 }}
+                >
+                  <BaseButton
+                    testID={`host-transport-entry-${entry().id}`}
+                    disabled={props.blocked()}
+                    onPress={() => props.onOpenEntry(entry().id)}
+                    class="flex-row flex-1 min-w-0 items-center gap-2.5"
+                  >
+                    <Icon
+                      name={isTs() ? "tailscale" : "cloud"}
+                      size={15}
+                      tintColor={token(entry().enabled ? "primary" : "muted-foreground")}
+                    />
+                    <View class="flex-col flex-1 min-w-0 gap-0.5">
+                      <View class="flex-row flex-wrap items-center gap-1.5 min-w-0">
+                        <View
+                          class="flex-none rounded-full"
+                          style={{ width: 6, height: 6, backgroundColor: token(dotColor()) }}
+                        />
+                        <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+                          {entry().label}
+                        </Text>
+                        <If when={entry().managedByEnv}>
+                          <Badge label="ENV" tone="muted" />
+                        </If>
+                        <If when={isBlockedAuth()}>
+                          <View class="flex-row flex-none items-center gap-1 rounded-full border border-status-warning/30 bg-status-warning/14 px-1.5 py-[1px]">
+                            <Icon name="key" size={9.5} tintColor={token("status-warning")} />
+                            <Text class={`${TYPE.caption} font-medium text-status-warning`}>Auth</Text>
+                          </View>
+                        </If>
+                        <If when={entry().enabled && !isBlockedAuth() && isError()}>
+                          <Badge label="Error" tone="error" dot />
+                        </If>
+                      </View>
+                      <Text
+                        class={`${TYPE.caption} font-mono text-muted-foreground`}
+                        style={{ ...MONO_STYLE, numberOfLines: 1 }}
+                      >
+                        {subtitle()}
+                      </Text>
+                    </View>
+                  </BaseButton>
+                  <View class="flex-row flex-none items-center gap-2">
+                    <Switch
+                      testID={`host-transport-switch-${entry().id}`}
+                      checked={entry().enabled}
+                      disabled={props.blocked() || entry().managedByEnv}
+                      onChange={(event) => props.onToggleEntry(entry(), event.value)}
+                    />
+                    <BaseButton
+                      accessibilityLabel={entry().label}
+                      onPress={() => props.onOpenEntry(entry().id)}
+                      class="p-1"
+                    >
+                      <Icon name="chevron-right" size={13} tintColor={token("icon")} />
+                    </BaseButton>
+                  </View>
+                </View>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+    </View>
+  );
+}
+
+export function DirectConfigSubpage(props: {
+  hostKey: () => string;
+  snapshot: () => HostTransportsSnapshot | null;
+  saving: () => boolean;
+  error: () => string | null;
+  onToggleDirect: (enabled: boolean) => void;
+  onSaveAdvertise: (hosts: string[]) => void;
+}) {
+  const draftAdvertise = signal("");
+  const seededFor = signal<string | null>(null);
+
+  effect(() => {
+    const key = props.hostKey();
+    const snap = props.snapshot();
+    if (snap && key && seededFor() !== key) {
+      draftAdvertise.set(snap.direct.advertiseHosts.join(", "));
+      seededFor.set(key);
+    }
+  });
+
+  const direct = () => props.snapshot()?.direct ?? null;
+  const active = () => direct()?.enabled !== false;
+  const managedByEnv = () => direct()?.managedByEnv === true;
+
+  return (
+    <View testID="host-direct-config-subpage" class="flex-col w-full gap-3">
+      <View class="flex-row items-center gap-2">
+        <Icon name="wifi" size={15} tintColor={token(active() ? "status-done" : "icon")} />
+        <Text class={`${TYPE.workspace} font-semibold text-foreground`}>
+          {t("navigator-transport-lan-direct")}
+        </Text>
+        <Badge label={active() ? "Active" : "Off"} tone={active() ? "done" : "muted"} dot />
       </View>
 
-      <If when={draftMode() === "direct"}>
-        <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
-          <View class="flex-row items-center justify-between gap-3 px-4 py-3">
+      <If when={Boolean(props.error())}>
+        <View class="flex-row items-center gap-2 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3 py-2">
+          <Icon name="alert-circle" size={14} tintColor={token("destructive")} />
+          <Text class={`${TYPE.workspaceMetadata} text-destructive flex-1`}>{props.error() ?? ""}</Text>
+        </View>
+      </If>
+
+      <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
+        <View class="flex-row items-center justify-between gap-3 px-4 py-3">
+          <View class="flex-row items-center gap-2">
+            <Icon name="wifi" size={14} tintColor={token("icon")} />
             <Text class={`${TYPE.workspace} font-medium text-foreground`}>
-              {t("navigator-transport-listening")}
-            </Text>
-            <Text class={`${TYPE.secondary} text-muted-foreground text-right flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
-              {(props.snapshot()?.direct.endpoints ?? []).join(" · ") || "—"}
+              {t("navigator-transport-enable-direct")}
             </Text>
           </View>
-          <View class="h-px w-full bg-border/35" />
-          <View class="flex-row items-center justify-between gap-3 px-4 py-3">
+          <Switch
+            checked={active()}
+            disabled={props.saving() || managedByEnv()}
+            onChange={(event) => props.onToggleDirect(event.value)}
+          />
+        </View>
+        <View class="h-px w-full bg-border/35" />
+        <View class="flex-row items-center justify-between gap-3 px-4 py-3">
+          <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
+            {t("navigator-transport-listen-address")}
+          </Text>
+          <Text
+            class={`${TYPE.secondary} font-mono text-muted-foreground text-right flex-1 min-w-0`}
+            style={{ ...MONO_STYLE, numberOfLines: 1 }}
+          >
+            {`${direct()?.endpoints.join(", ") || "—"}:${direct()?.listeningPort ?? 47879}`}
+          </Text>
+        </View>
+        <View class="h-px w-full bg-border/35" />
+        <View class="flex-row items-center justify-between gap-3 px-4 py-3">
+          <View class="flex-row items-center gap-2 flex-none">
+            <Icon name="globe" size={14} tintColor={token("icon")} />
             <Text class={`${TYPE.workspace} font-medium text-foreground`}>
               {t("navigator-transport-discovery")}
             </Text>
-            <Text class={`${TYPE.secondary} text-muted-foreground`}>UDP :47878</Text>
+          </View>
+          <Text
+            class={`${TYPE.secondary} font-mono text-muted-foreground text-right flex-1 min-w-0`}
+            style={{ ...MONO_STYLE, numberOfLines: 1 }}
+          >
+            {`mDNS _morino._tcp · UDP :${direct()?.discoveryUdpPort ?? 47878}`}
+          </Text>
+        </View>
+      </View>
+
+      <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 px-4 py-3 gap-3">
+        <View class="flex-col gap-1.5">
+          <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+            {t("navigator-transport-advertise")}
+          </Text>
+          <Input
+            testID="host-transport-advertise-input"
+            value={draftAdvertise()}
+            readonly={managedByEnv() || props.saving()}
+            placeholder={t("navigator-transport-advertise-placeholder")}
+            onChange={({ value }) => draftAdvertise.set(value)}
+            class={`w-full rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground placeholder:text-muted-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+            style={{ ...MONO_STYLE, placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+          />
+          <Text class={`${TYPE.caption} text-muted-foreground`}>
+            {managedByEnv()
+              ? t("navigator-transport-managed-by-env")
+              : t("navigator-transport-advertise-optional-hint")}
+          </Text>
+        </View>
+        <If when={!managedByEnv()}>
+          <View class="flex-row items-center justify-end gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={props.saving()}
+              label={t("navigator-transport-reset")}
+              onPress={() => draftAdvertise.set((direct()?.advertiseHosts ?? []).join(", "))}
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              loading={props.saving()}
+              label={t("navigator-transport-save")}
+              onPress={() => {
+                const list = draftAdvertise()
+                  .split(",")
+                  .map((item) => item.trim())
+                  .filter((item) => item.length > 0);
+                props.onSaveAdvertise(list);
+              }}
+            />
+          </View>
+        </If>
+      </View>
+    </View>
+  );
+}
+
+export function TransportEntrySubpage(props: {
+  snapshot: () => HostTransportsSnapshot | null;
+  host: () => HostSummary | null;
+  endpointId: () => string;
+  saving: () => boolean;
+  error: () => string | null;
+  onUpdateEntry: (payload: Record<string, unknown>) => void;
+  onMovePriority: (entry: HostTransportEntryStatus, direction: -1 | 1) => void;
+  onDeleteEntry: (endpointId: string) => void;
+  onOpenTailscaleAuth: (scope: "host" | "client", authUrl: string) => void;
+}) {
+  const sorted = () =>
+    (props.snapshot()?.transports ?? []).slice().sort((a, b) => a.priority - b.priority);
+  const idx = () => sorted().findIndex((item) => item.id === props.endpointId());
+  const entry = (): HostTransportEntryStatus | null => {
+    const i = idx();
+    return i >= 0 ? sorted()[i]! : null;
+  };
+
+  const draftLabel = signal("");
+  const draftUrl = signal("");
+  const draftPublicUrl = signal("");
+  const seededFor = signal<string | null>(null);
+
+  effect(() => {
+    const e = entry();
+    if (e && seededFor() !== e.id) {
+      draftLabel.set(e.label);
+      draftUrl.set(e.url ?? "");
+      draftPublicUrl.set(e.publicUrl ?? "");
+      seededFor.set(e.id);
+    }
+  });
+
+  const isTs = () => entry()?.provider === "tailscale";
+  const clientAuthNeeded = () => {
+    const e = entry();
+    if (!e || e.provider !== "tailscale" || !e.enabled) return false;
+    return props.host()?.upstreamAuthEndpointId === e.id;
+  };
+  const needsAnyAuth = () => Boolean(entry()?.enabled && (entry()?.needsHostAuth || clientAuthNeeded()));
+  const statusInfo = () => {
+    const e = entry();
+    if (!e || !e.enabled) return { label: "Off", tone: "muted" as const, dot: true };
+    if (needsAnyAuth()) return { label: "Auth", tone: "warning" as const, dot: false };
+    if (e.status.state === "error") return { label: "Error", tone: "error" as const, dot: true };
+    return { label: "Online", tone: "done" as const, dot: true };
+  };
+
+  return (
+    <If when={entry() !== null}>
+      <View testID="host-transport-entry-subpage" class="flex-col w-full gap-3 pb-2">
+        <View class="flex-row flex-wrap items-center gap-2 min-w-0">
+          <Icon
+            name={isTs() ? "tailscale" : "cloud"}
+            size={15}
+            tintColor={token(entry()?.enabled ? "primary" : "muted-foreground")}
+          />
+          <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+            {entry()?.label ?? ""}
+          </Text>
+          <If
+            when={statusInfo().tone === "warning"}
+            else={<Badge label={statusInfo().label} tone={statusInfo().tone} dot={statusInfo().dot} />}
+          >
+            <View class="flex-row flex-none items-center gap-1 rounded-full border border-status-warning/30 bg-status-warning/14 px-2 py-[2px]">
+              <Icon name="key" size={10} tintColor={token("status-warning")} />
+              <Text class={`${TYPE.caption} font-medium text-status-warning`}>Auth</Text>
+            </View>
+          </If>
+          <If when={entry()?.managedByEnv === true}>
+            <Badge label="ENV" tone="muted" />
+          </If>
+        </View>
+
+        <If when={Boolean(props.error())}>
+          <View class="flex-row items-center gap-2 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3 py-2">
+            <Icon name="alert-circle" size={14} tintColor={token("destructive")} />
+            <Text class={`${TYPE.workspaceMetadata} text-destructive flex-1`}>{props.error() ?? ""}</Text>
+          </View>
+        </If>
+
+        {/* Metadata card: uses flex-1 min-w-0 + numberOfLines to prevent clipping/overflow */}
+        <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
+          <View class="flex-row items-center justify-between gap-3 px-4 py-2.5 min-h-[42px]">
+            <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
+              {t("navigator-transport-capability")}
+            </Text>
+            <Text class={`${TYPE.secondary} text-muted-foreground text-right flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
+              {isTs() ? "Tailscale" : entry()?.allowP2p ? "P2P · Relay" : "Relay"}
+            </Text>
           </View>
           <View class="h-px w-full bg-border/35" />
-          <View class="flex-col gap-2 px-4 py-3">
-            <Text class={`${TYPE.secondary} font-medium text-foreground`}>
-              {t("navigator-transport-advertise-label")}
+          <View class="flex-row items-center justify-between gap-2 px-4 py-2.5 min-h-[42px]">
+            <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
+              {t("navigator-transport-broadcast")}
             </Text>
-            <Input
-              testID="host-transport-advertise-input"
-              value={draftAdvertise()}
-              readonly={directManagedByEnv() || props.saving()}
-              placeholder={t("navigator-transport-advertise-placeholder")}
-              onChange={({ value }) => draftAdvertise.set(value)}
-              class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground placeholder:text-muted-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
-            />
-            <Text class={`${TYPE.caption} text-muted-foreground`}>
-              {directManagedByEnv()
-                ? t("navigator-transport-env-managed-direct")
-                : t("navigator-transport-advertise-hint")}
+            <View class="flex-row items-center gap-2 flex-none">
+              <Text class={`${TYPE.secondary} text-muted-foreground`}>All paired devices</Text>
+              <Badge label={String(props.snapshot()?.pairedDeviceCount ?? 0)} tone="running" />
+            </View>
+          </View>
+          <View class="h-px w-full bg-border/35" />
+          <View class="flex-row items-center justify-between gap-2 px-4 py-2.5 min-h-[42px]">
+            <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
+              {t("navigator-transport-priority")}
+            </Text>
+            <View class="flex-row items-center gap-1.5 flex-none">
+              <Text class={`${TYPE.secondary} font-mono text-muted-foreground`} style={MONO_STYLE}>
+                {`#${idx() + 1}`}
+              </Text>
+              <BaseButton
+                disabled={props.saving() || idx() <= 0}
+                accessibilityLabel={t("navigator-transport-move-up", { name: entry()?.label ?? "" })}
+                onPress={() => {
+                  const e = entry();
+                  if (e) props.onMovePriority(e, -1);
+                }}
+                class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10 disabled:opacity-35"
+              >
+                <Icon name="chevron-up" size={13} tintColor={token("icon")} />
+              </BaseButton>
+              <BaseButton
+                disabled={props.saving() || idx() >= sorted().length - 1}
+                accessibilityLabel={t("navigator-transport-move-down", { name: entry()?.label ?? "" })}
+                onPress={() => {
+                  const e = entry();
+                  if (e) props.onMovePriority(e, 1);
+                }}
+                class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10 disabled:opacity-35"
+              >
+                <Icon name="chevron-down" size={13} tintColor={token("icon")} />
+              </BaseButton>
+            </View>
+          </View>
+          <View class="h-px w-full bg-border/35" />
+          <View class="flex-row items-center justify-between gap-3 px-4 py-2.5 min-h-[42px]">
+            <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>Standby</Text>
+            <Text class={`${TYPE.secondary} font-mono text-muted-foreground`} style={MONO_STYLE}>
+              {(entry()?.standbyCap ?? 0) > 0 ? `×${entry()?.standbyCap}` : "On-demand"}
+            </Text>
+          </View>
+          <View class="h-px w-full bg-border/35" />
+          <View class="flex-row items-center justify-between gap-3 px-4 py-2.5 min-h-[42px]">
+            <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>Dedup Key</Text>
+            <Text
+              class={`${TYPE.secondary} font-mono text-muted-foreground text-right flex-1 min-w-0`}
+              style={{ ...MONO_STYLE, numberOfLines: 1 }}
+            >
+              {entry()?.canonicalKeyShort || "—"}
             </Text>
           </View>
         </View>
-      </If>
 
-      <If when={draftMode() === "relay"}>
-        <View class="flex-col w-full gap-3">
-          <View class="flex-col w-full gap-1.5">
-            <Text class={`${TYPE.caption} font-medium text-muted-foreground px-1`}>
-              {t("navigator-transport-providers")}
-            </Text>
-            <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
-              <BaseButton
-                testID="host-transport-provider-cloudflare"
-                disabled={props.saving()}
-                onPress={() => draftProvider.set("cloudflare_worker")}
-                class={`flex-row w-full items-center gap-3 px-4 py-3 ${MOTION_CLASS.row} ${draftProvider() === "cloudflare_worker" ? "bg-selected-row/60" : "hover:bg-foreground/5"}`}
-              >
-                <Icon
-                  name={draftProvider() === "cloudflare_worker" ? "check" : "cloud"}
-                  size={14}
-                  tintColor={token(draftProvider() === "cloudflare_worker" ? "icon-active" : "icon")}
-                />
-                <View class="flex-col flex-1 min-w-0 gap-0.5">
-                  <Text class={`${TYPE.workspace} font-medium text-foreground`}>
-                    {t("navigator-transport-provider-cloudflare")}
-                  </Text>
-                  <Text class={`${TYPE.caption} text-muted-foreground`}>
-                    {t("navigator-transport-provider-cloudflare-desc")}
-                  </Text>
-                </View>
-              </BaseButton>
-              <View class="h-px w-full bg-border/35" />
-              <View
-                testID="host-transport-provider-tailscale"
-                class="flex-row w-full items-center gap-3 px-4 py-3 opacity-60"
-              >
-                <Icon name="globe" size={14} tintColor={token("icon")} />
-                <View class="flex-col flex-1 min-w-0 gap-0.5">
-                  <View class="flex-row items-center gap-2">
-                    <Text class={`${TYPE.workspace} font-medium text-foreground`}>
-                      {t("navigator-transport-provider-tailscale")}
-                    </Text>
-                    <Badge label={t("navigator-transport-coming-soon")} tone="muted" />
-                  </View>
-                  <Text class={`${TYPE.caption} text-muted-foreground`}>
-                    {t("navigator-transport-provider-tailscale-desc")}
-                  </Text>
-                </View>
-              </View>
-            </View>
-          </View>
-
-          <If when={draftProvider() === "cloudflare_worker"}>
+        {/* Provider-specific settings card */}
+        <If
+          when={isTs()}
+          else={
             <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 px-4 py-3 gap-3">
-              <View class="flex-col gap-1.5">
+              <View class="flex-col gap-1">
                 <Text class={`${TYPE.secondary} font-medium text-foreground`}>
-                  {t("navigator-transport-relay-url")}
+                  {t("navigator-host-name")}
                 </Text>
                 <Input
-                  testID="host-transport-relay-url-input"
+                  value={draftLabel()}
+                  readonly={entry()?.managedByEnv === true || props.saving()}
+                  onChange={({ value }) => draftLabel.set(value)}
+                  class={`w-full rounded-[10px] border border-input bg-composer px-3 text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+                />
+              </View>
+              <View class="flex-col gap-1">
+                <Text class={`${TYPE.secondary} font-medium text-foreground`}>URL</Text>
+                <Input
                   value={draftUrl()}
-                  readonly={relayManagedByEnv() || props.saving()}
-                  placeholder={t("navigator-transport-relay-url-placeholder")}
+                  readonly={entry()?.managedByEnv === true || props.saving()}
+                  placeholder="https://relay.example.com"
                   onChange={({ value }) => draftUrl.set(value)}
-                  class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground placeholder:text-muted-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+                  class={`w-full rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+                  style={MONO_STYLE}
                 />
               </View>
-              <View class="flex-col gap-1.5">
+              <View class="flex-col gap-1">
                 <Text class={`${TYPE.secondary} font-medium text-foreground`}>
-                  {t("navigator-transport-relay-secret")}
+                  {t("navigator-transport-public-url")}
                 </Text>
                 <Input
-                  testID="host-transport-relay-secret-input"
-                  value={draftSecret()}
-                  masked
-                  readonly={relayManagedByEnv() || props.saving()}
-                  placeholder={
-                    relaySecretSaved()
-                      ? t("navigator-transport-relay-secret-saved")
-                      : t("navigator-transport-relay-secret-placeholder")
-                  }
-                  onChange={({ value }) => draftSecret.set(value)}
-                  class={`w-full rounded-[9px] bg-inset/70 border border-border/55 px-3 text-foreground placeholder:text-muted-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+                  value={draftPublicUrl()}
+                  readonly={entry()?.managedByEnv === true || props.saving()}
+                  placeholder={t("navigator-transport-public-url-placeholder")}
+                  onChange={({ value }) => draftPublicUrl.set(value)}
+                  class={`w-full rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
+                  style={MONO_STYLE}
                 />
               </View>
-              <If when={relayManagedByEnv()}>
+              <View class="flex-row items-center justify-between">
+                <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                  {t("navigator-transport-enable")}
+                </Text>
+                <Switch
+                  checked={entry()?.enabled === true}
+                  disabled={props.saving() || entry()?.managedByEnv === true}
+                  onChange={(event) => {
+                    const e = entry();
+                    if (e) props.onUpdateEntry({ endpointId: e.id, enabled: event.value });
+                  }}
+                />
+              </View>
+              <If
+                when={entry()?.managedByEnv === true}
+                else={
+                  <View class="flex-row justify-end">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={props.saving()}
+                      label={t("navigator-transport-save")}
+                      onPress={() => {
+                        const e = entry();
+                        if (!e) return;
+                        props.onUpdateEntry({
+                          endpointId: e.id,
+                          label: draftLabel().trim(),
+                          url: draftUrl().trim(),
+                          publicUrl: draftPublicUrl().trim(),
+                        });
+                      }}
+                    />
+                  </View>
+                }
+              >
                 <Text class={`${TYPE.caption} text-muted-foreground`}>
-                  {t("navigator-transport-env-managed-relay")}
+                  {t("navigator-transport-managed-by-env")}
                 </Text>
               </If>
             </View>
-          </If>
-        </View>
-      </If>
+          }
+        >
+          <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
+            <View class="flex-row items-center justify-between gap-3 px-4 py-2.5 min-h-[42px]">
+              <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>Hostname</Text>
+              <Text
+                class={`${TYPE.secondary} font-mono text-muted-foreground text-right flex-1 min-w-0`}
+                style={{ ...MONO_STYLE, numberOfLines: 1 }}
+              >
+                {entry()?.hostname || "—"}
+              </Text>
+            </View>
+            <View class="h-px w-full bg-border/35" />
+            <View class="flex-row items-center justify-between gap-3 px-4 py-2.5 min-h-[42px]">
+              <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>Tailnet</Text>
+              <Text
+                class={`${TYPE.secondary} font-mono text-muted-foreground text-right flex-1 min-w-0`}
+                style={{ ...MONO_STYLE, numberOfLines: 1 }}
+              >
+                {entry()?.tailnetId || "—"}
+              </Text>
+            </View>
+            <View class="h-px w-full bg-border/35" />
+            <View class="flex-row items-center justify-between gap-3 px-4 py-2.5 min-h-[42px]">
+              <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
+                {t("navigator-transport-enable")}
+              </Text>
+              <Switch
+                checked={entry()?.enabled === true}
+                disabled={props.saving() || entry()?.managedByEnv === true}
+                onChange={(event) => {
+                  const e = entry();
+                  if (e) props.onUpdateEntry({ endpointId: e.id, enabled: event.value });
+                }}
+              />
+            </View>
+            <If when={entry()?.needsHostAuth === true && Boolean(entry()?.hostAuthUrl)}>
+              <View class="h-px w-full bg-border/35" />
+              <View class="flex-row items-center justify-between gap-3 px-4 py-2.5 min-h-[44px]">
+                <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
+                  {t("navigator-transport-host-auth")}
+                </Text>
+                <BaseButton
+                  disabled={props.saving()}
+                  onPress={() => props.onOpenTailscaleAuth("host", entry()?.hostAuthUrl ?? "")}
+                  class={`flex-row items-center gap-1 h-7 px-3 rounded-full bg-primary hover:opacity-90 ${MOTION_CLASS.button}`}
+                >
+                  <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+                    {t("navigator-transport-authorize")}
+                  </Text>
+                  <Icon name="external-link" size={11} tintColor={token("primary-foreground")} />
+                </BaseButton>
+              </View>
+            </If>
+            <If when={clientAuthNeeded()}>
+              <View class="h-px w-full bg-border/35" />
+              <View class="flex-row items-center justify-between gap-3 px-4 py-2.5 min-h-[44px]">
+                <Text class={`${TYPE.workspace} font-medium text-foreground flex-none`}>
+                  {t("navigator-transport-client-auth")}
+                </Text>
+                <BaseButton
+                  disabled={props.saving()}
+                  onPress={() =>
+                    props.onOpenTailscaleAuth(
+                      "client",
+                      entry()?.enrollmentUrl || props.host()?.upstreamAuthUrl || "https://login.tailscale.com",
+                    )
+                  }
+                  class={`flex-row items-center gap-1 h-7 px-3 rounded-full bg-primary hover:opacity-90 ${MOTION_CLASS.button}`}
+                >
+                  <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
+                    {t("navigator-transport-authorize")}
+                  </Text>
+                  <Icon name="external-link" size={11} tintColor={token("primary-foreground")} />
+                </BaseButton>
+              </View>
+            </If>
+          </View>
+        </If>
 
-      <If when={modeChanged() && otherDeviceCount() > 0}>
-        <View class="flex-row items-center gap-2 rounded-[10px] border border-status-warning/40 bg-status-warning/10 px-3 py-2">
-          <Icon name="alert-circle" size={14} tintColor={token("status-warning")} />
-          <Text class={`${TYPE.workspaceMetadata} text-foreground flex-1`}>
-            {t("navigator-transport-switch-warning", { count: String(otherDeviceCount()) })}
-          </Text>
-        </View>
-      </If>
-
-      <View class="flex-row items-center justify-end gap-2 pt-1">
-        <Button
-          testID="host-transport-reset"
-          variant="secondary"
-          size="sm"
-          disabled={props.saving() || !props.snapshot()}
-          label={t("navigator-transport-reset")}
-          onPress={() => resetFromSnapshot(props.snapshot())}
-        />
-        <Button
-          testID="host-transport-apply"
-          variant="primary"
-          size="sm"
-          disabled={!canSubmit()}
-          loading={props.saving()}
-          label={props.saving() ? t("navigator-transport-applying") : t("navigator-transport-apply")}
-          onPress={submit}
-        />
+        <If when={entry()?.managedByEnv !== true}>
+          <BaseButton
+            testID="host-transport-delete-button"
+            disabled={props.saving()}
+            onPress={() => {
+              const e = entry();
+              if (e) props.onDeleteEntry(e.id);
+            }}
+            class={`w-full flex-row items-center justify-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 hover:bg-destructive/15 ${isCompactLayout() ? "h-11" : "h-9"} ${MOTION_CLASS.button}`}
+          >
+            <Icon name="trash" size={13} tintColor={token("destructive")} />
+            <Text class={`${TYPE.secondary} font-medium text-destructive`}>
+              {t("navigator-transport-delete")}
+            </Text>
+          </BaseButton>
+        </If>
       </View>
-    </View>
+    </If>
   );
 }

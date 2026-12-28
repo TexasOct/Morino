@@ -1386,8 +1386,9 @@ mod tests {
         let host_id = server_id.pin_hex();
 
         let (host, mut incoming) = start_relay_host(
-            RelayHostConfig::CloudflareWorker {
+            RelayHostConfig::MorinoRelay {
                 url: relay.url.clone(),
+                public_url: None,
                 secret: secret.to_owned(),
             },
             host_id.clone(),
@@ -1399,7 +1400,8 @@ mod tests {
 
         // 1. Pairing stream served via standby hit.
         let pair_endpoint = host.mint_pairing_endpoint("sess-native-1", 180).unwrap();
-        let pair_connector = to_transport_connector(build_pairing_dialer(&pair_endpoint).unwrap());
+        let pair_connector =
+            to_transport_connector(build_pairing_dialer(&pair_endpoint, Some(&host_id)).unwrap());
         let acceptor = server_id.acceptor();
         let accept_pair = tokio::spawn(async move {
             let raw = incoming.accept().await.expect("pair stream");
@@ -1472,8 +1474,9 @@ mod tests {
         let host_id = server_id.pin_hex();
 
         let (host, mut incoming) = start_relay_host(
-            RelayHostConfig::CloudflareWorker {
+            RelayHostConfig::MorinoRelay {
                 url: relay.url.clone(),
+                public_url: None,
                 secret: secret.to_owned(),
             },
             host_id.clone(),
@@ -1531,8 +1534,9 @@ mod tests {
         let host_id = server_id.pin_hex();
 
         let (host, mut incoming) = start_relay_host(
-            RelayHostConfig::CloudflareWorker {
+            RelayHostConfig::MorinoRelay {
                 url: relay.url.clone(),
+                public_url: None,
                 secret: secret.to_owned(),
             },
             host_id.clone(),

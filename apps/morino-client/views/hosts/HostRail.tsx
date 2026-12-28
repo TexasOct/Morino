@@ -1,5 +1,5 @@
-import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
-import { platform, signal, Text, token, View } from "nsh";
+import { Badge, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
+import { colorScheme, platform, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
 import { isCompactLayout, t } from "@/state";
@@ -7,32 +7,45 @@ import {
   findHostForTarget,
   formatLatencyMs,
   hasLatency,
-  hostDotClass,
-  hostMenuPhaseLabelKey,
-  isRelayHost,
+  hostStatusPill,
   latencyTone,
   latencyToneTextClass,
+  latencyToneToken,
+  resolveHostDotColor,
   targetsEqual,
   type HostTarget,
   type PairReturn,
   type ProfileEntry,
 } from "@/hosts/model";
 
-function HostDot(props: { idx: number; online: boolean }) {
+function HostDot(props: { color: string | null | undefined; idx: number; online: boolean }) {
+  const fill = () => resolveHostDotColor(props.color, props.idx, colorScheme() === "dark");
   return (
     <View
-      class={`flex-none rounded-full ${hostDotClass(props.idx)}`}
+      class="flex-none rounded-full"
       style={{
         width: 7,
         height: 7,
+        backgroundColor: fill(),
         opacity: props.online ? 1 : 0.4,
       }}
     />
   );
 }
 
-function phaseWarning(phase: string): boolean {
-  return phase === "connecting" || phase === "reconnecting" || phase === "syncing";
+function StatusPill(props: { host: HostSummary | null }) {
+  const status = () => hostStatusPill(props.host);
+  return (
+    <If
+      when={status().kind === "auth"}
+      else={<Badge label={status().label} tone={status().tone} dot={status().dot} />}
+    >
+      <View class="flex-row flex-none items-center gap-1 rounded-full border border-status-warning/30 bg-status-warning/14 px-2 py-[2px]">
+        <Icon name="key" size={9.5} tintColor={token("status-warning")} />
+        <Text class={`${TYPE.caption} font-medium text-status-warning`}>{status().label}</Text>
+      </View>
+    </If>
+  );
 }
 
 function RemoteRowMenu(props: {
@@ -41,8 +54,7 @@ function RemoteRowMenu(props: {
   blocked: boolean;
   onPair: (target: HostTarget, returnTo: PairReturn) => void;
   onConnect: (profileId: string) => void;
-  onDisconnect: (profileId: string) => void;
-  onEdit: (profile: ProfileEntry) => void;
+  onEdit: (target: HostTarget, profile: ProfileEntry) => void;
   onRemove: (profile: ProfileEntry) => void;
 }) {
   const target = (): HostTarget => ({ kind: "remote", profileId: props.profile.id });
@@ -84,7 +96,7 @@ function RemoteRowMenu(props: {
       </If>
       <MenuItem
         disabled={props.blocked}
-        onSelect={() => props.onEdit(props.profile)}
+        onSelect={() => props.onEdit(target(), props.profile)}
         class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
       >
         <Icon name="pencil" size={13} tintColor={token("icon")} />
@@ -103,9 +115,28 @@ function RemoteRowMenu(props: {
   );
 }
 
+function RailLatency(props: { testID: string; ms: number | null | undefined }) {
+  const tone = () => latencyTone(props.ms);
+  return (
+    <View testID={props.testID} class="flex-row flex-none items-center gap-1">
+      <Icon name="signal" size={11} tintColor={token(latencyToneToken(tone()))} />
+      <Text
+        class={`${TYPE.micro} font-mono flex-none ${latencyToneTextClass(tone())}`}
+        style={{
+          fontVariant: ["tabular-nums"],
+          fontFamily: "var(--font-terminal, var(--font-mono, monospace))",
+        }}
+      >
+        {formatLatencyMs(props.ms)}
+      </Text>
+    </View>
+  );
+}
+
 export function HostRail(props: {
   snapshot: () => WorkspaceBridgeSnapshot;
   selected: () => HostTarget;
+  localColor: () => string | null;
   profiles: () => ProfileEntry[] | null;
   blocked: () => boolean;
   onSelect: (target: HostTarget) => void;
@@ -113,23 +144,18 @@ export function HostRail(props: {
   onReloadProfiles: () => void;
   onPair: (target: HostTarget, returnTo: PairReturn) => void;
   onConnect: (profileId: string) => void;
-  onDisconnect: (profileId: string) => void;
-  onEdit: (profile: ProfileEntry) => void;
+  onEdit: (target: HostTarget, profile: ProfileEntry) => void;
   onRemove: (profile: ProfileEntry) => void;
 }) {
   const localRow = () => findHostForTarget(props.snapshot(), { kind: "local" });
   const attachedRow = () => findHostForTarget(props.snapshot(), { kind: "attached" });
   const localOnline = () => localRow()?.connected === true;
   const localName = () => localRow()?.hostname || localRow()?.label || t("navigator-host-local");
-  const localSub = () => {
-    const row = localRow();
-    const localLabel = t("navigator-host-local");
-    return `${localLabel} · ${t(hostMenuPhaseLabelKey(row?.phase ?? "disconnected"))}`;
-  };
+  const localColor = () => props.localColor() ?? localRow()?.color ?? "preset:green";
   const remoteProfiles = () => props.profiles();
 
   return (
-    <View class="flex-col w-full gap-0.5 px-2 py-1">
+    <View class="flex-col w-full gap-1 px-2 py-1">
       <If when={platform.desktop}>
         <View testID="host-manager-local" class="flex-row items-center w-full">
           <BaseButton
@@ -137,28 +163,22 @@ export function HostRail(props: {
             disabled={props.blocked()}
             accessibilityLabel={localName()}
             onPress={() => props.onSelect({ kind: "local" })}
-            class={`flex-row flex-1 items-center gap-2.5 rounded-[10px] border-[0.5px] px-3 py-2.5 ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "local" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
+            class={`flex-row flex-1 items-start gap-2.5 rounded-[10px] border-[0.5px] px-[11px] py-[9px] ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "local" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
             style={{ boxShadow: targetsEqual(props.selected(), { kind: "local" }) ? glassLiftedShadow() : undefined }}
           >
-            <HostDot idx={0} online={localOnline()} />
-            <View class="flex-col flex-1 min-w-0 gap-0.5">
-              <View class="flex-row items-center gap-1.5 min-w-0">
-                <Text class={`${TYPE.workspace} font-medium text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
-                  {localName()}
-                </Text>
+            <View class="pt-[5px] flex-none">
+              <HostDot color={localColor()} idx={0} online={localOnline()} />
+            </View>
+            <View class="flex-col flex-1 min-w-0 gap-[4px]">
+              <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+                {localName()}
+              </Text>
+              <View class="flex-row items-center justify-between gap-2 min-h-[18px]">
+                <StatusPill host={localRow()} />
                 <If when={localOnline() && hasLatency(localRow()?.latencyMs)}>
-                  <Text
-                    testID="host-rail-latency-local"
-                    class={`${TYPE.micro} flex-none ${latencyToneTextClass(latencyTone(localRow()?.latencyMs))}`}
-                    style={{ fontVariant: ["tabular-nums"] }}
-                  >
-                    {formatLatencyMs(localRow()?.latencyMs)}
-                  </Text>
+                  <RailLatency testID="host-rail-latency-local" ms={localRow()?.latencyMs} />
                 </If>
               </View>
-              <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
-                {localSub()}
-              </Text>
             </View>
           </BaseButton>
         </View>
@@ -167,30 +187,24 @@ export function HostRail(props: {
       <If when={attachedRow() !== null}>
         <BaseButton
           disabled={props.blocked()}
-          accessibilityLabel={t("navigator-host-attached")}
+          accessibilityLabel={attachedRow()?.hostname || t("navigator-host-attached")}
           onPress={() => props.onSelect({ kind: "attached" })}
-          class={`flex-row w-full items-center gap-2.5 rounded-[10px] border-[0.5px] px-3 py-2.5 ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "attached" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
+          class={`flex-row w-full items-start gap-2.5 rounded-[10px] border-[0.5px] px-[11px] py-[9px] ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "attached" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
           style={{ boxShadow: targetsEqual(props.selected(), { kind: "attached" }) ? glassLiftedShadow() : undefined }}
         >
-          <HostDot idx={1} online={attachedRow()?.connected === true} />
-          <View class="flex-col flex-1 min-w-0 gap-0.5">
-            <View class="flex-row items-center gap-1.5 min-w-0">
-              <Text class={`${TYPE.workspace} font-medium text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
-                {attachedRow()?.hostname || t("navigator-host-attached")}
-              </Text>
+          <View class="pt-[5px] flex-none">
+            <HostDot color={attachedRow()?.color} idx={1} online={attachedRow()?.connected === true} />
+          </View>
+          <View class="flex-col flex-1 min-w-0 gap-[4px]">
+            <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+              {attachedRow()?.hostname || t("navigator-host-attached")}
+            </Text>
+            <View class="flex-row items-center justify-between gap-2 min-h-[18px]">
+              <StatusPill host={attachedRow()} />
               <If when={attachedRow()?.connected === true && hasLatency(attachedRow()?.latencyMs)}>
-                <Text
-                  testID="host-rail-latency-attached"
-                  class={`${TYPE.micro} flex-none ${latencyToneTextClass(latencyTone(attachedRow()?.latencyMs))}`}
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {formatLatencyMs(attachedRow()?.latencyMs)}
-                </Text>
+                <RailLatency testID="host-rail-latency-attached" ms={attachedRow()?.latencyMs} />
               </If>
             </View>
-            <Text class={`${TYPE.secondary} text-muted-foreground`} style={{ numberOfLines: 1 }}>
-              {t(hostMenuPhaseLabelKey(attachedRow()?.phase ?? "disconnected"))}
-            </Text>
           </View>
         </BaseButton>
       </If>
@@ -235,12 +249,8 @@ export function HostRail(props: {
               const target = (): HostTarget => ({ kind: "remote", profileId: entry().id });
               const selected = () => targetsEqual(props.selected(), target());
               const idx = () => (remoteProfiles() ?? []).findIndex((p) => p.id === entry().id) + 1;
-              const subText = () => {
-                const row = host();
-                if (row && row.phase !== "connected") return t(hostMenuPhaseLabelKey(row.phase));
-                return row?.endpointAddress || entry().endpointHint || t("navigator-host-online");
-              };
-              const isWarn = () => phaseWarning(host()?.phase ?? "");
+              const rowColor = () => entry().color ?? host()?.color;
+              const rowOnline = () => host()?.connected === true;
               return (
                 <View
                   class="relative flex-row items-center w-full"
@@ -252,41 +262,21 @@ export function HostRail(props: {
                     disabled={props.blocked()}
                     accessibilityLabel={entry().label}
                     onPress={() => props.onSelect(target())}
-                    class={`flex-row flex-1 items-center gap-2.5 rounded-[10px] border-[0.5px] pl-3 py-2.5 ${isCompactLayout() ? "min-h-[52px] pr-12" : "pr-8"} ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
+                    class={`flex-row flex-1 items-start gap-2.5 rounded-[10px] border-[0.5px] pl-[11px] py-[9px] ${isCompactLayout() ? "min-h-[56px] pr-12" : "pr-8"} ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
                     style={{ boxShadow: selected() ? glassLiftedShadow() : undefined }}
                   >
-                    <HostDot idx={idx()} online={host()?.connected === true} />
-                    <View class="flex-col flex-1 min-w-0 gap-0.5">
-                      <View class="flex-row items-center gap-1.5 min-w-0">
-                        <Text class={`${TYPE.workspace} font-medium text-foreground flex-1 min-w-0`} style={{ numberOfLines: 1 }}>
-                          {host()?.hostname || entry().label}
-                        </Text>
-                        <If when={host()?.connected === true && hasLatency(host()?.latencyMs)}>
-                          <Text
-                            testID={`host-rail-latency-${entry().id}`}
-                            class={`${TYPE.micro} flex-none ${latencyToneTextClass(latencyTone(host()?.latencyMs))}`}
-                            style={{ fontVariant: ["tabular-nums"] }}
-                          >
-                            {formatLatencyMs(host()?.latencyMs)}
-                          </Text>
+                    <View class="pt-[5px] flex-none">
+                      <HostDot color={rowColor()} idx={idx()} online={rowOnline()} />
+                    </View>
+                    <View class="flex-col flex-1 min-w-0 gap-[4px]">
+                      <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+                        {host()?.hostname || entry().label}
+                      </Text>
+                      <View class="flex-row items-center justify-between gap-2 min-h-[18px]">
+                        <StatusPill host={host()} />
+                        <If when={rowOnline() && hasLatency(host()?.latencyMs)}>
+                          <RailLatency testID={`host-rail-latency-${entry().id}`} ms={host()?.latencyMs} />
                         </If>
-                      </View>
-                      <View class="flex-row items-center gap-1 min-w-0">
-                        <If when={isRelayHost(host(), entry())}>
-                          <View testID={`host-rail-relay-icon-${entry().id}`} class="flex-none">
-                            <Icon
-                              name="cloud"
-                              size={11}
-                              tintColor={token(isWarn() ? "status-warning" : "icon")}
-                            />
-                          </View>
-                        </If>
-                        <Text
-                          class={`${TYPE.secondary} flex-1 min-w-0 ${isWarn() ? "text-status-warning" : "text-muted-foreground"}`}
-                          style={{ numberOfLines: 1 }}
-                        >
-                          {subText()}
-                        </Text>
                       </View>
                     </View>
                   </BaseButton>
@@ -300,7 +290,6 @@ export function HostRail(props: {
                       blocked={props.blocked()}
                       onPair={props.onPair}
                       onConnect={props.onConnect}
-                      onDisconnect={props.onDisconnect}
                       onEdit={props.onEdit}
                       onRemove={props.onRemove}
                     />

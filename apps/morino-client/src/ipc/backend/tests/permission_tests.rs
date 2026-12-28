@@ -80,6 +80,7 @@ fn bootstrap_pair(
                 backend_id: "local".into(),
                 epoch: Epoch(7),
                 hostname: None,
+                app_version: None,
             },
             Limits::default(),
             WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
@@ -109,6 +110,8 @@ fn bootstrap_pair(
                 },
                 can_manage_host: true,
                 can_manage_pairing: true,
+                route_revision: 0,
+                host_info: Default::default(),
             })
             .expect("bootstrap encoding"),
         );

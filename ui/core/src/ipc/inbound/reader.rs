@@ -78,6 +78,7 @@ mod tests {
             backend_id: "history-test".into(),
             epoch: morino_protocol::Epoch(1),
             hostname: None,
+            app_version: None,
         };
         let id = RequestId::new(&server.backend_id, server.epoch, 7);
         let (sender, receiver) = mpsc::channel();
@@ -136,6 +137,7 @@ mod tests {
                         backend_id: "malformed-test".into(),
                         epoch: Epoch(1),
                         hostname: None,
+                        app_version: None,
                     },
                     Limits::default(),
                     WireSchemaRange::new(morino_wire::MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),

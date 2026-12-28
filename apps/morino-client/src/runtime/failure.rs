@@ -105,6 +105,7 @@ mod tests {
                 reason,
                 message: Some("SECRET must remain presentation only".into()),
                 wire_schema: None,
+                server_app_version: None,
             })));
             assert!(matches!(failure.cause, FailureCause::Api(code) if code == expected));
         }

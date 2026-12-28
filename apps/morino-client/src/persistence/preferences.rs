@@ -399,6 +399,7 @@ mod tests {
                     backend_id: "foreign".into(),
                     epoch: Epoch(9),
                     hostname: None,
+                    app_version: None,
                 },
                 Limits::default(),
                 WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
@@ -426,6 +427,8 @@ mod tests {
                         capabilities: WireCapabilities::catalog(),
                         can_manage_host: true,
                         can_manage_pairing: true,
+                        route_revision: 0,
+                        host_info: Default::default(),
                     })
                     .unwrap(),
                 },

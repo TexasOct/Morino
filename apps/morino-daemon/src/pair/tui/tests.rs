@@ -3,9 +3,10 @@ use std::time::Instant;
 use morino_wire::{
     WIRE_SCHEMA_VERSION,
     pairing::{
-        PairingPayload, WireDirectTransportSnapshot, WirePairedDevice, WirePairingRelay,
-        WirePairingSession, WirePairingStatus, WirePendingPair, WireRelayProviderKind,
-        WireRelayStatus, WireRelayTransportSnapshot, WireTransportMode, WireTransportSnapshot,
+        PairingPayload, WireDirectTransportSnapshot, WireHostTransportEntryStatus,
+        WireHostTransportsSnapshot, WirePairedDevice, WirePairingRelay, WirePairingSession,
+        WirePairingStatus, WirePendingPair, WireRelayProviderKind, WireRelayStatus,
+        WireRouteEnrollment, WireStandbyPolicy,
     },
 };
 use ratatui::{Terminal, backend::TestBackend};
@@ -22,7 +23,8 @@ fn sample_session(relay: Option<WirePairingRelay>) -> WirePairingSession {
         pin: "a4f918c27d55e1209876543210abcdef0123456789abcdef0123456789ab90e3".into(),
         token: "0123456789abcdef".into(),
         code: "482913".into(),
-        relay,
+        relays: relay.into_iter().collect(),
+        relay: None,
     }
     .encode_uri();
     WirePairingSession {
@@ -35,6 +37,7 @@ fn sample_session(relay: Option<WirePairingRelay>) -> WirePairingSession {
         pin: "a4f918c27d55e1209876543210abcdef0123456789abcdef0123456789ab90e3".into(),
         host_name: "fedora-texas".into(),
         expires_in_secs: 168,
+        bootstrap_relays: Vec::new(),
     }
 }
 
@@ -67,9 +70,9 @@ fn wide_viewport_renders_qr_side_by_side_with_code_and_relay() {
     );
     state.apply_rpc(
         RpcEvent::SessionStarted(Ok(sample_session(Some(
-            WirePairingRelay::CloudflareWorker {
+            WirePairingRelay::MorinoRelay {
                 url: "https://relay.example.com".into(),
-                host_id: "a".repeat(64),
+                host_id: None,
                 pair_token: "tok-123".into(),
             },
         )))),
@@ -148,7 +151,6 @@ fn pending_approval_raw_link_and_devices_revoke_render_cleanly() {
                 paired_at_unix: 100,
                 connected: true,
             }],
-            transport: None,
         })),
         now,
     );
@@ -166,42 +168,86 @@ fn pending_approval_raw_link_and_devices_revoke_render_cleanly() {
     assert!(devices.contains("online"), "{devices}");
     assert!(devices.contains("Revoke \"Studio Mini\""), "{devices}");
 
-    // Transport tab renders Direct and Relay provider views cleanly once no approval is pending.
+    // Transport tab renders Direct controls and configured relays cleanly.
     let mut transport_state = PairState::new(
         "fedora-texas".into(),
         "/run/user/1000/daemon.sock".into(),
         false,
     );
-    transport_state.transport = Some(WireTransportSnapshot {
+    transport_state.transport = Some(WireHostTransportsSnapshot {
         schema: WIRE_SCHEMA_VERSION,
-        mode: WireTransportMode::Relay,
+        route_revision: 3,
         direct: WireDirectTransportSnapshot {
-            listening_port: None,
-            endpoints: vec![],
+            enabled: true,
+            listening_port: Some(47879),
+            endpoints: vec!["192.168.1.42".into()],
             advertise_hosts: vec![],
             managed_by_env: false,
+            discovery_active: true,
+            discovery_mdns: true,
+            discovery_udp_port: 47878,
         },
-        relay: WireRelayTransportSnapshot {
-            provider: Some(WireRelayProviderKind::CloudflareWorker),
-            url: Some("https://relay.example.com".into()),
-            secret_configured: true,
-            managed_by_env: false,
-            status: WireRelayStatus::Connected {
-                endpoint_summary: "relay.example.com".into(),
+        transports: vec![
+            WireHostTransportEntryStatus {
+                id: "ep-1".into(),
+                canonical_key_short: "relay:abc12345".into(),
+                label: "Tokyo Relay".into(),
+                provider: WireRelayProviderKind::MorinoRelay,
+                enabled: true,
+                allow_p2p: true,
+                priority: 1,
+                standby_policy: WireStandbyPolicy::Auto,
+                standby_cap: 2,
+                managed_by_env: false,
+                secret_configured: true,
+                url: Some("https://relay.example.com".into()),
+                public_url: None,
+                hostname: None,
+                tailnet_id: None,
+                needs_host_auth: false,
+                host_auth_url: None,
+                enrollment: WireRouteEnrollment::Implicit,
+                status: WireRelayStatus::Connected {
+                    endpoint_summary: "relay.example.com".into(),
+                },
             },
-        },
-        available_providers: vec![],
+            WireHostTransportEntryStatus {
+                id: "ep-2".into(),
+                canonical_key_short: "ts:def67890".into(),
+                label: "Tailscale".into(),
+                provider: WireRelayProviderKind::Tailscale,
+                enabled: true,
+                allow_p2p: false,
+                priority: 2,
+                standby_policy: WireStandbyPolicy::Disabled,
+                standby_cap: 0,
+                managed_by_env: false,
+                secret_configured: false,
+                url: None,
+                public_url: None,
+                hostname: Some("fedora-texas.ts.net".into()),
+                tailnet_id: None,
+                needs_host_auth: false,
+                host_auth_url: None,
+                enrollment: WireRouteEnrollment::UpstreamAuth {
+                    network_label: "Tailscale".into(),
+                    upstream_url: Some("https://login.tailscale.com".into()),
+                },
+                status: WireRelayStatus::Disabled,
+            },
+        ],
+        paired_device_count: 1,
     });
     transport_state.apply_input(InputAction::OpenTransport, now);
     let transport_view = render_text(&transport_state, 100, 28, false);
+    assert!(transport_view.contains("Direct"), "{transport_view}");
+    assert!(transport_view.contains("Tokyo Relay"), "{transport_view}");
     assert!(transport_view.contains("Morino Relay"), "{transport_view}");
-    assert!(transport_view.contains("Relay URL"), "{transport_view}");
     assert!(
         !transport_view.contains("Cloudflare Worker"),
         "{transport_view}"
     );
     assert!(transport_view.contains("Tailscale"), "{transport_view}");
-    assert!(transport_view.contains("Coming soon"), "{transport_view}");
     assert!(
         transport_view.contains("relay.example.com"),
         "{transport_view}"

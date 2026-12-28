@@ -353,6 +353,11 @@ fn relay_or_park(
         match reader.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
+                if generation.load(Ordering::Acquire) != conn_gen
+                    || blackhole_all.load(Ordering::Acquire)
+                {
+                    continue;
+                }
                 if writer.write_all(&buf[..n]).is_err() {
                     break;
                 }
@@ -1145,7 +1150,8 @@ fn paired_tls_network_switch_bypasses_dead_sticky_endpoint_and_recovers_workspac
     ));
 
     // Perform real TLS 1.3 pairing directly against proxy_v4 on the proxy port.
-    let pair_dir = client_dir.clone();
+    let pair_dir = client_dir.join("paired-credentials");
+    std::fs::create_dir_all(&pair_dir).unwrap();
     let pair_input = PairInput {
         endpoints: vec!["127.0.0.1".into()],
         port: proxy_port,
@@ -1153,6 +1159,7 @@ fn paired_tls_network_switch_bypasses_dead_sticky_endpoint_and_recovers_workspac
         code: Some(pairing.code.clone()),
         token: None,
         device_name: "Switch Phone".into(),
+        user_override: None,
     };
     let pair_thread = thread::spawn(move || pair_with_host(pair_input, &pair_dir));
     let deadline = Instant::now() + Duration::from_secs(10);

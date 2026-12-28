@@ -46,26 +46,61 @@ pub(crate) fn run(action: PairAction) -> ExitCode {
             action.no_color,
         ),
         PairCommand::Transport(sub) => match sub {
-            TransportCommand::Show => {
-                plain::run_transport_show(&mut client, &resolved.path, action.json, action.no_color)
+            TransportCommand::List => {
+                plain::run_transport_list(&mut client, &resolved.path, action.json, action.no_color)
             }
-            TransportCommand::Direct { advertise } => plain::run_transport_direct(
+            TransportCommand::Direct { enable, advertise } => plain::run_transport_direct(
                 &mut client,
                 &resolved.path,
+                enable,
                 advertise,
                 action.json,
                 action.no_color,
             ),
-            TransportCommand::Relay {
+            TransportCommand::Add {
                 provider,
                 url,
+                public_url,
                 secret_stdin,
-            } => plain::run_transport_relay(
+                relay_only,
+                hostname,
+                tailnet,
+                label,
+            } => plain::run_transport_add(
                 &mut client,
                 &resolved.path,
                 &provider,
                 url,
+                public_url,
                 secret_stdin,
+                relay_only,
+                hostname,
+                tailnet,
+                label,
+                action.json,
+                action.no_color,
+            ),
+            TransportCommand::Update {
+                endpoint_id,
+                enable,
+                label,
+                priority,
+                allow_p2p,
+            } => plain::run_transport_update(
+                &mut client,
+                &resolved.path,
+                endpoint_id,
+                enable,
+                label,
+                priority,
+                allow_p2p,
+                action.json,
+                action.no_color,
+            ),
+            TransportCommand::Remove { endpoint_id } => plain::run_transport_remove(
+                &mut client,
+                &resolved.path,
+                endpoint_id,
                 action.json,
                 action.no_color,
             ),

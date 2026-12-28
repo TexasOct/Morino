@@ -1,7 +1,8 @@
-import { asIconName, BrandLogo, Card, Icon, LAYOUT, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { asIconName, BrandLogo, Card, glassLiftedShadow, Icon, LAYOUT, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { computed, signal, Text, token, type PressEvent, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import {
+  activeWorkspace,
   getDrawerGeometry,
   t,
   isCompactLayout,
@@ -304,6 +305,11 @@ function PreviewTilingLayer() {
  * dual-end close confirmation dialog.
  */
 export function SurfaceCanvas() {
+  const noProjectsEmpty = () =>
+    workspace().connected &&
+    !activeWorkspace() &&
+    workspace().projects.filter((project) => !project.archived).length === 0;
+
   return (
     <View
       class="relative flex-1 flex-row min-w-0 min-h-0"
@@ -335,9 +341,57 @@ export function SurfaceCanvas() {
                     <If
                       when={isCompactLayout() && !workspace().connected}
                       else={
-                        hasPluginEmptyRenderer()
-                          ? renderPluginEmpty(getHostContext())
-                          : <CorePrimaryEmpty />
+                        <If
+                          when={noProjectsEmpty()}
+                          else={
+                            hasPluginEmptyRenderer()
+                              ? renderPluginEmpty(getHostContext())
+                              : <CorePrimaryEmpty />
+                          }
+                        >
+                          <View
+                            testID="surface-no-projects-empty"
+                            class="flex-1 w-full h-full flex-col items-center justify-center px-6"
+                          >
+                            <View class="w-full flex-col items-center gap-5" style={{ maxWidth: 420 }}>
+                              <View class="flex-col items-center gap-2">
+                                <BrandLogo size={isCompactLayout() ? 44 : 34} />
+                                <Text
+                                  class={`${isCompactLayout() ? TYPE.display : TYPE.heading} font-semibold text-foreground text-center`}
+                                >
+                                  {t("shell-no-projects-title")}
+                                </Text>
+                                <Text
+                                  class={`${TYPE.bodySmall} text-muted-foreground text-center`}
+                                  style={{ maxWidth: 340 }}
+                                >
+                                  {t("shell-no-projects-detail")}
+                                </Text>
+                              </View>
+
+                              <BaseButton
+                                testID="empty-add-project"
+                                accessibilityLabel={t("navigator-add-project")}
+                                onPress={() => void dispatch({ type: "RequestAddProject" })}
+                                class={`flex-row items-center justify-center gap-2 rounded-full bg-primary active:opacity-85 ${
+                                  isCompactLayout() ? "h-[44px] px-6" : "h-[34px] px-5"
+                                } ${MOTION_CLASS.button}`}
+                                style={{ boxShadow: glassLiftedShadow() }}
+                              >
+                                <Icon
+                                  name="folder-plus"
+                                  size={isCompactLayout() ? 16 : 15}
+                                  tintColor={token("primary-foreground")}
+                                />
+                                <Text
+                                  class={`${isCompactLayout() ? TYPE.mobileUi : TYPE.workspace} font-medium text-primary-foreground`}
+                                >
+                                  {t("navigator-add-project")}
+                                </Text>
+                              </BaseButton>
+                            </View>
+                          </View>
+                        </If>
                       }
                     >
                       <View

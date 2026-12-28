@@ -66,6 +66,7 @@ function snapshot(): WorkspaceBridgeSnapshot {
     archiveError: null,
     archiveChips: [],
     archiveEntries: [],
+    routeSyncSeq: 0,
     workspaces: [
       ws("done", alpha, { title: "Done", activity: "completed", unread: true, branch: "feature/unread" }),
       ws("error", alpha, { title: "Error", activity: "error", unread: true }),

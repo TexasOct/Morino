@@ -74,8 +74,22 @@ declare module "morino-plugin-sdk/native" {
     activityStale?: boolean | null;
     /** Latest measured daemon control-lane round-trip time in milliseconds, when connected. */
     latencyMs?: number | null;
-    /** Whether this host connects through a relay server (`PairedTls` with `port == 0`). */
-    isRelay?: boolean | null;
+    /** Optional client-local host accent color (`preset:<id>` or `#RRGGBB`). */
+    color?: string | null;
+    /** Peer daemon application version reported during handshake or bootstrap. */
+    appVersion?: string | null;
+    /** Host installation mode (`bundled_desktop`, `standalone_supervised`, `container`, etc.). */
+    installMode?: string | null;
+    /** Whether this host supports in-place or desktop-managed upgrade from this client. */
+    canUpgrade?: boolean | null;
+    /** Release channel reported by the host (`stable`, `nightly`, etc.). */
+    updateChannel?: string | null;
+    /** Pending upstream overlay endpoint id when all implicit channels failed. */
+    upstreamAuthEndpointId?: string | null;
+    /** Human-readable label for the pending upstream overlay network (e.g. `Tailscale`). */
+    upstreamAuthLabel?: string | null;
+    /** Enrollment/auth URL for the pending upstream overlay network. */
+    upstreamAuthUrl?: string | null;
   }
 
   /** Lifecycle events delivered to a mounted plugin panel instance. */

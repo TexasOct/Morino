@@ -72,6 +72,7 @@ const snapshot: WorkspaceBridgeSnapshot = {
   archiveError: null,
   archiveChips: [],
   archiveEntries: [],
+  routeSyncSeq: 0,
   workspaces: [
     {
       key: "\"ws-local\"",

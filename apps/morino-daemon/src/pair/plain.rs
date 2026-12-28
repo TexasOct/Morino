@@ -12,8 +12,9 @@ use morino_wire::{
     WIRE_SCHEMA_VERSION,
     ids::{WireBackendId, WireServiceId},
     pairing::{
-        WirePairedDevice, WirePairingTransportSet, WireRelayProviderConfig, WireRelayProviderKind,
-        WireRelayStatus, WireTransportMode, WireTransportSnapshot,
+        WireHostTransportsSnapshot, WirePairedDevice, WireRelayProviderConfig,
+        WireRelayProviderKind, WireRelayStatus, WireStandbyPolicy, WireTransportDirectSet,
+        WireTransportUpdate, WireTransportUpsert,
     },
 };
 use serde::Serialize;
@@ -35,13 +36,20 @@ struct JsonStatus<'a> {
     active: &'a Option<morino_wire::pairing::WirePairingSession>,
     pending: &'a Option<morino_wire::pairing::WirePendingPair>,
     devices: &'a [WirePairedDevice],
-    transport: &'a Option<WireTransportSnapshot>,
 }
 
 #[derive(Serialize)]
-struct JsonTransport<'a> {
+struct JsonTransports<'a> {
     socket: String,
-    transport: &'a WireTransportSnapshot,
+    transports: &'a WireHostTransportsSnapshot,
+}
+
+#[derive(Serialize)]
+struct JsonTransportUpsert<'a> {
+    socket: String,
+    endpoint_id: &'a str,
+    reused: bool,
+    transports: &'a WireHostTransportsSnapshot,
 }
 
 #[derive(Serialize)]
@@ -73,14 +81,10 @@ pub(crate) fn run_status(
             active: &status.active,
             pending: &status.pending,
             devices: &status.devices,
-            transport: &status.transport,
         });
     }
     let use_color = should_color(no_color);
     println!("{}", format_header(client.host_name(), use_color));
-    if let Some(transport) = &status.transport {
-        print_transport_summary(transport, use_color);
-    }
     if let Some(active) = &status.active {
         println!(
             "  Pairing active · code {} · {} left",
@@ -194,36 +198,37 @@ pub(crate) fn run_revoke(
     ExitCode::SUCCESS
 }
 
-pub(crate) fn run_transport_show(
+pub(crate) fn run_transport_list(
     client: &mut PairClient,
     socket: &Path,
     json: bool,
     no_color: bool,
 ) -> ExitCode {
-    let snapshot = match client.transport_get() {
+    let snapshot = match client.transports_get() {
         Ok(snapshot) => snapshot,
         Err(error) => return print_client_error(error),
     };
     if json {
-        return print_json(&JsonTransport {
+        return print_json(&JsonTransports {
             socket: socket.display().to_string(),
-            transport: &snapshot,
+            transports: &snapshot,
         });
     }
     let use_color = should_color(no_color);
     println!("{}", format_header(client.host_name(), use_color));
-    print_transport_summary(&snapshot, use_color);
+    print_transports_summary(&snapshot, use_color);
     ExitCode::SUCCESS
 }
 
 pub(crate) fn run_transport_direct(
     client: &mut PairClient,
     socket: &Path,
+    enable: Option<bool>,
     advertise: Vec<String>,
     json: bool,
     no_color: bool,
 ) -> ExitCode {
-    let req = WirePairingTransportSet {
+    let req = WireTransportDirectSet {
         schema: WIRE_SCHEMA_VERSION,
         service: WireServiceId {
             backend: WireBackendId {
@@ -231,56 +236,55 @@ pub(crate) fn run_transport_direct(
             },
             epoch: 0,
         },
-        mode: WireTransportMode::Direct,
+        enabled: enable,
         advertise_hosts: (!advertise.is_empty()).then_some(advertise),
-        relay: None,
     };
-    let result = match client.transport_set(req) {
-        Ok(result) => result,
+    let snapshot = match client.transport_direct_set(req) {
+        Ok(snapshot) => snapshot,
         Err(error) => return print_client_error(error),
     };
     if json {
-        return print_json(&JsonTransport {
+        return print_json(&JsonTransports {
             socket: socket.display().to_string(),
-            transport: &result.transport,
+            transports: &snapshot,
         });
     }
     let use_color = should_color(no_color);
-    let check = if use_color {
-        "\x1b[32m✓\x1b[0m"
-    } else {
-        "✓"
-    };
-    println!("{check} Switched host transport to Direct");
-    print_transport_summary(&result.transport, use_color);
+    println!("✓ Updated Direct transport");
+    print_transports_summary(&snapshot, use_color);
     ExitCode::SUCCESS
 }
 
-pub(crate) fn run_transport_relay(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_transport_add(
     client: &mut PairClient,
     socket: &Path,
     provider: &str,
     url: Option<String>,
+    public_url: Option<String>,
     secret_stdin: bool,
+    relay_only: bool,
+    hostname: Option<String>,
+    tailnet: Option<String>,
+    label: Option<String>,
     json: bool,
     no_color: bool,
 ) -> ExitCode {
-    let relay_cfg = match provider {
-        "tailscale" => WireRelayProviderConfig::Tailscale {
-            hostname: String::new(),
-            auth_key: None,
-        },
-        _ => {
-            let current = match client.transport_get() {
-                Ok(snapshot) => snapshot,
-                Err(error) => return print_client_error(error),
+    let config = match provider {
+        "tailscale" => {
+            let Some(host) = hostname.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+                eprintln!("error: --hostname <NAME> is required for --provider tailscale");
+                return ExitCode::FAILURE;
             };
-            let resolved_url = url
-                .map(|raw| raw.trim().to_owned())
-                .filter(|raw| !raw.is_empty())
-                .or_else(|| current.relay.url.clone());
-            let Some(final_url) = resolved_url else {
-                eprintln!("error: --url <URL> is required when configuring a relay server");
+            WireRelayProviderConfig::Tailscale {
+                hostname: host,
+                tailnet_id: tailnet,
+                auth_key: None,
+            }
+        }
+        _ => {
+            let Some(final_url) = url.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+                eprintln!("error: --url <URL> is required for --provider morino");
                 return ExitCode::FAILURE;
             };
             let secret = if secret_stdin {
@@ -290,40 +294,29 @@ pub(crate) fn run_transport_relay(
                     return ExitCode::FAILURE;
                 }
                 let trimmed = line.trim().to_owned();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed)
-                }
-            } else if current.relay.secret_configured && !io::stdin().is_terminal() {
-                None
+                (!trimmed.is_empty()).then_some(trimmed)
             } else if io::stdin().is_terminal() {
-                let prompt = if current.relay.secret_configured {
-                    "Relay secret (hidden, leave blank to keep saved): "
-                } else {
-                    "Relay secret (hidden): "
-                };
-                match read_secret_hidden(prompt) {
-                    Ok(value) if value.is_empty() => None,
-                    Ok(value) => Some(value),
+                match read_secret_hidden("Relay secret (hidden): ") {
+                    Ok(value) if !value.is_empty() => Some(value),
+                    Ok(_) => None,
                     Err(error) => {
                         eprintln!("error: could not read relay secret: {error}");
                         return ExitCode::FAILURE;
                     }
                 }
             } else {
-                eprintln!(
-                    "error: relay secret required; pass --secret-stdin or run in an interactive terminal"
-                );
+                eprintln!("error: relay secret required; pass --secret-stdin");
                 return ExitCode::FAILURE;
             };
-            WireRelayProviderConfig::CloudflareWorker {
+            WireRelayProviderConfig::MorinoRelay {
                 url: final_url,
+                public_url,
                 secret,
+                allow_p2p: !relay_only,
             }
         }
     };
-    let req = WirePairingTransportSet {
+    let req = WireTransportUpsert {
         schema: WIRE_SCHEMA_VERSION,
         service: WireServiceId {
             backend: WireBackendId {
@@ -331,86 +324,157 @@ pub(crate) fn run_transport_relay(
             },
             epoch: 0,
         },
-        mode: WireTransportMode::Relay,
-        advertise_hosts: None,
-        relay: Some(relay_cfg),
+        label: label.unwrap_or_default(),
+        enabled: true,
+        priority: None,
+        standby_policy: WireStandbyPolicy::Auto,
+        config,
     };
-    let result = match client.transport_set(req) {
+    let result = match client.transport_upsert(req) {
         Ok(result) => result,
         Err(error) => return print_client_error(error),
     };
     if json {
-        return print_json(&JsonTransport {
+        return print_json(&JsonTransportUpsert {
             socket: socket.display().to_string(),
-            transport: &result.transport,
+            endpoint_id: &result.endpoint_id,
+            reused: result.reused,
+            transports: &result.transports,
         });
     }
     let use_color = should_color(no_color);
-    let check = if use_color {
-        "\x1b[32m✓\x1b[0m"
-    } else {
-        "✓"
-    };
-    println!("{check} Switched host transport to Relay");
-    print_transport_summary(&result.transport, use_color);
+    let verb = if result.reused { "Reused" } else { "Added" };
+    println!("✓ {verb} transport `{}`", result.endpoint_id);
+    print_transports_summary(&result.transports, use_color);
     ExitCode::SUCCESS
 }
 
-fn print_transport_summary(transport: &WireTransportSnapshot, use_color: bool) {
-    match transport.mode {
-        WireTransportMode::Direct => {
-            println!("  Mode        Direct");
-            let port_label = transport
-                .direct
-                .listening_port
-                .map(|port| format!(":{port}"))
-                .unwrap_or_else(|| "idle".to_owned());
-            println!("  Listen      {port_label}");
-            if !transport.direct.advertise_hosts.is_empty() {
-                println!(
-                    "  Advertise   {}",
-                    transport.direct.advertise_hosts.join(", ")
-                );
-            }
-            if transport.direct.managed_by_env {
-                println!("  Managed     env (MORINO_PAIR_ADVERTISE_HOSTS)");
-            }
-        }
-        WireTransportMode::Relay => {
-            let mode_label = match transport.relay.provider {
-                Some(WireRelayProviderKind::CloudflareWorker) => "Relay · Morino Relay",
-                Some(WireRelayProviderKind::Tailscale) => "Relay · Tailscale",
-                None => "Relay (unconfigured)",
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_transport_update(
+    client: &mut PairClient,
+    socket: &Path,
+    endpoint_id: String,
+    enable: Option<bool>,
+    label: Option<String>,
+    priority: Option<u16>,
+    allow_p2p: Option<bool>,
+    json: bool,
+    no_color: bool,
+) -> ExitCode {
+    let req = WireTransportUpdate {
+        schema: WIRE_SCHEMA_VERSION,
+        service: WireServiceId {
+            backend: WireBackendId {
+                value: String::new(),
+            },
+            epoch: 0,
+        },
+        endpoint_id: endpoint_id.clone(),
+        label,
+        enabled: enable,
+        priority,
+        allow_p2p,
+        standby_policy: None,
+        url: None,
+        public_url: None,
+    };
+    let snapshot = match client.transport_update(req) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return print_client_error(error),
+    };
+    if json {
+        return print_json(&JsonTransports {
+            socket: socket.display().to_string(),
+            transports: &snapshot,
+        });
+    }
+    println!("✓ Updated transport `{endpoint_id}`");
+    print_transports_summary(&snapshot, should_color(no_color));
+    ExitCode::SUCCESS
+}
+
+pub(crate) fn run_transport_remove(
+    client: &mut PairClient,
+    socket: &Path,
+    endpoint_id: String,
+    json: bool,
+    no_color: bool,
+) -> ExitCode {
+    let snapshot = match client.transport_remove(endpoint_id.clone()) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return print_client_error(error),
+    };
+    if json {
+        return print_json(&JsonTransports {
+            socket: socket.display().to_string(),
+            transports: &snapshot,
+        });
+    }
+    println!("✓ Removed transport `{endpoint_id}`");
+    print_transports_summary(&snapshot, should_color(no_color));
+    ExitCode::SUCCESS
+}
+
+fn print_transports_summary(snapshot: &WireHostTransportsSnapshot, use_color: bool) {
+    let direct_state = if snapshot.direct.enabled { "on" } else { "off" };
+    let port_label = snapshot
+        .direct
+        .listening_port
+        .map(|port| format!(":{port}"))
+        .unwrap_or_else(|| "idle".to_owned());
+    println!("  Direct      {direct_state} ({port_label})");
+    if snapshot.direct.discovery_active {
+        let mdns = if snapshot.direct.discovery_mdns {
+            "mDNS _morino._tcp"
+        } else {
+            "mDNS off"
+        };
+        println!(
+            "  Discovery   {mdns} · UDP :{}",
+            snapshot.direct.discovery_udp_port
+        );
+    }
+    if !snapshot.direct.advertise_hosts.is_empty() {
+        println!(
+            "  Advertise   {}",
+            snapshot.direct.advertise_hosts.join(", ")
+        );
+    }
+    if snapshot.transports.is_empty() {
+        println!("  Transports  (none)");
+    } else {
+        for entry in &snapshot.transports {
+            let kind = match entry.provider {
+                WireRelayProviderKind::MorinoRelay => {
+                    if entry.allow_p2p { "P2P · Relay" } else { "Relay" }
+                }
+                WireRelayProviderKind::Tailscale => "Tailscale",
             };
-            println!("  Mode        {mode_label}");
-            if let Some(url) = &transport.relay.url {
-                println!("  URL         {url}");
-            }
-            let status_text = match &transport.relay.status {
-                WireRelayStatus::Disabled => "Disabled".to_owned(),
-                WireRelayStatus::Connecting => "Connecting…".to_owned(),
-                WireRelayStatus::NeedsAuth { auth_url } => format!("Needs auth ({auth_url})"),
-                WireRelayStatus::Connected { endpoint_summary } => {
+            let env_tag = if entry.managed_by_env { " [ENV]" } else { "" };
+            let status_text = match &entry.status {
+                WireRelayStatus::Disabled => "off".to_owned(),
+                WireRelayStatus::Connecting => "connecting".to_owned(),
+                WireRelayStatus::NeedsAuth { .. } => "auth required".to_owned(),
+                WireRelayStatus::Connected { .. } => {
                     if use_color {
-                        format!("\x1b[32m●\x1b[0m Connected ({endpoint_summary})")
+                        "\x1b[32monline\x1b[0m".to_owned()
                     } else {
-                        format!("Connected ({endpoint_summary})")
+                        "online".to_owned()
                     }
                 }
-                WireRelayStatus::Reconnecting {
-                    attempt,
-                    last_error,
-                } => match last_error {
-                    Some(err) => format!("Reconnecting #{attempt} ({err})"),
-                    None => format!("Reconnecting #{attempt}"),
-                },
-                WireRelayStatus::Error { message } => format!("Error: {message}"),
+                WireRelayStatus::Reconnecting { attempt, .. } => format!("reconnecting #{attempt}"),
+                WireRelayStatus::Error { message } => format!("error: {message}"),
             };
-            println!("  Status      {status_text}");
-            println!("  Inbound     none (0 open ports)");
-            if transport.relay.managed_by_env {
-                println!("  Managed     env (MORINO_RELAY_URL / MORINO_RELAY_SECRET)");
-            }
+            let target = entry
+                .public_url
+                .as_deref()
+                .or(entry.url.as_deref())
+                .or(entry.hostname.as_deref())
+                .unwrap_or("-");
+            println!(
+                "  - {:<14} {:<16} {:<11} {:<10} {}{env_tag}",
+                entry.id, entry.label, kind, status_text, target
+            );
         }
     }
 }
@@ -497,7 +561,7 @@ pub(crate) fn run_plain_pair(
     println!("  Code        {}", format_code(&session.code));
     if let Some(summary) = relay {
         let mode_label = match summary {
-            RelaySummary::CloudflareWorker { .. } => "Relay",
+            RelaySummary::MorinoRelay { .. } => "Relay",
             RelaySummary::Tailscale { .. } => "Relay · Tailscale",
         };
         println!("  Mode        {mode_label}");

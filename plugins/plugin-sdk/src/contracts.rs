@@ -526,8 +526,22 @@ pub struct HostSummary {
     pub activity_stale: Option<bool>,
     /// Latest measured daemon control-lane round-trip time in milliseconds, when connected.
     pub latency_ms: Option<u32>,
-    /// Whether this host connects through a relay server (`PairedTls` with `port == 0`).
-    pub is_relay: Option<bool>,
+    /// Optional client-local host accent color (`preset:<id>` or `#RRGGBB`).
+    pub color: Option<String>,
+    /// Peer daemon application version reported during handshake or bootstrap.
+    pub app_version: Option<String>,
+    /// Host installation mode (`bundled_desktop`, `standalone_supervised`, `container`, etc.).
+    pub install_mode: Option<String>,
+    /// Whether this host supports in-place or desktop-managed upgrade from this client.
+    pub can_upgrade: Option<bool>,
+    /// Release channel reported by the host (`stable`, `nightly`, etc.).
+    pub update_channel: Option<String>,
+    /// Pending upstream overlay endpoint id when all implicit channels failed.
+    pub upstream_auth_endpoint_id: Option<String>,
+    /// Human-readable label for the pending upstream overlay network (e.g. `Tailscale`).
+    pub upstream_auth_label: Option<String>,
+    /// Enrollment/auth URL for the pending upstream overlay network.
+    pub upstream_auth_url: Option<String>,
 }
 
 /// One project group projected for the TSX sidebar.

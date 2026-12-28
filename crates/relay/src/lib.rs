@@ -13,6 +13,7 @@ pub mod p2p;
 pub mod protocol;
 pub mod server;
 pub mod stun;
+pub mod tailscale;
 pub mod ws;
 
 pub use auth::{
@@ -23,8 +24,11 @@ pub use auth::{
     sign_host_stream_header, sign_pair_token, verify_authorization,
 };
 pub use model::{
-    P2pHostEvent, P2pHostSignaling, RelayClientGrant, RelayConnectorAdapter, RelayDialer,
-    RelayEndpoint, RelayHostConfig, RelayHostControl, RelayIncoming, RelayProviderKind,
-    RelayStatus, build_p2p_dialer, build_pairing_dialer, build_relay_dialer, start_relay_host,
-    to_transport_connector,
+    ClientRouteReadiness, MAX_ACTIVE_RELAYS, MAX_HOST_TRANSPORTS, P2pHostEvent, P2pHostSignaling,
+    RelayClientGrant, RelayConnectorAdapter, RelayDialer, RelayEndpoint, RelayHostConfig,
+    RelayHostControl, RelayHostStartOptions, RelayIncoming, RelayProviderKind, RelayStatus,
+    RouteEnrollment, StandbyPolicy, build_p2p_dialer, build_pairing_dialer, build_relay_dialer,
+    compute_canonical_key, normalize_relay_url, start_relay_host, start_relay_host_with_options,
+    to_transport_connector, validate_endpoint_id,
 };
+pub use p2p::{HostP2pHubHandle, spawn_host_p2p_hub};

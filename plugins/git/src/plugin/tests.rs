@@ -56,6 +56,7 @@ fn test_requests() -> Arc<Requests> {
             backend_id: "git-plugin".to_owned(),
             epoch: Epoch(1),
             hostname: None,
+            app_version: None,
         },
     ))
 }

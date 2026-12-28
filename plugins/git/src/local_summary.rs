@@ -354,6 +354,7 @@ mod tests {
             backend_id: backend.as_str().to_owned(),
             epoch: Epoch(1),
             hostname: None,
+            app_version: None,
         };
         let requests = Arc::new(Requests::new(outbound, server));
         let backend_requests = [BackendRequests { backend, requests }];

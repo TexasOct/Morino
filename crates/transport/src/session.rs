@@ -232,12 +232,20 @@ pub fn prepare_accept(
             },
             &ceiling,
         )?,
-        Err(refusal) => encode_payload(
-            FrameKind::Refuse,
-            ChannelId::CONTROL,
-            &serialize(refusal)?,
-            &ceiling,
-        )?,
+        Err(refusal) => {
+            let mut enriched = refusal.clone();
+            if enriched.server_app_version.is_none()
+                && let Some(version) = &server.app_version
+            {
+                enriched = enriched.with_server_app_version(version.clone());
+            }
+            encode_payload(
+                FrameKind::Refuse,
+                ChannelId::CONTROL,
+                &serialize(&enriched)?,
+                &ceiling,
+            )?
+        }
     };
     let session = decision.map(|(limits, wire_schema)| Session {
         server,
@@ -276,6 +284,7 @@ mod tests {
             backend_id: "local".to_owned(),
             epoch: Epoch(1),
             hostname: None,
+            app_version: None,
         }
     }
 

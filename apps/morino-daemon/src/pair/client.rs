@@ -24,11 +24,12 @@ use morino_wire::{
     ids::WireServiceId,
     pairing::{
         OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL, OPERATION_PAIRING_DECIDE,
-        OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS, OPERATION_PAIRING_TRANSPORT_GET,
-        OPERATION_PAIRING_TRANSPORT_SET, PairingPayload, WirePairingAck, WirePairingDecide,
-        WirePairingRelay, WirePairingRevoke, WirePairingRevokeResult, WirePairingServiceRequest,
-        WirePairingSession, WirePairingStatus, WirePairingTransportSet,
-        WirePairingTransportSetResult, WireTransportSnapshot,
+        OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS, OPERATION_TRANSPORT_DIRECT_SET,
+        OPERATION_TRANSPORT_REMOVE, OPERATION_TRANSPORT_UPDATE, OPERATION_TRANSPORT_UPSERT,
+        OPERATION_TRANSPORTS_GET, PairingPayload, WireHostTransportsSnapshot, WirePairingAck,
+        WirePairingDecide, WirePairingRelay, WirePairingRevoke, WirePairingRevokeResult,
+        WirePairingServiceRequest, WirePairingSession, WirePairingStatus, WireTransportDirectSet,
+        WireTransportRemove, WireTransportUpdate, WireTransportUpsert, WireTransportUpsertResult,
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -42,15 +43,16 @@ const CANCEL_TIMEOUT: Duration = Duration::from_millis(500);
 /// Decoded relay summary extracted from a pairing URI for concise display.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RelaySummary {
-    CloudflareWorker { url: String },
+    MorinoRelay { url: String },
     Tailscale { target: String, port: u16 },
 }
 
 impl RelaySummary {
     pub(crate) fn from_pair_uri(uri: &str) -> Option<Self> {
         let payload = PairingPayload::decode_uri(uri).ok()?;
-        match payload.relay? {
-            WirePairingRelay::CloudflareWorker { url, .. } => Some(Self::CloudflareWorker { url }),
+        let relays = payload.effective_relays();
+        match relays.into_iter().next()? {
+            WirePairingRelay::MorinoRelay { url, .. } => Some(Self::MorinoRelay { url }),
             WirePairingRelay::Tailscale { target, port, .. } => {
                 Some(Self::Tailscale { target, port })
             }
@@ -59,14 +61,14 @@ impl RelaySummary {
 
     pub(crate) fn compact_label(&self) -> String {
         match self {
-            Self::CloudflareWorker { url } => format!("{url} · active"),
+            Self::MorinoRelay { url } => format!("{url} · active"),
             Self::Tailscale { target, port } => format!("Tailscale · {target}:{port}"),
         }
     }
 
     pub(crate) fn plain_label(&self) -> String {
         match self {
-            Self::CloudflareWorker { url } => url.clone(),
+            Self::MorinoRelay { url } => url.clone(),
             Self::Tailscale { target, port } => format!("Tailscale {target}:{port}"),
         }
     }
@@ -262,27 +264,66 @@ impl PairClient {
         Ok(result)
     }
 
-    pub(crate) fn transport_get(&mut self) -> Result<WireTransportSnapshot, ClientError> {
+    pub(crate) fn transports_get(&mut self) -> Result<WireHostTransportsSnapshot, ClientError> {
         let req = WirePairingServiceRequest {
             schema: self.session.wire_schema,
             service: self.service.clone(),
         };
-        let snapshot: WireTransportSnapshot =
-            self.call(OPERATION_PAIRING_TRANSPORT_GET, &req, RPC_TIMEOUT)?;
+        let snapshot: WireHostTransportsSnapshot =
+            self.call(OPERATION_TRANSPORTS_GET, &req, RPC_TIMEOUT)?;
         self.check_schema(snapshot.schema)?;
         Ok(snapshot)
     }
 
-    pub(crate) fn transport_set(
+    pub(crate) fn transport_direct_set(
         &mut self,
-        mut req: WirePairingTransportSet,
-    ) -> Result<WirePairingTransportSetResult, ClientError> {
+        mut req: WireTransportDirectSet,
+    ) -> Result<WireHostTransportsSnapshot, ClientError> {
         req.schema = self.session.wire_schema;
         req.service = self.service.clone();
-        let result: WirePairingTransportSetResult =
-            self.call(OPERATION_PAIRING_TRANSPORT_SET, &req, TRANSPORT_SET_TIMEOUT)?;
+        let snapshot: WireHostTransportsSnapshot =
+            self.call(OPERATION_TRANSPORT_DIRECT_SET, &req, RPC_TIMEOUT)?;
+        self.check_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn transport_upsert(
+        &mut self,
+        mut req: WireTransportUpsert,
+    ) -> Result<WireTransportUpsertResult, ClientError> {
+        req.schema = self.session.wire_schema;
+        req.service = self.service.clone();
+        let result: WireTransportUpsertResult =
+            self.call(OPERATION_TRANSPORT_UPSERT, &req, TRANSPORT_SET_TIMEOUT)?;
         self.check_schema(result.schema)?;
         Ok(result)
+    }
+
+    pub(crate) fn transport_update(
+        &mut self,
+        mut req: WireTransportUpdate,
+    ) -> Result<WireHostTransportsSnapshot, ClientError> {
+        req.schema = self.session.wire_schema;
+        req.service = self.service.clone();
+        let snapshot: WireHostTransportsSnapshot =
+            self.call(OPERATION_TRANSPORT_UPDATE, &req, RPC_TIMEOUT)?;
+        self.check_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn transport_remove(
+        &mut self,
+        endpoint_id: String,
+    ) -> Result<WireHostTransportsSnapshot, ClientError> {
+        let req = WireTransportRemove {
+            schema: self.session.wire_schema,
+            service: self.service.clone(),
+            endpoint_id,
+        };
+        let snapshot: WireHostTransportsSnapshot =
+            self.call(OPERATION_TRANSPORT_REMOVE, &req, RPC_TIMEOUT)?;
+        self.check_schema(snapshot.schema)?;
+        Ok(snapshot)
     }
 
     pub(crate) fn shutdown(&mut self) {
@@ -443,32 +484,33 @@ mod tests {
             name: "fedora-texas".into(),
             endpoints: vec!["192.168.1.42".into()],
             port: 47879,
-            pin: "a4f918c2".into(),
+            pin: format!("sha256:{}", "a".repeat(64)),
             token: "tok123".into(),
             code: "482913".into(),
+            relays: Vec::new(),
             relay: None,
         };
         assert_eq!(RelaySummary::from_pair_uri(&base.encode_uri()), None);
 
         let mut cf = base.clone();
-        cf.relay = Some(WirePairingRelay::CloudflareWorker {
+        cf.relays = vec![WirePairingRelay::MorinoRelay {
             url: "https://relay.example.com".into(),
-            host_id: "a".repeat(64),
+            host_id: None,
             pair_token: "pair-tok".into(),
-        });
+        }];
         assert_eq!(
             RelaySummary::from_pair_uri(&cf.encode_uri()),
-            Some(RelaySummary::CloudflareWorker {
+            Some(RelaySummary::MorinoRelay {
                 url: "https://relay.example.com".into(),
             })
         );
 
         let mut ts = base;
-        ts.relay = Some(WirePairingRelay::Tailscale {
+        ts.relays = vec![WirePairingRelay::Tailscale {
             target: "fedora-texas.ts.net".into(),
             port: 47879,
             tailnet_id: None,
-        });
+        }];
         assert_eq!(
             RelaySummary::from_pair_uri(&ts.encode_uri()),
             Some(RelaySummary::Tailscale {

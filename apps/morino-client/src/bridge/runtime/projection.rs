@@ -168,6 +168,8 @@ pub struct WorkspaceBridgeSnapshot {
     pub archive_chips: Vec<ArchiveHostChipSummary>,
     /// Archived workspace entries computed by Rust `ArchiveProjection`.
     pub archive_entries: Vec<ArchivedEntrySummary>,
+    /// Monotonic counter bumped when a host broadcasts updated device routes.
+    pub route_sync_seq: u64,
 }
 
 pub(super) fn link_phase_label(phase: HostConnectionPhase) -> &'static str {
@@ -234,17 +236,12 @@ pub(super) fn host_endpoint(daemon: &morino_ui_workspace::snapshot::DaemonRow) -
         DaemonEndpointSummary::Remote { host, port } => {
             ("remote".to_owned(), format!("{host}:{port}"))
         }
-        DaemonEndpointSummary::PairedTls { host, port: 0, .. } => {
-            let trimmed = host.trim();
-            let address = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("relay") {
-                "Relay".to_owned()
-            } else {
-                trimmed.to_owned()
-            };
-            ("pairedTls".to_owned(), address)
-        }
         DaemonEndpointSummary::PairedTls { host, port, .. } => {
-            ("pairedTls".to_owned(), format!("{host}:{port}"))
+            if host.trim().is_empty() || *port == 0 {
+                ("pairedTls".to_owned(), String::new())
+            } else {
+                ("pairedTls".to_owned(), format!("{host}:{port}"))
+            }
         }
     }
 }
@@ -304,11 +301,14 @@ pub(in crate::bridge) fn host_summary(
                     .map(|rtt| rtt.as_millis().min(u32::MAX as u128) as u32)
             })
             .flatten(),
-        is_relay: matches!(
-            daemon.endpoint,
-            morino_ui_workspace::snapshot::DaemonEndpointSummary::PairedTls { port: 0, .. }
-        )
-        .then_some(true),
+        color: daemon.color.clone(),
+        app_version: daemon.app_version.clone(),
+        install_mode: daemon.install_mode.clone(),
+        can_upgrade: Some(daemon.can_upgrade),
+        update_channel: daemon.update_channel.clone(),
+        upstream_auth_endpoint_id: daemon.upstream_auth_endpoint_id.clone(),
+        upstream_auth_label: daemon.upstream_auth_label.clone(),
+        upstream_auth_url: daemon.upstream_auth_url.clone(),
     }
 }
 
@@ -578,5 +578,6 @@ pub(super) fn project_snapshot_with_statuses(
         archive_error: archive.error,
         archive_chips,
         archive_entries,
+        route_sync_seq: snapshot.route_sync_seq,
     }
 }

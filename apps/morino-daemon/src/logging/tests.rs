@@ -94,21 +94,25 @@ fn handshake_reasons_are_bounded_labels() {
             reason: RefusalReason::Unauthorized,
             message: None,
             wire_schema: None,
+            server_app_version: None,
         }),
         HandshakeError::Refused(Refusal {
             reason: RefusalReason::Busy,
             message: None,
             wire_schema: None,
+            server_app_version: None,
         }),
         HandshakeError::Refused(Refusal {
             reason: RefusalReason::ShuttingDown,
             message: None,
             wire_schema: None,
+            server_app_version: None,
         }),
         HandshakeError::Refused(Refusal {
             reason: RefusalReason::InvalidRequest,
             message: None,
             wire_schema: None,
+            server_app_version: None,
         }),
     ];
     for error in &errors {

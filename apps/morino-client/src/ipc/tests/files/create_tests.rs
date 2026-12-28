@@ -52,6 +52,8 @@ fn bootstrap(feature: bool) -> WireBootstrap {
         capabilities,
         can_manage_host: true,
         can_manage_pairing: true,
+        route_revision: 0,
+        host_info: Default::default(),
     }
 }
 fn peer(

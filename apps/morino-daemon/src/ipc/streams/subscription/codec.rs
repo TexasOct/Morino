@@ -82,7 +82,9 @@ pub(super) fn event_requested(
         | WireSubscriptionEventBody::SessionDetailObservation { .. }
         | WireSubscriptionEventBody::SurfaceSnapshot(_)
         | WireSubscriptionEventBody::FileDirectoryChanged { .. }
-        | WireSubscriptionEventBody::FileDirectoryPatched { .. } => false,
+        | WireSubscriptionEventBody::FileDirectoryPatched { .. }
+        | WireSubscriptionEventBody::DeviceRoutesChanged { .. }
+        | WireSubscriptionEventBody::HostUpdateChanged { .. } => false,
         WireSubscriptionEventBody::RegistryChanged { .. } => {
             resources.contains(&WireSubscriptionResource::Registry)
         }

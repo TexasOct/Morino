@@ -20,6 +20,7 @@
 mod lane;
 mod lanes;
 pub mod loopback_tls;
+pub mod mdns;
 mod output;
 pub mod remote_tls;
 mod session;

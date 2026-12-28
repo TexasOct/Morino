@@ -35,6 +35,7 @@ test("project and workspace naming validation matches Rust rules", () => {
     archiveError: null,
     archiveChips: [],
     archiveEntries: [],
+    routeSyncSeq: 0,
     workspaces: [
       {
         key: "\"a\"",

@@ -380,6 +380,9 @@ pub enum IconName {
     /// Information icon.
     #[prop(rename = "info")]
     Info,
+    /// Key / auth icon.
+    #[prop(rename = "key")]
+    Key,
     /// Keyboard icon.
     #[prop(rename = "keyboard")]
     Keyboard,
@@ -458,18 +461,30 @@ pub enum IconName {
     /// Close right panel icon.
     #[prop(rename = "panel-right-close")]
     PanelRightClose,
-    /// Whitespace / space icon.
+    /// Shield / security icon.
+    #[prop(rename = "shield")]
+    Shield,
+    /// Signal bars icon.
+    #[prop(rename = "signal")]
+    Signal,
+    /// Space icon.
     #[prop(rename = "space")]
     Space,
     /// Git tag icon.
     #[prop(rename = "tag")]
     Tag,
+    /// Tailscale brand grid icon.
+    #[prop(rename = "tailscale")]
+    Tailscale,
     /// Expand all icon.
     #[prop(rename = "unfold")]
     Unfold,
     /// User / author icon.
     #[prop(rename = "user")]
     User,
+    /// Wi-Fi / LAN icon.
+    #[prop(rename = "wifi")]
+    Wifi,
     /// Window close control icon.
     #[prop(rename = "window-close")]
     WindowClose,
@@ -1415,6 +1430,7 @@ impl KitIcons {
             IconName::Code,
             IconName::GripVertical,
             IconName::Info,
+            IconName::Key,
             IconName::Keyboard,
             IconName::Undo2,
             IconName::Unlink,
@@ -1441,10 +1457,14 @@ impl KitIcons {
             IconName::PanelLeftClose,
             IconName::PanelLeftOpen,
             IconName::PanelRightClose,
+            IconName::Shield,
+            IconName::Signal,
             IconName::Space,
             IconName::Tag,
+            IconName::Tailscale,
             IconName::Unfold,
             IconName::User,
+            IconName::Wifi,
             IconName::WindowClose,
             IconName::WindowMaximize,
             IconName::WindowMinimize,

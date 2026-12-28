@@ -418,6 +418,7 @@ fn target_kinds_keep_local_socket_scope_and_reject_unsupported_profiles() {
             },
         },
         expected_backend: Some(BackendId::parse("saved-backend").unwrap()),
+        color: None,
     };
     assert_eq!(
         DaemonTarget::from_profile_record(&unix_record)
@@ -431,6 +432,7 @@ fn target_kinds_keep_local_socket_scope_and_reject_unsupported_profiles() {
         revision: 0,
         configuration: ProfileDraft::from_url("Remote", "tcp://127.0.0.1:9000").unwrap(),
         expected_backend: None,
+        color: None,
     };
     assert!(
         DaemonTarget::from_profile_record(&remote_record)
@@ -451,6 +453,7 @@ fn target_kinds_keep_local_socket_scope_and_reject_unsupported_profiles() {
             },
         },
         expected_backend: None,
+        color: None,
     };
     assert!(matches!(
         DaemonTarget::from_profile_record(&pinned_quic),
@@ -506,6 +509,9 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
         server_pin: format!("sha256:{}", "ab".repeat(32)),
         client_cert_der_b64: "AQID".into(),
         client_key_der_b64: "BAUG".into(),
+        route_revision: 0,
+        direct: None,
+        relays: Vec::new(),
         relay: None,
     };
     let cred_store = credentials::CredentialStore::new(&credentials_dir);
@@ -531,6 +537,7 @@ fn ios_readonly_container_saves_credentials_and_profiles_without_syncing_above_s
                     server_pin: creds.server_pin.clone(),
                     device_id: creds.device_id.clone(),
                     endpoints: vec!["127.0.0.1".into()],
+                    user_override: None,
                 },
             },
             backend,
@@ -564,6 +571,7 @@ fn relay_only_paired_tls_profile_validates_and_drops_direct_endpoints() {
                     server_pin: pin,
                     device_id: "dev-relay-1".into(),
                     endpoints: vec![],
+                    user_override: None,
                 },
             },
             backend,
@@ -587,21 +595,35 @@ fn relay_only_paired_tls_profile_validates_and_drops_direct_endpoints() {
             server_pin: format!("sha256:{}", "cd".repeat(32)),
             client_cert_der_b64: "AQID".into(),
             client_key_der_b64: "BAUG".into(),
-            relay: Some(morino_wire::pairing::WireRelayGrant::CloudflareWorker {
-                url: "https://relay.example.com/".into(),
-                host_id: "h".repeat(64),
-                device_id: "dev-relay-1".into(),
-                device_relay_key_b64: "AQID".into(),
-            }),
+            route_revision: 1,
+            direct: None,
+            relays: vec![morino_wire::pairing::WireRelayGrant {
+                endpoint_id: "relay-1".into(),
+                label: "Primary".into(),
+                priority: 1,
+                enrollment: morino_wire::pairing::WireRouteEnrollment::Implicit,
+                target: morino_wire::pairing::WireRelayGrantTarget::MorinoRelay {
+                    url: "https://relay.example.com/".into(),
+                    host_id: "h".repeat(64),
+                    device_id: "dev-relay-1".into(),
+                    device_relay_key_b64: "AQID".into(),
+                    allow_p2p: true,
+                },
+            }],
+            relay: None,
         })
         .unwrap();
     let target_with_relay = DaemonTarget::from_profile_record_in(record, &creds_dir).unwrap();
     assert_eq!(
         target_with_relay.endpoint_summary(),
         morino_ui_workspace::snapshot::DaemonEndpointSummary::PairedTls {
-            host: "https://relay.example.com".into(),
+            host: String::new(),
             port: 0,
             device_id: "dev-relay-1".into(),
         }
+    );
+    assert_eq!(
+        credentials::relay_address_for_device(&creds_dir, "dev-relay-1").as_deref(),
+        Some("https://relay.example.com")
     );
 }

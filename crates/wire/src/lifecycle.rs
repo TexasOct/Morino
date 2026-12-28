@@ -437,6 +437,12 @@ pub enum WireSubscriptionEventBody {
         observation: Box<WireEvent>,
     },
     SurfaceSnapshot(WireSurfaceSnapshot),
+    DeviceRoutesChanged {
+        bundle: Box<crate::pairing::WireDeviceRouteBundle>,
+    },
+    HostUpdateChanged {
+        update: Box<crate::host_update::WireHostUpdateSnapshot>,
+    },
     FileDirectoryPatched {
         directory: WireDirectoryInterest,
         change: WireDirectoryChange,

@@ -28,7 +28,7 @@ use crossterm::{
 };
 use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend};
 
-use morino_wire::pairing::WirePairingTransportSet;
+use morino_wire::pairing::WireTransportDirectSet;
 
 use super::{
     client::PairClient,
@@ -51,6 +51,7 @@ static ALT_SCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
 enum WorkerCmd {
     BeginSession,
     PollStatusNow,
+    RefreshTransports,
     Decide {
         request_id: String,
         device_name: String,
@@ -60,7 +61,7 @@ enum WorkerCmd {
         device_id: String,
         device_name: String,
     },
-    SetTransport(WirePairingTransportSet),
+    SetDirectTransport(WireTransportDirectSet),
     Shutdown {
         cancel_session: bool,
     },
@@ -250,6 +251,9 @@ fn apply_effects(
             Effect::PollStatusNow => {
                 let _ = worker_tx.send(WorkerCmd::PollStatusNow);
             }
+            Effect::RefreshTransports => {
+                let _ = worker_tx.send(WorkerCmd::RefreshTransports);
+            }
             Effect::Decide {
                 request_id,
                 device_name,
@@ -270,8 +274,8 @@ fn apply_effects(
                     device_name,
                 });
             }
-            Effect::SetTransport(req) => {
-                let _ = worker_tx.send(WorkerCmd::SetTransport(req));
+            Effect::SetDirectTransport(req) => {
+                let _ = worker_tx.send(WorkerCmd::SetDirectTransport(req));
             }
             Effect::CopyClipboard(link) => {
                 if let Err(error) = clipboard::write_osc52(&mut io::stdout(), &link, in_tmux) {
@@ -469,6 +473,12 @@ fn spawn_worker_thread(
                             break;
                         }
                     }
+                    Ok(WorkerCmd::RefreshTransports) => {
+                        let result = client.transports_get();
+                        if rpc_tx.send(RpcEvent::TransportsLoaded(result)).is_err() {
+                            break;
+                        }
+                    }
                     Ok(WorkerCmd::Decide {
                         request_id,
                         device_name,
@@ -502,10 +512,13 @@ fn spawn_worker_thread(
                             break;
                         }
                     }
-                    Ok(WorkerCmd::SetTransport(req)) => {
-                        let result = client.transport_set(req);
+                    Ok(WorkerCmd::SetDirectTransport(req)) => {
+                        let result = client.transport_direct_set(req);
                         next_poll = Instant::now() + POLL_INTERVAL;
-                        if rpc_tx.send(RpcEvent::TransportUpdated(result)).is_err() {
+                        if rpc_tx
+                            .send(RpcEvent::DirectTransportUpdated(result))
+                            .is_err()
+                        {
                             break;
                         }
                     }

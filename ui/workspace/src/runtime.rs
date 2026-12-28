@@ -25,9 +25,11 @@ use morino_wire::{
         WireHostBrowseDirectoriesResult, WireHostCloneRepositoryResult,
         WireHostCreateDirectoryResult,
     },
+    host_update::{WireHostUpdateApplyRequest, WireHostUpdateSnapshot},
     pairing::{
-        WirePairingAck, WirePairingRevokeResult, WirePairingSession, WirePairingStatus,
-        WirePairingTransportSet, WirePairingTransportSetResult, WireTransportSnapshot,
+        WireHostTransportsSnapshot, WirePairingAck, WirePairingRevokeResult, WirePairingSession,
+        WirePairingStatus, WireTransportDirectSet, WireTransportUpdate, WireTransportUpsert,
+        WireTransportUpsertResult,
     },
 };
 use tokio::sync::Notify;
@@ -89,10 +91,28 @@ pub enum PairingRequest {
         device_id: String,
         reply: SyncSender<Result<WirePairingRevokeResult, String>>,
     },
-    TransportGet(SyncSender<Result<WireTransportSnapshot, String>>),
-    TransportSet {
-        request: WirePairingTransportSet,
-        reply: SyncSender<Result<WirePairingTransportSetResult, String>>,
+    TransportsGet(SyncSender<Result<WireHostTransportsSnapshot, String>>),
+    TransportDirectSet {
+        request: WireTransportDirectSet,
+        reply: SyncSender<Result<WireHostTransportsSnapshot, String>>,
+    },
+    TransportUpsert {
+        request: WireTransportUpsert,
+        reply: SyncSender<Result<WireTransportUpsertResult, String>>,
+    },
+    TransportUpdate {
+        request: WireTransportUpdate,
+        reply: SyncSender<Result<WireHostTransportsSnapshot, String>>,
+    },
+    TransportRemove {
+        endpoint_id: String,
+        reply: SyncSender<Result<WireHostTransportsSnapshot, String>>,
+    },
+    HostUpdateStatus(SyncSender<Result<WireHostUpdateSnapshot, String>>),
+    HostUpdateCheck(SyncSender<Result<WireHostUpdateSnapshot, String>>),
+    HostUpdateApply {
+        request: WireHostUpdateApplyRequest,
+        reply: SyncSender<Result<WireHostUpdateSnapshot, String>>,
     },
 }
 
@@ -100,8 +120,9 @@ pub type PairingBeginReply = Receiver<Result<WirePairingSession, String>>;
 pub type PairingStatusReply = Receiver<Result<WirePairingStatus, String>>;
 pub type PairingAckReply = Receiver<Result<WirePairingAck, String>>;
 pub type PairingRevokeReply = Receiver<Result<WirePairingRevokeResult, String>>;
-pub type PairingTransportGetReply = Receiver<Result<WireTransportSnapshot, String>>;
-pub type PairingTransportSetReply = Receiver<Result<WirePairingTransportSetResult, String>>;
+pub type HostTransportsGetReply = Receiver<Result<WireHostTransportsSnapshot, String>>;
+pub type HostTransportUpsertReply = Receiver<Result<WireTransportUpsertResult, String>>;
+pub type HostUpdateReply = Receiver<Result<WireHostUpdateSnapshot, String>>;
 
 pub struct HostPathsAction {
     pub service: ServiceId,
@@ -302,33 +323,118 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
         Ok(receiver)
     }
 
-    pub fn pairing_transport_get(
-        &self,
-        service: ServiceId,
-    ) -> Result<PairingTransportGetReply, String> {
+    pub fn transports_get(&self, service: ServiceId) -> Result<HostTransportsGetReply, String> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.send(
             WorkspaceCommand::Pairing(PairingAction {
                 service,
-                request: PairingRequest::TransportGet(reply),
+                request: PairingRequest::TransportsGet(reply),
             }),
-            "Unable to queue transport status query",
+            "Unable to queue host transports query",
         )?;
         Ok(receiver)
     }
 
-    pub fn pairing_transport_set(
+    pub fn transport_direct_set(
         &self,
         service: ServiceId,
-        request: WirePairingTransportSet,
-    ) -> Result<PairingTransportSetReply, String> {
+        request: WireTransportDirectSet,
+    ) -> Result<HostTransportsGetReply, String> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.send(
             WorkspaceCommand::Pairing(PairingAction {
                 service,
-                request: PairingRequest::TransportSet { request, reply },
+                request: PairingRequest::TransportDirectSet { request, reply },
+            }),
+            "Unable to queue direct transport update",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn transport_upsert(
+        &self,
+        service: ServiceId,
+        request: WireTransportUpsert,
+    ) -> Result<HostTransportUpsertReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::TransportUpsert { request, reply },
+            }),
+            "Unable to queue transport upsert",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn transport_update(
+        &self,
+        service: ServiceId,
+        request: WireTransportUpdate,
+    ) -> Result<HostTransportsGetReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::TransportUpdate { request, reply },
             }),
             "Unable to queue transport update",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn transport_remove(
+        &self,
+        service: ServiceId,
+        endpoint_id: String,
+    ) -> Result<HostTransportsGetReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::TransportRemove { endpoint_id, reply },
+            }),
+            "Unable to queue transport removal",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_update_status(&self, service: ServiceId) -> Result<HostUpdateReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::HostUpdateStatus(reply),
+            }),
+            "Unable to queue host update status query",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_update_check(&self, service: ServiceId) -> Result<HostUpdateReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::HostUpdateCheck(reply),
+            }),
+            "Unable to queue host update check",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_update_apply(
+        &self,
+        service: ServiceId,
+        request: WireHostUpdateApplyRequest,
+    ) -> Result<HostUpdateReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::HostUpdateApply { request, reply },
+            }),
+            "Unable to queue host upgrade",
         )?;
         Ok(receiver)
     }

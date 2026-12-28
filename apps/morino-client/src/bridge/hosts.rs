@@ -1,11 +1,19 @@
-//! Multi-host management, profile CRUD, and pairing bridge exported as `MorinoHosts`.
+//! Multi-host management, profile CRUD, multi-transport configuration, host
+//! upgrade, and pairing bridge exported as `MorinoHosts`.
+//!
+//! Every RPC and disk-I/O method is `pub async fn`: the main thread only reads
+//! memory snapshots and enqueues work (calling `connection.wake_worker()`), and
+//! waits exclusively inside `nsh_core::element::blocking(...)`.
 
-use std::{sync::mpsc, time::Duration};
+use std::time::Duration;
 
 use morino_ui_workspace::snapshot::{ATTACHED_DAEMON_ROW, HostChange, LOCAL_DAEMON_ROW};
-use morino_wire::pairing::{
-    PairingPayload, WireDeviceTransportSync, WirePairingTransportSet, WireRelayProviderConfig,
-    WireTransportMode,
+use morino_wire::{
+    host_update::WireHostUpdateApplyRequest,
+    pairing::{
+        PairingPayload, WireRelayProviderConfig, WireStandbyPolicy, WireTransportDirectSet,
+        WireTransportUpdate, WireTransportUpsert,
+    },
 };
 use nsh_core::prelude::*;
 
@@ -15,19 +23,47 @@ use super::runtime::{
     with_latest_snapshot,
 };
 use crate::{
-    daemon::{ProfileCatalog, ProfileDraft, ProfileEndpoint, ProfileId, ProfileRecord},
+    daemon::{
+        DirectEndpointOverride, HostColor, ProfileCatalog, ProfileDraft, ProfileEndpoint,
+        ProfileId, ProfileRecord,
+    },
     ipc::{
-        PairInput, default_device_name, discover_nearby_hosts, pair_with_host,
-        pair_with_host_with_relay, parse_host_port_override,
+        PairInput, default_device_name, pair_with_host, pair_with_host_with_relays,
+        parse_host_port_override,
     },
     runtime::{ProfileChange, WorkspaceHandle},
 };
 
 mod pairing;
+#[cfg(test)]
+mod tests;
 
 /// Multi-host management and pairing bridge delegating all transport/crypto to Rust.
 #[module]
 pub struct MorinoHosts;
+
+fn err_json(message: &str) -> String {
+    serde_json::json!({ "ok": false, "error": message }).to_string()
+}
+
+fn lookup_service(host_key: &str) -> Result<morino_api::ServiceId, String> {
+    let snapshot = latest_snapshot().ok_or_else(|| "Host snapshot unavailable".to_owned())?;
+    snapshot
+        .daemons
+        .iter()
+        .find(|daemon| daemon.key == host_key)
+        .and_then(|daemon| daemon.service.clone())
+        .ok_or_else(|| "Host service unavailable".to_owned())
+}
+
+fn empty_service() -> morino_wire::ids::WireServiceId {
+    morino_wire::ids::WireServiceId {
+        backend: morino_wire::ids::WireBackendId {
+            value: String::new(),
+        },
+        epoch: 0,
+    }
+}
 
 #[module]
 impl MorinoHosts {
@@ -120,269 +156,460 @@ impl MorinoHosts {
     }
 
     /// Starts pairing on the selected host service (all crypto/pinning remains in Rust).
-    pub fn pairing_begin(host_key: String) -> String {
-        let failure =
-            |message: &str| serde_json::json!({ "ok": false, "error": message }).to_string();
+    pub async fn pairing_begin(host_key: String) -> String {
         let Some(connection) = active_connection() else {
-            return failure("Daemon connection not active");
+            return err_json("Daemon connection not active");
         };
-        let Some(snapshot) = latest_snapshot() else {
-            return failure("Host snapshot unavailable");
-        };
-        let Some(service) = snapshot
-            .daemons
-            .iter()
-            .find(|daemon| daemon.key == host_key)
-            .and_then(|daemon| daemon.service.clone())
-        else {
-            return failure("Host service unavailable");
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
         };
         let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return failure("Workspace runtime unavailable");
+            return err_json("Workspace runtime unavailable");
         };
-        match handle.pairing_begin(service) {
-            Ok(receiver) => match receiver.recv_timeout(Duration::from_secs(3)) {
-                Ok(Ok(session)) => {
-                    serde_json::json!({ "ok": true, "session": session }).to_string()
-                }
-                Ok(Err(error)) => serde_json::json!({ "ok": false, "error": error }).to_string(),
-                Err(_) => failure("Pairing timed out"),
-            },
-            Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
-        }
+        let receiver = match handle.pairing_begin(service) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(session)) => serde_json::json!({ "ok": true, "session": session }).to_string(),
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Pairing timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Pairing task interrupted"))
     }
 
-    /// Polls pairing status for the selected host service.
-    pub fn pairing_status(host_key: String) -> String {
-        let failure =
-            |message: &str| serde_json::json!({ "ok": false, "error": message }).to_string();
+    /// Fetches pairing status for the selected host service.
+    pub async fn pairing_status(host_key: String) -> String {
         let Some(connection) = active_connection() else {
-            return failure("Daemon connection not active");
+            return err_json("Daemon connection not active");
         };
-        let Some(snapshot) = latest_snapshot() else {
-            return failure("Host snapshot unavailable");
-        };
-        let Some(service) = snapshot
-            .daemons
-            .iter()
-            .find(|daemon| daemon.key == host_key)
-            .and_then(|daemon| daemon.service.clone())
-        else {
-            return failure("Host service unavailable");
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
         };
         let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return failure("Workspace runtime unavailable");
+            return err_json("Workspace runtime unavailable");
         };
-        match handle.pairing_status(service) {
-            Ok(receiver) => match receiver.recv_timeout(Duration::from_secs(2)) {
-                Ok(Ok(status)) => serde_json::json!({ "ok": true, "status": status }).to_string(),
-                Ok(Err(error)) => serde_json::json!({ "ok": false, "error": error }).to_string(),
-                Err(_) => failure("Pairing status timed out"),
-            },
-            Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
-        }
+        let receiver = match handle.pairing_status(service) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(4)) {
+            Ok(Ok(status)) => serde_json::json!({ "ok": true, "status": status }).to_string(),
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Pairing status timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Pairing status task interrupted"))
     }
 
     /// Approves or rejects a pending pairing request via the shared Rust state machine.
-    pub fn pairing_decide(host_key: String, request_id: String, approve: bool) -> bool {
+    pub async fn pairing_decide(host_key: String, request_id: String, approve: bool) -> bool {
         let Some(connection) = active_connection() else {
             return false;
         };
-        let Some(snapshot) = latest_snapshot() else {
-            return false;
-        };
-        let Some(service) = snapshot
-            .daemons
-            .iter()
-            .find(|d| d.key == host_key)
-            .and_then(|d| d.service.clone())
-        else {
+        let Ok(service) = lookup_service(&host_key) else {
             return false;
         };
         let Some(handle) = connection.feature::<WorkspaceHandle>() else {
             return false;
         };
-        handle
-            .pairing_decide(service, request_id, approve)
-            .ok()
-            .and_then(|receiver| receiver.recv_timeout(Duration::from_secs(2)).ok())
-            .is_some_and(|result| result.is_ok())
+        let Ok(receiver) = handle.pairing_decide(service, request_id, approve) else {
+            return false;
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || {
+            receiver
+                .recv_timeout(Duration::from_secs(5))
+                .ok()
+                .is_some_and(|result| result.is_ok())
+        })
+        .await
+        .unwrap_or(false)
     }
 
-    /// Cancels the active pairing session on a host.
-    pub fn pairing_cancel(host_key: String) -> bool {
+    /// Cancels the active pairing session on a host without blocking the UI thread.
+    pub async fn pairing_cancel(host_key: String) -> bool {
         let Some(connection) = active_connection() else {
             return false;
         };
-        let Some(snapshot) = latest_snapshot() else {
-            return false;
-        };
-        let Some(service) = snapshot
-            .daemons
-            .iter()
-            .find(|d| d.key == host_key)
-            .and_then(|d| d.service.clone())
-        else {
+        let Ok(service) = lookup_service(&host_key) else {
             return false;
         };
         let Some(handle) = connection.feature::<WorkspaceHandle>() else {
             return false;
         };
-        handle
-            .pairing_cancel(service)
-            .ok()
-            .and_then(|receiver| receiver.recv_timeout(Duration::from_secs(2)).ok())
-            .is_some_and(|result| result.is_ok())
+        let Ok(receiver) = handle.pairing_cancel(service) else {
+            return false;
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || {
+            receiver
+                .recv_timeout(Duration::from_secs(3))
+                .ok()
+                .is_some_and(|result| result.is_ok())
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Revokes one paired device credential through Rust.
-    pub fn pairing_revoke(host_key: String, device_id: String) -> bool {
+    pub async fn pairing_revoke(host_key: String, device_id: String) -> bool {
         let Some(connection) = active_connection() else {
             return false;
         };
-        let Some(snapshot) = latest_snapshot() else {
-            return false;
-        };
-        let Some(service) = snapshot
-            .daemons
-            .iter()
-            .find(|d| d.key == host_key)
-            .and_then(|d| d.service.clone())
-        else {
+        let Ok(service) = lookup_service(&host_key) else {
             return false;
         };
         let Some(handle) = connection.feature::<WorkspaceHandle>() else {
             return false;
         };
-        handle
-            .pairing_revoke(service, device_id)
-            .ok()
-            .and_then(|receiver| receiver.recv_timeout(Duration::from_secs(2)).ok())
-            .is_some_and(|result| result.is_ok())
+        let Ok(receiver) = handle.pairing_revoke(service, device_id) else {
+            return false;
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || {
+            receiver
+                .recv_timeout(Duration::from_secs(5))
+                .ok()
+                .is_some_and(|result| result.is_ok())
+        })
+        .await
+        .unwrap_or(false)
     }
 
-    /// Reads current host transport configuration (Direct vs Relay) and provider readiness.
-    pub fn pairing_transport_get(host_key: String) -> String {
-        let failure =
-            |message: &str| serde_json::json!({ "ok": false, "error": message }).to_string();
+    /// Reads the sanitized multi-transport catalog for a host (`host.transports_get`).
+    pub async fn transports_get(host_key: String) -> String {
         let Some(connection) = active_connection() else {
-            return failure("Daemon connection not active");
+            return err_json("Daemon connection not active");
         };
-        let Some(snapshot) = latest_snapshot() else {
-            return failure("Host snapshot unavailable");
-        };
-        let Some(service) = snapshot
-            .daemons
-            .iter()
-            .find(|daemon| daemon.key == host_key)
-            .and_then(|daemon| daemon.service.clone())
-        else {
-            return failure("Host service unavailable");
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
         };
         let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return failure("Workspace runtime unavailable");
+            return err_json("Workspace runtime unavailable");
         };
-        match handle.pairing_transport_get(service) {
-            Ok(receiver) => match receiver.recv_timeout(Duration::from_secs(4)) {
-                Ok(Ok(transport)) => {
-                    serde_json::json!({ "ok": true, "transport": transport }).to_string()
-                }
-                Ok(Err(error)) => failure(&error),
-                Err(_) => failure("Transport status timed out"),
-            },
-            Err(error) => failure(&error),
-        }
+        let receiver = match handle.transports_get(service) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(transports)) => {
+                serde_json::json!({ "ok": true, "transports": transports }).to_string()
+            }
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Loading host transports timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Transport query interrupted"))
     }
 
-    /// Switches host transport mode (Direct vs Relay) with pre-flight verification and
-    /// seamless credential/profile migration when called on an already-paired remote host.
-    pub fn pairing_transport_set(host_key: String, payload_json: String) -> String {
+    /// Updates host direct listener enablement or advertised hosts (`host.transport_direct_set`).
+    pub async fn transport_direct_set(host_key: String, payload_json: String) -> String {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
-        struct TransportSetPayload {
-            mode: WireTransportMode,
+        struct DirectSetPayload {
+            #[serde(default)]
+            enabled: Option<bool>,
             #[serde(default)]
             advertise_hosts: Option<Vec<String>>,
-            #[serde(default)]
-            relay: Option<WireRelayProviderConfig>,
         }
 
-        let failure =
-            |message: &str| serde_json::json!({ "ok": false, "error": message }).to_string();
-        let payload: TransportSetPayload = match serde_json::from_str(&payload_json) {
+        let payload: DirectSetPayload = match serde_json::from_str(&payload_json) {
             Ok(parsed) => parsed,
-            Err(error) => return failure(&format!("Invalid transport payload: {error}")),
+            Err(error) => return err_json(&format!("Invalid direct transport payload: {error}")),
         };
         let Some(connection) = active_connection() else {
-            return failure("Daemon connection not active");
+            return err_json("Daemon connection not active");
         };
-        let Some(snapshot) = latest_snapshot() else {
-            return failure("Host snapshot unavailable");
-        };
-        let Some(service) = snapshot
-            .daemons
-            .iter()
-            .find(|daemon| daemon.key == host_key)
-            .and_then(|daemon| daemon.service.clone())
-        else {
-            return failure("Host service unavailable");
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
         };
         let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return failure("Workspace runtime unavailable");
+            return err_json("Workspace runtime unavailable");
         };
-        let request = WirePairingTransportSet {
+        let req = WireTransportDirectSet {
             schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: morino_wire::ids::WireServiceId {
-                backend: morino_wire::ids::WireBackendId {
-                    value: String::new(),
-                },
-                epoch: 0,
-            },
-            mode: payload.mode,
+            service: empty_service(),
+            enabled: payload.enabled,
             advertise_hosts: payload.advertise_hosts,
-            relay: payload.relay,
         };
-        match handle.pairing_transport_set(service, request) {
-            Ok(receiver) => match receiver.recv_timeout(Duration::from_secs(12)) {
-                Ok(Ok(result)) => {
-                    let mut synced = false;
-                    let mut sync_error: Option<String> = None;
-                    if let Some(sync) = result.client_sync {
-                        match apply_remote_transport_sync(&connection, &sync) {
-                            Ok(()) => synced = true,
-                            Err(err) => sync_error = Some(err),
-                        }
-                    }
-                    serde_json::json!({
-                        "ok": true,
-                        "transport": result.transport,
-                        "synced": synced,
-                        "syncError": sync_error,
-                    })
-                    .to_string()
-                }
-                Ok(Err(error)) => failure(&error),
-                Err(_) => failure("Transport switch timed out"),
-            },
-            Err(error) => failure(&error),
-        }
+        let receiver = match handle.transport_direct_set(service, req) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(8)) {
+            Ok(Ok(transports)) => {
+                serde_json::json!({ "ok": true, "transports": transports }).to_string()
+            }
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Direct transport update timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Direct transport update interrupted"))
     }
 
-    /// Loads saved remote daemon profiles from the local profile catalog.
-    pub fn load_profiles() -> String {
-        let Some(connection) = active_connection() else {
-            return serde_json::json!({ "ok": false, "error": "Daemon connection not active" })
-                .to_string();
-        };
-        match connection.load_daemon_profiles() {
-            Ok(rx) => match rx.recv_timeout(Duration::from_secs(2)) {
-                Ok(Ok(catalog)) => serialize_profile_catalog(&catalog),
-                Ok(Err(error)) => serde_json::json!({ "ok": false, "error": error }).to_string(),
-                Err(_) => serde_json::json!({ "ok": false, "error": "Loading profiles timed out" })
-                    .to_string(),
-            },
-            Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
+    /// Upserts one relay/overlay transport entry on a host (`host.transport_upsert`).
+    pub async fn transport_upsert(host_key: String, payload_json: String) -> String {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct UpsertPayload {
+            label: String,
+            #[serde(default = "default_true")]
+            enabled: bool,
+            #[serde(default)]
+            priority: Option<u16>,
+            #[serde(default)]
+            standby_policy: WireStandbyPolicy,
+            config: WireRelayProviderConfig,
         }
+        fn default_true() -> bool {
+            true
+        }
+
+        let payload: UpsertPayload = match serde_json::from_str(&payload_json) {
+            Ok(parsed) => parsed,
+            Err(error) => return err_json(&format!("Invalid transport payload: {error}")),
+        };
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
+        };
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
+        };
+        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+            return err_json("Workspace runtime unavailable");
+        };
+        let req = WireTransportUpsert {
+            schema: morino_wire::WIRE_SCHEMA_VERSION,
+            service: empty_service(),
+            label: payload.label,
+            enabled: payload.enabled,
+            priority: payload.priority,
+            standby_policy: payload.standby_policy,
+            config: payload.config,
+        };
+        let receiver = match handle.transport_upsert(service, req) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(15)) {
+            Ok(Ok(result)) => serde_json::json!({
+                "ok": true,
+                "endpointId": result.endpoint_id,
+                "reused": result.reused,
+                "transports": result.transports,
+            })
+            .to_string(),
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Adding transport timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Add transport interrupted"))
+    }
+
+    /// Updates one existing host transport entry (`host.transport_update`).
+    pub async fn transport_update(host_key: String, payload_json: String) -> String {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct UpdatePayload {
+            endpoint_id: String,
+            #[serde(default)]
+            label: Option<String>,
+            #[serde(default)]
+            enabled: Option<bool>,
+            #[serde(default)]
+            priority: Option<u16>,
+            #[serde(default)]
+            allow_p2p: Option<bool>,
+            #[serde(default)]
+            standby_policy: Option<WireStandbyPolicy>,
+            #[serde(default)]
+            url: Option<String>,
+            #[serde(default)]
+            public_url: Option<String>,
+        }
+
+        let payload: UpdatePayload = match serde_json::from_str(&payload_json) {
+            Ok(parsed) => parsed,
+            Err(error) => return err_json(&format!("Invalid transport update payload: {error}")),
+        };
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
+        };
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
+        };
+        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+            return err_json("Workspace runtime unavailable");
+        };
+        let req = WireTransportUpdate {
+            schema: morino_wire::WIRE_SCHEMA_VERSION,
+            service: empty_service(),
+            endpoint_id: payload.endpoint_id,
+            label: payload.label,
+            enabled: payload.enabled,
+            priority: payload.priority,
+            allow_p2p: payload.allow_p2p,
+            standby_policy: payload.standby_policy,
+            url: payload.url,
+            public_url: payload.public_url,
+        };
+        let receiver = match handle.transport_update(service, req) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(8)) {
+            Ok(Ok(transports)) => {
+                serde_json::json!({ "ok": true, "transports": transports }).to_string()
+            }
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Transport update timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Transport update interrupted"))
+    }
+
+    /// Removes a non-env-managed host transport entry (`host.transport_remove`).
+    pub async fn transport_remove(host_key: String, endpoint_id: String) -> String {
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
+        };
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
+        };
+        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+            return err_json("Workspace runtime unavailable");
+        };
+        let receiver = match handle.transport_remove(service, endpoint_id) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(8)) {
+            Ok(Ok(transports)) => {
+                serde_json::json!({ "ok": true, "transports": transports }).to_string()
+            }
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Removing transport timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Remove transport interrupted"))
+    }
+
+    /// Reads the host upgrade status (`host.update_status`).
+    pub async fn host_update_status(host_key: String) -> String {
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
+        };
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
+        };
+        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+            return err_json("Workspace runtime unavailable");
+        };
+        let receiver = match handle.host_update_status(service) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Host update status timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Host update status interrupted"))
+    }
+
+    /// Triggers a signed release manifest check on the host (`host.update_check`).
+    pub async fn host_update_check(host_key: String) -> String {
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
+        };
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
+        };
+        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+            return err_json("Workspace runtime unavailable");
+        };
+        let receiver = match handle.host_update_check(service) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(20)) {
+            Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Checking for host updates timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Host update check interrupted"))
+    }
+
+    /// Starts a supervised in-place host upgrade (`host.update_apply`).
+    pub async fn host_update_apply(host_key: String, target_version: String) -> String {
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
+        };
+        let service = match lookup_service(&host_key) {
+            Ok(service) => service,
+            Err(err) => return err_json(&err),
+        };
+        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+            return err_json("Workspace runtime unavailable");
+        };
+        let req = WireHostUpdateApplyRequest {
+            schema: morino_wire::WIRE_SCHEMA_VERSION,
+            service: empty_service(),
+            target_version,
+        };
+        let receiver = match handle.host_update_apply(service, req) {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Starting host upgrade timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Host upgrade request interrupted"))
+    }
+
+    /// Loads saved remote daemon profiles and local color from the catalog.
+    pub async fn load_profiles() -> String {
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
+        };
+        let receiver = match connection.load_daemon_profiles() {
+            Ok(rx) => rx,
+            Err(error) => return err_json(&error),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(3)) {
+            Ok(Ok(catalog)) => serialize_profile_catalog(&catalog),
+            Ok(Err(error)) => err_json(&error),
+            Err(_) => err_json("Loading profiles timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Loading profiles interrupted"))
     }
 
     /// Connects a saved remote daemon profile (or reconnects local/primary host).
@@ -429,85 +656,199 @@ impl MorinoHosts {
         connection.disconnect_daemon(id).is_ok()
     }
 
-    /// Updates a saved remote daemon profile (honoring address-locked TLS profiles).
-    pub fn edit_profile(
+    /// Updates a saved remote daemon profile label/address asynchronously.
+    pub async fn edit_profile(
         revision: u64,
         profile_id: String,
         label: String,
         address: String,
     ) -> String {
-        let failure = |msg: &str| serde_json::json!({ "ok": false, "error": msg }).to_string();
         let Some(connection) = active_connection() else {
-            return failure("Daemon connection not active");
+            return err_json("Daemon connection not active");
         };
         let Ok(id) = ProfileId::parse(profile_id) else {
-            return failure("Invalid profile id");
+            return err_json("Invalid profile id");
         };
-        let catalog = match connection.load_daemon_profiles() {
-            Ok(rx) => match rx.recv_timeout(Duration::from_secs(2)) {
-                Ok(Ok(catalog)) => catalog,
-                Ok(Err(err)) => return failure(&err),
-                Err(_) => return failure("Loading profiles timed out"),
-            },
-            Err(err) => return failure(&err),
+        let load_rx = match connection.load_daemon_profiles() {
+            Ok(rx) => rx,
+            Err(err) => return err_json(&err),
         };
-        let Some(record) = catalog.get(&id) else {
-            return failure("Profile not found");
+        connection.wake_worker();
+        let draft_result = nsh_core::element::blocking(move || {
+            let catalog = load_rx
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| "Loading profiles timed out".to_owned())??;
+            let record = catalog
+                .get(&id)
+                .ok_or_else(|| "Profile not found".to_owned())?;
+            let endpoint = &record.configuration.endpoint;
+            let credentials_dir = crate::persistence::preferences::paired_credentials_directory();
+            let draft = if profile_address_locked(record)
+                || address.trim() == profile_endpoint_text(endpoint, &credentials_dir)
+            {
+                Ok(ProfileDraft {
+                    label: label.trim().to_owned(),
+                    endpoint: endpoint.clone(),
+                })
+            } else {
+                ProfileDraft::from_url(label.trim(), address.trim())
+            }
+            .map_err(|err| err.to_string())?;
+            Ok::<(ProfileId, ProfileDraft), String>((id, draft))
+        })
+        .await;
+        let (id, draft) = match draft_result {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(err)) => return err_json(&err),
+            Err(_) => return err_json("Profile update interrupted"),
         };
-        let endpoint = &record.configuration.endpoint;
-        let credentials_dir = crate::persistence::preferences::paired_credentials_directory();
-        let draft = if profile_address_locked(record)
-            || address.trim() == profile_endpoint_text(endpoint, &credentials_dir)
+        let save_rx = match connection.edit_daemon_profiles(revision, ProfileChange::Update(id, draft))
         {
-            Ok(ProfileDraft {
-                label: label.trim().to_owned(),
-                endpoint: endpoint.clone(),
-            })
-        } else {
-            ProfileDraft::from_url(label.trim(), address.trim())
+            Ok(rx) => rx,
+            Err(err) => return err_json(&err),
         };
-        let draft = match draft {
-            Ok(draft) => draft,
-            Err(err) => return failure(&err.to_string()),
-        };
-        match connection.edit_daemon_profiles(revision, ProfileChange::Update(id, draft)) {
-            Ok(rx) => match rx.recv_timeout(Duration::from_secs(3)) {
-                Ok(Ok(updated)) => serialize_profile_catalog(&updated),
-                Ok(Err(err)) => failure(&err),
-                Err(_) => failure("Saving profile timed out"),
-            },
-            Err(err) => failure(&err),
-        }
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match save_rx.recv_timeout(Duration::from_secs(4)) {
+            Ok(Ok(updated)) => serialize_profile_catalog(&updated),
+            Ok(Err(err)) => err_json(&err),
+            Err(_) => err_json("Saving profile timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Saving profile interrupted"))
     }
 
-    /// Removes a saved remote daemon profile.
-    pub fn delete_profile(revision: u64, profile_id: String) -> String {
-        let failure = |msg: &str| serde_json::json!({ "ok": false, "error": msg }).to_string();
+    /// Saves the client-local accent color for the primary local host.
+    pub async fn edit_local_color(color: String) -> String {
+        let parsed = if color.trim().is_empty() {
+            None
+        } else {
+            match HostColor::parse(&color) {
+                Ok(c) => Some(c),
+                Err(err) => return err_json(&err.to_string()),
+            }
+        };
         let Some(connection) = active_connection() else {
-            return failure("Daemon connection not active");
+            return err_json("Daemon connection not active");
+        };
+        let load_rx = match connection.load_daemon_profiles() {
+            Ok(rx) => rx,
+            Err(err) => return err_json(&err),
+        };
+        connection.wake_worker();
+        let revision = match nsh_core::element::blocking(move || {
+            load_rx
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| "Loading profiles timed out".to_owned())?
+                .map(|catalog| catalog.revision)
+        })
+        .await
+        {
+            Ok(Ok(rev)) => rev,
+            Ok(Err(err)) => return err_json(&err),
+            Err(_) => return err_json("Saving local color interrupted"),
+        };
+        let save_rx =
+            match connection.edit_daemon_profiles(revision, ProfileChange::SetLocalColor(parsed)) {
+                Ok(rx) => rx,
+                Err(err) => return err_json(&err),
+            };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match save_rx.recv_timeout(Duration::from_secs(4)) {
+            Ok(Ok(updated)) => serialize_profile_catalog(&updated),
+            Ok(Err(err)) => err_json(&err),
+            Err(_) => err_json("Saving local color timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Saving local color interrupted"))
+    }
+
+    /// Saves a remote profile's display label and client-local identification color
+    /// without touching its endpoint or address override.
+    pub async fn edit_host_appearance(profile_id: String, label: String, color: String) -> String {
+        let Ok(id) = ProfileId::parse(profile_id) else {
+            return err_json("Invalid profile id");
+        };
+        let parsed_color = if color.trim().is_empty() {
+            Some(None)
+        } else {
+            match HostColor::parse(&color) {
+                Ok(c) => Some(Some(c)),
+                Err(err) => return err_json(&err.to_string()),
+            }
+        };
+        let next_label = (!label.trim().is_empty()).then(|| label.trim().to_owned());
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
+        };
+        let load_rx = match connection.load_daemon_profiles() {
+            Ok(rx) => rx,
+            Err(err) => return err_json(&err),
+        };
+        connection.wake_worker();
+        let revision = match nsh_core::element::blocking(move || {
+            load_rx
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| "Loading profiles timed out".to_owned())?
+                .map(|catalog| catalog.revision)
+        })
+        .await
+        {
+            Ok(Ok(rev)) => rev,
+            Ok(Err(err)) => return err_json(&err),
+            Err(_) => return err_json("Saving host appearance interrupted"),
+        };
+        let save_rx = match connection.edit_daemon_profiles(
+            revision,
+            ProfileChange::UpdateAppearance {
+                id,
+                label: next_label,
+                color: parsed_color,
+            },
+        ) {
+            Ok(rx) => rx,
+            Err(err) => return err_json(&err),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match save_rx.recv_timeout(Duration::from_secs(4)) {
+            Ok(Ok(updated)) => serialize_profile_catalog(&updated),
+            Ok(Err(err)) => err_json(&err),
+            Err(_) => err_json("Saving host appearance timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Saving host appearance interrupted"))
+    }
+
+    /// Removes a saved remote daemon profile asynchronously.
+    pub async fn delete_profile(revision: u64, profile_id: String) -> String {
+        let Some(connection) = active_connection() else {
+            return err_json("Daemon connection not active");
         };
         let Ok(id) = ProfileId::parse(profile_id) else {
-            return failure("Invalid profile id");
+            return err_json("Invalid profile id");
         };
-        match connection.edit_daemon_profiles(revision, ProfileChange::Remove(id)) {
-            Ok(rx) => match rx.recv_timeout(Duration::from_secs(3)) {
-                Ok(Ok(updated)) => serialize_profile_catalog(&updated),
-                Ok(Err(err)) => failure(&err),
-                Err(_) => failure("Removing profile timed out"),
-            },
-            Err(err) => failure(&err),
-        }
+        let receiver = match connection.edit_daemon_profiles(revision, ProfileChange::Remove(id)) {
+            Ok(rx) => rx,
+            Err(err) => return err_json(&err),
+        };
+        connection.wake_worker();
+        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(4)) {
+            Ok(Ok(updated)) => serialize_profile_catalog(&updated),
+            Ok(Err(err)) => err_json(&err),
+            Err(_) => err_json("Removing profile timed out"),
+        })
+        .await
+        .unwrap_or_else(|_| err_json("Removing profile interrupted"))
     }
 
     /// Renames a host through `WorkspaceHandle::change_host`.
-    pub fn rename_host(host_key: String, name: String) -> String {
-        send_host_change(&host_key, HostChange::Name(name.trim().to_owned()))
+    pub async fn rename_host(host_key: String, name: String) -> String {
+        send_host_change(&host_key, HostChange::Name(name.trim().to_owned())).await
     }
 
     /// Renames a project scoped to one host through `WorkspaceHandle::change_host`.
-    pub fn rename_host_project(host_key: String, project_id: String, name: String) -> String {
+    pub async fn rename_host_project(host_key: String, project_id: String, name: String) -> String {
         let Some(project) = project_path_from_id(&project_id) else {
-            return serde_json::json!({ "ok": false, "error": "Invalid project id" }).to_string();
+            return err_json("Invalid project id");
         };
         send_host_change(
             &host_key,
@@ -516,14 +857,19 @@ impl MorinoHosts {
                 name: name.trim().to_owned(),
             },
         )
+        .await
     }
 
     /// Archives or restores a project scoped to one host through `WorkspaceHandle::change_host`.
-    pub fn archive_host_project(host_key: String, project_id: String, archived: bool) -> String {
+    pub async fn archive_host_project(
+        host_key: String,
+        project_id: String,
+        archived: bool,
+    ) -> String {
         let Some(project) = project_path_from_id(&project_id) else {
-            return serde_json::json!({ "ok": false, "error": "Invalid project id" }).to_string();
+            return err_json("Invalid project id");
         };
-        send_host_change(&host_key, HostChange::ProjectArchived { project, archived })
+        send_host_change(&host_key, HostChange::ProjectArchived { project, archived }).await
     }
 
     /// Returns the default client device name used when pairing with a remote host.
@@ -531,49 +877,46 @@ impl MorinoHosts {
         default_device_name()
     }
 
-    /// Resets transient client-side pairing wizard state.
+    /// Resets transient client-side pairing wizard state and stops discovery.
     pub fn client_pairing_reset() -> bool {
         CLIENT_PAIRING.with(|slot| slot.borrow_mut().reset());
         true
     }
 
-    /// Starts LAN discovery for nearby pairing hosts.
+    /// Stops continuous nearby discovery without clearing pairing completion state.
+    pub fn client_pairing_stop_discovery() -> bool {
+        CLIENT_PAIRING.with(|slot| slot.borrow_mut().stop_discovery());
+        true
+    }
+
+    /// Starts (or keeps alive) continuous mDNS/Bonjour + UDP `:47878` LAN discovery.
     pub fn client_pairing_discover() -> String {
         CLIENT_PAIRING.with(|slot| {
             let mut bridge = slot.borrow_mut();
-            if !bridge.discovering {
-                bridge.discovering = true;
-                let (tx, rx) = mpsc::sync_channel(1);
-                bridge.discover_rx = Some(rx);
-                std::thread::spawn(move || {
-                    let found = discover_nearby_hosts(Duration::from_millis(1200));
-                    let _ = tx.send(found);
-                });
-            }
+            bridge.start_discovery();
             bridge.to_json()
         })
     }
 
     /// Submits a 6-digit pairing code for a discovered nearby host.
     pub fn client_pairing_submit_code(pin: String, code: String, device_name: String) -> String {
-        let failure = |msg: &str| serde_json::json!({ "ok": false, "error": msg }).to_string();
         let digits: String = code.chars().filter(char::is_ascii_digit).collect();
         if digits.len() != 6 {
-            return failure("Enter a 6-digit pairing code");
+            return err_json("Enter a 6-digit pairing code");
         }
         CLIENT_PAIRING.with(|slot| {
             let mut bridge = slot.borrow_mut();
             if bridge.waiting_host.is_some() {
-                return failure("Already waiting for approval");
+                return err_json("Already waiting for approval");
             }
-            let selected = bridge
-                .hosts
+            let hosts = bridge.hosts_snapshot();
+            let selected = hosts
                 .iter()
                 .find(|h| h.pin == pin)
                 .cloned()
-                .or_else(|| (bridge.hosts.len() == 1).then(|| bridge.hosts[0].clone()));
+                .or_else(|| (hosts.len() == 1).then(|| hosts[0].clone()));
             let Some(host) = selected else {
-                return failure("No nearby host selected");
+                return err_json("No nearby host selected");
             };
             let label = host.host_name.clone();
             let resolved_name = if device_name.trim().is_empty() {
@@ -585,7 +928,7 @@ impl MorinoHosts {
             bridge.completed_host = None;
             bridge.waiting_host = Some(label.clone());
             let dir = crate::persistence::preferences::paired_credentials_directory();
-            let (tx, rx) = mpsc::sync_channel(1);
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
             bridge.pair_rx = Some((label, rx));
             std::thread::spawn(move || {
                 let result = pair_with_host(
@@ -596,6 +939,7 @@ impl MorinoHosts {
                         code: Some(digits),
                         token: None,
                         device_name: resolved_name,
+                        user_override: None,
                     },
                     &dir,
                 );
@@ -611,16 +955,20 @@ impl MorinoHosts {
         remote_address: String,
         device_name: String,
     ) -> String {
-        let failure = |msg: &str| serde_json::json!({ "ok": false, "error": msg }).to_string();
         let Ok(payload) = PairingPayload::decode_uri(uri.trim()) else {
-            return failure("Invalid pairing link");
+            return err_json("Invalid pairing link");
         };
-        let (endpoints, port) = if remote_address.trim().is_empty() {
-            (payload.endpoints, payload.port)
+        let relays = payload.effective_relays();
+        let (endpoints, port, user_override) = if remote_address.trim().is_empty() {
+            (payload.endpoints, payload.port, None)
         } else {
             let Ok((host, port)) = parse_host_port_override(&remote_address, payload.port) else {
-                return failure("Invalid remote address");
+                return err_json("Invalid remote address");
             };
+            let ov = Some(DirectEndpointOverride {
+                host: host.clone(),
+                port,
+            });
             if port == payload.port {
                 let mut merged = vec![host];
                 for ep in payload.endpoints {
@@ -629,15 +977,15 @@ impl MorinoHosts {
                         merged.push(trimmed.to_owned());
                     }
                 }
-                (merged, port)
+                (merged, port, ov)
             } else {
-                (vec![host], port)
+                (vec![host], port, ov)
             }
         };
         CLIENT_PAIRING.with(|slot| {
             let mut bridge = slot.borrow_mut();
             if bridge.waiting_host.is_some() {
-                return failure("Already waiting for approval");
+                return err_json("Already waiting for approval");
             }
             let label = payload.name.clone();
             let resolved_name = if device_name.trim().is_empty() {
@@ -649,11 +997,10 @@ impl MorinoHosts {
             bridge.completed_host = None;
             bridge.waiting_host = Some(label.clone());
             let dir = crate::persistence::preferences::paired_credentials_directory();
-            let (tx, rx) = mpsc::sync_channel(1);
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
             bridge.pair_rx = Some((label, rx));
-            let relay = payload.relay;
             std::thread::spawn(move || {
-                let result = pair_with_host_with_relay(
+                let result = pair_with_host_with_relays(
                     PairInput {
                         endpoints,
                         port,
@@ -661,8 +1008,9 @@ impl MorinoHosts {
                         code: Some(payload.code),
                         token: Some(payload.token),
                         device_name: resolved_name,
+                        user_override,
                     },
-                    relay,
+                    relays,
                     &dir,
                 );
                 let _ = tx.send(result);
@@ -697,30 +1045,24 @@ fn profile_endpoint_text(endpoint: &ProfileEndpoint, credentials_dir: &std::path
         }
         ProfileEndpoint::Remote { host, port, .. } => format!("tcp://{host}:{port}"),
         ProfileEndpoint::PairedTls {
-            port: 0, device_id, ..
-        } => crate::daemon::credentials::relay_address_for_device(credentials_dir, device_id)
-            .unwrap_or_else(|| "Relay".to_owned()),
-        ProfileEndpoint::PairedTls { host, port, .. }
-            if host.contains(':') && !host.starts_with('[') =>
-        {
-            format!("tls://[{host}]:{port}")
+            host,
+            port,
+            device_id,
+            user_override,
+            ..
+        } => {
+            if let Some(ov) = user_override {
+                return format!("tls://{}:{}", ov.host, ov.port);
+            }
+            if *port != 0 && !host.trim().is_empty() && host != "relay" {
+                if host.contains(':') && !host.starts_with('[') {
+                    return format!("tls://[{host}]:{port}");
+                }
+                return format!("tls://{host}:{port}");
+            }
+            crate::daemon::credentials::relay_address_for_device(credentials_dir, device_id)
+                .unwrap_or_default()
         }
-        ProfileEndpoint::PairedTls { host, port, .. } => format!("tls://{host}:{port}"),
-    }
-}
-
-fn profile_endpoint_hint(
-    record: &ProfileRecord,
-    credentials_dir: &std::path::Path,
-) -> Option<String> {
-    match &record.configuration.endpoint {
-        ProfileEndpoint::PairedTls {
-            port: 0, device_id, ..
-        } => crate::daemon::credentials::relay_address_for_device(credentials_dir, device_id),
-        ProfileEndpoint::PairedTls { host, port, .. }
-        | ProfileEndpoint::Remote { host, port, .. } => Some(format!("{host}:{port}")),
-        ProfileEndpoint::Url { url } => Some(url.clone()),
-        ProfileEndpoint::Unix { .. } => None,
     }
 }
 
@@ -734,125 +1076,54 @@ fn serialize_profile_catalog(catalog: &ProfileCatalog) -> String {
                 record.configuration.endpoint,
                 ProfileEndpoint::PairedTls { .. }
             );
-            let is_relay = matches!(
-                record.configuration.endpoint,
-                ProfileEndpoint::PairedTls { port: 0, .. }
-            );
             serde_json::json!({
                 "id": record.id.as_str(),
                 "label": record.configuration.label,
+                "color": record.color.as_ref().map(|c| c.as_str()),
                 "endpointText": profile_endpoint_text(&record.configuration.endpoint, &credentials_dir),
-                "endpointHint": profile_endpoint_hint(record, &credentials_dir),
                 "addressLocked": profile_address_locked(record),
                 "isPaired": is_paired,
-                "isRelay": is_relay,
             })
         })
         .collect();
     serde_json::json!({
         "ok": true,
         "revision": catalog.revision,
+        "localColor": catalog.local_color.as_ref().map(|c| c.as_str()),
         "profiles": profiles,
     })
     .to_string()
 }
 
-fn send_host_change(host_key: &str, change: HostChange) -> String {
-    let failure = |msg: &str| serde_json::json!({ "ok": false, "error": msg }).to_string();
+async fn send_host_change(host_key: &str, change: HostChange) -> String {
     let Some(connection) = active_connection() else {
-        return failure("Daemon connection unavailable");
+        return err_json("Daemon connection unavailable");
     };
     let Some(snapshot) = latest_snapshot() else {
-        return failure("Host snapshot unavailable");
+        return err_json("Host snapshot unavailable");
     };
     let Some(row) = snapshot.daemons.iter().find(|d| d.key == host_key) else {
-        return failure("Host not found");
+        return err_json("Host not found");
     };
     if !row.connected || !row.can_manage_host {
-        return failure("Host cannot be edited while disconnected");
+        return err_json("Host cannot be edited while disconnected");
     }
     let (Some(service), Some(version)) = (row.service.clone(), row.registry_version.clone()) else {
-        return failure("Host registry version unavailable");
+        return err_json("Host registry version unavailable");
     };
     let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-        return failure("Workspace runtime unavailable");
+        return err_json("Workspace runtime unavailable");
     };
-    match handle.change_host(service, version, change) {
-        Ok(rx) => match rx.recv_timeout(Duration::from_secs(3)) {
-            Ok(Ok(())) => serde_json::json!({ "ok": true }).to_string(),
-            Ok(Err(err)) => failure(&err),
-            Err(_) => failure("Host update timed out"),
-        },
-        Err(err) => failure(&err),
-    }
-}
-
-fn apply_remote_transport_sync(
-    connection: &std::rc::Rc<crate::runtime::Connection>,
-    sync: &WireDeviceTransportSync,
-) -> Result<(), String> {
-    let dir = crate::persistence::preferences::paired_credentials_directory();
-    let store = crate::daemon::credentials::CredentialStore::new(&dir);
-    let mut creds = store
-        .load(&sync.device_id)
-        .map_err(|error| format!("Could not load local device credentials: {error}"))?;
-    creds.relay = sync.relay.clone();
-    store
-        .save(&creds)
-        .map_err(|error| format!("Could not save updated device credentials: {error}"))?;
-
-    let catalog = connection
-        .load_daemon_profiles()
-        .map_err(|error| error.to_string())?
-        .recv_timeout(Duration::from_secs(2))
-        .map_err(|_| "Loading profiles timed out".to_owned())??;
-    let Some(record) = catalog.profiles.iter().find(|entry| {
-        matches!(
-            &entry.configuration.endpoint,
-            ProfileEndpoint::PairedTls { device_id, .. } if device_id == &sync.device_id
-        )
-    }) else {
-        return Ok(());
+    let rx = match handle.change_host(service, version, change) {
+        Ok(rx) => rx,
+        Err(err) => return err_json(&err),
     };
-    let ProfileEndpoint::PairedTls {
-        server_pin,
-        device_id,
-        ..
-    } = &record.configuration.endpoint
-    else {
-        return Ok(());
-    };
-    let primary_host = if sync.port == 0 && sync.endpoints.is_empty() {
-        "relay".to_owned()
-    } else {
-        sync.endpoints
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "127.0.0.1".to_owned())
-    };
-    let updated = ProfileDraft {
-        label: record.configuration.label.clone(),
-        endpoint: ProfileEndpoint::PairedTls {
-            host: primary_host,
-            port: sync.port,
-            server_pin: server_pin.clone(),
-            device_id: device_id.clone(),
-            endpoints: if sync.port == 0 {
-                Vec::new()
-            } else {
-                sync.endpoints.clone()
-            },
-        },
-    };
-    let profile_id = record.id.clone();
-    connection
-        .edit_daemon_profiles(
-            catalog.revision,
-            ProfileChange::Update(profile_id.clone(), updated),
-        )?
-        .recv_timeout(Duration::from_secs(3))
-        .map_err(|_| "Updating host profile timed out".to_owned())??;
-    let _ = connection.disconnect_daemon(profile_id.clone());
-    let _ = connection.connect_daemon(profile_id);
-    Ok(())
+    connection.wake_worker();
+    nsh_core::element::blocking(move || match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(())) => serde_json::json!({ "ok": true }).to_string(),
+        Ok(Err(err)) => err_json(&err),
+        Err(_) => err_json("Host update timed out"),
+    })
+    .await
+    .unwrap_or_else(|_| err_json("Host update interrupted"))
 }

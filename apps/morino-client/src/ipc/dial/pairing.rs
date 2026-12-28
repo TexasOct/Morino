@@ -10,17 +10,24 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use morino_api::{BackendError, BackendId, ErrorCode, ServiceId};
-use morino_transport::remote_tls::{ClientKeyPair, connect_pairing_with_relay, parse_pin_hex};
+use morino_transport::remote_tls::{ClientKeyPair, connect_pairing_with_relays, parse_pin_hex};
 use morino_ui_core::ipc::request::{RequestError, Requests};
 use morino_wire::{
+    host_update::{
+        OPERATION_HOST_UPDATE_APPLY, OPERATION_HOST_UPDATE_CHECK, OPERATION_HOST_UPDATE_STATUS,
+        WireHostUpdateApplyRequest, WireHostUpdateSnapshot,
+    },
     pairing::{
-        OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL, OPERATION_PAIRING_DECIDE,
-        OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS, OPERATION_PAIRING_TRANSPORT_GET,
-        OPERATION_PAIRING_TRANSPORT_SET, PAIRING_DISCOVERY_PORT, PAIRING_DISCOVERY_PROBE,
-        PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest, PairWireResponse, PairingDiscoveryBeacon,
-        WirePairingAck, WirePairingDecide, WirePairingRelay, WirePairingRevoke,
-        WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession, WirePairingStatus,
-        WirePairingTransportSet, WirePairingTransportSetResult, WireTransportSnapshot,
+        OPERATION_DEVICE_ROUTES_GET, OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL,
+        OPERATION_PAIRING_DECIDE, OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS,
+        OPERATION_TRANSPORT_DIRECT_SET, OPERATION_TRANSPORT_REMOVE, OPERATION_TRANSPORT_UPDATE,
+        OPERATION_TRANSPORT_UPSERT, OPERATION_TRANSPORTS_GET, PAIRING_DISCOVERY_PORT,
+        PAIRING_DISCOVERY_PROBE, PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest, PairWireResponse,
+        PairingDiscoveryBeacon, WireDeviceRouteBundle, WireDeviceRoutesGet,
+        WireHostTransportsSnapshot, WirePairingAck, WirePairingDecide, WirePairingRelay,
+        WirePairingRevoke, WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession,
+        WirePairingStatus, WireTransportDirectSet, WireTransportRemove, WireTransportUpdate,
+        WireTransportUpsert, WireTransportUpsertResult,
     },
     schema_is_supported,
 };
@@ -29,7 +36,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{
     daemon::{
-        ProfileDraft, ProfileEndpoint,
+        DirectEndpointOverride, ProfileDraft, ProfileEndpoint,
         credentials::{CredentialStore, PairedCredentials},
     },
     ipc::{ClientControl, RemoteError},
@@ -146,37 +153,216 @@ impl ClientControl {
         Ok(result)
     }
 
-    pub fn pairing_transport_get(
+    pub fn transports_get(
         &self,
         service: &ServiceId,
-    ) -> Result<WireTransportSnapshot, RemoteError> {
+    ) -> Result<WireHostTransportsSnapshot, RemoteError> {
         let lane = self.registry_client_at(service)?;
         let raw = service_request(
             &lane.requests,
-            OPERATION_PAIRING_TRANSPORT_GET,
+            OPERATION_TRANSPORTS_GET,
             lane.schema(),
             service,
         )?;
-        let snapshot: WireTransportSnapshot =
+        let snapshot: WireHostTransportsSnapshot =
             serde_json::from_value(raw).map_err(|e| RemoteError::from(RequestError::from(e)))?;
         require_schema(snapshot.schema)?;
         Ok(snapshot)
     }
 
-    pub fn pairing_transport_set(
+    pub fn transport_direct_set(
         &self,
         service: &ServiceId,
-        mut req: WirePairingTransportSet,
-    ) -> Result<WirePairingTransportSetResult, RemoteError> {
+        mut req: WireTransportDirectSet,
+    ) -> Result<WireHostTransportsSnapshot, RemoteError> {
         let lane = self.registry_client_at(service)?;
         req.schema = lane.schema();
         req.service = service.into();
-        let result: WirePairingTransportSetResult = lane.requests.call(
-            OPERATION_PAIRING_TRANSPORT_SET,
+        let snapshot: WireHostTransportsSnapshot = lane.requests.call(
+            OPERATION_TRANSPORT_DIRECT_SET,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        require_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub fn transport_upsert(
+        &self,
+        service: &ServiceId,
+        mut req: WireTransportUpsert,
+    ) -> Result<WireTransportUpsertResult, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let result: WireTransportUpsertResult = lane.requests.call(
+            OPERATION_TRANSPORT_UPSERT,
             serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
         )?;
         require_schema(result.schema)?;
         Ok(result)
+    }
+
+    pub fn transport_update(
+        &self,
+        service: &ServiceId,
+        mut req: WireTransportUpdate,
+    ) -> Result<WireHostTransportsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let snapshot: WireHostTransportsSnapshot = lane.requests.call(
+            OPERATION_TRANSPORT_UPDATE,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        require_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub fn transport_remove(
+        &self,
+        service: &ServiceId,
+        endpoint_id: String,
+    ) -> Result<WireHostTransportsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        let snapshot: WireHostTransportsSnapshot = lane.requests.call(
+            OPERATION_TRANSPORT_REMOVE,
+            serde_json::to_value(WireTransportRemove {
+                schema: lane.schema(),
+                service: service.into(),
+                endpoint_id,
+            })
+            .map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        require_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub fn device_routes_get(
+        &self,
+        service: &ServiceId,
+    ) -> Result<WireDeviceRouteBundle, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        let bundle: WireDeviceRouteBundle = lane.requests.call(
+            OPERATION_DEVICE_ROUTES_GET,
+            serde_json::to_value(WireDeviceRoutesGet {
+                schema: lane.schema(),
+                service: service.into(),
+            })
+            .map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        require_schema(bundle.schema)?;
+        Ok(bundle)
+    }
+
+    pub fn host_update_status(
+        &self,
+        service: &ServiceId,
+    ) -> Result<WireHostUpdateSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        let raw = service_request(
+            &lane.requests,
+            OPERATION_HOST_UPDATE_STATUS,
+            lane.schema(),
+            service,
+        )?;
+        let snapshot: WireHostUpdateSnapshot =
+            serde_json::from_value(raw).map_err(|e| RemoteError::from(RequestError::from(e)))?;
+        require_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub fn host_update_check(
+        &self,
+        service: &ServiceId,
+    ) -> Result<WireHostUpdateSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        let raw = service_request(
+            &lane.requests,
+            OPERATION_HOST_UPDATE_CHECK,
+            lane.schema(),
+            service,
+        )?;
+        let snapshot: WireHostUpdateSnapshot =
+            serde_json::from_value(raw).map_err(|e| RemoteError::from(RequestError::from(e)))?;
+        require_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub fn host_update_apply(
+        &self,
+        service: &ServiceId,
+        mut req: WireHostUpdateApplyRequest,
+    ) -> Result<WireHostUpdateSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let snapshot: WireHostUpdateSnapshot = lane.requests.call(
+            OPERATION_HOST_UPDATE_APPLY,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        require_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn observe_device_routes(
+        &self,
+        service: &ServiceId,
+    ) -> Result<DeviceRoutesStream, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        DeviceRoutesStream::open(lane.requests.clone(), service, lane.schema())
+    }
+}
+
+/// Live push stream consuming `host.device_routes_observe` events for one paired host.
+pub struct DeviceRoutesStream {
+    stream: morino_ui_core::ipc::subscription::BoundSubscription,
+}
+
+impl DeviceRoutesStream {
+    fn open(
+        requests: std::sync::Arc<Requests>,
+        service: &ServiceId,
+        schema: u32,
+    ) -> Result<Self, RemoteError> {
+        let stream = morino_ui_core::ipc::subscription::BoundSubscription::reserve(requests.clone());
+        let subscription = stream.id();
+        let req = morino_wire::pairing::WireDeviceRoutesObserve {
+            schema,
+            service: service.into(),
+            subscription,
+        };
+        let args = serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?;
+        let ack: u64 = requests.call(
+            morino_wire::pairing::OPERATION_DEVICE_ROUTES_OBSERVE,
+            args,
+        )?;
+        if ack != subscription {
+            return Err(RemoteError::from(RequestError::Operation(BackendError::new(
+                ErrorCode::InvalidInput,
+                "device routes subscription mismatch",
+            ))));
+        }
+        Ok(Self { stream })
+    }
+
+    #[allow(clippy::result_unit_err)]
+    pub(crate) fn poll(&mut self) -> Result<Option<WireDeviceRouteBundle>, ()> {
+        let mut latest = None;
+        for _ in 0..32 {
+            let Some(frame) = self.stream.queue().pop() else {
+                break;
+            };
+            let morino_ui_core::ipc::inbound::SubscriptionFrame::Event(event) = frame else {
+                return Err(());
+            };
+            if let morino_wire::lifecycle::WireSubscriptionEventBody::DeviceRoutesChanged {
+                bundle,
+            } = event.event
+            {
+                latest = Some(*bundle);
+            }
+        }
+        Ok(latest)
     }
 }
 
@@ -186,6 +372,8 @@ pub struct DiscoveredHost {
     pub endpoints: Vec<String>,
     pub port: u16,
     pub pin: String,
+    pub pairing_active: bool,
+    pub backend_id_short: Option<String>,
 }
 
 fn is_loopback_endpoint(ep: &str) -> bool {
@@ -195,12 +383,16 @@ fn is_loopback_endpoint(ep: &str) -> bool {
         || ep.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-fn collect_discovery_targets() -> Vec<SocketAddr> {
-    let mut targets = vec![
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), PAIRING_DISCOVERY_PORT),
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), PAIRING_DISCOVERY_PORT),
-    ];
-    // SAFETY: getifaddrs allocates a linked list of interface addresses released by freeifaddrs.
+fn is_virtual_iface_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["docker", "virbr", "br-", "veth", "podman", "cni", "flannel", "utun", "awdl", "llw"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
+fn collect_interface_probes() -> Vec<(Ipv4Addr, SocketAddr)> {
+    let mut probes: Vec<(Ipv4Addr, SocketAddr)> = Vec::new();
+    // SAFETY: getifaddrs allocates a linked list released by freeifaddrs.
     unsafe {
         let mut ptr: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut ptr) == 0 {
@@ -208,8 +400,16 @@ fn collect_discovery_targets() -> Vec<SocketAddr> {
             while !cur.is_null() {
                 let ifa = &*cur;
                 let flags = ifa.ifa_flags as i32;
+                let name = if ifa.ifa_name.is_null() {
+                    String::new()
+                } else {
+                    std::ffi::CStr::from_ptr(ifa.ifa_name)
+                        .to_string_lossy()
+                        .into_owned()
+                };
                 if (flags & libc::IFF_UP) != 0
                     && (flags & libc::IFF_BROADCAST) != 0
+                    && !is_virtual_iface_name(&name)
                     && !ifa.ifa_addr.is_null()
                     && !ifa.ifa_netmask.is_null()
                     && (*ifa.ifa_addr).sa_family as i32 == libc::AF_INET
@@ -230,15 +430,29 @@ fn collect_discovery_targets() -> Vec<SocketAddr> {
                         && mask_u32 != u32::MAX
                     {
                         let bcast = Ipv4Addr::from(ip_u32 | !mask_u32);
-                        let addr = SocketAddr::new(IpAddr::V4(bcast), PAIRING_DISCOVERY_PORT);
-                        if !targets.contains(&addr) {
-                            targets.push(addr);
+                        let target = SocketAddr::new(IpAddr::V4(bcast), PAIRING_DISCOVERY_PORT);
+                        if !probes.contains(&(ip, target)) {
+                            probes.push((ip, target));
                         }
                     }
                 }
                 cur = ifa.ifa_next;
             }
             libc::freeifaddrs(ptr);
+        }
+    }
+    probes
+}
+
+#[cfg(test)]
+fn collect_discovery_targets() -> Vec<SocketAddr> {
+    let mut targets = vec![
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), PAIRING_DISCOVERY_PORT),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), PAIRING_DISCOVERY_PORT),
+    ];
+    for (_, bcast) in collect_interface_probes() {
+        if !targets.contains(&bcast) {
+            targets.push(bcast);
         }
     }
     targets
@@ -325,19 +539,45 @@ fn validate_host(host: &str) -> Result<String, String> {
     Ok(host.to_owned())
 }
 
-/// Broadcast a single-packet UDP probe on loopback and active IPv4 subnets and
-/// collect beacons until `timeout` elapses, deduplicating hosts by SPKI pin.
+/// Broadcast UDP probes on loopback and per-physical-IPv4-interface sockets,
+/// collecting beacons until `timeout` elapses and deduplicating by SPKI pin.
 pub fn discover_nearby_hosts(timeout: Duration) -> Vec<DiscoveredHost> {
-    let Ok(socket) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)) else {
-        return Vec::new();
-    };
-    let _ = socket.set_broadcast(true);
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(120)));
-
-    let targets = collect_discovery_targets();
-    for target in &targets {
-        let _ = socket.send_to(PAIRING_DISCOVERY_PROBE, *target);
+    let mut sockets: Vec<(UdpSocket, Vec<SocketAddr>)> = Vec::new();
+    if let Ok(global) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)) {
+        let _ = global.set_broadcast(true);
+        let _ = global.set_read_timeout(Some(Duration::from_millis(80)));
+        let targets = vec![
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), PAIRING_DISCOVERY_PORT),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), PAIRING_DISCOVERY_PORT),
+        ];
+        sockets.push((global, targets));
     }
+    for (ip, bcast) in collect_interface_probes() {
+        match UdpSocket::bind(SocketAddr::new(IpAddr::V4(ip), 0)) {
+            Ok(sock) => {
+                let _ = sock.set_broadcast(true);
+                let _ = sock.set_read_timeout(Some(Duration::from_millis(60)));
+                sockets.push((sock, vec![bcast]));
+            }
+            Err(error) => {
+                eprintln!("morino-client UDP probe bind {ip} failed: {error}");
+            }
+        }
+    }
+    if sockets.is_empty() {
+        return Vec::new();
+    }
+
+    let send_all = |sockets: &[(UdpSocket, Vec<SocketAddr>)]| {
+        for (sock, targets) in sockets {
+            for target in targets {
+                if let Err(error) = sock.send_to(PAIRING_DISCOVERY_PROBE, *target) {
+                    eprintln!("morino-client UDP discovery probe to {target} failed: {error}");
+                }
+            }
+        }
+    };
+    send_all(&sockets);
 
     let start = Instant::now();
     let deadline = start + timeout;
@@ -348,46 +588,75 @@ pub fn discover_nearby_hosts(timeout: Duration) -> Vec<DiscoveredHost> {
     while Instant::now() < deadline {
         if !retried && start.elapsed() >= Duration::from_millis(250) {
             retried = true;
-            for target in &targets {
-                let _ = socket.send_to(PAIRING_DISCOVERY_PROBE, *target);
+            send_all(&sockets);
+        }
+        for (sock, _) in &sockets {
+            let Ok((len, src)) = sock.recv_from(&mut buf) else {
+                continue;
+            };
+            let Ok(beacon) = serde_json::from_slice::<PairingDiscoveryBeacon>(&buf[..len]) else {
+                continue;
+            };
+            if beacon.port == 0 || parse_pin_hex(&beacon.pin).is_err() {
+                continue;
             }
-        }
-        let Ok((len, src)) = socket.recv_from(&mut buf) else {
-            continue;
-        };
-        let Ok(beacon) = serde_json::from_slice::<PairingDiscoveryBeacon>(&buf[..len]) else {
-            continue;
-        };
-        if beacon.port == 0 || parse_pin_hex(&beacon.pin).is_err() {
-            continue;
-        }
-        if !seen.insert(beacon.pin.clone()) {
-            continue;
-        }
-        let mut endpoints = Vec::new();
-        let src_is_loopback = src.ip().is_loopback();
-        if src_is_loopback {
-            endpoints.push("127.0.0.1".to_owned());
-        } else {
-            endpoints.push(src.ip().to_string());
-        }
-        for ep in beacon.endpoints {
-            let trimmed = ep.trim();
-            if !trimmed.is_empty()
-                && (src_is_loopback || !is_loopback_endpoint(trimmed))
-                && !endpoints.iter().any(|existing| existing == trimmed)
-            {
-                endpoints.push(trimmed.to_owned());
+            if !seen.insert(beacon.pin.clone()) {
+                continue;
             }
+            let mut endpoints = Vec::new();
+            let src_is_loopback = src.ip().is_loopback();
+            if src_is_loopback {
+                endpoints.push("127.0.0.1".to_owned());
+            } else {
+                endpoints.push(src.ip().to_string());
+            }
+            for ep in beacon.endpoints {
+                let trimmed = ep.trim();
+                if !trimmed.is_empty()
+                    && (src_is_loopback || !is_loopback_endpoint(trimmed))
+                    && !endpoints.iter().any(|existing| existing == trimmed)
+                {
+                    endpoints.push(trimmed.to_owned());
+                }
+            }
+            found.push(DiscoveredHost {
+                host_name: beacon.host_name,
+                endpoints,
+                port: beacon.port,
+                pin: beacon.pin,
+                pairing_active: beacon.pairing_active,
+                backend_id_short: beacon.backend_id_short,
+            });
         }
-        found.push(DiscoveredHost {
-            host_name: beacon.host_name,
-            endpoints,
-            port: beacon.port,
-            pin: beacon.pin,
-        });
     }
     found
+}
+
+/// Offline DHCP IP self-healing lookup: find the latest `(endpoints, port)`
+/// advertising a pinned host SPKI via Bonjour/mDNS and UDP `:47878`.
+pub fn discover_host_by_pin(pin: &str, timeout: Duration) -> Option<(Vec<String>, u16)> {
+    let target_pin = parse_pin_hex(pin).ok()?;
+    let (_browser, rx) = crate::platform::bonjour::BonjourBrowser::start();
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        let wait = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(200));
+        if let Ok(crate::platform::bonjour::BonjourEvent::Upserted(record)) = rx.recv_timeout(wait)
+            && parse_pin_hex(&record.pin).ok() == Some(target_pin)
+            && record.port != 0
+            && !record.ipv4_addrs.is_empty()
+        {
+            let eps = record
+                .ipv4_addrs
+                .into_iter()
+                .map(|ip| ip.to_string())
+                .collect();
+            return Some((eps, record.port));
+        }
+    }
+    discover_nearby_hosts(Duration::from_millis(600))
+        .into_iter()
+        .find(|host| parse_pin_hex(&host.pin).ok() == Some(target_pin))
+        .map(|host| (host.endpoints, host.port))
 }
 
 #[derive(Clone, Debug)]
@@ -398,6 +667,7 @@ pub struct PairInput {
     pub code: Option<String>,
     pub token: Option<String>,
     pub device_name: String,
+    pub user_override: Option<DirectEndpointOverride>,
 }
 
 #[derive(Clone, Debug)]
@@ -413,13 +683,22 @@ pub fn pair_with_host(
     input: PairInput,
     credentials_directory: &Path,
 ) -> Result<CompletedPairing, String> {
-    pair_with_host_with_relay(input, None, credentials_directory)
+    pair_with_host_with_relays(input, Vec::new(), credentials_directory)
 }
 
-/// Complete the TLS 1.3 pinned pairing exchange with an optional WAN relay fallback.
+/// Complete the TLS 1.3 pinned pairing exchange with an optional singular WAN relay.
 pub fn pair_with_host_with_relay(
     input: PairInput,
     relay: Option<WirePairingRelay>,
+    credentials_directory: &Path,
+) -> Result<CompletedPairing, String> {
+    pair_with_host_with_relays(input, relay.into_iter().collect(), credentials_directory)
+}
+
+/// Complete the TLS 1.3 pinned pairing exchange with zero or more WAN relay fallbacks.
+pub fn pair_with_host_with_relays(
+    input: PairInput,
+    relays: Vec<WirePairingRelay>,
     credentials_directory: &Path,
 ) -> Result<CompletedPairing, String> {
     let expected_pin = parse_pin_hex(&input.pin).map_err(|e| format!("Invalid host pin: {e}"))?;
@@ -433,9 +712,15 @@ pub fn pair_with_host_with_relay(
     };
     let endpoints = input.endpoints.clone();
     let port = input.port;
+    let pin_hex = input
+        .pin
+        .trim()
+        .strip_prefix("sha256:")
+        .unwrap_or(input.pin.trim())
+        .to_owned();
     let (tx, rx) = mpsc::sync_channel(1);
     morino_ui_core::ipc::async_runtime::io_runtime().spawn(async move {
-        let result = run_pair_exchange(endpoints, port, expected_pin, relay, request).await;
+        let result = run_pair_exchange(endpoints, port, expected_pin, pin_hex, relays, request).await;
         let _ = tx.send(result);
     });
     let response = rx
@@ -452,8 +737,17 @@ pub fn pair_with_host_with_relay(
             client_cert_der_b64,
             endpoints: host_endpoints,
             port: host_port,
-            relay: relay_grant,
+            route_revision,
+            relays: mut relay_grants,
+            relay,
         } => {
+            if let Some(legacy) = relay
+                && !relay_grants
+                    .iter()
+                    .any(|g| g.endpoint_id == legacy.endpoint_id)
+            {
+                relay_grants.push(legacy);
+            }
             let received_pin = parse_pin_hex(&server_pin)
                 .map_err(|e| format!("Host returned invalid pin: {e}"))?;
             if received_pin != expected_pin {
@@ -464,16 +758,6 @@ pub fn pair_with_host_with_relay(
                 .map_err(|_| "Host returned invalid device certificate".to_owned())?;
             let expected_backend = BackendId::parse(backend_id)
                 .map_err(|e| format!("Host returned invalid backend id: {e}"))?;
-            let creds = PairedCredentials {
-                device_id: device_id.clone(),
-                server_pin: input.pin.clone(),
-                client_cert_der_b64,
-                client_key_der_b64: STANDARD.encode(client_key.key_der()),
-                relay: relay_grant,
-            };
-            CredentialStore::new(credentials_directory)
-                .save(&creds)
-                .map_err(|e| format!("Could not save device credentials: {e}"))?;
             let resolved_port = if input.port != 0 {
                 input.port
             } else {
@@ -511,15 +795,32 @@ pub fn pair_with_host_with_relay(
                     }
                 }
             }
-            let primary_host = merged_endpoints.first().cloned().unwrap_or_else(|| {
-                if resolved_port == 0 {
-                    "relay".to_owned()
-                } else {
-                    "127.0.0.1".to_owned()
+            let direct = (resolved_port != 0 && !merged_endpoints.is_empty()).then(|| {
+                morino_wire::pairing::WireDirectRoute {
+                    endpoints: merged_endpoints.clone(),
+                    port: resolved_port,
                 }
             });
+            let creds = PairedCredentials {
+                device_id: device_id.clone(),
+                server_pin: input.pin.clone(),
+                client_cert_der_b64,
+                client_key_der_b64: STANDARD.encode(client_key.key_der()),
+                route_revision,
+                direct,
+                relays: relay_grants,
+                relay: None,
+            };
+            CredentialStore::new(credentials_directory)
+                .save(&creds)
+                .map_err(|e| format!("Could not save device credentials: {e}"))?;
+            let primary_host = merged_endpoints.first().cloned().unwrap_or_default();
             let label = if host_name.trim().is_empty() {
-                primary_host.clone()
+                if primary_host.is_empty() {
+                    "Morino Host".to_owned()
+                } else {
+                    primary_host.clone()
+                }
             } else {
                 host_name.clone()
             };
@@ -531,6 +832,7 @@ pub fn pair_with_host_with_relay(
                     server_pin: input.pin,
                     device_id,
                     endpoints: merged_endpoints,
+                    user_override: input.user_override,
                 },
             };
             Ok(CompletedPairing {
@@ -546,36 +848,46 @@ async fn run_pair_exchange(
     endpoints: Vec<String>,
     port: u16,
     expected_pin: [u8; 32],
-    relay: Option<WirePairingRelay>,
+    pin_hex: String,
+    relays: Vec<WirePairingRelay>,
     request: PairWireRequest,
 ) -> io::Result<PairWireResponse> {
-    let relay_connector = relay.and_then(|wire| {
-        let endpoint = match wire {
-            WirePairingRelay::CloudflareWorker {
-                url,
-                host_id,
-                pair_token,
-            } => morino_relay::RelayEndpoint::CloudflareWorker {
-                url,
-                host_id,
-                pair_token,
-            },
-            WirePairingRelay::Tailscale {
-                target,
-                port,
-                tailnet_id,
-            } => morino_relay::RelayEndpoint::Tailscale {
-                target,
-                port,
-                tailnet_id,
-            },
-        };
-        morino_relay::build_pairing_dialer(&endpoint)
-            .ok()
-            .map(morino_relay::to_transport_connector)
-    });
+    let relay_connectors: Vec<morino_transport::remote_tls::NamedRelayConnector> = relays
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, wire)| {
+            let endpoint = match wire {
+                WirePairingRelay::MorinoRelay {
+                    url,
+                    host_id,
+                    pair_token,
+                } => morino_relay::RelayEndpoint::MorinoRelay {
+                    url,
+                    host_id,
+                    pair_token,
+                },
+                WirePairingRelay::Tailscale {
+                    target,
+                    port,
+                    tailnet_id,
+                } => morino_relay::RelayEndpoint::Tailscale {
+                    target,
+                    port,
+                    tailnet_id,
+                },
+            };
+            morino_relay::build_pairing_dialer(&endpoint, Some(&pin_hex))
+                .ok()
+                .map(|dialer| morino_transport::remote_tls::NamedRelayConnector {
+                    endpoint_id: format!("pair-relay-{idx}"),
+                    label: format!("Relay {}", idx + 1),
+                    priority: idx as u16,
+                    connector: morino_relay::to_transport_connector(dialer),
+                })
+        })
+        .collect();
     let mut stream =
-        connect_pairing_with_relay(&endpoints, port, expected_pin, relay_connector).await?;
+        connect_pairing_with_relays(&endpoints, port, expected_pin, &relay_connectors).await?;
     let payload = serde_json::to_vec(&request).map_err(io::Error::other)?;
     let len = (payload.len() as u32).to_be_bytes();
     tokio::time::timeout(Duration::from_secs(10), async {

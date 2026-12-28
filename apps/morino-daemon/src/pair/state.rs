@@ -11,9 +11,8 @@ use morino_wire::{
     WIRE_SCHEMA_VERSION,
     ids::{WireBackendId, WireServiceId},
     pairing::{
-        WirePairedDevice, WirePairingAck, WirePairingRevokeResult, WirePairingSession,
-        WirePairingStatus, WirePairingTransportSet, WirePairingTransportSetResult, WirePendingPair,
-        WireRelayProviderConfig, WireRelayProviderKind, WireTransportMode, WireTransportSnapshot,
+        WireHostTransportsSnapshot, WirePairedDevice, WirePairingAck, WirePairingRevokeResult,
+        WirePairingSession, WirePairingStatus, WirePendingPair, WireTransportDirectSet,
     },
 };
 
@@ -35,20 +34,14 @@ pub(crate) enum ActiveTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TransportField {
-    Mode,
+    DirectEnabled,
     AdvertiseHosts,
-    Provider,
-    RelayUrl,
-    RelaySecret,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TransportFormState {
-    pub(crate) mode: WireTransportMode,
-    pub(crate) provider: WireRelayProviderKind,
+    pub(crate) direct_enabled: bool,
     pub(crate) advertise_input: String,
-    pub(crate) relay_url_input: String,
-    pub(crate) relay_secret_input: String,
     pub(crate) focused: TransportField,
     pub(crate) verifying: bool,
     pub(crate) error: Option<String>,
@@ -57,12 +50,9 @@ pub(crate) struct TransportFormState {
 impl Default for TransportFormState {
     fn default() -> Self {
         Self {
-            mode: WireTransportMode::Direct,
-            provider: WireRelayProviderKind::CloudflareWorker,
+            direct_enabled: true,
             advertise_input: String::new(),
-            relay_url_input: String::new(),
-            relay_secret_input: String::new(),
-            focused: TransportField::Mode,
+            focused: TransportField::DirectEnabled,
             verifying: false,
             error: None,
         }
@@ -70,61 +60,41 @@ impl Default for TransportFormState {
 }
 
 impl TransportFormState {
-    pub(crate) fn seed_from(&mut self, snapshot: &WireTransportSnapshot) {
-        self.mode = snapshot.mode;
-        self.provider = snapshot
-            .relay
-            .provider
-            .unwrap_or(WireRelayProviderKind::CloudflareWorker);
+    pub(crate) fn seed_from(&mut self, snapshot: &WireHostTransportsSnapshot) {
+        self.direct_enabled = snapshot.direct.enabled;
         self.advertise_input = snapshot.direct.advertise_hosts.join(", ");
-        self.relay_url_input = snapshot.relay.url.clone().unwrap_or_default();
-        self.relay_secret_input.clear();
-        self.focused = TransportField::Mode;
+        self.focused = TransportField::DirectEnabled;
         self.verifying = false;
         self.error = None;
     }
 
     pub(crate) fn is_text_field(&self) -> bool {
-        matches!(
-            self.focused,
-            TransportField::AdvertiseHosts | TransportField::RelayUrl | TransportField::RelaySecret
-        )
-    }
-
-    fn fields_for_mode(&self) -> &'static [TransportField] {
-        match self.mode {
-            WireTransportMode::Direct => &[TransportField::Mode, TransportField::AdvertiseHosts],
-            WireTransportMode::Relay => &[
-                TransportField::Mode,
-                TransportField::Provider,
-                TransportField::RelayUrl,
-                TransportField::RelaySecret,
-            ],
-        }
+        matches!(self.focused, TransportField::AdvertiseHosts)
     }
 
     fn step_field(&mut self, forward: bool) {
-        let fields = self.fields_for_mode();
-        let pos = fields
+        const FIELDS: [TransportField; 2] = [
+            TransportField::DirectEnabled,
+            TransportField::AdvertiseHosts,
+        ];
+        let pos = FIELDS
             .iter()
             .position(|item| *item == self.focused)
             .unwrap_or(0);
         let next = if forward {
-            (pos + 1) % fields.len()
+            (pos + 1) % FIELDS.len()
         } else if pos == 0 {
-            fields.len() - 1
+            FIELDS.len() - 1
         } else {
             pos - 1
         };
-        self.focused = fields[next];
+        self.focused = FIELDS[next];
     }
 
     fn active_buffer_mut(&mut self) -> Option<&mut String> {
         match self.focused {
             TransportField::AdvertiseHosts => Some(&mut self.advertise_input),
-            TransportField::RelayUrl => Some(&mut self.relay_url_input),
-            TransportField::RelaySecret => Some(&mut self.relay_secret_input),
-            TransportField::Mode | TransportField::Provider => None,
+            TransportField::DirectEnabled => None,
         }
     }
 }
@@ -215,13 +185,15 @@ pub(crate) enum RpcEvent {
         device_name: String,
         result: Result<WirePairingRevokeResult, ClientError>,
     },
-    TransportUpdated(Result<WirePairingTransportSetResult, ClientError>),
+    TransportsLoaded(Result<WireHostTransportsSnapshot, ClientError>),
+    DirectTransportUpdated(Result<WireHostTransportsSnapshot, ClientError>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     BeginSession,
     PollStatusNow,
+    RefreshTransports,
     Decide {
         request_id: String,
         device_name: String,
@@ -231,7 +203,7 @@ pub(crate) enum Effect {
         device_id: String,
         device_name: String,
     },
-    SetTransport(WirePairingTransportSet),
+    SetDirectTransport(WireTransportDirectSet),
     CopyClipboard(String),
     RingBell,
     Exit,
@@ -244,7 +216,7 @@ pub(crate) struct PairState {
     pub(crate) tab: ActiveTab,
     pub(crate) phase: Phase,
     pub(crate) devices: Vec<WirePairedDevice>,
-    pub(crate) transport: Option<WireTransportSnapshot>,
+    pub(crate) transport: Option<WireHostTransportsSnapshot>,
     pub(crate) transport_form: TransportFormState,
     pub(crate) selected_device: usize,
     pub(crate) revoke_prompt: Option<(WirePairedDevice, RevokeChoice)>,
@@ -482,7 +454,7 @@ impl PairState {
                 self.revoke_prompt = None;
                 self.show_raw_link = false;
                 self.tab = ActiveTab::Transport;
-                Vec::new()
+                vec![Effect::RefreshTransports]
             }
             InputAction::CopyLink => {
                 if self.tab == ActiveTab::Pairing {
@@ -587,26 +559,9 @@ impl PairState {
                 Vec::new()
             }
             InputAction::MoveLeft | InputAction::MoveRight => {
-                match self.transport_form.focused {
-                    TransportField::Mode => {
-                        self.transport_form.mode = match self.transport_form.mode {
-                            WireTransportMode::Direct => WireTransportMode::Relay,
-                            WireTransportMode::Relay => WireTransportMode::Direct,
-                        };
-                        self.transport_form.error = None;
-                    }
-                    TransportField::Provider => {
-                        self.transport_form.provider = match self.transport_form.provider {
-                            WireRelayProviderKind::CloudflareWorker => {
-                                WireRelayProviderKind::Tailscale
-                            }
-                            WireRelayProviderKind::Tailscale => {
-                                WireRelayProviderKind::CloudflareWorker
-                            }
-                        };
-                        self.transport_form.error = None;
-                    }
-                    _ => {}
+                if self.transport_form.focused == TransportField::DirectEnabled {
+                    self.transport_form.direct_enabled = !self.transport_form.direct_enabled;
+                    self.transport_form.error = None;
                 }
                 Vec::new()
             }
@@ -625,67 +580,40 @@ impl PairState {
                 Vec::new()
             }
             InputAction::Confirm => {
-                let req = self.build_transport_request();
+                let req = self.build_direct_transport_request();
                 self.transport_form.verifying = true;
                 self.transport_form.error = None;
-                vec![Effect::SetTransport(req)]
+                vec![Effect::SetDirectTransport(req)]
             }
             InputAction::Quit => self.request_exit(false),
             _ => Vec::new(),
         }
     }
 
-    fn build_transport_request(&self) -> WirePairingTransportSet {
+    fn build_direct_transport_request(&self) -> WireTransportDirectSet {
         let placeholder_service = WireServiceId {
             backend: WireBackendId {
                 value: String::new(),
             },
             epoch: 0,
         };
-        match self.transport_form.mode {
-            WireTransportMode::Direct => {
-                let advertise_hosts: Vec<String> = self
-                    .transport_form
-                    .advertise_input
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|item| !item.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-                let managed = self
-                    .transport
-                    .as_ref()
-                    .is_some_and(|snap| snap.direct.managed_by_env);
-                WirePairingTransportSet {
-                    schema: WIRE_SCHEMA_VERSION,
-                    service: placeholder_service,
-                    mode: WireTransportMode::Direct,
-                    advertise_hosts: (!managed).then_some(advertise_hosts),
-                    relay: None,
-                }
-            }
-            WireTransportMode::Relay => {
-                let relay = match self.transport_form.provider {
-                    WireRelayProviderKind::CloudflareWorker => {
-                        let secret = self.transport_form.relay_secret_input.trim().to_owned();
-                        WireRelayProviderConfig::CloudflareWorker {
-                            url: self.transport_form.relay_url_input.trim().to_owned(),
-                            secret: (!secret.is_empty()).then_some(secret),
-                        }
-                    }
-                    WireRelayProviderKind::Tailscale => WireRelayProviderConfig::Tailscale {
-                        hostname: String::new(),
-                        auth_key: None,
-                    },
-                };
-                WirePairingTransportSet {
-                    schema: WIRE_SCHEMA_VERSION,
-                    service: placeholder_service,
-                    mode: WireTransportMode::Relay,
-                    advertise_hosts: None,
-                    relay: Some(relay),
-                }
-            }
+        let advertise_hosts: Vec<String> = self
+            .transport_form
+            .advertise_input
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let managed = self
+            .transport
+            .as_ref()
+            .is_some_and(|snap| snap.direct.managed_by_env);
+        WireTransportDirectSet {
+            schema: WIRE_SCHEMA_VERSION,
+            service: placeholder_service,
+            enabled: Some(self.transport_form.direct_enabled),
+            advertise_hosts: (!managed).then_some(advertise_hosts),
         }
     }
 
@@ -798,13 +726,25 @@ impl PairState {
                     Vec::new()
                 }
             },
-            RpcEvent::TransportUpdated(Ok(result)) => {
-                let label = match result.transport.mode {
-                    WireTransportMode::Direct => "Switched to Direct mode",
-                    WireTransportMode::Relay => "Switched to Relay mode",
+            RpcEvent::TransportsLoaded(Ok(snapshot)) => {
+                self.transport = Some(snapshot.clone());
+                if !self.transport_form.verifying && self.transport_form.error.is_none() {
+                    self.transport_form.seed_from(&snapshot);
+                }
+                Vec::new()
+            }
+            RpcEvent::TransportsLoaded(Err(error)) => {
+                self.transport_form.error = Some(error.to_string());
+                Vec::new()
+            }
+            RpcEvent::DirectTransportUpdated(Ok(snapshot)) => {
+                let label = if snapshot.direct.enabled {
+                    "Updated direct transport"
+                } else {
+                    "Disabled direct transport"
                 };
-                self.transport = Some(result.transport.clone());
-                self.transport_form.seed_from(&result.transport);
+                self.transport = Some(snapshot.clone());
+                self.transport_form.seed_from(&snapshot);
                 self.tab = ActiveTab::Pairing;
                 self.show_raw_link = false;
                 self.pending_approval_in_flight = false;
@@ -812,7 +752,7 @@ impl PairState {
                 self.set_toast(label, false, now);
                 vec![Effect::BeginSession]
             }
-            RpcEvent::TransportUpdated(Err(error)) => {
+            RpcEvent::DirectTransportUpdated(Err(error)) => {
                 self.transport_form.verifying = false;
                 self.transport_form.error = Some(error.to_string());
                 Vec::new()
@@ -823,9 +763,6 @@ impl PairState {
     fn apply_status(&mut self, status: WirePairingStatus, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
         self.devices = status.devices;
-        if let Some(transport) = status.transport {
-            self.transport = Some(transport);
-        }
         self.clamp_selection();
 
         match &mut self.phase {
@@ -1086,6 +1023,7 @@ mod tests {
             pin: "a4f918c27d55e1209876543210abcdef0123456789abcdef0123456789ab90e3".into(),
             token: "0123456789abcdef".into(),
             code: "482913".into(),
+            relays: Vec::new(),
             relay: None,
         }
         .encode_uri();
@@ -1099,6 +1037,7 @@ mod tests {
             pin: "a4f918c27d55e1209876543210abcdef0123456789abcdef0123456789ab90e3".into(),
             host_name: "fedora-texas".into(),
             expires_in_secs,
+            bootstrap_relays: Vec::new(),
         }
     }
 
@@ -1148,7 +1087,6 @@ mod tests {
                 paired_at_unix: 100,
                 connected: true,
             }],
-            transport: None,
         };
         assert_eq!(
             state.apply_rpc(RpcEvent::StatusUpdated(Ok(status.clone())), now),
@@ -1215,7 +1153,6 @@ mod tests {
                     connected: false,
                 },
             ],
-            transport: None,
         };
         state.apply_rpc(RpcEvent::StatusUpdated(Ok(post_status)), now);
         let receipt = state.scrollback_receipt().join("\n");
@@ -1271,77 +1208,62 @@ mod tests {
 
     #[test]
     fn transport_form_isolates_typing_and_recovers_from_errors() {
-        use morino_wire::pairing::{
-            WireDirectTransportSnapshot, WirePairingTransportSetResult, WireRelayProviderKind,
-            WireRelayStatus, WireRelayTransportSnapshot, WireTransportMode, WireTransportSnapshot,
-        };
+        use morino_wire::pairing::{WireDirectTransportSnapshot, WireHostTransportsSnapshot};
 
         use crate::pair::client::ClientError;
 
         let now = Instant::now();
         let mut state = PairState::new("fedora-texas".into(), "/tmp/d.sock".into(), false);
-        state.apply_input(InputAction::OpenTransport, now);
+        assert_eq!(
+            state.apply_input(InputAction::OpenTransport, now),
+            vec![Effect::RefreshTransports]
+        );
         assert_eq!(state.tab, ActiveTab::Transport);
         assert!(!state.is_text_input_active());
 
-        // Toggle Mode to Relay, step to Relay URL, type characters including hotkey letters.
+        // Toggle Direct enabled and step to AdvertiseHosts, type characters including hotkey letters.
         state.apply_input(InputAction::MoveRight, now);
-        assert_eq!(state.transport_form.mode, WireTransportMode::Relay);
-        state.apply_input(InputAction::SwitchTab, now); // Provider
-        state.apply_input(InputAction::SwitchTab, now); // RelayUrl
+        assert!(!state.transport_form.direct_enabled);
+        state.apply_input(InputAction::SwitchTab, now);
         assert!(state.is_text_input_active());
-        for ch in "https://qr.example.com".chars() {
+        for ch in "mac.local".chars() {
             state.apply_input(InputAction::TypeChar(ch), now);
         }
-        assert_eq!(
-            state.transport_form.relay_url_input,
-            "https://qr.example.com"
-        );
+        assert_eq!(state.transport_form.advertise_input, "mac.local");
 
         let effects = state.apply_input(InputAction::Confirm, now);
-        assert!(matches!(effects.as_slice(), [Effect::SetTransport(_)]));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::SetDirectTransport(_)]
+        ));
         assert!(state.transport_form.verifying);
 
-        // Pre-flight failure keeps Transport tab open with input intact.
+        // Failure keeps Transport tab open with input intact.
         state.apply_rpc(
-            RpcEvent::TransportUpdated(Err(ClientError::Backend {
+            RpcEvent::DirectTransportUpdated(Err(ClientError::Backend {
                 code: "write_failed".into(),
-                message: "401 unauthorized".into(),
+                message: "invalid advertise host".into(),
             })),
             now,
         );
         assert_eq!(state.tab, ActiveTab::Transport);
         assert!(!state.transport_form.verifying);
         assert!(state.transport_form.error.is_some());
-        assert_eq!(
-            state.transport_form.relay_url_input,
-            "https://qr.example.com"
-        );
+        assert_eq!(state.transport_form.advertise_input, "mac.local");
 
         // Success returns to Pairing and regenerates session.
-        let snap = WireTransportSnapshot {
+        let snap = WireHostTransportsSnapshot {
             schema: WIRE_SCHEMA_VERSION,
-            mode: WireTransportMode::Relay,
-            direct: WireDirectTransportSnapshot::default(),
-            relay: WireRelayTransportSnapshot {
-                provider: Some(WireRelayProviderKind::CloudflareWorker),
-                url: Some("https://qr.example.com".into()),
-                secret_configured: true,
-                managed_by_env: false,
-                status: WireRelayStatus::Connected {
-                    endpoint_summary: "qr.example.com".into(),
-                },
+            route_revision: 2,
+            direct: WireDirectTransportSnapshot {
+                enabled: false,
+                advertise_hosts: vec!["mac.local".into()],
+                ..WireDirectTransportSnapshot::default()
             },
-            available_providers: vec![],
+            transports: Vec::new(),
+            paired_device_count: 1,
         };
-        let effects = state.apply_rpc(
-            RpcEvent::TransportUpdated(Ok(WirePairingTransportSetResult {
-                schema: WIRE_SCHEMA_VERSION,
-                transport: snap,
-                client_sync: None,
-            })),
-            now,
-        );
+        let effects = state.apply_rpc(RpcEvent::DirectTransportUpdated(Ok(snap)), now);
         assert_eq!(state.tab, ActiveTab::Pairing);
         assert_eq!(effects, vec![Effect::BeginSession]);
     }

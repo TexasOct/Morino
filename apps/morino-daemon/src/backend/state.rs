@@ -80,6 +80,7 @@ const PENDING_CANCEL_TTL: Duration = Duration::from_secs(30);
 pub struct DaemonState {
     pub(crate) local_tls: Option<crate::local_tls::Control>,
     pub(crate) remote_tls: Option<crate::remote_tls::Control>,
+    pub(crate) updater: Option<Arc<crate::updater::HostUpdater>>,
     info: BackendInfo,
     service: ServiceId,
     capabilities: WireCapabilities,
@@ -223,6 +224,7 @@ impl DaemonState {
         Self {
             local_tls: None,
             remote_tls: None,
+            updater: None,
             info,
             service,
             capabilities,
@@ -336,6 +338,12 @@ impl DaemonState {
             capabilities: self.capabilities.clone(),
             can_manage_host: false,
             can_manage_pairing: false,
+            route_revision: 0,
+            host_info: self
+                .updater
+                .as_ref()
+                .map(|u| u.host_app_info())
+                .unwrap_or_default(),
         }
     }
 
@@ -367,12 +375,27 @@ impl DaemonState {
             .get(&origin)
             .copied()
             .unwrap_or((false, false));
+        let route_revision = if self.paired_device_id(origin).is_some() {
+            self.remote_tls
+                .as_ref()
+                .map(|ctrl| ctrl.current_route_revision())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let host_info = self
+            .updater
+            .as_ref()
+            .map(|u| u.host_app_info())
+            .unwrap_or_default();
         WireBootstrap {
             schema: WIRE_SCHEMA_VERSION,
             service: WireServiceId::from(&self.service),
             capabilities: self.capabilities.clone(),
             can_manage_host,
             can_manage_pairing,
+            route_revision,
+            host_info,
         }
     }
 

@@ -47,6 +47,7 @@ test("archiveProjection uses Rust archiveEntries, chips, loading and error field
       { key: "k1", name: "Alpha Task", project: "Alpha", hostIdx: 0, hostKey: ":local", hostName: "Mac", hostOnline: true },
       { key: "k2", name: "Beta Task", project: "Beta", hostIdx: 1, hostKey: "remote-1", hostName: "Box", hostOnline: false },
     ],
+    routeSyncSeq: 0,
   } as WorkspaceBridgeSnapshot;
   const all = archiveProjection(snap);
   check(all.entries.length === 2 && all.chips.length === 2 && !all.loading, "all entries");
@@ -90,6 +91,7 @@ test("archive projection groups hosts and searches workspace/project/host", () =
     archiveError: null,
     archiveChips: [],
     archiveEntries: [],
+    routeSyncSeq: 0,
     archivedWorkspaces: [
       {
         key: "\"old\"",

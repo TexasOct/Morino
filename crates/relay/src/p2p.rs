@@ -63,11 +63,21 @@ fn is_virtual_bridge_interface(name: &str) -> bool {
     PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
+fn is_fake_ip_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    octets[0] == 198 && (octets[1] == 18 || octets[1] == 19)
+}
+
 fn default_outbound_ipv4() -> Option<Ipv4Addr> {
     let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket.connect((Ipv4Addr::new(1, 1, 1, 1), 80)).ok()?;
     match socket.local_addr().ok()?.ip() {
-        IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_loopback() && !ip.is_link_local() => {
+        IpAddr::V4(ip)
+            if !ip.is_unspecified()
+                && !ip.is_loopback()
+                && !ip.is_link_local()
+                && !is_fake_ip_ipv4(ip) =>
+        {
             Some(ip)
         }
         _ => None,
@@ -104,6 +114,7 @@ pub fn gather_local_ipv4_addrs() -> Vec<Ipv4Addr> {
                             if !ip.is_unspecified()
                                 && !ip.is_loopback()
                                 && !ip.is_link_local()
+                                && !is_fake_ip_ipv4(ip)
                                 && !addrs.contains(&ip)
                             {
                                 addrs.push(ip);
@@ -487,7 +498,10 @@ fn drain_host_events(session: &mut HostIceSession) {
     }
 }
 
-fn prune_or_evict_host_sessions(sessions: &mut HashMap<String, HostIceSession>, now: Instant) {
+fn prune_or_evict_host_sessions<K: Eq + std::hash::Hash + Clone>(
+    sessions: &mut HashMap<K, HostIceSession>,
+    now: Instant,
+) {
     sessions.retain(|_, session| {
         !session.agent.state().is_disconnected()
             && (session.connected
@@ -501,6 +515,340 @@ fn prune_or_evict_host_sessions(sessions: &mut HashMap<String, HostIceSession>, 
     {
         sessions.remove(&evict_key);
     }
+}
+
+enum HubCommand {
+    Attach {
+        endpoint_id: String,
+        signaling: P2pHostSignaling,
+    },
+    Detach {
+        endpoint_id: String,
+    },
+}
+
+struct RelayP2pSlot {
+    relay_url: String,
+    outbound: mpsc::UnboundedSender<ControlFromHost>,
+    p2p_supported: bool,
+    stun_target: Option<SocketAddr>,
+    pending_stun_tx: Option<[u8; 12]>,
+}
+
+/// Handle controlling a shared multi-relay [`spawn_host_p2p_hub`] task.
+#[derive(Clone)]
+pub struct HostP2pHubHandle {
+    cmd_tx: mpsc::UnboundedSender<HubCommand>,
+    stop_tx: watch::Sender<bool>,
+}
+
+impl HostP2pHubHandle {
+    pub fn attach_relay(&self, endpoint_id: String, signaling: P2pHostSignaling) {
+        let _ = self.cmd_tx.send(HubCommand::Attach {
+            endpoint_id,
+            signaling,
+        });
+    }
+
+    pub fn detach_relay(&self, endpoint_id: String) {
+        let _ = self.cmd_tx.send(HubCommand::Detach { endpoint_id });
+    }
+
+    pub fn shutdown(&self) {
+        self.stop_tx.send_replace(true);
+    }
+}
+
+/// Spawn a shared multi-relay P2P ICE hub over one UDP socket.
+///
+/// Each relay attaches/detaches independently without rebuilding the underlying
+/// `DemuxUdpSocket`, and ICE sessions are keyed by `(endpoint_id, session_id)`
+/// so colliding session IDs across relays never overwrite one another.
+pub fn spawn_host_p2p_hub<S: P2pUdpSocket>(mut udp: S) -> (HostP2pHubHandle, JoinHandle<()>) {
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<HubCommand>();
+    let (stop_tx, mut stop_rx) = watch::channel(false);
+    let (event_tx, mut event_rx) = mpsc::channel::<(String, Option<P2pHostEvent>)>(128);
+
+    let task = tokio::spawn(async move {
+        let local_addr = udp.local_addr();
+        let mut cached_reflexive: Option<SocketAddr> = None;
+        let mut local_ipv4s = if local_addr.ip().is_unspecified() {
+            gather_local_ipv4_addrs()
+        } else {
+            match local_addr.ip() {
+                IpAddr::V4(ip) => vec![ip],
+                IpAddr::V6(_) => Vec::new(),
+            }
+        };
+        let mut primary_local_base = if local_addr.ip().is_unspecified() {
+            local_ipv4s
+                .first()
+                .map(|ip| SocketAddr::new(IpAddr::V4(*ip), local_addr.port()))
+                .unwrap_or_else(|| {
+                    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local_addr.port())
+                })
+        } else {
+            local_addr
+        };
+
+        let mut relays: HashMap<String, RelayP2pSlot> = HashMap::new();
+        let mut forwarders: HashMap<String, JoinHandle<()>> = HashMap::new();
+        let mut sessions: HashMap<(String, String), HostIceSession> = HashMap::new();
+        let mut stun_refresh = tokio::time::interval(HOST_STUN_REFRESH_INTERVAL);
+        stun_refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let _ = stun_refresh.tick().await;
+
+        loop {
+            let next_ice_timeout = sessions
+                .values_mut()
+                .filter_map(|session| session.agent.poll_timeout())
+                .min()
+                .map(tokio::time::Instant::from_std);
+
+            tokio::select! {
+                biased;
+                () = async { let _ = stop_rx.wait_for(|stop| *stop).await; } => break,
+                cmd = cmd_rx.recv() => {
+                    let Some(cmd) = cmd else {
+                        break;
+                    };
+                    match cmd {
+                        HubCommand::Attach { endpoint_id, mut signaling } => {
+                            if let Some(old) = forwarders.remove(&endpoint_id) {
+                                old.abort();
+                            }
+                            sessions.retain(|(ep, _), _| ep != &endpoint_id);
+                            let tx = event_tx.clone();
+                            let ep = endpoint_id.clone();
+                            let relay_url = signaling.relay_url.clone();
+                            let outbound = signaling.outbound;
+                            let forwarder = tokio::spawn(async move {
+                                while let Some(event) = signaling.events.recv().await {
+                                    if tx.send((ep.clone(), Some(event))).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                let _ = tx.send((ep, None)).await;
+                            });
+                            forwarders.insert(endpoint_id.clone(), forwarder);
+                            relays.insert(
+                                endpoint_id,
+                                RelayP2pSlot {
+                                    relay_url,
+                                    outbound,
+                                    p2p_supported: false,
+                                    stun_target: None,
+                                    pending_stun_tx: None,
+                                },
+                            );
+                        }
+                        HubCommand::Detach { endpoint_id } => {
+                            if let Some(task) = forwarders.remove(&endpoint_id) {
+                                task.abort();
+                            }
+                            relays.remove(&endpoint_id);
+                            sessions.retain(|(ep, _), _| ep != &endpoint_id);
+                        }
+                    }
+                }
+                incoming = event_rx.recv() => {
+                    let Some((endpoint_id, maybe_event)) = incoming else {
+                        break;
+                    };
+                    let Some(event) = maybe_event else {
+                        forwarders.remove(&endpoint_id);
+                        relays.remove(&endpoint_id);
+                        sessions.retain(|(ep, _), _| ep != &endpoint_id);
+                        continue;
+                    };
+                    let Some(slot) = relays.get_mut(&endpoint_id) else {
+                        continue;
+                    };
+                    match event {
+                        P2pHostEvent::ServerReady { p2p_supported, stun_addr } => {
+                            slot.p2p_supported = p2p_supported;
+                            if p2p_supported {
+                                slot.stun_target = match stun_addr
+                                    .as_deref()
+                                    .and_then(|adv| stun::resolve_stun_target(adv, &slot.relay_url))
+                                {
+                                    Some(resolved) => resolve_socket_addr(&resolved).await,
+                                    None => None,
+                                };
+                                if let Some(target) = slot.stun_target
+                                    && let Ok(tx_id) = stun::random_tx_id()
+                                {
+                                    slot.pending_stun_tx = Some(tx_id);
+                                    let req = stun::encode_binding_request(tx_id);
+                                    let _ = udp.send_to(&req, target).await;
+                                }
+                            } else {
+                                slot.stun_target = None;
+                                slot.pending_stun_tx = None;
+                                sessions.retain(|(ep, _), _| ep != &endpoint_id);
+                            }
+                        }
+                        P2pHostEvent::Offer(offer) => {
+                            if !slot.p2p_supported {
+                                let _ = slot.outbound.send(ControlFromHost::P2pReject {
+                                    session_id: offer.session_id,
+                                    reason: "p2p disabled".into(),
+                                });
+                                continue;
+                            }
+                            prune_or_evict_host_sessions(&mut sessions, Instant::now());
+                            let mut agent = IceAgent::new(IceCreds::new());
+                            agent.set_controlling(false);
+                            let (base, ips) = register_host_candidates(&mut agent, local_addr);
+                            primary_local_base = base;
+                            local_ipv4s = ips;
+                            if let Some(mapped) = cached_reflexive {
+                                let _ = add_srflx_if_useful(&mut agent, mapped, primary_local_base);
+                            } else if slot.pending_stun_tx.is_none()
+                                && let Some(target) = slot.stun_target
+                                && let Ok(tx_id) = stun::random_tx_id()
+                            {
+                                slot.pending_stun_tx = Some(tx_id);
+                                let req = stun::encode_binding_request(tx_id);
+                                let _ = udp.send_to(&req, target).await;
+                            }
+                            agent.set_remote_credentials(IceCreds {
+                                ufrag: offer.ufrag,
+                                pass: offer.pwd,
+                            });
+                            for raw in offer.candidates {
+                                if let Ok(candidate) = Candidate::from_sdp_string(&raw) {
+                                    agent.add_remote_candidate(candidate);
+                                }
+                            }
+                            let now = Instant::now();
+                            drive_agent_now(&mut agent, now);
+                            flush_agent_transmits(&mut agent, &udp).await;
+                            let local_creds = agent.local_credentials().clone();
+                            let answer = P2pAnswerPayload {
+                                session_id: offer.session_id.clone(),
+                                ufrag: local_creds.ufrag,
+                                pwd: local_creds.pass,
+                                candidates: local_candidate_strings(&agent),
+                            };
+                            let _ = slot.outbound.send(ControlFromHost::P2pAnswer(answer));
+                            sessions.insert(
+                                (endpoint_id, offer.session_id),
+                                HostIceSession {
+                                    agent,
+                                    created_at: now,
+                                    connected: false,
+                                },
+                            );
+                        }
+                        P2pHostEvent::Candidate(cand) => {
+                            let key = (endpoint_id, cand.session_id);
+                            if let Some(session) = sessions.get_mut(&key)
+                                && let Ok(parsed) = Candidate::from_sdp_string(&cand.candidate)
+                            {
+                                session.agent.add_remote_candidate(parsed);
+                                drive_agent_now(&mut session.agent, Instant::now());
+                                flush_agent_transmits(&mut session.agent, &udp).await;
+                            }
+                        }
+                    }
+                }
+                pkt = udp.recv_from() => {
+                    let Some(pkt) = pkt else {
+                        break;
+                    };
+                    let mut matched_stun = None;
+                    for slot in relays.values_mut() {
+                        if let Some(tx_id) = slot.pending_stun_tx
+                            && let Some(mapped) = stun::parse_binding_response(&pkt.data, &tx_id)
+                        {
+                            slot.pending_stun_tx = None;
+                            matched_stun = Some(mapped);
+                            break;
+                        }
+                    }
+                    if let Some(mapped) = matched_stun {
+                        if cached_reflexive != Some(mapped) {
+                            cached_reflexive = Some(mapped);
+                            for ((ep, session_id), session) in &mut sessions {
+                                if let Some(sdp) =
+                                    add_srflx_if_useful(&mut session.agent, mapped, primary_local_base)
+                                    && let Some(slot) = relays.get(ep)
+                                {
+                                    let _ = slot.outbound.send(ControlFromHost::P2pCandidate(
+                                        P2pCandidatePayload {
+                                            session_id: session_id.clone(),
+                                            candidate: sdp,
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if let Ok(message) = StunMessage::parse(&pkt.data) {
+                        let destination = destination_for_source(
+                            pkt.from,
+                            local_addr,
+                            &local_ipv4s,
+                            primary_local_base,
+                        );
+                        let packet = StunPacket {
+                            proto: Protocol::Udp,
+                            source: pkt.from,
+                            destination,
+                            message,
+                        };
+                        let now = Instant::now();
+                        for session in sessions.values_mut() {
+                            if session.agent.accepts_message(&packet.message) {
+                                session.agent.handle_packet(now, packet);
+                                flush_agent_transmits(&mut session.agent, &udp).await;
+                                drain_host_events(session);
+                                break;
+                            }
+                        }
+                    }
+                }
+                _ = stun_refresh.tick() => {
+                    for slot in relays.values_mut() {
+                        if slot.p2p_supported
+                            && let Some(target) = slot.stun_target
+                            && let Ok(tx_id) = stun::random_tx_id()
+                        {
+                            slot.pending_stun_tx = Some(tx_id);
+                            let req = stun::encode_binding_request(tx_id);
+                            let _ = udp.send_to(&req, target).await;
+                        }
+                    }
+                }
+                () = async {
+                    match next_ice_timeout {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                }, if next_ice_timeout.is_some() => {
+                    let now = Instant::now();
+                    for session in sessions.values_mut() {
+                        session.agent.handle_timeout(now);
+                        flush_agent_transmits(&mut session.agent, &udp).await;
+                        drain_host_events(session);
+                    }
+                    sessions.retain(|_, session| {
+                        !session.agent.state().is_disconnected()
+                            && (session.connected
+                                || now.saturating_duration_since(session.created_at)
+                                    < HOST_SESSION_MAX_AGE)
+                    });
+                }
+            }
+        }
+        for (_, task) in forwarders {
+            task.abort();
+        }
+    });
+
+    (HostP2pHubHandle { cmd_tx, stop_tx }, task)
 }
 
 /// Client-side P2P ICE dialer using `/v1/p2p/signal` and `is::IceAgent`.
@@ -885,6 +1233,14 @@ mod tests {
         time::Duration,
     };
 
+    use tokio::sync::mpsc;
+
+    use crate::{
+        P2pHostEvent, P2pHostSignaling,
+        protocol::{ControlFromHost, P2pOfferPayload},
+        spawn_host_p2p_hub,
+    };
+
     use morino_transport::remote_tls::{RelayDialPurpose, RemoteServerIdentity};
     use tokio::{
         net::{TcpListener, UdpSocket},
@@ -1010,8 +1366,9 @@ mod tests {
         let host_id = server_id.pin_hex();
 
         let (host, _incoming) = start_relay_host(
-            RelayHostConfig::CloudflareWorker {
+            RelayHostConfig::MorinoRelay {
                 url: relay.url.clone(),
+                public_url: None,
                 secret: secret.to_owned(),
             },
             host_id,
@@ -1050,8 +1407,9 @@ mod tests {
         let host_id = server_id.pin_hex();
 
         let (host, _incoming) = start_relay_host(
-            RelayHostConfig::CloudflareWorker {
+            RelayHostConfig::MorinoRelay {
                 url: relay.url.clone(),
+                public_url: None,
                 secret: secret.to_owned(),
             },
             host_id,
@@ -1082,8 +1440,9 @@ mod tests {
         let host_id = server_id.pin_hex();
 
         let (host, _incoming) = start_relay_host(
-            RelayHostConfig::CloudflareWorker {
+            RelayHostConfig::MorinoRelay {
                 url: relay.url.clone(),
+                public_url: None,
                 secret: secret.to_owned(),
             },
             host_id,
@@ -1180,5 +1539,106 @@ mod tests {
             ),
             primary
         );
+    }
+
+    #[tokio::test]
+    async fn host_p2p_hub_isolates_colliding_session_ids_and_detaches_cleanly() {
+        let host_udp = PlainUdpAdapter::bind_loopback().await;
+        let (hub, _task) = spawn_host_p2p_hub(host_udp);
+
+        let (ev1_tx, ev1_rx) = mpsc::channel(16);
+        let (out1_tx, mut out1_rx) = mpsc::unbounded_channel();
+        hub.attach_relay(
+            "relay-a".to_owned(),
+            P2pHostSignaling {
+                relay_url: "http://127.0.0.1:18787".to_owned(),
+                events: ev1_rx,
+                outbound: out1_tx,
+            },
+        );
+        let (ev2_tx, ev2_rx) = mpsc::channel(16);
+        let (out2_tx, mut out2_rx) = mpsc::unbounded_channel();
+        hub.attach_relay(
+            "relay-b".to_owned(),
+            P2pHostSignaling {
+                relay_url: "http://127.0.0.1:18788".to_owned(),
+                events: ev2_rx,
+                outbound: out2_tx,
+            },
+        );
+
+        ev1_tx
+            .send(P2pHostEvent::ServerReady {
+                p2p_supported: true,
+                stun_addr: None,
+            })
+            .await
+            .unwrap();
+        ev2_tx
+            .send(P2pHostEvent::ServerReady {
+                p2p_supported: true,
+                stun_addr: None,
+            })
+            .await
+            .unwrap();
+
+        let shared_session = "same-session-id".to_owned();
+        ev1_tx
+            .send(P2pHostEvent::Offer(P2pOfferPayload {
+                session_id: shared_session.clone(),
+                device_id: "dev-1".to_owned(),
+                ufrag: "ufrag1".to_owned(),
+                pwd: "password-one-1234567890".to_owned(),
+                candidates: Vec::new(),
+            }))
+            .await
+            .unwrap();
+        ev2_tx
+            .send(P2pHostEvent::Offer(P2pOfferPayload {
+                session_id: shared_session.clone(),
+                device_id: "dev-2".to_owned(),
+                ufrag: "ufrag2".to_owned(),
+                pwd: "password-two-1234567890".to_owned(),
+                candidates: Vec::new(),
+            }))
+            .await
+            .unwrap();
+
+        let ans1 = tokio::time::timeout(Duration::from_secs(2), out1_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let ans2 = tokio::time::timeout(Duration::from_secs(2), out2_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match (ans1, ans2) {
+            (ControlFromHost::P2pAnswer(a1), ControlFromHost::P2pAnswer(a2)) => {
+                assert_eq!(a1.session_id, shared_session);
+                assert_eq!(a2.session_id, shared_session);
+                assert_ne!(a1.ufrag, a2.ufrag);
+            }
+            other => panic!("unexpected hub replies: {other:?}"),
+        }
+
+        // Detaching relay-a leaves relay-b active.
+        hub.detach_relay("relay-a".to_owned());
+        ev2_tx
+            .send(P2pHostEvent::Offer(P2pOfferPayload {
+                session_id: "after-detach".to_owned(),
+                device_id: "dev-3".to_owned(),
+                ufrag: "ufrag3".to_owned(),
+                pwd: "password-three-12345678".to_owned(),
+                candidates: Vec::new(),
+            }))
+            .await
+            .unwrap();
+        let ans3 = tokio::time::timeout(Duration::from_secs(2), out2_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(ans3, ControlFromHost::P2pAnswer(a) if a.session_id == "after-detach"));
+
+        hub.shutdown();
     }
 }

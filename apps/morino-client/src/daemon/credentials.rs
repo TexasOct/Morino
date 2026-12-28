@@ -12,10 +12,12 @@ use std::{
 };
 
 use morino_paths::private::{ensure_private_directory, validate_private_directory};
-use morino_wire::pairing::WireRelayGrant;
+use morino_wire::pairing::{
+    WireDeviceRouteBundle, WireDirectRoute, WireRelayGrant, WireRelayGrantTarget,
+};
 use serde::{Deserialize, Serialize};
 
-const MAX_CREDENTIAL_BYTES: usize = 32 * 1024;
+const MAX_CREDENTIAL_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,8 +26,46 @@ pub(crate) struct PairedCredentials {
     pub(crate) server_pin: String,
     pub(crate) client_cert_der_b64: String,
     pub(crate) client_key_der_b64: String,
+    #[serde(default)]
+    pub(crate) route_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) direct: Option<WireDirectRoute>,
+    #[serde(default)]
+    pub(crate) relays: Vec<WireRelayGrant>,
+    /// Legacy singular relay field accepted on load and folded into `relays`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "morino_wire::pairing::deserialize_legacy_relay_grant_opt"
+    )]
     pub(crate) relay: Option<WireRelayGrant>,
+}
+
+impl PairedCredentials {
+    pub(crate) fn normalize(&mut self) {
+        if let Some(legacy) = self.relay.take()
+            && !self
+                .relays
+                .iter()
+                .any(|existing| existing.endpoint_id == legacy.endpoint_id)
+        {
+            self.relays.push(legacy);
+        }
+        self.relays.sort_by_key(|grant| grant.priority);
+    }
+
+    pub(crate) fn effective_relays(&self) -> Vec<WireRelayGrant> {
+        let mut list = self.relays.clone();
+        if let Some(legacy) = &self.relay
+            && !list
+                .iter()
+                .any(|existing| existing.endpoint_id == legacy.endpoint_id)
+        {
+            list.push(legacy.clone());
+        }
+        list.sort_by_key(|grant| grant.priority);
+        list
+    }
 }
 
 /// Strictly validate `device_id` before joining it to the credentials directory.
@@ -63,13 +103,15 @@ impl CredentialStore {
     }
 
     pub(crate) fn save(&self, creds: &PairedCredentials) -> io::Result<()> {
-        let target = self.path_for(&creds.device_id)?;
+        let mut normalized = creds.clone();
+        normalized.normalize();
+        let target = self.path_for(&normalized.device_id)?;
         ensure_private_directory(&self.dir)?;
-        let bytes = serde_json::to_vec_pretty(creds).map_err(io::Error::other)?;
+        let bytes = serde_json::to_vec_pretty(&normalized).map_err(io::Error::other)?;
         if bytes.len() > MAX_CREDENTIAL_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "paired credentials exceed 32 KiB",
+                "paired credentials exceed 64 KiB",
             ));
         }
         let mut nonce = [0u8; 12];
@@ -121,16 +163,40 @@ impl CredentialStore {
         if bytes.len() > MAX_CREDENTIAL_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "paired credentials exceed 32 KiB",
+                "paired credentials exceed 64 KiB",
             ));
         }
-        let creds: PairedCredentials = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let mut creds: PairedCredentials = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
         if creds.device_id != device_id {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "paired credential device id mismatch",
             ));
         }
+        creds.normalize();
+        Ok(creds)
+    }
+
+    pub(crate) fn apply_route_bundle(
+        &self,
+        device_id: &str,
+        bundle: &WireDeviceRouteBundle,
+    ) -> io::Result<PairedCredentials> {
+        if bundle.device_id != device_id {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "route bundle device id mismatch",
+            ));
+        }
+        let mut creds = self.load(device_id)?;
+        if creds.route_revision > 0 && bundle.route_revision <= creds.route_revision {
+            return Ok(creds);
+        }
+        creds.route_revision = bundle.route_revision;
+        creds.direct = bundle.direct.clone();
+        creds.relays = bundle.relays.clone();
+        creds.relay = None;
+        self.save(&creds)?;
         Ok(creds)
     }
 
@@ -146,12 +212,13 @@ impl CredentialStore {
 
 pub(crate) fn relay_address_for_device(credentials_dir: &Path, device_id: &str) -> Option<String> {
     let creds = CredentialStore::new(credentials_dir).load(device_id).ok()?;
-    match creds.relay? {
-        WireRelayGrant::CloudflareWorker { url, .. } => {
+    let first = creds.effective_relays().into_iter().next()?;
+    match first.target {
+        WireRelayGrantTarget::MorinoRelay { url, .. } => {
             let trimmed = url.trim().trim_end_matches('/');
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         }
-        WireRelayGrant::Tailscale { target, port, .. } => {
+        WireRelayGrantTarget::Tailscale { target, port, .. } => {
             let trimmed = target.trim();
             (!trimmed.is_empty()).then(|| format!("{trimmed}:{port}"))
         }
@@ -173,6 +240,9 @@ mod tests {
             server_pin: format!("sha256:{}", "ab".repeat(32)),
             client_cert_der_b64: "AQID".into(),
             client_key_der_b64: "BAUG".into(),
+            route_revision: 1,
+            direct: None,
+            relays: Vec::new(),
             relay: None,
         };
         store.save(&creds).unwrap();
@@ -196,5 +266,53 @@ mod tests {
             );
             assert!(store.load(bad).is_err());
         }
+    }
+
+    #[test]
+    fn loads_and_normalizes_legacy_v1_flat_relay_credentials() {
+        let root = tempfile::tempdir().unwrap();
+        let store = CredentialStore::new(root.path());
+        ensure_private_directory(root.path()).unwrap();
+        let device_id = "dev-c4cc195bef8d1f9d";
+        let host_id = "18".repeat(32);
+        let raw = serde_json::json!({
+            "device_id": device_id,
+            "server_pin": format!("sha256:{host_id}"),
+            "client_cert_der_b64": "AQID",
+            "client_key_der_b64": "BAUG",
+            "relay": {
+                "kind": "cloudflare_worker",
+                "url": "https://relay.morino.app",
+                "host_id": host_id,
+                "device_id": device_id,
+                "device_relay_key_b64": "a2V5"
+            }
+        });
+        let path = root.path().join(format!("{device_id}.json"));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&raw).unwrap())
+            .unwrap();
+        drop(file);
+
+        let loaded = store.load(device_id).unwrap();
+        assert!(loaded.relay.is_none());
+        assert_eq!(loaded.relays.len(), 1);
+        let grant = &loaded.relays[0];
+        assert_eq!(grant.endpoint_id, "relay-primary");
+        assert_eq!(grant.label, "relay.morino.app");
+        assert_eq!(grant.priority, 100);
+        assert!(matches!(
+            &grant.target,
+            WireRelayGrantTarget::MorinoRelay { url, device_id: dev, .. }
+            if url == "https://relay.morino.app" && dev == device_id
+        ));
+
+        store.save(&loaded).unwrap();
+        assert_eq!(store.load(device_id).unwrap(), loaded);
     }
 }

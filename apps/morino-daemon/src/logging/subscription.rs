@@ -192,7 +192,9 @@ impl UpdateKind {
             | WireSubscriptionEventBody::SurfaceSnapshot(_)
             | WireSubscriptionEventBody::WorkspaceReleased { .. }
             | WireSubscriptionEventBody::FileDirectoryChanged { .. }
-            | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Self::Other,
+            | WireSubscriptionEventBody::FileDirectoryPatched { .. }
+            | WireSubscriptionEventBody::DeviceRoutesChanged { .. }
+            | WireSubscriptionEventBody::HostUpdateChanged { .. } => Self::Other,
             WireSubscriptionEventBody::SessionChanged { .. } => Self::SessionChanged,
             WireSubscriptionEventBody::SessionUpdated { .. } => Self::SessionUpdated,
             WireSubscriptionEventBody::SessionReleased { .. } => Self::SessionReleased,

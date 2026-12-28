@@ -101,6 +101,7 @@ pub(crate) fn authorize(expected: &str, presented: Option<&str>) -> Result<(), R
                 "daemon token missing; read the owner-only token beside the socket".to_owned(),
             ),
             wire_schema: None,
+            server_app_version: None,
         });
     };
     if constant_time_eq(expected.as_bytes(), presented.as_bytes()) {
@@ -112,6 +113,7 @@ pub(crate) fn authorize(expected: &str, presented: Option<&str>) -> Result<(), R
                 "daemon token rejected; remove a stale socket or restart the daemon".to_owned(),
             ),
             wire_schema: None,
+            server_app_version: None,
         })
     }
 }

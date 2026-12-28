@@ -1,9 +1,9 @@
 import { Button, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, ICON_SIZE, isTouchCompact, Spinner, TYPE } from "@morino/kit";
-import { computed, effect, platform, safeArea, Scroll, signal, Text, token, View } from "nsh";
+import { colorScheme, computed, effect, platform, safeArea, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog, Input } from "nsh/base";
 import { MorinoRuntime } from "morino-client/native";
 import { dispatch } from "@/host/actions";
-import { hostDotClass } from "@/hosts/model";
+import { resolveHostDotColor } from "@/hosts/model";
 import { archiveHostFilter, archiveQuery, archivesDialogOpen, closeAddProjectDialog, closeArchivesDialog } from "@/shell/dialogs";
 import { t, uiInputStyle, workspace } from "@/state";
 import { useOcclusion } from "@/surface/guards/occlusion";
@@ -13,13 +13,14 @@ const archiveRestoringKey = signal<string | null>(null);
 const archiveActionError = signal("");
 const archiveSearchComposing = signal(false);
 
-function ArchiveHostDot(props: { idx: number; online: boolean }) {
+function ArchiveHostDot(props: { color?: string | null; idx: number; online: boolean }) {
   return (
     <View
-      class={`flex-none rounded-full ${hostDotClass(props.idx)}`}
+      class="flex-none rounded-full"
       style={{
         width: 6,
         height: 6,
+        backgroundColor: resolveHostDotColor(props.color, props.idx, colorScheme() === "dark"),
         opacity: props.online ? 1 : 0.4,
       }}
     />
@@ -147,7 +148,11 @@ export function ArchiveModal() {
                   class={`flex-none flex-row items-center gap-1.5 rounded-full border-[0.5px] ${compact() ? "h-9 px-3.5" : "h-7 px-2.5"} ${archiveHostFilter() === chip().key ? "border-primary/45 bg-selected-row" : `${GLASS_CLASS.pill}`}`}
                   style={{ boxShadow: archiveHostFilter() === chip().key ? glassLiftedShadow() : glassShadow() }}
                 >
-                  <ArchiveHostDot idx={chip().idx} online={chip().connected} />
+                  <ArchiveHostDot
+                    color={(workspace().hosts ?? []).find((h) => h.key === chip().key)?.color}
+                    idx={chip().idx}
+                    online={chip().connected}
+                  />
                   <Text class={`${TYPE.workspaceMetadata} ${archiveHostFilter() === chip().key ? "text-foreground font-medium" : "text-muted-foreground"}`}>
                     {chip().label}
                   </Text>
@@ -214,7 +219,11 @@ export function ArchiveModal() {
                             {entry().title}
                           </Text>
                           <View class="flex-row items-center gap-1.5 min-w-0">
-                            <ArchiveHostDot idx={entry().hostIdx} online={entry().online} />
+                            <ArchiveHostDot
+                              color={(workspace().hosts ?? []).find((h) => h.hostIndex === entry().hostIdx)?.color}
+                              idx={entry().hostIdx}
+                              online={entry().online}
+                            />
                             <Text class={`${TYPE.workspaceMetadata} text-muted-foreground`} style={{ numberOfLines: 1 }}>
                               {entry().hostLabel}
                             </Text>

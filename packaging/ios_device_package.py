@@ -273,6 +273,7 @@ def info_plist(sdk_version: str, sdk_build: str, build_number: str):
         "LSRequiresIPhoneOS": True,
         "MinimumOSVersion": "17.0",
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        "NSBonjourServices": ["_morino._tcp"],
         "NSLocalNetworkUsageDescription": (
             "Morino discovers and pairs with nearby Morino desktop hosts on your local network."
         ),

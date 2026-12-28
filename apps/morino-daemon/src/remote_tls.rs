@@ -1,10 +1,11 @@
 #![allow(clippy::type_complexity)]
-//! Remote TLS 1.3 device pairing, UDP discovery responder, and mTLS device registry.
+//! Remote TLS 1.3 device pairing, always-on dual-engine discovery, parallel
+//! host-level multi-transport pool, automatic `route_revision` broadcasting,
+//! and mTLS device registry.
 //!
-//! Pairing management operations (`host.pairing_*`) are restricted to
-//! authenticated local Unix connections and already-paired mTLS devices (`can_manage_pairing`).
-//! Paired devices authenticate exclusively via mTLS client certificates signed by this daemon's
-//! persistent client CA, and revoking a device immediately closes all of its active connections.
+//! Pairing and transport management operations require an authenticated local
+//! Unix connection or an already-paired mTLS device (`can_manage_pairing`).
+//! Per-device route queries/streams require an authenticated paired mTLS device.
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -25,10 +26,11 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use morino_protocol::{OperationRequest, Outcome};
 use morino_quic::{DemuxUdpSocket, PairedQuicListener, StunSocketHandle};
 use morino_relay::{
-    RelayClientGrant, RelayEndpoint, RelayHostConfig, RelayHostControl, RelayIncoming, RelayStatus,
-    normalize_host_id,
-    p2p::{P2pUdpSocket, UdpPacket, spawn_host_p2p_driver},
-    start_relay_host,
+    HostP2pHubHandle, MAX_ACTIVE_RELAYS, RelayClientGrant, RelayEndpoint, RelayHostConfig,
+    RelayHostControl, RelayHostStartOptions, RelayIncoming, RelayStatus,
+    StandbyPolicy, compute_canonical_key, normalize_host_id,
+    p2p::{P2pUdpSocket, UdpPacket, spawn_host_p2p_hub},
+    start_relay_host_with_options,
 };
 use morino_transport::remote_tls::{
     AcceptedRemote, BoxedAsyncStream, RemoteAcceptor, RemoteServerIdentity, hex_encode, server,
@@ -37,20 +39,21 @@ use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
     pairing::{
-        PAIRING_DEFAULT_PORT, PAIRING_DISCOVERY_PORT, PAIRING_DISCOVERY_PROBE,
-        PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest, PairWireResponse, PairingDiscoveryBeacon,
-        PairingPayload, WireDeviceTransportSync, WireDirectTransportSnapshot, WirePairedDevice,
+        PAIRING_DEFAULT_PORT, PAIRING_DISCOVERY_PORT, PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest,
+        PairWireResponse, PairingDiscoveryBeacon, PairingPayload, WireDeviceRouteBundle,
+        WireDeviceRoutesGet, WireDirectRoute, WireDirectTransportSnapshot,
+        WireHostTransportEntryStatus, WireHostTransportsSnapshot, WirePairedDevice,
         WirePairingAck, WirePairingDecide, WirePairingRelay, WirePairingRevoke,
         WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession, WirePairingStatus,
-        WirePairingTransportSet, WirePairingTransportSetResult, WirePendingPair, WireRelayGrant,
-        WireRelayProviderAvailability, WireRelayProviderConfig, WireRelayProviderKind,
-        WireRelayStatus, WireRelayTransportSnapshot, WireTransportMode, WireTransportSnapshot,
+        WirePendingPair, WireRelayGrant, WireRelayGrantTarget, WireRelayProviderKind,
+        WireRelayStatus, WireRouteEnrollment, WireTransportDirectSet, WireTransportRemove,
+        WireTransportUpdate, WireTransportUpsert, WireTransportUpsertResult,
     },
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, UdpSocket},
+    net::TcpListener,
     sync::{mpsc, mpsc::error::TrySendError, oneshot, watch},
     time::Instant,
 };
@@ -60,6 +63,14 @@ use crate::{
     ipc::outcome::{completed, failed},
 };
 
+mod config;
+mod discovery;
+#[cfg(test)]
+mod tests;
+
+use config::{HostTransportEntry, PersistedTransportConfigV2};
+use discovery::DiscoveryHandle;
+
 const PAIRING_TTL: Duration = Duration::from_secs(180);
 const MAX_FAILED_CODE_ATTEMPTS: u8 = 3;
 const MAX_PAIRING_CSR_BYTES: usize = 2048;
@@ -67,13 +78,15 @@ const PAIR_IO_TIMEOUT: Duration = Duration::from_secs(10);
 const RELAY_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(6);
 const RELAY_PREFLIGHT_POLL: Duration = Duration::from_millis(50);
 const TRANSPORT_TEARDOWN_GRACE: Duration = Duration::from_millis(1500);
+const LAN_IP_POLL_INTERVAL: Duration = Duration::from_secs(10);
 const DEVICES_FILE: &str = "devices.json";
-const TRANSPORT_FILE: &str = "transport.json";
-const LEGACY_RELAY_FILE: &str = "relay.json";
 
 /// Host-side control handle held on `DaemonState`.
 #[derive(Clone)]
-pub(crate) struct Control(mpsc::Sender<Request>);
+pub(crate) struct Control {
+    tx: mpsc::Sender<Request>,
+    route_revision: watch::Receiver<u64>,
+}
 
 impl Control {
     fn submit<T>(
@@ -81,7 +94,7 @@ impl Control {
         make: impl FnOnce(oneshot::Sender<Result<T, WireBackendError>>) -> Request,
     ) -> Result<T, WireBackendError> {
         let (reply, receipt) = oneshot::channel();
-        self.0.try_send(make(reply)).map_err(|error| match error {
+        self.tx.try_send(make(reply)).map_err(|error| match error {
             TrySendError::Full(_) => {
                 WireBackendError::new(WireErrorCode::Busy, "pairing service is busy")
             }
@@ -90,8 +103,23 @@ impl Control {
         receipt.blocking_recv().map_err(|_| unavailable())?
     }
 
+    pub(crate) fn current_route_revision(&self) -> u64 {
+        *self.route_revision.borrow()
+    }
+
+    pub(crate) fn subscribe_route_revision(&self) -> watch::Receiver<u64> {
+        self.route_revision.clone()
+    }
+
+    pub(crate) fn device_routes(
+        &self,
+        device_id: String,
+    ) -> Result<WireDeviceRouteBundle, WireBackendError> {
+        self.submit(|reply| Request::DeviceRoutesGet { device_id, reply })
+    }
+
     pub(crate) fn release_origin(&self, origin: u64) {
-        let _ = self.0.try_send(Request::ReleaseOrigin(origin));
+        let _ = self.tx.try_send(Request::ReleaseOrigin(origin));
     }
 }
 
@@ -115,20 +143,35 @@ enum Request {
         device_id: String,
         reply: oneshot::Sender<Result<WirePairingRevokeResult, WireBackendError>>,
     },
-    TransportGet {
-        reply: oneshot::Sender<Result<WireTransportSnapshot, WireBackendError>>,
+    TransportsGet {
+        reply: oneshot::Sender<Result<WireHostTransportsSnapshot, WireBackendError>>,
     },
-    TransportSet {
-        request: WirePairingTransportSet,
-        caller_device_id: Option<String>,
-        reply: oneshot::Sender<Result<WirePairingTransportSetResult, WireBackendError>>,
+    TransportDirectSet {
+        request: WireTransportDirectSet,
+        reply: oneshot::Sender<Result<WireHostTransportsSnapshot, WireBackendError>>,
     },
-    FinishRelayTransportSet {
-        relay_config: RelayHostConfig,
+    TransportUpsert {
+        request: WireTransportUpsert,
+        reply: oneshot::Sender<Result<WireTransportUpsertResult, WireBackendError>>,
+    },
+    FinishTransportUpsert {
+        entry: HostTransportEntry,
         relay_host: Arc<dyn RelayHostControl>,
         relay_incoming: RelayIncoming,
-        caller_device_id: Option<String>,
-        reply: oneshot::Sender<Result<WirePairingTransportSetResult, WireBackendError>>,
+        standby_cap: u8,
+        reply: oneshot::Sender<Result<WireTransportUpsertResult, WireBackendError>>,
+    },
+    TransportUpdate {
+        request: WireTransportUpdate,
+        reply: oneshot::Sender<Result<WireHostTransportsSnapshot, WireBackendError>>,
+    },
+    TransportRemove {
+        endpoint_id: String,
+        reply: oneshot::Sender<Result<WireHostTransportsSnapshot, WireBackendError>>,
+    },
+    DeviceRoutesGet {
+        device_id: String,
+        reply: oneshot::Sender<Result<WireDeviceRouteBundle, WireBackendError>>,
     },
     ReleaseOrigin(u64),
     SubmitPair {
@@ -137,37 +180,25 @@ enum Request {
     },
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct PersistedTransportConfig {
-    #[serde(default)]
-    mode: WireTransportMode,
-    #[serde(default)]
-    advertise_hosts: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    relay: Option<RelayHostConfig>,
-}
-
 struct PendingTeardown {
-    direct_stop: Option<watch::Sender<bool>>,
-    p2p_stop: Option<watch::Sender<bool>>,
-    _direct_listener: Option<TcpListener>,
-    quic_listener: Option<PairedQuicListener>,
     _relay_host: Option<Arc<dyn RelayHostControl>>,
-    _relay_incoming: Option<RelayIncoming>,
+    forwarder: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl PendingTeardown {
     fn finish(self) {
-        if let Some(stop) = self.direct_stop {
-            stop.send_replace(true);
-        }
-        if let Some(stop) = self.p2p_stop {
-            stop.send_replace(true);
-        }
-        if let Some(quic) = self.quic_listener {
-            quic.close();
+        if let Some(task) = self.forwarder {
+            task.abort();
         }
     }
+}
+
+struct ActiveRelay {
+    entry: HostTransportEntry,
+    standby_cap: u8,
+    host: Arc<dyn RelayHostControl>,
+    forwarder: tokio::task::JoinHandle<()>,
+    attached_p2p: bool,
 }
 
 struct StunHandleAdapter(StunSocketHandle);
@@ -197,36 +228,6 @@ impl P2pUdpSocket for StunHandleAdapter {
     }
 }
 
-fn start_relay_p2p_listener(
-    identity: &RemoteServerIdentity,
-    relay_host: &dyn RelayHostControl,
-) -> Option<(PairedQuicListener, watch::Sender<bool>)> {
-    let signaling = relay_host.take_p2p_signaling()?;
-    let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
-    let (demux_socket, stun_handle) = match DemuxUdpSocket::bind(bind_addr) {
-        Ok(pair) => pair,
-        Err(error) => {
-            eprintln!("could not bind relay P2P UDP socket: {error}");
-            return None;
-        }
-    };
-    let quic_listener = match PairedQuicListener::bind_abstract_socket(
-        demux_socket,
-        identity.server_cert_der(),
-        identity.server_key_der(),
-        identity.ca_cert_der(),
-    ) {
-        Ok(listener) => listener,
-        Err(error) => {
-            eprintln!("could not start relay P2P QUIC listener: {error}");
-            return None;
-        }
-    };
-    let (stop_tx, stop_rx) = watch::channel(false);
-    let _ = spawn_host_p2p_driver(signaling, StunHandleAdapter(stun_handle), stop_rx);
-    Some((quic_listener, stop_tx))
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PersistedDevices {
@@ -238,6 +239,7 @@ struct PersistedDevices {
     revoked_device_ids: Vec<String>,
 }
 
+/// Pure identity trust record (zero transport/protocol binding fields).
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PersistedDevice {
@@ -263,9 +265,9 @@ struct ActivePairingSession {
     endpoints: Vec<String>,
     pin: String,
     host_name: String,
+    bootstrap_relays: Vec<String>,
     expires_at: Instant,
     failed_attempts: u8,
-    discovery_stop: Option<watch::Sender<bool>>,
 }
 
 impl ActivePairingSession {
@@ -280,6 +282,7 @@ impl ActivePairingSession {
             pin: self.pin.clone(),
             host_name: self.host_name.clone(),
             expires_in_secs: self.expires_at.saturating_duration_since(now).as_secs(),
+            bootstrap_relays: self.bootstrap_relays.clone(),
         }
     }
 }
@@ -292,7 +295,7 @@ struct PendingPair {
     reply: oneshot::Sender<PairWireResponse>,
 }
 
-/// Incoming stream accepted on the remote TLS listener, WAN relay, or LAN QUIC listener.
+/// Incoming stream accepted on direct TCP, LAN QUIC, P2P QUIC, or any active relay.
 pub(crate) struct IncomingPeer(IncomingPeerKind);
 
 enum IncomingPeerKind {
@@ -311,7 +314,6 @@ enum IncomingPeerKind {
     },
 }
 
-/// Shared lookup for admitting verified mTLS business peers without blocking the service loop.
 #[derive(Clone, Default)]
 struct DeviceLookup(Arc<Mutex<HashMap<String, (String, watch::Sender<bool>, Arc<AtomicUsize>)>>>);
 
@@ -418,39 +420,41 @@ async fn serve_pairing_stream(
                 "invalid pairing request size",
             ));
         }
-        let mut body = vec![0u8; len];
-        stream.read_exact(&mut body).await?;
-        Ok::<Vec<u8>, io::Error>(body)
+        let mut buf = vec![0u8; len];
+        stream.read_exact(&mut buf).await?;
+        serde_json::from_slice::<PairWireRequest>(&buf)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid pairing payload"))
     })
     .await;
-    let Ok(Ok(body)) = read_result else {
-        return;
+
+    let request = match read_result {
+        Ok(Ok(req)) => req,
+        _ => {
+            let _ = write_pair_response(
+                &mut stream,
+                &PairWireResponse::Rejected {
+                    reason: "Invalid pairing request".into(),
+                },
+            )
+            .await;
+            return;
+        }
     };
-    let Ok(request) = serde_json::from_slice::<PairWireRequest>(&body) else {
+    let (reply, rx) = oneshot::channel();
+    if control.send(Request::SubmitPair { request, reply }).await.is_err() {
         let _ = write_pair_response(
             &mut stream,
             &PairWireResponse::Rejected {
-                reason: "Invalid pairing request".into(),
+                reason: "Host pairing service unavailable".into(),
             },
         )
         .await;
         return;
-    };
-    let (reply_tx, reply_rx) = oneshot::channel();
-    if control
-        .send(Request::SubmitPair {
-            request,
-            reply: reply_tx,
-        })
-        .await
-        .is_err()
-    {
-        return;
     }
-    let response = match reply_rx.await {
-        Ok(response) => response,
-        Err(_) => PairWireResponse::Rejected {
-            reason: "Pairing session ended".into(),
+    let response = match tokio::time::timeout(PAIRING_TTL, rx).await {
+        Ok(Ok(response)) => response,
+        _ => PairWireResponse::Rejected {
+            reason: "Pairing request timed out".into(),
         },
     };
     let _ = write_pair_response(&mut stream, &response).await;
@@ -478,24 +482,30 @@ pub(crate) struct Service {
     requests: mpsc::Receiver<Request>,
     identity: Option<Arc<RemoteServerIdentity>>,
     saved_port: u16,
-    listener: Option<TcpListener>,
-    quic_listener: Option<PairedQuicListener>,
+    direct_tcp_listener: Option<TcpListener>,
+    lan_quic_listener: Option<PairedQuicListener>,
+    lan_listener_stop: watch::Sender<bool>,
+    p2p_quic_listener: Option<PairedQuicListener>,
+    p2p_listener_stop: watch::Sender<bool>,
+    p2p_hub: Option<HostP2pHubHandle>,
     quic_streams_tx: mpsc::Sender<IncomingPeer>,
     quic_streams_rx: mpsc::Receiver<IncomingPeer>,
+    relay_incoming_tx: mpsc::Sender<BoxedAsyncStream>,
+    relay_incoming_rx: mpsc::Receiver<BoxedAsyncStream>,
+    discovery: Option<DiscoveryHandle>,
     listener_port: u16,
-    listener_stop: watch::Sender<bool>,
     accept_after: Instant,
     restore_retry_at: Option<Instant>,
+    last_lan_ips: Vec<String>,
     devices: HashMap<String, DeviceEntry>,
     revoked_device_ids: Vec<String>,
     device_lookup: DeviceLookup,
-    relay_config_override: Option<RelayHostConfig>,
-    transport: PersistedTransportConfig,
+    relay_config_override: Option<HostTransportEntry>,
+    transport: PersistedTransportConfigV2,
     transport_loaded: bool,
-    pending_teardown: Option<(Instant, PendingTeardown)>,
-    relay_host: Option<Arc<dyn RelayHostControl>>,
-    relay_incoming: Option<RelayIncoming>,
-    p2p_stop: Option<watch::Sender<bool>>,
+    route_revision_tx: watch::Sender<u64>,
+    pending_teardowns: Vec<(Instant, PendingTeardown)>,
+    active_relays: HashMap<String, ActiveRelay>,
     active_session: Option<ActivePairingSession>,
     pending: Option<PendingPair>,
 }
@@ -508,6 +518,8 @@ impl Service {
     ) -> (Control, Self) {
         let (tx, rx) = mpsc::channel(32);
         let (quic_streams_tx, quic_streams_rx) = mpsc::channel(128);
+        let (relay_incoming_tx, relay_incoming_rx) = mpsc::channel(128);
+        let (route_revision_tx, route_revision_rx) = watch::channel(1u64);
         let service = Self {
             dir,
             backend_id,
@@ -516,34 +528,40 @@ impl Service {
             requests: rx,
             identity: None,
             saved_port: 0,
-            listener: None,
-            quic_listener: None,
+            direct_tcp_listener: None,
+            lan_quic_listener: None,
+            lan_listener_stop: watch::channel(false).0,
+            p2p_quic_listener: None,
+            p2p_listener_stop: watch::channel(false).0,
+            p2p_hub: None,
             quic_streams_tx,
             quic_streams_rx,
+            relay_incoming_tx,
+            relay_incoming_rx,
+            discovery: None,
             listener_port: 0,
-            listener_stop: watch::channel(false).0,
             accept_after: Instant::now(),
             restore_retry_at: None,
+            last_lan_ips: Vec::new(),
             devices: HashMap::new(),
             revoked_device_ids: Vec::new(),
             device_lookup: DeviceLookup::default(),
             relay_config_override: None,
-            transport: PersistedTransportConfig::default(),
+            transport: PersistedTransportConfigV2::default(),
             transport_loaded: false,
-            pending_teardown: None,
-            relay_host: None,
-            relay_incoming: None,
-            p2p_stop: None,
+            route_revision_tx,
+            pending_teardowns: Vec::new(),
+            active_relays: HashMap::new(),
             active_session: None,
             pending: None,
         };
-        (Control(tx), service)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_relay_config(mut self, config: RelayHostConfig) -> Self {
-        self.relay_config_override = Some(config);
-        self
+        (
+            Control {
+                tx,
+                route_revision: route_revision_rx,
+            },
+            service,
+        )
     }
 
     pub(crate) fn restore(&mut self) {
@@ -552,26 +570,23 @@ impl Service {
             eprintln!("could not load paired devices: {error}");
             return;
         }
-        if !self.devices.is_empty() {
-            if let Err(error) = self.ensure_active_transport() {
-                eprintln!("could not restore remote transport: {error}; retrying");
-                self.restore_retry_at = Some(Instant::now() + Duration::from_secs(2));
-            } else {
-                self.restore_retry_at = None;
-            }
+        if let Err(error) = self.reconcile_transports() {
+            eprintln!("could not restore remote transports: {error}; retrying");
+            self.restore_retry_at = Some(Instant::now() + Duration::from_secs(2));
+        } else {
+            self.restore_retry_at = None;
         }
     }
 
     pub(crate) async fn next(&mut self) -> Option<IncomingPeer> {
         let expiry = self.active_session.as_ref().map(|s| s.expires_at);
-        let teardown_at = self.pending_teardown.as_ref().map(|(at, _)| *at);
-        let retry_restore = self.restore_retry_at.filter(|_| {
-            !self.devices.is_empty()
-                && match self.effective_mode() {
-                    WireTransportMode::Direct => self.listener.is_none(),
-                    WireTransportMode::Relay => self.relay_host.is_none(),
-                }
-        });
+        let teardown_at = self
+            .pending_teardowns
+            .iter()
+            .map(|(at, _)| *at)
+            .min();
+        let retry_restore = self.restore_retry_at;
+        let check_lan_ip = self.transport.direct.enabled && self.direct_tcp_listener.is_some();
         tokio::select! {
             biased;
             Some(request) = self.requests.recv() => {
@@ -584,8 +599,19 @@ impl Service {
                     None => std::future::pending().await,
                 }
             }, if teardown_at.is_some() => {
-                if let Some((_, pending)) = self.pending_teardown.take() {
-                    pending.finish();
+                let now = Instant::now();
+                let mut ready = Vec::new();
+                let mut keep = Vec::new();
+                for item in self.pending_teardowns.drain(..) {
+                    if item.0 <= now {
+                        ready.push(item.1);
+                    } else {
+                        keep.push(item);
+                    }
+                }
+                self.pending_teardowns = keep;
+                for item in ready {
+                    item.finish();
                 }
                 None
             }
@@ -604,7 +630,7 @@ impl Service {
                     None => std::future::pending().await,
                 }
             }, if retry_restore.is_some() => {
-                if let Err(error) = self.ensure_active_transport() {
+                if let Err(error) = self.reconcile_transports() {
                     eprintln!("remote transport restore retry failed: {error}");
                     self.restore_retry_at = Some(Instant::now() + Duration::from_secs(2));
                 } else {
@@ -612,13 +638,17 @@ impl Service {
                 }
                 None
             }
+            () = tokio::time::sleep(LAN_IP_POLL_INTERVAL), if check_lan_ip => {
+                self.check_lan_ip_change();
+                None
+            }
             socket = async {
-                let listener = self.listener.as_ref().expect("listener active");
+                let listener = self.direct_tcp_listener.as_ref().expect("listener active");
                 if self.accept_after > Instant::now() {
                     tokio::time::sleep_until(self.accept_after).await;
                 }
                 listener.accept().await
-            }, if self.listener.is_some() => {
+            }, if self.direct_tcp_listener.is_some() => {
                 match (socket, self.identity.as_ref()) {
                     (Ok((socket, _)), Some(identity)) => {
                         morino_transport::remote_tls::configure_tcp_keepalive(&socket);
@@ -627,7 +657,7 @@ impl Service {
                             acceptor: identity.acceptor(),
                             control: self.control_tx.clone(),
                             device_registry: self.device_lookup.clone(),
-                            stop: self.listener_stop.subscribe(),
+                            stop: self.lan_listener_stop.subscribe(),
                         }))
                     }
                     (Err(error), _) => {
@@ -639,88 +669,107 @@ impl Service {
                 }
             }
             quic_incoming = async {
-                self.quic_listener.as_ref().expect("quic listener active").accept().await
-            }, if self.quic_listener.is_some() => {
+                self.lan_quic_listener.as_ref().expect("lan quic active").accept().await
+            }, if self.lan_quic_listener.is_some() => {
                 if let Some(incoming) = quic_incoming {
-                    let device_lookup = self.device_lookup.clone();
-                    let streams_tx = self.quic_streams_tx.clone();
-                    let mut listener_stop = self.listener_stop.subscribe();
-                    tokio::spawn(async move {
-                        let conn = tokio::select! {
-                            biased;
-                            () = async { let _ = listener_stop.wait_for(|v| *v).await; } => return,
-                            result = incoming.handshake() => match result {
-                                Ok(conn) => conn,
-                                Err(_) => return,
-                            }
-                        };
-                        let fingerprint = conn.client_fingerprint().to_owned();
-                        let Some((_device_id, mut device_stop, _conn_guard)) =
-                            device_lookup.admit(&fingerprint)
-                        else {
-                            conn.close(4003, b"device revoked");
-                            return;
-                        };
-                        loop {
-                            tokio::select! {
-                                biased;
-                                () = async { let _ = listener_stop.wait_for(|v| *v).await; } => {
-                                    conn.close(0, b"host shutdown");
-                                    break;
-                                }
-                                () = async { let _ = device_stop.wait_for(|v| *v).await; } => {
-                                    conn.close(4003, b"device revoked");
-                                    break;
-                                }
-                                stream = conn.accept_bi() => match stream {
-                                    Ok(bidi) => {
-                                        let Some((device_id, stream_stop, guard)) =
-                                            device_lookup.admit(&fingerprint)
-                                        else {
-                                            conn.close(4003, b"device revoked");
-                                            break;
-                                        };
-                                        let peer = IncomingPeer(IncomingPeerKind::QuicStream {
-                                            stream: Box::new(bidi),
-                                            device_id,
-                                            device_stop: stream_stop,
-                                            guard,
-                                        });
-                                        if streams_tx.send(peer).await.is_err() {
-                                            break;
-                                        }
-                                    }
-                                    Err(_) => break,
-                                }
-                            }
-                        }
-                    });
+                    Self::spawn_quic_accept(
+                        incoming,
+                        self.device_lookup.clone(),
+                        self.quic_streams_tx.clone(),
+                        self.lan_listener_stop.subscribe(),
+                    );
                 } else {
-                    self.quic_listener = None;
+                    self.lan_quic_listener = None;
+                }
+                None
+            }
+            p2p_incoming = async {
+                self.p2p_quic_listener.as_ref().expect("p2p quic active").accept().await
+            }, if self.p2p_quic_listener.is_some() => {
+                if let Some(incoming) = p2p_incoming {
+                    Self::spawn_quic_accept(
+                        incoming,
+                        self.device_lookup.clone(),
+                        self.quic_streams_tx.clone(),
+                        self.p2p_listener_stop.subscribe(),
+                    );
+                } else {
+                    self.p2p_quic_listener = None;
                 }
                 None
             }
             Some(peer) = self.quic_streams_rx.recv() => Some(peer),
-            relayed = async {
-                self.relay_incoming.as_mut().expect("relay active").accept().await
-            }, if self.relay_incoming.is_some() => {
-                match (relayed, self.identity.as_ref()) {
-                    (Some(stream), Some(identity)) => Some(IncomingPeer(IncomingPeerKind::Tls {
+            Some(stream) = self.relay_incoming_rx.recv() => {
+                self.identity.as_ref().map(|identity| {
+                    IncomingPeer(IncomingPeerKind::Tls {
                         socket: stream,
                         acceptor: identity.acceptor(),
                         control: self.control_tx.clone(),
                         device_registry: self.device_lookup.clone(),
-                        stop: self.listener_stop.subscribe(),
-                    })),
-                    (None, _) => {
-                        self.relay_incoming = None;
-                        None
-                    }
-                    _ => None,
-                }
+                        stop: self.lan_listener_stop.subscribe(),
+                    })
+                })
             }
             else => std::future::pending().await,
         }
+    }
+
+    fn spawn_quic_accept(
+        incoming: morino_quic::IncomingQuicPeer,
+        device_lookup: DeviceLookup,
+        streams_tx: mpsc::Sender<IncomingPeer>,
+        mut listener_stop: watch::Receiver<bool>,
+    ) {
+        tokio::spawn(async move {
+            let conn = tokio::select! {
+                biased;
+                () = async { let _ = listener_stop.wait_for(|v| *v).await; } => return,
+                result = incoming.handshake() => match result {
+                    Ok(conn) => conn,
+                    Err(_) => return,
+                }
+            };
+            let fingerprint = conn.client_fingerprint().to_owned();
+            let Some((_device_id, mut device_stop, _conn_guard)) =
+                device_lookup.admit(&fingerprint)
+            else {
+                conn.close(4003, b"device revoked");
+                return;
+            };
+            loop {
+                tokio::select! {
+                    biased;
+                    () = async { let _ = listener_stop.wait_for(|v| *v).await; } => {
+                        conn.close(0, b"host shutdown");
+                        break;
+                    }
+                    () = async { let _ = device_stop.wait_for(|v| *v).await; } => {
+                        conn.close(4003, b"device revoked");
+                        break;
+                    }
+                    stream = conn.accept_bi() => match stream {
+                        Ok(bidi) => {
+                            let Some((device_id, stream_stop, guard)) =
+                                device_lookup.admit(&fingerprint)
+                            else {
+                                conn.close(4003, b"device revoked");
+                                break;
+                            };
+                            let peer = IncomingPeer(IncomingPeerKind::QuicStream {
+                                stream: Box::new(bidi),
+                                device_id,
+                                device_stop: stream_stop,
+                                guard,
+                            });
+                            if streams_tx.send(peer).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        });
     }
 
     fn load_devices(&mut self) -> io::Result<()> {
@@ -775,8 +824,7 @@ impl Service {
             .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
-        use std::io::Write as _;
-        file.write_all(&bytes)?;
+        io::Write::write_all(&mut file, &bytes)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&tmp, self.dir.join(DEVICES_FILE))?;
@@ -788,96 +836,70 @@ impl Service {
             return;
         }
         self.transport_loaded = true;
-        let path = self.dir.join(TRANSPORT_FILE);
-        if let Ok(metadata) = fs::symlink_metadata(&path)
-            && metadata.is_file()
-            && metadata.permissions().mode() & 0o022 == 0
-            && let Ok(bytes) = fs::read(&path)
-            && let Ok(parsed) = serde_json::from_slice::<PersistedTransportConfig>(&bytes)
+        let (loaded, migrated) = config::load_or_migrate(&self.dir);
+        self.transport = loaded;
+        self.route_revision_tx.send_replace(self.transport.route_revision);
+        if migrated && let Err(error) = config::save(&self.dir, &self.transport) {
+            eprintln!("could not persist migrated transport.json v2: {error}");
+        }
+    }
+
+    fn bump_route_revision(&mut self, persist: bool) {
+        self.transport.route_revision = self.transport.route_revision.saturating_add(1).max(1);
+        self.route_revision_tx
+            .send_replace(self.transport.route_revision);
+        if persist && let Err(error) = config::save(&self.dir, &self.transport) {
+            eprintln!("could not save transport config after revision bump: {error}");
+        }
+    }
+
+    fn effective_entries(&self) -> Vec<HostTransportEntry> {
+        let mut out = self.transport.transports.clone();
+        if let Some(ov) = &self.relay_config_override
+            && !out.iter().any(|entry| entry.canonical_key == ov.canonical_key)
         {
-            self.transport = parsed;
-            if self.transport.relay.is_none() {
-                self.transport.relay = self.read_legacy_relay_file();
+            out.push(ov.clone());
+        }
+        if let Some(env_entry) = config::env_relay_entry()
+            && !out
+                .iter()
+                .any(|entry| entry.canonical_key == env_entry.canonical_key)
+        {
+            out.push(env_entry);
+        }
+        out.sort_by(|a, b| (a.priority, &a.id).cmp(&(b.priority, &b.id)));
+        out
+    }
+
+    fn standby_caps_for_entries(entries: &[HostTransportEntry]) -> HashMap<String, u8> {
+        let mut out = HashMap::new();
+        let mut auto_rank = 0usize;
+        for entry in entries {
+            if !entry.enabled || !matches!(entry.config, RelayHostConfig::MorinoRelay { .. }) {
+                out.insert(entry.id.clone(), 0);
+                continue;
             }
-            return;
-        }
-        if self.relay_config_override.is_some()
-            || env_relay_config().is_some()
-            || self.read_legacy_relay_file().is_some()
-        {
-            self.transport = PersistedTransportConfig {
-                mode: WireTransportMode::Relay,
-                advertise_hosts: Vec::new(),
-                relay: self.read_legacy_relay_file(),
+            let cap = match entry.standby_policy {
+                StandbyPolicy::Disabled => 0,
+                StandbyPolicy::Custom { cap } => cap.min(4),
+                StandbyPolicy::Auto => {
+                    let cap = if auto_rank < 2 { 2 } else { 0 };
+                    auto_rank += 1;
+                    cap
+                }
             };
-        } else {
-            self.transport = PersistedTransportConfig::default();
+            out.insert(entry.id.clone(), cap);
         }
+        out
     }
 
-    fn read_legacy_relay_file(&self) -> Option<RelayHostConfig> {
-        let path = self.dir.join(LEGACY_RELAY_FILE);
-        let metadata = fs::symlink_metadata(&path).ok()?;
-        if !metadata.is_file() || metadata.permissions().mode() & 0o022 != 0 {
-            return None;
-        }
-        let bytes = fs::read(&path).ok()?;
-        serde_json::from_slice::<RelayHostConfig>(&bytes).ok()
-    }
-
-    fn save_transport(&self) -> io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
-        let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700));
-        let path = self.dir.join(TRANSPORT_FILE);
-        let tmp = self.dir.join(format!(
-            ".transport-{}-{}.tmp",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        let bytes = serde_json::to_vec_pretty(&self.transport).map_err(io::Error::other)?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        let result = (|| {
-            std::io::Write::write_all(&mut file, &bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&tmp, &path)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result
-    }
-
-    fn effective_mode(&mut self) -> WireTransportMode {
-        self.ensure_transport_loaded();
-        self.transport.mode
-    }
-
-    fn effective_relay_config(&mut self) -> Option<RelayHostConfig> {
-        self.ensure_transport_loaded();
-        if let Some(config) = &self.relay_config_override {
-            return Some(config.clone());
-        }
-        if let Some(env_cfg) = env_relay_config() {
-            return Some(env_cfg);
-        }
-        self.transport.relay.clone()
-    }
-
-    fn effective_advertise_hosts(&mut self) -> (Vec<String>, bool) {
-        self.ensure_transport_loaded();
+    fn effective_advertise_hosts(&self) -> (Vec<String>, bool) {
         if let Ok(raw) = std::env::var("MORINO_PAIR_ADVERTISE_HOSTS")
             && !raw.trim().is_empty()
         {
             return (parse_advertise_list(&raw), true);
         }
-        (self.transport.advertise_hosts.clone(), false)
+        (self.transport.direct.advertise_hosts.clone(), false)
     }
 
     fn ensure_identity(&mut self) -> io::Result<Arc<RemoteServerIdentity>> {
@@ -891,225 +913,406 @@ impl Service {
 
     fn ensure_direct_listener(&mut self) -> io::Result<(Arc<RemoteServerIdentity>, u16)> {
         let identity = self.ensure_identity()?;
-        if self.listener.is_some() && self.listener_port != 0 {
+        if self.direct_tcp_listener.is_some() && self.listener_port != 0 {
+            self.refresh_discovery();
             return Ok((identity, self.listener_port));
         }
         let std_listener = bind_remote_listener(self.saved_port, !self.devices.is_empty())?;
         let local_addr = std_listener.local_addr()?;
         let port = local_addr.port();
         std_listener.set_nonblocking(true)?;
-        self.listener = Some(TcpListener::from_std(std_listener)?);
+        self.direct_tcp_listener = Some(TcpListener::from_std(std_listener)?);
         self.listener_port = port;
         self.saved_port = port;
-        self.restore_retry_at = None;
-        self.listener_stop = watch::channel(false).0;
+        self.lan_listener_stop = watch::channel(false).0;
         self.accept_after = Instant::now();
-        if self.quic_listener.is_none() {
+        if self.lan_quic_listener.is_none() {
             match PairedQuicListener::bind(
                 local_addr,
                 identity.server_cert_der(),
                 identity.server_key_der(),
                 identity.ca_cert_der(),
             ) {
-                Ok(quic) => self.quic_listener = Some(quic),
+                Ok(quic) => self.lan_quic_listener = Some(quic),
                 Err(error) => {
                     eprintln!("could not start LAN QUIC listener on {local_addr}: {error}");
                 }
             }
         }
+        self.last_lan_ips = collect_raw_lan_ipv4s();
+        self.refresh_discovery();
         Ok((identity, port))
     }
 
-    fn ensure_relay_host(&mut self) -> io::Result<Arc<RemoteServerIdentity>> {
-        let identity = self.ensure_identity()?;
-        if self.relay_host.is_some() {
-            return Ok(identity);
+    fn stop_direct_listener(&mut self) {
+        self.direct_tcp_listener = None;
+        self.lan_listener_stop.send_replace(true);
+        if let Some(quic) = self.lan_quic_listener.take() {
+            quic.close();
         }
-        let Some(config) = self.effective_relay_config() else {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "relay is not configured",
-            ));
-        };
-        let host_id = normalize_host_id(&identity.pin_hex())?;
-        let (host, incoming) = start_relay_host(config, host_id, self.revoked_device_ids.clone())?;
-        if self.listener.is_none()
-            && let Some((quic, p2p_stop)) = start_relay_p2p_listener(&identity, host.as_ref())
-        {
-            self.listener_stop = watch::channel(false).0;
-            self.quic_listener = Some(quic);
-            self.p2p_stop = Some(p2p_stop);
-        }
-        self.relay_host = Some(host);
-        self.relay_incoming = Some(incoming);
-        Ok(identity)
+        self.discovery = None;
+        self.listener_port = 0;
     }
 
-    fn ensure_active_transport(&mut self) -> io::Result<()> {
-        match self.effective_mode() {
-            WireTransportMode::Direct => {
-                self.stop_relay_host();
-                let _ = self.ensure_direct_listener()?;
+    fn ensure_p2p_hub(&mut self, identity: &RemoteServerIdentity) -> Option<HostP2pHubHandle> {
+        if let Some(hub) = &self.p2p_hub {
+            return Some(hub.clone());
+        }
+        let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+        let (demux_socket, stun_handle) = match DemuxUdpSocket::bind(bind_addr) {
+            Ok(pair) => pair,
+            Err(error) => {
+                eprintln!("could not bind shared relay P2P UDP socket: {error}");
+                return None;
             }
-            WireTransportMode::Relay => {
-                self.stop_direct_listener();
-                let _ = self.ensure_relay_host()?;
+        };
+        let quic_listener = match PairedQuicListener::bind_abstract_socket(
+            demux_socket,
+            identity.server_cert_der(),
+            identity.server_key_der(),
+            identity.ca_cert_der(),
+        ) {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("could not start shared relay P2P QUIC listener: {error}");
+                return None;
+            }
+        };
+        let (hub, _task) = spawn_host_p2p_hub(StunHandleAdapter(stun_handle));
+        self.p2p_listener_stop = watch::channel(false).0;
+        self.p2p_quic_listener = Some(quic_listener);
+        self.p2p_hub = Some(hub.clone());
+        Some(hub)
+    }
+
+    fn stop_p2p_hub_if_unused(&mut self) {
+        let any_p2p = self.active_relays.values().any(|r| r.attached_p2p);
+        if !any_p2p {
+            if let Some(hub) = self.p2p_hub.take() {
+                hub.shutdown();
+            }
+            self.p2p_listener_stop.send_replace(true);
+            if let Some(quic) = self.p2p_quic_listener.take() {
+                quic.close();
             }
         }
+    }
+
+    fn spawn_relay_forwarder(&self, mut incoming: RelayIncoming) -> tokio::task::JoinHandle<()> {
+        let tx = self.relay_incoming_tx.clone();
+        tokio::spawn(async move {
+            while let Some(stream) = incoming.accept().await {
+                if tx.send(stream).await.is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn reconcile_transports(&mut self) -> io::Result<()> {
+        self.ensure_transport_loaded();
+        let identity = self.ensure_identity()?;
+        let need_direct = self.transport.direct.enabled || self.active_session.is_some();
+        if need_direct {
+            let _ = self.ensure_direct_listener()?;
+        } else {
+            self.stop_direct_listener();
+        }
+
+        let entries = self.effective_entries();
+        let caps = Self::standby_caps_for_entries(&entries);
+        let desired_ids: HashMap<String, &HostTransportEntry> = entries
+            .iter()
+            .filter(|entry| entry.enabled)
+            .take(MAX_ACTIVE_RELAYS)
+            .map(|entry| (entry.id.clone(), entry))
+            .collect();
+
+        // Remove disabled or deleted relays with graceful teardown.
+        let remove_ids: Vec<String> = self
+            .active_relays
+            .keys()
+            .filter(|id| !desired_ids.contains_key(*id))
+            .cloned()
+            .collect();
+        for id in remove_ids {
+            self.retire_active_relay(&id, true);
+        }
+
+        // Start newly enabled relays.
+        let host_id = normalize_host_id(&identity.pin_hex())?;
+        for (id, entry) in desired_ids {
+            if self.active_relays.contains_key(&id) {
+                continue;
+            }
+            let standby_cap = caps.get(&id).copied().unwrap_or(0);
+            let options = RelayHostStartOptions {
+                standby_cap,
+                allow_p2p: entry.allow_p2p,
+                listen_port: (self.listener_port != 0).then_some(self.listener_port),
+            };
+            match start_relay_host_with_options(
+                entry.config.clone(),
+                host_id.clone(),
+                self.revoked_device_ids.clone(),
+                options,
+            ) {
+                Ok((host, incoming)) => {
+                    self.mount_active_relay(&identity, entry.clone(), standby_cap, host, incoming);
+                }
+                Err(error) => {
+                    eprintln!("could not start relay transport {}: {error}", entry.id);
+                }
+            }
+        }
+        self.stop_p2p_hub_if_unused();
         Ok(())
     }
 
-    fn take_direct_teardown(&mut self) -> PendingTeardown {
-        let direct_listener = self.listener.take();
-        let (direct_stop, quic_listener) = if direct_listener.is_some() {
-            (
-                Some(std::mem::replace(
-                    &mut self.listener_stop,
-                    watch::channel(false).0,
-                )),
-                self.quic_listener.take(),
-            )
-        } else {
-            (None, None)
-        };
-        self.listener_port = 0;
-        PendingTeardown {
-            direct_stop,
-            p2p_stop: None,
-            _direct_listener: direct_listener,
-            quic_listener,
-            _relay_host: None,
-            _relay_incoming: None,
+    fn mount_active_relay(
+        &mut self,
+        identity: &RemoteServerIdentity,
+        entry: HostTransportEntry,
+        standby_cap: u8,
+        host: Arc<dyn RelayHostControl>,
+        incoming: RelayIncoming,
+    ) {
+        let mut attached_p2p = false;
+        if entry.allow_p2p
+            && let Some(signaling) = host.take_p2p_signaling()
+            && let Some(hub) = self.ensure_p2p_hub(identity)
+        {
+            hub.attach_relay(entry.id.clone(), signaling);
+            attached_p2p = true;
+        }
+        let forwarder = self.spawn_relay_forwarder(incoming);
+        self.active_relays.insert(
+            entry.id.clone(),
+            ActiveRelay {
+                entry,
+                standby_cap,
+                host,
+                forwarder,
+                attached_p2p,
+            },
+        );
+    }
+
+    fn retire_active_relay(&mut self, endpoint_id: &str, grace: bool) {
+        if let Some(active) = self.active_relays.remove(endpoint_id) {
+            if active.attached_p2p
+                && let Some(hub) = &self.p2p_hub
+            {
+                hub.detach_relay(endpoint_id.to_owned());
+            }
+            let teardown = PendingTeardown {
+                _relay_host: Some(active.host),
+                forwarder: Some(active.forwarder),
+            };
+            if grace {
+                self.pending_teardowns
+                    .push((Instant::now() + TRANSPORT_TEARDOWN_GRACE, teardown));
+            } else {
+                teardown.finish();
+            }
         }
     }
 
-    fn stop_direct_listener(&mut self) {
-        self.take_direct_teardown().finish();
-    }
-
-    fn take_relay_teardown(&mut self) -> PendingTeardown {
-        let quic_listener = if self.listener.is_none() {
-            self.quic_listener.take()
-        } else {
-            None
-        };
-        let direct_stop = if quic_listener.is_some() {
-            Some(std::mem::replace(
-                &mut self.listener_stop,
-                watch::channel(false).0,
-            ))
-        } else {
-            None
-        };
-        PendingTeardown {
-            direct_stop,
-            p2p_stop: self.p2p_stop.take(),
-            _direct_listener: None,
-            quic_listener,
-            _relay_host: self.relay_host.take(),
-            _relay_incoming: self.relay_incoming.take(),
+    fn build_beacon(&self) -> PairingDiscoveryBeacon {
+        let (advertise_hosts, env_managed) = self.effective_advertise_hosts();
+        let endpoints = collect_ipv4_endpoints_with(env_managed, &advertise_hosts);
+        let pin = self
+            .identity
+            .as_ref()
+            .map(|id| id.pin_hex())
+            .unwrap_or_default();
+        let backend_short = self.backend_id.chars().take(12).collect::<String>();
+        PairingDiscoveryBeacon {
+            host_name: (self.host_name_fn)(),
+            endpoints,
+            port: self.listener_port,
+            pin,
+            pairing_active: self.active_session.is_some(),
+            backend_id_short: (!backend_short.is_empty()).then_some(backend_short),
         }
     }
 
-    fn stop_relay_host(&mut self) {
-        self.take_relay_teardown().finish();
-    }
-
-    fn schedule_or_finish_teardown(&mut self, teardown: PendingTeardown, grace: bool) {
-        if let Some((_, existing)) = self.pending_teardown.take() {
-            existing.finish();
+    fn refresh_discovery(&mut self) {
+        if self.listener_port == 0 || self.identity.is_none() {
+            self.discovery = None;
+            return;
         }
-        if grace {
-            self.pending_teardown = Some((Instant::now() + TRANSPORT_TEARDOWN_GRACE, teardown));
+        let beacon = self.build_beacon();
+        if let Some(handle) = &mut self.discovery {
+            handle.update(beacon);
         } else {
-            teardown.finish();
+            self.discovery = Some(DiscoveryHandle::start(beacon));
         }
     }
 
-    fn transport_snapshot(&mut self) -> WireTransportSnapshot {
+    fn check_lan_ip_change(&mut self) {
+        let current = collect_raw_lan_ipv4s();
+        if current != self.last_lan_ips {
+            self.last_lan_ips = current;
+            self.bump_route_revision(false);
+            self.refresh_discovery();
+        }
+    }
+
+    fn transports_snapshot(&mut self) -> WireHostTransportsSnapshot {
         self.ensure_transport_loaded();
-        let mode = self.transport.mode;
         let (advertise_hosts, direct_managed_by_env) = self.effective_advertise_hosts();
         let endpoints = collect_ipv4_endpoints_with(direct_managed_by_env, &advertise_hosts);
-        let relay_managed_by_env = env_relay_config().is_some();
-        let effective_relay = self.effective_relay_config();
-        let (provider, url, secret_configured) = match effective_relay.as_ref() {
-            Some(RelayHostConfig::CloudflareWorker { url, secret }) => (
-                Some(WireRelayProviderKind::CloudflareWorker),
-                Some(url.clone()),
-                !secret.trim().is_empty(),
-            ),
-            Some(RelayHostConfig::Tailscale {
-                auth_key, hostname, ..
-            }) => (
-                Some(WireRelayProviderKind::Tailscale),
-                Some(hostname.clone()),
-                auth_key.as_ref().is_some_and(|k| !k.trim().is_empty()),
-            ),
-            None => (None, None, false),
-        };
-        let status = self
-            .relay_host
-            .as_ref()
-            .map(|host| relay_status_to_wire(host.status()))
-            .unwrap_or(WireRelayStatus::Disabled);
-        WireTransportSnapshot {
+        let entries = self.effective_entries();
+        let caps = Self::standby_caps_for_entries(&entries);
+        let env_entry_id = config::env_relay_entry().map(|e| e.id);
+        let mut out_entries = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let managed_by_env = env_entry_id.as_deref() == Some(entry.id.as_str());
+            let (provider, url, public_url, hostname, tailnet_id, secret_configured, enrollment) =
+                match &entry.config {
+                    RelayHostConfig::MorinoRelay {
+                        url,
+                        public_url,
+                        secret,
+                    } => (
+                        WireRelayProviderKind::MorinoRelay,
+                        Some(url.clone()),
+                        public_url.clone(),
+                        None,
+                        None,
+                        !secret.trim().is_empty(),
+                        WireRouteEnrollment::Implicit,
+                    ),
+                    RelayHostConfig::Tailscale {
+                        hostname,
+                        tailnet_id,
+                        auth_key,
+                        ..
+                    } => (
+                        WireRelayProviderKind::Tailscale,
+                        None,
+                        None,
+                        Some(hostname.clone()),
+                        tailnet_id.clone(),
+                        auth_key.as_ref().is_some_and(|k| !k.trim().is_empty()),
+                        WireRouteEnrollment::UpstreamAuth {
+                            network_label: "Tailscale".to_owned(),
+                            upstream_url: Some(
+                                morino_relay::tailscale::DEFAULT_TAILSCALE_AUTH_URL.to_owned(),
+                            ),
+                        },
+                    ),
+                };
+            let status = if !entry.enabled {
+                WireRelayStatus::Disabled
+            } else {
+                self.active_relays
+                    .get(&entry.id)
+                    .map(|active| relay_status_to_wire(active.host.status()))
+                    .unwrap_or(WireRelayStatus::Disabled)
+            };
+            let (needs_host_auth, host_auth_url) = match &status {
+                WireRelayStatus::NeedsAuth { auth_url } => (true, Some(auth_url.clone())),
+                _ => (false, None),
+            };
+            let standby_cap = self
+                .active_relays
+                .get(&entry.id)
+                .map(|active| active.standby_cap)
+                .or_else(|| caps.get(&entry.id).copied())
+                .unwrap_or(0);
+            out_entries.push(WireHostTransportEntryStatus {
+                id: entry.id,
+                canonical_key_short: config::short_canonical_key(&entry.canonical_key),
+                label: entry.label,
+                provider,
+                enabled: entry.enabled,
+                allow_p2p: entry.allow_p2p,
+                priority: entry.priority,
+                standby_policy: config::model_standby_to_wire(entry.standby_policy),
+                standby_cap,
+                managed_by_env,
+                secret_configured,
+                url,
+                public_url,
+                hostname,
+                tailnet_id,
+                needs_host_auth,
+                host_auth_url,
+                enrollment,
+                status,
+            });
+        }
+        WireHostTransportsSnapshot {
             schema: WIRE_SCHEMA_VERSION,
-            mode,
+            route_revision: self.transport.route_revision,
             direct: WireDirectTransportSnapshot {
+                enabled: self.transport.direct.enabled,
                 listening_port: (self.listener_port != 0).then_some(self.listener_port),
                 endpoints,
                 advertise_hosts,
                 managed_by_env: direct_managed_by_env,
+                discovery_active: self.discovery.is_some(),
+                discovery_mdns: self.discovery.as_ref().is_some_and(|d| d.mdns_active),
+                discovery_udp_port: self
+                    .discovery
+                    .as_ref()
+                    .map(|d| d.udp_port)
+                    .unwrap_or(PAIRING_DISCOVERY_PORT),
             },
-            relay: WireRelayTransportSnapshot {
-                provider,
-                url,
-                secret_configured,
-                managed_by_env: relay_managed_by_env,
-                status,
-            },
-            available_providers: vec![
-                WireRelayProviderAvailability {
-                    kind: WireRelayProviderKind::CloudflareWorker,
-                    available: true,
-                    reason: None,
-                },
-                WireRelayProviderAvailability {
-                    kind: WireRelayProviderKind::Tailscale,
-                    available: false,
-                    reason: Some("Coming soon — use Direct with your Tailscale IP for now.".into()),
-                },
-            ],
+            transports: out_entries,
+            paired_device_count: self.devices.len() as u32,
         }
     }
 
-    fn maybe_stop_listener(&mut self) {
-        if self.active_session.is_none()
-            && self.devices.is_empty()
-            && self.pending_teardown.is_none()
-        {
-            self.stop_direct_listener();
-            self.stop_relay_host();
+    fn build_device_route_bundle(&mut self, device_id: &str) -> WireDeviceRouteBundle {
+        self.ensure_transport_loaded();
+        let direct = if self.transport.direct.enabled && self.listener_port != 0 {
+            let (adv, env_managed) = self.effective_advertise_hosts();
+            Some(WireDirectRoute {
+                endpoints: collect_ipv4_endpoints_with(env_managed, &adv),
+                port: self.listener_port,
+            })
+        } else {
+            None
+        };
+        let mut relays = Vec::new();
+        for active in self.active_relays.values() {
+            if !active.entry.enabled {
+                continue;
+            }
+            if let Ok(grant) = active.host.mint_client_grant(device_id) {
+                relays.push(relay_grant_to_wire(&active.entry, grant));
+            }
+        }
+        relays.sort_by(|a, b| (a.priority, &a.endpoint_id).cmp(&(b.priority, &b.endpoint_id)));
+        WireDeviceRouteBundle {
+            schema: WIRE_SCHEMA_VERSION,
+            device_id: device_id.to_owned(),
+            route_revision: self.transport.route_revision,
+            direct,
+            relays,
         }
     }
 
     fn clear_active_session(&mut self, reason: &str) {
-        if let Some(session) = self.active_session.take()
-            && let Some(stop) = session.discovery_stop
-        {
-            stop.send_replace(true);
-        }
+        let had = self.active_session.take().is_some();
         if let Some(pending) = self.pending.take() {
             let _ = pending.reply.send(PairWireResponse::Rejected {
                 reason: reason.to_owned(),
             });
         }
+        if had {
+            self.refresh_discovery();
+        }
     }
 
     fn expire_session(&mut self, reason: &str) {
         self.clear_active_session(reason);
-        self.maybe_stop_listener();
+        if self.active_session.is_none() && !self.transport.direct.enabled {
+            self.stop_direct_listener();
+        }
     }
 
     fn prune_expired_and_closed(&mut self, now: Instant) {
@@ -1151,29 +1354,37 @@ impl Service {
             Request::Revoke { device_id, reply } => {
                 let _ = reply.send(self.revoke(&device_id));
             }
-            Request::TransportGet { reply } => {
-                let _ = reply.send(Ok(self.transport_snapshot()));
+            Request::TransportsGet { reply } => {
+                let _ = reply.send(Ok(self.transports_snapshot()));
             }
-            Request::TransportSet {
-                request,
-                caller_device_id,
-                reply,
-            } => {
-                self.start_transport_set(request, caller_device_id, reply);
+            Request::TransportDirectSet { request, reply } => {
+                let _ = reply.send(self.transport_direct_set(request));
             }
-            Request::FinishRelayTransportSet {
-                relay_config,
+            Request::TransportUpsert { request, reply } => {
+                self.start_transport_upsert(request, reply);
+            }
+            Request::FinishTransportUpsert {
+                entry,
                 relay_host,
                 relay_incoming,
-                caller_device_id,
+                standby_cap,
                 reply,
             } => {
-                let _ = reply.send(self.finish_relay_transport_set(
-                    relay_config,
+                let _ = reply.send(self.finish_transport_upsert(
+                    entry,
                     relay_host,
                     relay_incoming,
-                    caller_device_id,
+                    standby_cap,
                 ));
+            }
+            Request::TransportUpdate { request, reply } => {
+                let _ = reply.send(self.transport_update(request));
+            }
+            Request::TransportRemove { endpoint_id, reply } => {
+                let _ = reply.send(self.transport_remove(&endpoint_id));
+            }
+            Request::DeviceRoutesGet { device_id, reply } => {
+                let _ = reply.send(Ok(self.build_device_route_bundle(&device_id)));
             }
             Request::ReleaseOrigin(origin) => {
                 if self
@@ -1220,73 +1431,63 @@ impl Service {
             ));
         }
         self.expire_session("Replaced by a newer pairing session");
-        let mode = self.effective_mode();
+        self.ensure_transport_loaded();
+        let _ = self.reconcile_transports();
+
         let session_id = random_hex(12).map_err(|_| unavailable())?;
         let token = random_hex(16).map_err(|_| unavailable())?;
         let code = random_six_digits().map_err(|_| unavailable())?;
         let host_name = (self.host_name_fn)();
-        let (identity, endpoints, port, relay, discovery_stop) = match mode {
-            WireTransportMode::Direct => {
-                let (identity, port) = self.ensure_direct_listener().map_err(|error| {
-                    eprintln!("could not start direct pairing listener: {error}");
-                    WireBackendError::new(
-                        WireErrorCode::WriteFailed,
-                        "could not start direct pairing listener",
-                    )
-                })?;
-                if self.pending_teardown.is_none() {
-                    self.stop_relay_host();
-                }
-                let (advertise_hosts, direct_managed_by_env) = self.effective_advertise_hosts();
-                let endpoints =
-                    collect_ipv4_endpoints_with(direct_managed_by_env, &advertise_hosts);
-                let pin = identity.pin_hex();
-                let discovery_stop = spawn_discovery_responder(PairingDiscoveryBeacon {
-                    host_name: host_name.clone(),
-                    endpoints: endpoints.clone(),
-                    port,
-                    pin,
-                });
-                (identity, endpoints, port, None, Some(discovery_stop))
-            }
-            WireTransportMode::Relay => {
-                let identity = self.ensure_relay_host().map_err(|error| {
-                    eprintln!("could not start relay host: {error}");
-                    WireBackendError::new(
-                        WireErrorCode::WriteFailed,
-                        format!("could not start relay host: {error}"),
-                    )
-                })?;
-                if self.pending_teardown.is_none() {
-                    self.stop_direct_listener();
-                }
-                let relay = self
-                    .relay_host
-                    .as_ref()
-                    .and_then(|host| {
-                        host.mint_pairing_endpoint(&session_id, PAIRING_TTL.as_secs())
-                            .ok()
-                            .map(relay_endpoint_to_wire)
-                    })
-                    .ok_or_else(|| {
-                        WireBackendError::new(
-                            WireErrorCode::WriteFailed,
-                            "relay host could not issue a pairing token",
-                        )
-                    })?;
-                (identity, Vec::new(), 0, Some(relay), None)
-            }
+
+        let (identity, port) = self.ensure_direct_listener().map_err(|error| {
+            eprintln!("could not start direct pairing listener: {error}");
+            WireBackendError::new(
+                WireErrorCode::WriteFailed,
+                "could not start direct pairing listener",
+            )
+        })?;
+        let (adv, env_managed) = self.effective_advertise_hosts();
+        let endpoints = if self.transport.direct.enabled || self.active_relays.is_empty() {
+            collect_ipv4_endpoints_with(env_managed, &adv)
+        } else {
+            Vec::new()
         };
+        let advertised_port = if endpoints.is_empty() { 0 } else { port };
+
+        // Pick up to 2 connected Morino Relays for sparse QR bootstrap.
+        let mut relay_candidates: Vec<&ActiveRelay> = self
+            .active_relays
+            .values()
+            .filter(|active| {
+                active.entry.enabled
+                    && matches!(active.entry.config, RelayHostConfig::MorinoRelay { .. })
+                    && matches!(active.host.status(), RelayStatus::Connected { .. })
+            })
+            .collect();
+        relay_candidates.sort_by(|a, b| (a.entry.priority, &a.entry.id).cmp(&(b.entry.priority, &b.entry.id)));
+        let mut relays = Vec::new();
+        let mut bootstrap_relays = Vec::new();
+        for active in relay_candidates.into_iter().take(2) {
+            if let Ok(ep) = active
+                .host
+                .mint_pairing_endpoint(&session_id, PAIRING_TTL.as_secs())
+            {
+                relays.push(relay_endpoint_to_wire(ep));
+                bootstrap_relays.push(active.entry.label.clone());
+            }
+        }
+
         let pin = identity.pin_hex();
         let payload = PairingPayload {
             v: 1,
             name: host_name.clone(),
             endpoints: endpoints.clone(),
-            port,
+            port: advertised_port,
             pin: pin.clone(),
             token: token.clone(),
             code: code.clone(),
-            relay,
+            relays,
+            relay: None,
         };
         let pair_uri = payload.encode_uri();
         let now = Instant::now();
@@ -1296,317 +1497,397 @@ impl Service {
             token,
             code,
             pair_uri,
-            port,
+            port: advertised_port,
             endpoints,
             pin,
             host_name,
+            bootstrap_relays,
             expires_at: now + PAIRING_TTL,
             failed_attempts: 0,
-            discovery_stop,
         };
         let wire = session.to_wire(now);
         self.active_session = Some(session);
+        self.refresh_discovery();
         Ok(wire)
     }
 
-    fn start_transport_set(
+    fn transport_direct_set(
         &mut self,
-        request: WirePairingTransportSet,
-        caller_device_id: Option<String>,
-        reply: oneshot::Sender<Result<WirePairingTransportSetResult, WireBackendError>>,
-    ) {
+        request: WireTransportDirectSet,
+    ) -> Result<WireHostTransportsSnapshot, WireBackendError> {
         self.ensure_transport_loaded();
-        match request.mode {
-            WireTransportMode::Direct => {
-                let (current_adv, direct_managed_by_env) = self.effective_advertise_hosts();
-                let next_advertise = if let Some(raw_hosts) = request.advertise_hosts {
-                    match validate_advertise_hosts(&raw_hosts) {
-                        Ok(clean) => {
-                            if direct_managed_by_env && clean != current_adv {
-                                let _ = reply.send(Err(WireBackendError::new(
-                                    WireErrorCode::Denied,
-                                    "advertise hosts are managed by MORINO_PAIR_ADVERTISE_HOSTS",
-                                )));
-                                return;
-                            }
-                            clean
-                        }
-                        Err(error) => {
-                            let _ = reply.send(Err(WireBackendError::invalid(error)));
-                            return;
-                        }
-                    }
-                } else {
-                    self.transport.advertise_hosts.clone()
-                };
-                if let Err(error) = self.ensure_direct_listener() {
-                    let _ = reply.send(Err(WireBackendError::new(
-                        WireErrorCode::WriteFailed,
-                        format!("could not bind direct listener: {error}"),
-                    )));
-                    return;
-                }
-                let prev_mode = self.transport.mode;
-                self.transport.mode = WireTransportMode::Direct;
-                if !direct_managed_by_env {
-                    self.transport.advertise_hosts = next_advertise;
-                }
-                if let Err(error) = self.save_transport() {
-                    self.transport.mode = prev_mode;
-                    let _ = reply.send(Err(WireBackendError::new(
-                        WireErrorCode::WriteFailed,
-                        format!("could not save transport config: {error}"),
-                    )));
-                    return;
-                }
-                let old_relay = self.take_relay_teardown();
-                self.clear_active_session("Transport mode changed");
-                let (adv, env_managed) = self.effective_advertise_hosts();
-                let endpoints = collect_ipv4_endpoints_with(env_managed, &adv);
-                let client_sync = caller_device_id.map(|device_id| WireDeviceTransportSync {
-                    device_id,
-                    endpoints,
-                    port: self.listener_port,
-                    relay: None,
-                });
-                let has_caller = client_sync.is_some();
-                self.schedule_or_finish_teardown(old_relay, has_caller);
-                let _ = reply.send(Ok(WirePairingTransportSetResult {
-                    schema: WIRE_SCHEMA_VERSION,
-                    transport: self.transport_snapshot(),
-                    client_sync,
-                }));
+        let (current_adv, env_managed) = self.effective_advertise_hosts();
+        if let Some(enabled) = request.enabled {
+            self.transport.direct.enabled = enabled;
+        }
+        if let Some(raw_hosts) = request.advertise_hosts {
+            let clean = validate_advertise_hosts(&raw_hosts).map_err(WireBackendError::invalid)?;
+            if env_managed && clean != current_adv {
+                return Err(WireBackendError::new(
+                    WireErrorCode::Denied,
+                    "advertise hosts are managed by MORINO_PAIR_ADVERTISE_HOSTS",
+                ));
             }
-            WireTransportMode::Relay => {
-                let relay_managed_by_env = env_relay_config().is_some();
-                let existing = self.effective_relay_config();
-                let candidate_config = match request.relay {
-                    Some(WireRelayProviderConfig::Tailscale { .. }) => {
-                        let _ = reply.send(Err(WireBackendError::unsupported(
-                            "in-app Tailscale relay is coming soon; use Direct with your Tailscale IP for now",
-                        )));
-                        return;
-                    }
-                    Some(WireRelayProviderConfig::CloudflareWorker { url, secret }) => {
-                        let clean_url = url.trim().trim_end_matches('/').to_owned();
-                        if !is_valid_relay_url(&clean_url) {
-                            let _ = reply.send(Err(WireBackendError::invalid(
-                                "relay URL must use https:// or wss:// (or http://localhost for local testing)",
-                            )));
-                            return;
-                        }
-                        let provided_secret = secret
-                            .map(|s| s.trim().to_owned())
-                            .filter(|s| !s.is_empty());
-                        if relay_managed_by_env {
-                            let Some(RelayHostConfig::CloudflareWorker {
-                                url: env_url,
-                                secret: env_secret,
-                            }) = existing.clone()
-                            else {
-                                let _ = reply.send(Err(WireBackendError::new(
-                                    WireErrorCode::Denied,
-                                    "relay settings are managed by environment variables",
-                                )));
-                                return;
-                            };
-                            if clean_url != env_url.trim().trim_end_matches('/')
-                                || provided_secret.as_deref().is_some_and(|s| s != env_secret)
-                            {
-                                let _ = reply.send(Err(WireBackendError::new(
-                                    WireErrorCode::Denied,
-                                    "relay settings are managed by MORINO_RELAY_URL / MORINO_RELAY_SECRET",
-                                )));
-                                return;
-                            }
-                            RelayHostConfig::CloudflareWorker {
-                                url: env_url,
-                                secret: env_secret,
-                            }
-                        } else {
-                            let resolved_secret = provided_secret.or_else(|| match existing {
-                                Some(RelayHostConfig::CloudflareWorker {
-                                    secret: saved, ..
-                                }) if !saved.trim().is_empty() => Some(saved),
-                                _ => None,
-                            });
-                            let Some(secret) = resolved_secret else {
-                                let _ = reply.send(Err(WireBackendError::invalid(
-                                    "relay secret is required",
-                                )));
-                                return;
-                            };
-                            RelayHostConfig::CloudflareWorker {
-                                url: clean_url,
-                                secret,
-                            }
-                        }
-                    }
-                    None => match existing {
-                        Some(cfg) => cfg,
-                        None => {
-                            let _ = reply.send(Err(WireBackendError::invalid(
-                                "relay provider configuration is required",
-                            )));
-                            return;
-                        }
-                    },
-                };
-                let identity = match self.ensure_identity() {
-                    Ok(identity) => identity,
-                    Err(error) => {
-                        let _ = reply.send(Err(WireBackendError::new(
-                            WireErrorCode::WriteFailed,
-                            format!("could not load host TLS identity: {error}"),
-                        )));
-                        return;
-                    }
-                };
-                let host_id = match normalize_host_id(&identity.pin_hex()) {
-                    Ok(id) => id,
-                    Err(error) => {
-                        let _ = reply.send(Err(WireBackendError::new(
-                            WireErrorCode::WriteFailed,
-                            format!("invalid host identity: {error}"),
-                        )));
-                        return;
-                    }
-                };
-                let revoked = self.revoked_device_ids.clone();
-                let control_tx = self.control_tx.clone();
-                tokio::spawn(async move {
-                    let (host, incoming) =
-                        match start_relay_host(candidate_config.clone(), host_id, revoked) {
-                            Ok(pair) => pair,
-                            Err(error) => {
-                                let _ = reply.send(Err(WireBackendError::new(
-                                    WireErrorCode::WriteFailed,
-                                    format!("could not start relay client: {error}"),
-                                )));
-                                return;
-                            }
-                        };
-                    let deadline = Instant::now() + RELAY_PREFLIGHT_TIMEOUT;
-                    loop {
-                        match host.status() {
-                            RelayStatus::Connected { .. } => {
-                                let _ = control_tx
-                                    .send(Request::FinishRelayTransportSet {
-                                        relay_config: candidate_config,
-                                        relay_host: host,
-                                        relay_incoming: incoming,
-                                        caller_device_id,
-                                        reply,
-                                    })
-                                    .await;
-                                return;
-                            }
-                            RelayStatus::Error { message } => {
-                                drop(incoming);
-                                drop(host);
-                                let _ = reply.send(Err(WireBackendError::new(
-                                    WireErrorCode::WriteFailed,
-                                    format!("relay verification failed: {message}"),
-                                )));
-                                return;
-                            }
-                            RelayStatus::Reconnecting {
-                                last_error: Some(message),
-                                ..
-                            } => {
-                                drop(incoming);
-                                drop(host);
-                                let _ = reply.send(Err(WireBackendError::new(
-                                    WireErrorCode::WriteFailed,
-                                    format!("relay verification failed: {message}"),
-                                )));
-                                return;
-                            }
-                            RelayStatus::Disabled
-                            | RelayStatus::Connecting
-                            | RelayStatus::NeedsAuth { .. }
-                            | RelayStatus::Reconnecting {
-                                last_error: None, ..
-                            } => {
-                                if Instant::now() >= deadline {
-                                    drop(incoming);
-                                    drop(host);
-                                    let _ = reply.send(Err(WireBackendError::new(
-                                        WireErrorCode::DeadlineExceeded,
-                                        "timed out connecting to relay server",
-                                    )));
-                                    return;
-                                }
-                                tokio::time::sleep(RELAY_PREFLIGHT_POLL).await;
-                            }
-                        }
-                    }
-                });
+            if !env_managed {
+                self.transport.direct.advertise_hosts = clean;
             }
         }
+        self.bump_route_revision(true);
+        let _ = self.reconcile_transports();
+        Ok(self.transports_snapshot())
     }
 
-    fn finish_relay_transport_set(
+    fn start_transport_upsert(
         &mut self,
-        relay_config: RelayHostConfig,
+        request: WireTransportUpsert,
+        reply: oneshot::Sender<Result<WireTransportUpsertResult, WireBackendError>>,
+    ) {
+        self.ensure_transport_loaded();
+        let (model_cfg, allow_p2p) = match config::config_from_wire(request.config, &self.dir) {
+            Ok(pair) => pair,
+            Err(message) => {
+                let _ = reply.send(Err(WireBackendError::invalid(message)));
+                return;
+            }
+        };
+        let canonical_key = match compute_canonical_key(&model_cfg) {
+            Ok(key) => key,
+            Err(error) => {
+                let _ = reply.send(Err(WireBackendError::invalid(error.to_string())));
+                return;
+            }
+        };
+        // Dedup hit: reuse existing endpoint_id instead of adding a duplicate entry/socket.
+        if let Some(idx) = self
+            .transport
+            .transports
+            .iter()
+            .position(|entry| entry.canonical_key == canonical_key)
+        {
+            let endpoint_id = self.transport.transports[idx].id.clone();
+            if !request.label.trim().is_empty() {
+                self.transport.transports[idx].label = request.label.trim().to_owned();
+            }
+            self.transport.transports[idx].enabled = request.enabled;
+            self.transport.transports[idx].allow_p2p = allow_p2p;
+            if let Some(priority) = request.priority {
+                self.transport.transports[idx].priority = priority;
+            }
+            self.transport.transports[idx].standby_policy =
+                config::wire_standby_to_model(request.standby_policy);
+            self.bump_route_revision(true);
+            let _ = self.reconcile_transports();
+            let _ = reply.send(Ok(WireTransportUpsertResult {
+                schema: WIRE_SCHEMA_VERSION,
+                endpoint_id,
+                reused: true,
+                transports: self.transports_snapshot(),
+            }));
+            return;
+        }
+        // Env entry dedup hit.
+        if let Some(env_entry) = config::env_relay_entry()
+            && env_entry.canonical_key == canonical_key
+        {
+            let _ = reply.send(Ok(WireTransportUpsertResult {
+                schema: WIRE_SCHEMA_VERSION,
+                endpoint_id: env_entry.id,
+                reused: true,
+                transports: self.transports_snapshot(),
+            }));
+            return;
+        }
+
+        let env_entry = config::env_relay_entry();
+        if let Err(msg) = config::check_capacity_for_new_entry(
+            &self.transport.transports,
+            env_entry.as_ref(),
+            request.enabled,
+        ) {
+            let _ = reply.send(Err(WireBackendError::new(WireErrorCode::Rejected, msg)));
+            return;
+        }
+
+        let endpoint_id = config::allocate_endpoint_id(&self.transport.transports, &model_cfg);
+        let label = if request.label.trim().is_empty() {
+            config::default_label_for_config(&model_cfg)
+        } else {
+            request.label.trim().to_owned()
+        };
+        let priority = request
+            .priority
+            .unwrap_or_else(|| (self.transport.transports.len() as u16 + 1) * 10 + 100);
+        let entry = HostTransportEntry {
+            id: endpoint_id.clone(),
+            canonical_key,
+            label,
+            enabled: request.enabled,
+            allow_p2p,
+            priority,
+            standby_policy: config::wire_standby_to_model(request.standby_policy),
+            config: model_cfg,
+        };
+
+        // Non-MorinoRelay or disabled entries commit immediately without preflight.
+        if !entry.enabled || !matches!(entry.config, RelayHostConfig::MorinoRelay { .. }) {
+            self.transport.transports.push(entry);
+            self.bump_route_revision(true);
+            let _ = self.reconcile_transports();
+            let _ = reply.send(Ok(WireTransportUpsertResult {
+                schema: WIRE_SCHEMA_VERSION,
+                endpoint_id,
+                reused: false,
+                transports: self.transports_snapshot(),
+            }));
+            return;
+        }
+
+        let identity = match self.ensure_identity() {
+            Ok(identity) => identity,
+            Err(error) => {
+                let _ = reply.send(Err(WireBackendError::new(
+                    WireErrorCode::WriteFailed,
+                    format!("could not load host TLS identity: {error}"),
+                )));
+                return;
+            }
+        };
+        let host_id = match normalize_host_id(&identity.pin_hex()) {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = reply.send(Err(WireBackendError::invalid(error.to_string())));
+                return;
+            }
+        };
+        let mut preview_entries = self.effective_entries();
+        preview_entries.push(entry.clone());
+        preview_entries.sort_by(|a, b| (a.priority, &a.id).cmp(&(b.priority, &b.id)));
+        let standby_cap = Self::standby_caps_for_entries(&preview_entries)
+            .get(&entry.id)
+            .copied()
+            .unwrap_or(0);
+        let options = RelayHostStartOptions {
+            standby_cap,
+            allow_p2p: entry.allow_p2p,
+            listen_port: (self.listener_port != 0).then_some(self.listener_port),
+        };
+        let revoked = self.revoked_device_ids.clone();
+        let control_tx = self.control_tx.clone();
+        tokio::spawn(async move {
+            let (host, incoming) = match start_relay_host_with_options(
+                entry.config.clone(),
+                host_id,
+                revoked,
+                options,
+            ) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    let _ = reply.send(Err(WireBackendError::new(
+                        WireErrorCode::WriteFailed,
+                        format!("could not start relay client: {error}"),
+                    )));
+                    return;
+                }
+            };
+            let deadline = Instant::now() + RELAY_PREFLIGHT_TIMEOUT;
+            loop {
+                match host.status() {
+                    RelayStatus::Connected { .. } => {
+                        let _ = control_tx
+                            .send(Request::FinishTransportUpsert {
+                                entry,
+                                relay_host: host,
+                                relay_incoming: incoming,
+                                standby_cap,
+                                reply,
+                            })
+                            .await;
+                        return;
+                    }
+                    RelayStatus::Error { message }
+                    | RelayStatus::Reconnecting {
+                        last_error: Some(message),
+                        ..
+                    } => {
+                        drop(incoming);
+                        drop(host);
+                        let _ = reply.send(Err(WireBackendError::new(
+                            WireErrorCode::WriteFailed,
+                            format!("relay verification failed: {message}"),
+                        )));
+                        return;
+                    }
+                    _ => {
+                        if Instant::now() >= deadline {
+                            drop(incoming);
+                            drop(host);
+                            let _ = reply.send(Err(WireBackendError::new(
+                                WireErrorCode::DeadlineExceeded,
+                                "timed out connecting to relay server",
+                            )));
+                            return;
+                        }
+                        tokio::time::sleep(RELAY_PREFLIGHT_POLL).await;
+                    }
+                }
+            }
+        });
+    }
+
+    fn finish_transport_upsert(
+        &mut self,
+        entry: HostTransportEntry,
         relay_host: Arc<dyn RelayHostControl>,
         relay_incoming: RelayIncoming,
-        caller_device_id: Option<String>,
-    ) -> Result<WirePairingTransportSetResult, WireBackendError> {
-        let prev_mode = self.transport.mode;
-        let prev_relay = self.transport.relay.clone();
-        self.transport.mode = WireTransportMode::Relay;
-        if env_relay_config().is_none() {
-            self.transport.relay = Some(relay_config);
-        }
-        if let Err(error) = self.save_transport() {
-            self.transport.mode = prev_mode;
-            self.transport.relay = prev_relay;
+        standby_cap: u8,
+    ) -> Result<WireTransportUpsertResult, WireBackendError> {
+        let identity = self.ensure_identity().map_err(|_| unavailable())?;
+        let endpoint_id = entry.id.clone();
+        self.transport.transports.push(entry.clone());
+        self.mount_active_relay(&identity, entry, standby_cap, relay_host, relay_incoming);
+        self.bump_route_revision(true);
+        Ok(WireTransportUpsertResult {
+            schema: WIRE_SCHEMA_VERSION,
+            endpoint_id,
+            reused: false,
+            transports: self.transports_snapshot(),
+        })
+    }
+
+    fn transport_update(
+        &mut self,
+        request: WireTransportUpdate,
+    ) -> Result<WireHostTransportsSnapshot, WireBackendError> {
+        self.ensure_transport_loaded();
+        if request.endpoint_id == config::ENV_ENDPOINT_ID {
             return Err(WireBackendError::new(
-                WireErrorCode::WriteFailed,
-                format!("could not save transport config: {error}"),
+                WireErrorCode::Denied,
+                "environment-managed transport entry is read-only",
             ));
         }
-        let old_direct = self.take_direct_teardown();
-        let old_relay = self.take_relay_teardown();
-        if let Some(identity) = self.identity.clone()
-            && let Some((quic, p2p_stop)) = start_relay_p2p_listener(&identity, relay_host.as_ref())
-        {
-            self.quic_listener = Some(quic);
-            self.p2p_stop = Some(p2p_stop);
-        }
-        self.relay_host = Some(relay_host);
-        self.relay_incoming = Some(relay_incoming);
-        self.clear_active_session("Transport mode changed");
-        let client_sync = caller_device_id.and_then(|device_id| {
-            let grant = self
-                .relay_host
-                .as_ref()?
-                .mint_client_grant(&device_id)
-                .ok()
-                .map(relay_grant_to_wire)?;
-            Some(WireDeviceTransportSync {
-                device_id,
-                endpoints: Vec::new(),
-                port: 0,
-                relay: Some(grant),
-            })
-        });
-        let has_caller = client_sync.is_some();
-        let combined = PendingTeardown {
-            direct_stop: old_direct.direct_stop.or(old_relay.direct_stop),
-            p2p_stop: old_relay.p2p_stop,
-            _direct_listener: old_direct._direct_listener,
-            quic_listener: old_direct.quic_listener.or(old_relay.quic_listener),
-            _relay_host: old_relay._relay_host,
-            _relay_incoming: old_relay._relay_incoming,
+        let Some(idx) = self
+            .transport
+            .transports
+            .iter()
+            .position(|entry| entry.id == request.endpoint_id)
+        else {
+            return Err(WireBackendError::new(
+                WireErrorCode::NotFound,
+                "transport entry not found",
+            ));
         };
-        self.schedule_or_finish_teardown(combined, has_caller);
-        Ok(WirePairingTransportSetResult {
-            schema: WIRE_SCHEMA_VERSION,
-            transport: self.transport_snapshot(),
-            client_sync,
-        })
+        let mut updated = self.transport.transports[idx].clone();
+        let mut needs_restart = false;
+        if let Some(label) = request.label
+            && !label.trim().is_empty()
+        {
+            updated.label = label.trim().to_owned();
+        }
+        if let Some(enabled) = request.enabled
+            && enabled != updated.enabled
+        {
+            if enabled {
+                let env_entry = config::env_relay_entry();
+                if config::count_enabled_relays(&self.transport.transports, env_entry.as_ref())
+                    >= MAX_ACTIVE_RELAYS
+                {
+                    return Err(WireBackendError::new(
+                        WireErrorCode::Rejected,
+                        "maximum active relay limit reached (4)",
+                    ));
+                }
+            }
+            updated.enabled = enabled;
+        }
+        if let Some(priority) = request.priority {
+            updated.priority = priority;
+        }
+        if let Some(allow_p2p) = request.allow_p2p
+            && allow_p2p != updated.allow_p2p
+        {
+            updated.allow_p2p = allow_p2p;
+            needs_restart = true;
+        }
+        if let Some(policy) = request.standby_policy {
+            updated.standby_policy = config::wire_standby_to_model(policy);
+            needs_restart = true;
+        }
+        if (request.url.is_some() || request.public_url.is_some())
+            && let RelayHostConfig::MorinoRelay {
+                url,
+                public_url,
+                secret,
+            } = &mut updated.config
+        {
+            if let Some(next_url) = request.url {
+                let clean = next_url.trim().trim_end_matches('/').to_owned();
+                if !is_valid_relay_url(&clean) {
+                    return Err(WireBackendError::invalid("invalid relay URL"));
+                }
+                *url = clean;
+                needs_restart = true;
+            }
+            if let Some(next_pub) = request.public_url {
+                let clean = next_pub.trim().trim_end_matches('/').to_owned();
+                if clean.is_empty() {
+                    *public_url = None;
+                } else {
+                    if !is_valid_relay_url(&clean) {
+                        return Err(WireBackendError::invalid("invalid public relay URL"));
+                    }
+                    *public_url = Some(clean);
+                }
+                needs_restart = true;
+            }
+            let _ = secret;
+        }
+        let next_key = compute_canonical_key(&updated.config)
+            .map_err(|error| WireBackendError::invalid(error.to_string()))?;
+        if self
+            .transport
+            .transports
+            .iter()
+            .enumerate()
+            .any(|(i, other)| i != idx && other.canonical_key == next_key)
+        {
+            return Err(WireBackendError::new(
+                WireErrorCode::Conflict,
+                "another transport entry already uses the same endpoint parameters",
+            ));
+        }
+        updated.canonical_key = next_key;
+        self.transport.transports[idx] = updated;
+        if needs_restart {
+            self.retire_active_relay(&request.endpoint_id, true);
+        }
+        self.bump_route_revision(true);
+        let _ = self.reconcile_transports();
+        Ok(self.transports_snapshot())
+    }
+
+    fn transport_remove(
+        &mut self,
+        endpoint_id: &str,
+    ) -> Result<WireHostTransportsSnapshot, WireBackendError> {
+        self.ensure_transport_loaded();
+        if endpoint_id == config::ENV_ENDPOINT_ID {
+            return Err(WireBackendError::new(
+                WireErrorCode::Denied,
+                "environment-managed transport entry cannot be removed",
+            ));
+        }
+        let before = self.transport.transports.len();
+        self.transport.transports.retain(|entry| entry.id != endpoint_id);
+        if self.transport.transports.len() == before {
+            return Err(WireBackendError::new(
+                WireErrorCode::NotFound,
+                "transport entry not found",
+            ));
+        }
+        self.retire_active_relay(endpoint_id, true);
+        self.bump_route_revision(true);
+        self.stop_p2p_hub_if_unused();
+        Ok(self.transports_snapshot())
     }
 
     fn status(&mut self) -> WirePairingStatus {
@@ -1624,7 +1905,6 @@ impl Service {
             })
             .collect();
         devices.sort_by_key(|d| d.paired_at_unix);
-        let transport = Some(self.transport_snapshot());
         WirePairingStatus {
             schema: WIRE_SCHEMA_VERSION,
             active: self.active_session.as_ref().map(|s| s.to_wire(now)),
@@ -1634,7 +1914,6 @@ impl Service {
                 verification_code: p.verification_code.clone(),
             }),
             devices,
-            transport,
         }
     }
 
@@ -1667,8 +1946,7 @@ impl Service {
             .is_some_and(|c| constant_time_eq_str(c, &session.code));
         if !token_ok && !code_ok {
             session.failed_attempts = session.failed_attempts.saturating_add(1);
-            let exhausted = session.failed_attempts >= MAX_FAILED_CODE_ATTEMPTS;
-            if exhausted {
+            if session.failed_attempts >= MAX_FAILED_CODE_ATTEMPTS {
                 self.expire_session("Too many incorrect pairing attempts");
                 let _ = reply.send(PairWireResponse::Rejected {
                     reason: "Too many incorrect attempts; start a new pairing code on the host"
@@ -1717,8 +1995,11 @@ impl Service {
         approve: bool,
     ) -> Result<WirePairingAck, WireBackendError> {
         self.prune_expired_and_closed(Instant::now());
-        let mode = self.effective_mode();
-        let Some(session) = self.active_session.as_ref() else {
+        let Some((owner_origin, host_name, pin)) = self
+            .active_session
+            .as_ref()
+            .map(|s| (s.owner_origin, s.host_name.clone(), s.pin.clone()))
+        else {
             if let Some(pending) = self.pending.take() {
                 let _ = pending.reply.send(PairWireResponse::Rejected {
                     reason: "Pairing session expired".into(),
@@ -1729,7 +2010,7 @@ impl Service {
                 "pairing session expired",
             ));
         };
-        if session.owner_origin != origin {
+        if owner_origin != origin {
             return Err(WireBackendError::new(
                 WireErrorCode::Denied,
                 "active pairing session belongs to another client",
@@ -1800,24 +2081,22 @@ impl Service {
                 format!("could not persist paired device: {error}"),
             ));
         }
-        let relay = if mode == WireTransportMode::Relay {
-            self.relay_host.as_ref().and_then(|host| {
-                host.mint_client_grant(&device_id)
-                    .ok()
-                    .map(relay_grant_to_wire)
-            })
-        } else {
-            None
-        };
+        let bundle = self.build_device_route_bundle(&device_id);
+        let (endpoints, port) = bundle
+            .direct
+            .map(|d| (d.endpoints, d.port))
+            .unwrap_or_default();
         let response = PairWireResponse::Approved {
             device_id,
-            host_name: session.host_name.clone(),
+            host_name,
             backend_id: self.backend_id.clone(),
-            server_pin: session.pin.clone(),
+            server_pin: pin,
             client_cert_der_b64: STANDARD.encode(&cert_der),
-            endpoints: session.endpoints.clone(),
-            port: session.port,
-            relay,
+            endpoints,
+            port,
+            route_revision: bundle.route_revision,
+            relays: bundle.relays,
+            relay: None,
         };
         let _ = pending.reply.send(response);
         self.expire_session("Pairing complete");
@@ -1838,13 +2117,12 @@ impl Service {
         if !self.revoked_device_ids.iter().any(|id| id == device_id) {
             self.revoked_device_ids.push(device_id.to_owned());
         }
-        if let Some(relay_host) = &self.relay_host {
-            relay_host.revoke_device(device_id);
+        // Broadcast revocation immediately to every active relay transport.
+        for active in self.active_relays.values() {
+            active.host.revoke_device(device_id);
         }
         self.device_lookup.sync(&self.devices);
-        let save_result = self.save_devices();
-        self.maybe_stop_listener();
-        save_result.map_err(|error| {
+        self.save_devices().map_err(|error| {
             WireBackendError::new(
                 WireErrorCode::WriteFailed,
                 format!("device revoked in memory, but failed to persist: {error}"),
@@ -1855,91 +2133,6 @@ impl Service {
             revoked: true,
         })
     }
-}
-
-fn bind_discovery_socket() -> io::Result<UdpSocket> {
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), PAIRING_DISCOVERY_PORT);
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::FromRawFd as _;
-        // SAFETY: creating and configuring an owned IPv4 UDP socket before wrapping in std::net::UdpSocket.
-        let std_socket = unsafe {
-            let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
-            if fd < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let yes: libc::c_int = 1;
-            let _ = libc::setsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                libc::SO_REUSEADDR,
-                (&yes as *const libc::c_int).cast(),
-                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-            );
-            let sin = libc::sockaddr_in {
-                sin_family: libc::AF_INET as libc::sa_family_t,
-                sin_port: PAIRING_DISCOVERY_PORT.to_be(),
-                sin_addr: libc::in_addr {
-                    s_addr: u32::from(Ipv4Addr::UNSPECIFIED).to_be(),
-                },
-                sin_zero: [0; 8],
-                #[cfg(any(
-                    target_os = "macos",
-                    target_os = "ios",
-                    target_os = "freebsd",
-                    target_os = "openbsd",
-                    target_os = "netbsd",
-                    target_os = "dragonfly"
-                ))]
-                sin_len: std::mem::size_of::<libc::sockaddr_in>() as u8,
-            };
-            if libc::bind(
-                fd,
-                (&sin as *const libc::sockaddr_in).cast(),
-                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
-            ) < 0
-            {
-                let err = io::Error::last_os_error();
-                libc::close(fd);
-                return Err(err);
-            }
-            let socket = std::net::UdpSocket::from_raw_fd(fd);
-            socket.set_nonblocking(true)?;
-            socket
-        };
-        let _ = addr;
-        UdpSocket::from_std(std_socket)
-    }
-    #[cfg(not(unix))]
-    {
-        UdpSocket::bind(addr)
-    }
-}
-
-fn spawn_discovery_responder(beacon: PairingDiscoveryBeacon) -> watch::Sender<bool> {
-    let (stop_tx, mut stop_rx) = watch::channel(false);
-    let payload = serde_json::to_vec(&beacon).unwrap_or_default();
-    tokio::spawn(async move {
-        let socket = match bind_discovery_socket() {
-            Ok(socket) => socket,
-            Err(_) => return,
-        };
-        let mut buf = [0u8; 256];
-        loop {
-            tokio::select! {
-                biased;
-                _ = async { let _ = stop_rx.wait_for(|v| *v).await; } => break,
-                result = socket.recv_from(&mut buf) => {
-                    if let Ok((len, peer)) = result
-                        && &buf[..len] == PAIRING_DISCOVERY_PROBE
-                    {
-                        let _ = socket.send_to(&payload, peer).await;
-                    }
-                }
-            }
-        }
-    });
-    stop_tx
 }
 
 fn bind_remote_listener(saved_port: u16, has_devices: bool) -> io::Result<std::net::TcpListener> {
@@ -2017,9 +2210,9 @@ fn is_virtual_bridge_interface(name: &str) -> bool {
     PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
-fn collect_ipv4_endpoints_with(env_managed: bool, saved_advertise: &[String]) -> Vec<String> {
+fn collect_raw_lan_ipv4s() -> Vec<String> {
     let mut lan = Vec::new();
-    // SAFETY: getifaddrs allocates a linked list of interface addresses released by freeifaddrs.
+    // SAFETY: getifaddrs allocates a linked list released by freeifaddrs.
     unsafe {
         let mut ptr: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut ptr) == 0 {
@@ -2053,6 +2246,13 @@ fn collect_ipv4_endpoints_with(env_managed: bool, saved_advertise: &[String]) ->
             libc::freeifaddrs(ptr);
         }
     }
+    lan.sort();
+    lan.dedup();
+    lan
+}
+
+fn collect_ipv4_endpoints_with(env_managed: bool, saved_advertise: &[String]) -> Vec<String> {
+    let lan = collect_raw_lan_ipv4s();
     let env_advertise = if env_managed {
         std::env::var("MORINO_PAIR_ADVERTISE_HOSTS").ok()
     } else {
@@ -2071,21 +2271,6 @@ fn collect_ipv4_endpoints_with(env_managed: bool, saved_advertise: &[String]) ->
         None
     };
     collect_endpoints_with(advertise, lan)
-}
-
-fn env_relay_config() -> Option<RelayHostConfig> {
-    if let (Ok(url), Ok(secret)) = (
-        std::env::var("MORINO_RELAY_URL"),
-        std::env::var("MORINO_RELAY_SECRET"),
-    ) && !url.trim().is_empty()
-        && !secret.trim().is_empty()
-    {
-        return Some(RelayHostConfig::CloudflareWorker {
-            url: url.trim().to_owned(),
-            secret: secret.trim().to_owned(),
-        });
-    }
-    None
 }
 
 fn parse_advertise_list(raw: &str) -> Vec<String> {
@@ -2120,7 +2305,7 @@ fn validate_advertise_hosts(hosts: &[String]) -> Result<Vec<String>, &'static st
     Ok(out)
 }
 
-fn is_valid_relay_url(raw: &str) -> bool {
+pub(super) fn is_valid_relay_url(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
         return false;
@@ -2205,11 +2390,11 @@ fn constant_time_eq_str(a: &str, b: &str) -> bool {
 
 fn relay_endpoint_to_wire(endpoint: RelayEndpoint) -> WirePairingRelay {
     match endpoint {
-        RelayEndpoint::CloudflareWorker {
+        RelayEndpoint::MorinoRelay {
             url,
             host_id,
             pair_token,
-        } => WirePairingRelay::CloudflareWorker {
+        } => WirePairingRelay::MorinoRelay {
             url,
             host_id,
             pair_token,
@@ -2226,28 +2411,48 @@ fn relay_endpoint_to_wire(endpoint: RelayEndpoint) -> WirePairingRelay {
     }
 }
 
-fn relay_grant_to_wire(grant: RelayClientGrant) -> WireRelayGrant {
-    match grant {
-        RelayClientGrant::CloudflareWorker {
+fn relay_grant_to_wire(entry: &HostTransportEntry, grant: RelayClientGrant) -> WireRelayGrant {
+    let (enrollment, target) = match grant {
+        RelayClientGrant::MorinoRelay {
             url,
             host_id,
             device_id,
             device_relay_key_b64,
-        } => WireRelayGrant::CloudflareWorker {
-            url,
-            host_id,
-            device_id,
-            device_relay_key_b64,
-        },
+            allow_p2p,
+        } => (
+            WireRouteEnrollment::Implicit,
+            WireRelayGrantTarget::MorinoRelay {
+                url,
+                host_id,
+                device_id,
+                device_relay_key_b64,
+                allow_p2p,
+            },
+        ),
         RelayClientGrant::Tailscale {
             target,
             port,
             tailnet_id,
-        } => WireRelayGrant::Tailscale {
-            target,
-            port,
-            tailnet_id,
-        },
+            enrollment_url,
+        } => (
+            WireRouteEnrollment::UpstreamAuth {
+                network_label: "Tailscale".to_owned(),
+                upstream_url: enrollment_url.clone(),
+            },
+            WireRelayGrantTarget::Tailscale {
+                target,
+                port,
+                tailnet_id,
+                enrollment_url,
+            },
+        ),
+    };
+    WireRelayGrant {
+        endpoint_id: entry.id.clone(),
+        label: entry.label.clone(),
+        priority: entry.priority,
+        enrollment,
+        target,
     }
 }
 
@@ -2339,40 +2544,53 @@ pub(crate) fn revoke(state: &DaemonState, request: &OperationRequest) -> Outcome
     }
 }
 
-pub(crate) fn transport_get(state: &DaemonState, request: &OperationRequest) -> Outcome {
+pub(crate) fn transports_get(state: &DaemonState, request: &OperationRequest) -> Outcome {
     let Ok(req) = serde_json::from_value::<WirePairingServiceRequest>(request.arguments.clone())
     else {
         return failed(WireBackendError::invalid(
-            "invalid pairing transport get request",
+            "invalid transports get request",
         ));
     };
     match state
         .check_host_service(req.schema, &req.service)
-        .and_then(|()| control(state)?.submit(|reply| Request::TransportGet { reply }))
+        .and_then(|()| control(state)?.submit(|reply| Request::TransportsGet { reply }))
     {
         Ok(snapshot) => completed(&snapshot),
         Err(error) => failed(error),
     }
 }
 
-pub(crate) fn transport_set(
-    state: &DaemonState,
-    origin: u64,
-    request: &OperationRequest,
-) -> Outcome {
-    let Ok(req) = serde_json::from_value::<WirePairingTransportSet>(request.arguments.clone())
+pub(crate) fn transport_direct_set(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WireTransportDirectSet>(request.arguments.clone())
     else {
         return failed(WireBackendError::invalid(
-            "invalid pairing transport set request",
+            "invalid transport direct set request",
         ));
     };
-    let caller_device_id = state.paired_device_id(origin);
     match state
         .check_host_service(req.schema, &req.service)
         .and_then(|()| {
-            control(state)?.submit(|reply| Request::TransportSet {
+            control(state)?.submit(|reply| Request::TransportDirectSet {
                 request: req,
-                caller_device_id,
+                reply,
+            })
+        }) {
+        Ok(snapshot) => completed(&snapshot),
+        Err(error) => failed(error),
+    }
+}
+
+pub(crate) fn transport_upsert(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WireTransportUpsert>(request.arguments.clone()) else {
+        return failed(WireBackendError::invalid(
+            "invalid transport upsert request",
+        ));
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| {
+            control(state)?.submit(|reply| Request::TransportUpsert {
+                request: req,
                 reply,
             })
         }) {
@@ -2381,1007 +2599,65 @@ pub(crate) fn transport_set(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::net::TcpListener;
-
-    use morino_transport::remote_tls::{
-        ClientKeyPair, PairedClient, connect_pairing, parse_pin_hex,
+pub(crate) fn transport_update(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WireTransportUpdate>(request.arguments.clone()) else {
+        return failed(WireBackendError::invalid(
+            "invalid transport update request",
+        ));
     };
-
-    use super::*;
-
-    #[tokio::test]
-    async fn begin_pair_approve_connect_and_revoke_lifecycle() {
-        let dir = tempfile::tempdir().unwrap();
-        let (control, mut service) = Service::new(
-            dir.path().to_path_buf(),
-            "backend-1".into(),
-            Arc::new(|| "Test Mac".into()),
-        );
-        let service_task = tokio::spawn(async move {
-            loop {
-                if let Some(peer) = service.next().await {
-                    tokio::spawn(async move {
-                        if let Some((_stream, mut stop, _guard, _device_id)) =
-                            peer.handshake().await
-                        {
-                            let _ = stop.wait_for(|v| *v).await;
-                        }
-                    });
-                }
-            }
-        });
-        // Start pairing via control channel.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Begin {
-                origin: 1,
-                reply: tx,
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| {
+            control(state)?.submit(|reply| Request::TransportUpdate {
+                request: req,
+                reply,
             })
-            .await
-            .unwrap();
-        let session = rx.await.unwrap().unwrap();
-        let pin = parse_pin_hex(&session.pin).unwrap();
-
-        // Client submits 3 wrong codes -> session locks out.
-        for _ in 0..3 {
-            let (_, csr) = ClientKeyPair::generate().unwrap();
-            let (tx, rx) = oneshot::channel();
-            control
-                .0
-                .send(Request::SubmitPair {
-                    request: PairWireRequest {
-                        token: None,
-                        code: Some("000000".into()),
-                        device_name: "Bad".into(),
-                        csr_der_b64: STANDARD.encode(&csr),
-                    },
-                    reply: tx,
-                })
-                .await
-                .unwrap();
-            let resp = rx.await.unwrap();
-            assert!(matches!(resp, PairWireResponse::Rejected { .. }));
-        }
-        let (tx, rx) = oneshot::channel();
-        control.0.send(Request::Status(tx)).await.unwrap();
-        assert!(rx.await.unwrap().unwrap().active.is_none());
-
-        // Start a fresh session and complete valid pairing with code over real TLS.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Begin {
-                origin: 1,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let session = rx.await.unwrap().unwrap();
-        let (client_key, csr) = ClientKeyPair::generate().unwrap();
-        let pair_req = PairWireRequest {
-            token: None,
-            code: Some(session.code.clone()),
-            device_name: "iPhone 18 Pro".into(),
-            csr_der_b64: STANDARD.encode(&csr),
-        };
-        let mut tls_pair = connect_pairing(&["127.0.0.1".into()], session.port, pin)
-            .await
-            .unwrap();
-        let body = serde_json::to_vec(&pair_req).unwrap();
-        tls_pair
-            .write_all(&(body.len() as u32).to_be_bytes())
-            .await
-            .unwrap();
-        tls_pair.write_all(&body).await.unwrap();
-        tls_pair.flush().await.unwrap();
-
-        // Poll until pending appears on host.
-        let mut attempts = 0usize;
-        let pending = loop {
-            attempts += 1;
-            assert!(attempts < 200, "timed out waiting for pending pair request");
-            let (tx, rx) = oneshot::channel();
-            control.0.send(Request::Status(tx)).await.unwrap();
-            if let Some(p) = rx.await.unwrap().unwrap().pending {
-                break p;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        };
-        assert_eq!(pending.device_name, "iPhone 18 Pro");
-        assert_eq!(pending.verification_code, session.code);
-
-        // Approve on host.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Decide {
-                origin: 1,
-                request_id: pending.request_id,
-                approve: true,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().unwrap().ok);
-
-        // Read approved response on client TLS stream.
-        let mut len_buf = [0u8; 4];
-        tls_pair.read_exact(&mut len_buf).await.unwrap();
-        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
-        tls_pair.read_exact(&mut resp_buf).await.unwrap();
-        let PairWireResponse::Approved {
-            device_id,
-            client_cert_der_b64,
-            ..
-        } = serde_json::from_slice(&resp_buf).unwrap()
-        else {
-            panic!("expected Approved");
-        };
-        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
-
-        // Connect over business mTLS.
-        let paired_client = PairedClient::new(
-            vec!["127.0.0.1".into()],
-            session.port,
-            pin,
-            client_cert,
-            client_key.key_der(),
-        )
-        .unwrap();
-        let _lane = paired_client.connect(Duration::from_secs(2)).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-
-        let (tx, rx) = oneshot::channel();
-        control.0.send(Request::Status(tx)).await.unwrap();
-        let status = rx.await.unwrap().unwrap();
-        assert_eq!(status.devices.len(), 1);
-        assert!(status.devices[0].connected);
-
-        // Revoke device -> list empties and reconnect is refused.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Revoke {
-                device_id: device_id.clone(),
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().unwrap().revoked);
-        assert!(paired_client.connect(Duration::from_secs(1)).await.is_err());
-
-        service_task.abort();
+        }) {
+        Ok(snapshot) => completed(&snapshot),
+        Err(error) => failed(error),
     }
+}
 
-    #[test]
-    fn collect_endpoints_prefers_advertised_then_lan_then_loopback() {
-        let endpoints = collect_endpoints_with(
-            Some("  host.example.com , bad/host, 203.0.113.10, host.example.com, bad host, , q?x "),
-            vec![
-                "192.168.1.20".into(),
-                "10.0.0.5".into(),
-                "192.168.1.20".into(),
-            ],
-        );
-        assert_eq!(
-            endpoints,
-            vec![
-                "host.example.com",
-                "203.0.113.10",
-                "10.0.0.5",
-                "192.168.1.20",
-                "127.0.0.1",
-            ]
-        );
-        let loopback_last = collect_endpoints_with(None, vec!["172.16.0.9".into()]);
-        assert_eq!(loopback_last, vec!["172.16.0.9", "127.0.0.1"]);
-        assert_eq!(collect_endpoints_with(None, Vec::new()), vec!["127.0.0.1"]);
-    }
-
-    #[test]
-    fn virtual_bridge_interfaces_are_filtered_while_lan_and_vpn_stay() {
-        for iface in [
-            "docker0",
-            "virbr0",
-            "br-abc123",
-            "veth0123",
-            "podman0",
-            "cni0",
-            "flannel.1",
-        ] {
-            assert!(is_virtual_bridge_interface(iface), "expected skip: {iface}");
-        }
-        for iface in [
-            "en0",
-            "eth0",
-            "wlan0",
-            "wlp3s0",
-            "utun4",
-            "tailscale0",
-            "wg0",
-        ] {
-            assert!(
-                !is_virtual_bridge_interface(iface),
-                "expected keep: {iface}"
-            );
-        }
-    }
-
-    #[test]
-    fn bind_remote_listener_preserves_saved_port_when_paired_devices_exist() {
-        let occupant = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-        let occupied_port = occupant.local_addr().unwrap().port();
-        let err = bind_remote_listener(occupied_port, true).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
-
-        let fallback = bind_remote_listener(occupied_port, false).unwrap();
-        assert_ne!(fallback.local_addr().unwrap().port(), occupied_port);
-    }
-
-    #[tokio::test]
-    async fn link_token_pairing_approves_and_declines_cleanly() {
-        let dir = tempfile::tempdir().unwrap();
-        let (control, mut service) = Service::new(
-            dir.path().to_path_buf(),
-            "backend-link".into(),
-            Arc::new(|| "Remote Mac".into()),
-        );
-        let service_task = tokio::spawn(async move {
-            loop {
-                if let Some(peer) = service.next().await {
-                    tokio::spawn(async move {
-                        if let Some((_stream, mut stop, _guard, _device_id)) =
-                            peer.handshake().await
-                        {
-                            let _ = stop.wait_for(|v| *v).await;
-                        }
-                    });
-                }
-            }
-        });
-
-        // Begin a session and decode the generated `morino-pair://v1?...` link.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Begin {
-                origin: 1,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let session = rx.await.unwrap().unwrap();
-        let payload = PairingPayload::decode_uri(&session.pair_uri).unwrap();
-        let pin = parse_pin_hex(&payload.pin).unwrap();
-
-        // First request via link token is explicitly declined by the host.
-        let (_, bad_csr) = ClientKeyPair::generate().unwrap();
-        let mut tls_decline = connect_pairing(&["127.0.0.1".into()], payload.port, pin)
-            .await
-            .unwrap();
-        let decline_body = serde_json::to_vec(&PairWireRequest {
-            token: Some(payload.token.clone()),
-            code: Some(payload.code.clone()),
-            device_name: "Unwanted Phone".into(),
-            csr_der_b64: STANDARD.encode(&bad_csr),
-        })
-        .unwrap();
-        tls_decline
-            .write_all(&(decline_body.len() as u32).to_be_bytes())
-            .await
-            .unwrap();
-        tls_decline.write_all(&decline_body).await.unwrap();
-        tls_decline.flush().await.unwrap();
-
-        let pending_decline = {
-            let mut found = None;
-            for _ in 0..200 {
-                let (tx, rx) = oneshot::channel();
-                control.0.send(Request::Status(tx)).await.unwrap();
-                if let Some(p) = rx.await.unwrap().unwrap().pending {
-                    found = Some(p);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            found.expect("timed out waiting for pending decline request")
-        };
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Decide {
-                origin: 1,
-                request_id: pending_decline.request_id,
-                approve: false,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().unwrap().ok);
-
-        let mut len_buf = [0u8; 4];
-        tls_decline.read_exact(&mut len_buf).await.unwrap();
-        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
-        tls_decline.read_exact(&mut resp_buf).await.unwrap();
-        assert!(matches!(
-            serde_json::from_slice::<PairWireResponse>(&resp_buf).unwrap(),
-            PairWireResponse::Rejected { .. }
+pub(crate) fn transport_remove(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WireTransportRemove>(request.arguments.clone()) else {
+        return failed(WireBackendError::invalid(
+            "invalid transport remove request",
         ));
-
-        // Second request with a fresh link session is approved and connects via mTLS.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Begin {
-                origin: 1,
-                reply: tx,
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| {
+            control(state)?.submit(|reply| Request::TransportRemove {
+                endpoint_id: req.endpoint_id,
+                reply,
             })
-            .await
-            .unwrap();
-        let session = rx.await.unwrap().unwrap();
-        let payload = PairingPayload::decode_uri(&session.pair_uri).unwrap();
-        let (client_key, csr) = ClientKeyPair::generate().unwrap();
-        let mut tls_pair = connect_pairing(&["127.0.0.1".into()], payload.port, pin)
-            .await
-            .unwrap();
-        let body = serde_json::to_vec(&PairWireRequest {
-            token: Some(payload.token),
-            code: Some(payload.code),
-            device_name: "Remote iPhone".into(),
-            csr_der_b64: STANDARD.encode(&csr),
-        })
-        .unwrap();
-        tls_pair
-            .write_all(&(body.len() as u32).to_be_bytes())
-            .await
-            .unwrap();
-        tls_pair.write_all(&body).await.unwrap();
-        tls_pair.flush().await.unwrap();
-
-        let pending = {
-            let mut found = None;
-            for _ in 0..200 {
-                let (tx, rx) = oneshot::channel();
-                control.0.send(Request::Status(tx)).await.unwrap();
-                if let Some(p) = rx.await.unwrap().unwrap().pending {
-                    found = Some(p);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            found.expect("timed out waiting for pending link request")
-        };
-        assert_eq!(pending.device_name, "Remote iPhone");
-
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Decide {
-                origin: 1,
-                request_id: pending.request_id,
-                approve: true,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().unwrap().ok);
-
-        let mut len_buf = [0u8; 4];
-        tls_pair.read_exact(&mut len_buf).await.unwrap();
-        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
-        tls_pair.read_exact(&mut resp_buf).await.unwrap();
-        let PairWireResponse::Approved {
-            client_cert_der_b64,
-            ..
-        } = serde_json::from_slice(&resp_buf).unwrap()
-        else {
-            panic!("expected Approved");
-        };
-        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
-        let paired_client = PairedClient::new(
-            vec!["127.0.0.1".into()],
-            payload.port,
-            pin,
-            client_cert,
-            client_key.key_der(),
-        )
-        .unwrap();
-        let _lane = paired_client.connect(Duration::from_secs(2)).await.unwrap();
-
-        service_task.abort();
+        }) {
+        Ok(snapshot) => completed(&snapshot),
+        Err(error) => failed(error),
     }
+}
 
-    #[tokio::test]
-    async fn pairing_enforces_owner_origin_expiry_dead_peer_cleanup_and_release() {
-        let dir = tempfile::tempdir().unwrap();
-        let (control, mut service) = Service::new(
-            dir.path().to_path_buf(),
-            "backend-owner".into(),
-            Arc::new(|| "Owner Mac".into()),
-        );
-        // Owner 1 starts pairing; foreign origin 2 cannot hijack or cancel.
-        let session = service.begin(1).unwrap();
-        assert_eq!(service.begin(2).unwrap_err().code, WireErrorCode::Busy);
-        assert_eq!(service.cancel(2).unwrap_err().code, WireErrorCode::Denied);
-        assert_eq!(
-            service.decide(2, "any", false).unwrap_err().code,
-            WireErrorCode::Denied
-        );
-
-        // Closed pending peer is dropped during status().
-        let (_, csr) = ClientKeyPair::generate().unwrap();
-        let (dead_tx, dead_rx) = oneshot::channel();
-        service.submit_pair(
-            PairWireRequest {
-                token: None,
-                code: Some(session.code.clone()),
-                device_name: "Gone".into(),
-                csr_der_b64: STANDARD.encode(&csr),
-            },
-            dead_tx,
-        );
-        assert!(service.status().pending.is_some());
-        drop(dead_rx);
-        assert!(service.status().pending.is_none());
-
-        // Expired session rejects decide() with Conflict even for decline.
-        let (tx, _rx) = oneshot::channel();
-        service.submit_pair(
-            PairWireRequest {
-                token: None,
-                code: Some(session.code),
-                device_name: "Late".into(),
-                csr_der_b64: STANDARD.encode(&csr),
-            },
-            tx,
-        );
-        let request_id = service.status().pending.unwrap().request_id;
-        service.active_session.as_mut().unwrap().expires_at = Instant::now();
-        assert_eq!(
-            service.decide(1, &request_id, false).unwrap_err().code,
-            WireErrorCode::Conflict
-        );
-        assert!(service.status().active.is_none());
-
-        // ReleaseOrigin clears only the matching owner's session.
-        let _ = service.begin(7).unwrap();
-        service.apply(Request::ReleaseOrigin(8));
-        assert!(service.status().active.is_some());
-        service.apply(Request::ReleaseOrigin(7));
-        assert!(service.status().active.is_none());
-        drop(control);
-    }
-
-    #[tokio::test]
-    async fn daemon_relay_pairing_grants_key_connects_and_revokes_at_edge() {
-        let mock = morino_relay::mock_server::MockCloudflareRelay::start("daemon-relay-secret")
-            .await
-            .unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let (control, service) = Service::new(
-            dir.path().to_path_buf(),
-            "backend-relay".into(),
-            Arc::new(|| "Relay Mac".into()),
-        );
-        let mut service = service.with_relay_config(RelayHostConfig::CloudflareWorker {
-            url: mock.url().to_owned(),
-            secret: mock.secret().to_owned(),
-        });
-        let service_task = tokio::spawn(async move {
-            loop {
-                if let Some(peer) = service.next().await {
-                    tokio::spawn(async move {
-                        if let Some((_stream, mut stop, _guard, _device_id)) =
-                            peer.handshake().await
-                        {
-                            let _ = stop.wait_for(|v| *v).await;
-                        }
-                    });
-                }
-            }
-        });
-
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Begin {
-                origin: 1,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let session = rx.await.unwrap().unwrap();
-        let payload = PairingPayload::decode_uri(&session.pair_uri).unwrap();
-        let relay_ep = payload.relay.expect("pairing URI must include relay");
-        let pin = parse_pin_hex(&payload.pin).unwrap();
-
-        // Wait until the daemon's outbound control WS registers on the mock relay.
-        tokio::time::sleep(Duration::from_millis(120)).await;
-
-        let dial_ep = match relay_ep {
-            WirePairingRelay::CloudflareWorker {
-                url,
-                host_id,
-                pair_token,
-            } => RelayEndpoint::CloudflareWorker {
-                url,
-                host_id,
-                pair_token,
-            },
-            WirePairingRelay::Tailscale { .. } => panic!("unexpected tailscale relay"),
-        };
-        let pair_dialer = morino_relay::build_pairing_dialer(&dial_ep).unwrap();
-        let pair_connector = morino_relay::to_transport_connector(pair_dialer);
-        let (client_key, csr) = ClientKeyPair::generate().unwrap();
-        let mut tls_pair = morino_transport::remote_tls::connect_pairing_with_relay(
-            &[],
-            0,
-            pin,
-            Some(pair_connector),
-        )
-        .await
-        .unwrap();
-        let body = serde_json::to_vec(&PairWireRequest {
-            token: Some(payload.token),
-            code: Some(payload.code),
-            device_name: "WAN Client".into(),
-            csr_der_b64: STANDARD.encode(&csr),
-        })
-        .unwrap();
-        tls_pair
-            .write_all(&(body.len() as u32).to_be_bytes())
-            .await
-            .unwrap();
-        tls_pair.write_all(&body).await.unwrap();
-        tls_pair.flush().await.unwrap();
-
-        let pending = {
-            let mut found = None;
-            for _ in 0..200 {
-                let (tx, rx) = oneshot::channel();
-                control.0.send(Request::Status(tx)).await.unwrap();
-                if let Some(p) = rx.await.unwrap().unwrap().pending {
-                    found = Some(p);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            found.expect("timed out waiting for pending WAN pair request")
-        };
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Decide {
-                origin: 1,
-                request_id: pending.request_id,
-                approve: true,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().unwrap().ok);
-
-        let mut len_buf = [0u8; 4];
-        tls_pair.read_exact(&mut len_buf).await.unwrap();
-        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
-        tls_pair.read_exact(&mut resp_buf).await.unwrap();
-        let PairWireResponse::Approved {
-            device_id,
-            client_cert_der_b64,
-            relay:
-                Some(WireRelayGrant::CloudflareWorker {
-                    url,
-                    host_id,
-                    device_id: grant_device_id,
-                    device_relay_key_b64,
-                }),
-            ..
-        } = serde_json::from_slice(&resp_buf).unwrap()
-        else {
-            panic!("expected Approved with CloudflareWorker relay grant");
-        };
-        assert_eq!(grant_device_id, device_id);
-        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
-        let biz_dialer = morino_relay::build_relay_dialer(&RelayClientGrant::CloudflareWorker {
-            url,
-            host_id,
-            device_id: grant_device_id,
-            device_relay_key_b64,
-        })
-        .unwrap();
-        let biz_connector = morino_relay::to_transport_connector(biz_dialer);
-        let paired_client =
-            PairedClient::new(Vec::new(), 0, pin, client_cert, client_key.key_der())
-                .unwrap()
-                .with_relay(biz_connector.clone());
-
-        let lane = paired_client.connect(Duration::from_secs(2)).await.unwrap();
-        drop(lane);
-
-        // Revoke device on daemon -> relay edge immediately blocks further dials.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Revoke {
-                device_id,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().unwrap().revoked);
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        assert!(
-            biz_connector
-                .dial(morino_transport::remote_tls::RelayDialPurpose::Business)
-                .await
-                .is_err()
-        );
-
-        service_task.abort();
-    }
-
-    #[tokio::test]
-    async fn daemon_lan_quic_accepts_multiplexed_streams_and_enforces_revocation() {
-        let dir = tempfile::tempdir().unwrap();
-        let (control, mut service) = Service::new(
-            dir.path().to_path_buf(),
-            "backend-quic".into(),
-            Arc::new(|| "QUIC Mac".into()),
-        );
-        let service_task = tokio::spawn(async move {
-            loop {
-                if let Some(peer) = service.next().await {
-                    tokio::spawn(async move {
-                        if let Some((_stream, mut stop, _guard, _device_id)) =
-                            peer.handshake().await
-                        {
-                            let _ = stop.wait_for(|v| *v).await;
-                        }
-                    });
-                }
-            }
-        });
-
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Begin {
-                origin: 1,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let session = rx.await.unwrap().unwrap();
-        let pin = parse_pin_hex(&session.pin).unwrap();
-
-        // Pair over TCP `morino-pair/1`.
-        let (client_key, csr) = ClientKeyPair::generate().unwrap();
-        let mut tls_pair = connect_pairing(&["127.0.0.1".into()], session.port, pin)
-            .await
-            .unwrap();
-        let body = serde_json::to_vec(&PairWireRequest {
-            token: None,
-            code: Some(session.code.clone()),
-            device_name: "QUIC Phone".into(),
-            csr_der_b64: STANDARD.encode(&csr),
-        })
-        .unwrap();
-        tls_pair
-            .write_all(&(body.len() as u32).to_be_bytes())
-            .await
-            .unwrap();
-        tls_pair.write_all(&body).await.unwrap();
-        tls_pair.flush().await.unwrap();
-
-        let pending = {
-            let mut found = None;
-            for _ in 0..200 {
-                let (tx, rx) = oneshot::channel();
-                control.0.send(Request::Status(tx)).await.unwrap();
-                if let Some(p) = rx.await.unwrap().unwrap().pending {
-                    found = Some(p);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            found.expect("timed out waiting for pending QUIC pair request")
-        };
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Decide {
-                origin: 1,
-                request_id: pending.request_id,
-                approve: true,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().unwrap().ok);
-
-        let mut len_buf = [0u8; 4];
-        tls_pair.read_exact(&mut len_buf).await.unwrap();
-        let mut resp_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
-        tls_pair.read_exact(&mut resp_buf).await.unwrap();
-        let PairWireResponse::Approved {
-            device_id,
-            client_cert_der_b64,
-            ..
-        } = serde_json::from_slice(&resp_buf).unwrap()
-        else {
-            panic!("expected Approved");
-        };
-        let client_cert = STANDARD.decode(client_cert_der_b64).unwrap();
-
-        // Connect business + multiplexed output stream over LAN QUIC on the same port.
-        let quic = morino_quic::PairedQuicClient::new(
-            vec!["127.0.0.1".into()],
-            session.port,
-            pin,
-            client_cert,
-            client_key.key_der(),
-        )
-        .unwrap();
-        let _biz = quic.connect_business(Duration::from_secs(2)).await.unwrap();
-        let _out = quic.open_output_lane(Duration::from_secs(2)).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(60)).await;
-
-        let (tx, rx) = oneshot::channel();
-        control.0.send(Request::Status(tx)).await.unwrap();
-        let status = rx.await.unwrap().unwrap();
-        assert_eq!(status.devices.len(), 1);
-        assert!(status.devices[0].connected);
-
-        // Revoking immediately closes the QUIC connection and refuses reconnect.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Revoke {
-                device_id,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().unwrap().revoked);
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        assert!(quic.open_output_lane(Duration::from_secs(1)).await.is_err());
-        assert!(quic.connect_business(Duration::from_secs(1)).await.is_err());
-        quic.close();
-
-        service_task.abort();
-    }
-
-    #[tokio::test]
-    async fn transport_switches_exclusively_with_preflight_and_client_sync() {
-        let mock = morino_relay::mock_server::MockCloudflareRelay::start("switch-secret")
-            .await
-            .unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let (control, mut service) = Service::new(
-            dir.path().to_path_buf(),
-            "backend-switch".into(),
-            Arc::new(|| "Switch Host".into()),
-        );
-        let service_task = tokio::spawn(async move {
-            loop {
-                if let Some(peer) = service.next().await {
-                    tokio::spawn(async move {
-                        if let Some((_stream, mut stop, _guard, _device_id)) =
-                            peer.handshake().await
-                        {
-                            let _ = stop.wait_for(|v| *v).await;
-                        }
-                    });
-                }
-            }
-        });
-
-        let dummy_service = morino_wire::ids::WireServiceId {
-            backend: morino_wire::ids::WireBackendId {
-                value: "backend-switch".into(),
-            },
-            epoch: 1,
-        };
-
-        // Starts in Direct mode; begin starts TCP listener and omits relay.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Begin {
-                origin: 1,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let direct_session = rx.await.unwrap().unwrap();
-        assert!(direct_session.port != 0);
-        let direct_payload = PairingPayload::decode_uri(&direct_session.pair_uri).unwrap();
-        assert!(direct_payload.relay.is_none());
-
-        // Pre-flight failure (wrong secret) keeps Direct listener untouched.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::TransportSet {
-                request: WirePairingTransportSet {
-                    schema: WIRE_SCHEMA_VERSION,
-                    service: dummy_service.clone(),
-                    mode: WireTransportMode::Relay,
-                    advertise_hosts: None,
-                    relay: Some(WireRelayProviderConfig::CloudflareWorker {
-                        url: mock.url().to_owned(),
-                        secret: Some("wrong-secret".into()),
-                    }),
-                },
-                caller_device_id: None,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        assert!(rx.await.unwrap().is_err());
-
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::TransportGet { reply: tx })
-            .await
-            .unwrap();
-        let snap = rx.await.unwrap().unwrap();
-        assert_eq!(snap.mode, WireTransportMode::Direct);
-        assert_eq!(snap.direct.listening_port, Some(direct_session.port));
-
-        // Reserved Tailscale provider is rejected explicitly.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::TransportSet {
-                request: WirePairingTransportSet {
-                    schema: WIRE_SCHEMA_VERSION,
-                    service: dummy_service.clone(),
-                    mode: WireTransportMode::Relay,
-                    advertise_hosts: None,
-                    relay: Some(WireRelayProviderConfig::Tailscale {
-                        hostname: "host".into(),
-                        auth_key: None,
-                    }),
-                },
-                caller_device_id: None,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let err = rx.await.unwrap().unwrap_err();
-        assert_eq!(err.code, WireErrorCode::Unsupported);
-
-        // Valid Direct -> Relay switch from a paired device returns client_sync with relay grant
-        // and switches pairing sessions to Relay-only (port 0, endpoints empty).
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::TransportSet {
-                request: WirePairingTransportSet {
-                    schema: WIRE_SCHEMA_VERSION,
-                    service: dummy_service.clone(),
-                    mode: WireTransportMode::Relay,
-                    advertise_hosts: None,
-                    relay: Some(WireRelayProviderConfig::CloudflareWorker {
-                        url: mock.url().to_owned(),
-                        secret: Some(mock.secret().to_owned()),
-                    }),
-                },
-                caller_device_id: Some("dev-caller".into()),
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let relay_result = rx.await.unwrap().unwrap();
-        assert_eq!(relay_result.transport.mode, WireTransportMode::Relay);
-        assert!(relay_result.transport.relay.secret_configured);
-        let sync = relay_result.client_sync.expect("expected client_sync");
-        assert_eq!(sync.device_id, "dev-caller");
-        assert_eq!(sync.port, 0);
-        assert!(sync.endpoints.is_empty());
-        assert!(matches!(
-            sync.relay,
-            Some(WireRelayGrant::CloudflareWorker { .. })
+pub(crate) fn device_routes_get(
+    state: &DaemonState,
+    origin: u64,
+    request: &OperationRequest,
+) -> Outcome {
+    let Ok(req) = serde_json::from_value::<WireDeviceRoutesGet>(request.arguments.clone()) else {
+        return failed(WireBackendError::invalid(
+            "invalid device routes get request",
         ));
-
-        // After grace period, direct listener stops and begin yields Relay-only URI.
-        tokio::time::sleep(TRANSPORT_TEARDOWN_GRACE + Duration::from_millis(120)).await;
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::TransportGet { reply: tx })
-            .await
-            .unwrap();
-        assert_eq!(rx.await.unwrap().unwrap().direct.listening_port, None);
-
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::Begin {
-                origin: 1,
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let relay_session = rx.await.unwrap().unwrap();
-        assert_eq!(relay_session.port, 0);
-        assert!(relay_session.endpoints.is_empty());
-        assert!(
-            PairingPayload::decode_uri(&relay_session.pair_uri)
-                .unwrap()
-                .relay
-                .is_some()
-        );
-
-        // Relay -> Direct keeps saved relay secret configured and emits Direct client_sync.
-        let (tx, rx) = oneshot::channel();
-        control
-            .0
-            .send(Request::TransportSet {
-                request: WirePairingTransportSet {
-                    schema: WIRE_SCHEMA_VERSION,
-                    service: dummy_service,
-                    mode: WireTransportMode::Direct,
-                    advertise_hosts: Some(vec!["box.example.com".into()]),
-                    relay: None,
-                },
-                caller_device_id: Some("dev-caller".into()),
-                reply: tx,
-            })
-            .await
-            .unwrap();
-        let back = rx.await.unwrap().unwrap();
-        assert_eq!(back.transport.mode, WireTransportMode::Direct);
-        assert!(back.transport.relay.secret_configured);
-        assert_eq!(
-            back.transport.direct.advertise_hosts,
-            vec!["box.example.com"]
-        );
-        let back_sync = back.client_sync.expect("expected direct client_sync");
-        assert!(back_sync.port != 0);
-        assert!(back_sync.relay.is_none());
-        assert!(back_sync.endpoints.iter().any(|ep| ep == "box.example.com"));
-
-        // Verify transport.json is persisted owner-only (0600).
-        let mode = fs::metadata(dir.path().join(TRANSPORT_FILE))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-
-        service_task.abort();
-    }
-
-    #[tokio::test]
-    async fn relay_restore_keeps_p2p_quic_listener_alive() {
-        let mock = morino_relay::mock_server::MockCloudflareRelay::start("restore-secret")
-            .await
-            .unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let (_control, mut service) = Service::new(
-            dir.path().to_path_buf(),
-            "backend-relay-restore".into(),
-            Arc::new(|| "Relay Restore Host".into()),
-        );
-        service.transport_loaded = true;
-        service.transport.mode = WireTransportMode::Relay;
-        service.transport.relay = Some(RelayHostConfig::CloudflareWorker {
-            url: mock.url().to_owned(),
-            secret: "restore-secret".into(),
-        });
-
-        service.ensure_active_transport().unwrap();
-        assert!(service.listener.is_none());
-        assert!(service.relay_host.is_some());
-        assert!(service.quic_listener.is_some());
-        assert!(service.p2p_stop.is_some());
-
-        service.stop_relay_host();
+    };
+    let Some(device_id) = state.paired_device_id(origin) else {
+        return failed(WireBackendError::new(
+            WireErrorCode::Rejected,
+            "device routes require a paired device connection",
+        ));
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| control(state)?.device_routes(device_id))
+    {
+        Ok(bundle) => completed(&bundle),
+        Err(error) => failed(error),
     }
 }

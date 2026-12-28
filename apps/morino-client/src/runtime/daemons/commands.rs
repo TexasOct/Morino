@@ -8,7 +8,7 @@ use std::{
 use morino_api::BackendId;
 
 use crate::{
-    daemon::{ProfileCatalog, ProfileDraft, ProfileId},
+    daemon::{HostColor, ProfileCatalog, ProfileDraft, ProfileId},
     runtime::{PaneIntent, Worker, connection::Connection},
 };
 
@@ -53,6 +53,12 @@ pub(crate) enum ProfileChange {
     #[allow(dead_code)]
     Add(ProfileDraft),
     Update(ProfileId, ProfileDraft),
+    UpdateAppearance {
+        id: ProfileId,
+        label: Option<String>,
+        color: Option<Option<HostColor>>,
+    },
+    SetLocalColor(Option<HostColor>),
     Remove(ProfileId),
 }
 

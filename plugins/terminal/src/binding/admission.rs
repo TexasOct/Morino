@@ -298,6 +298,7 @@ mod tests {
                 backend_id: service.backend.as_str().to_owned(),
                 epoch: Epoch(service.epoch),
                 hostname: None,
+                app_version: None,
             },
         ));
         let pty_lane = PtyLane::new(requests, None);

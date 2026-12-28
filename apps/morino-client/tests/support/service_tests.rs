@@ -133,6 +133,31 @@ pub fn is_dead_link(health: Option<LinkHealthSnapshot>) -> bool {
     crate::daemon::is_dead_link(health)
 }
 
+/// Persists a freshly paired remote profile in `client_directory` and opens its
+/// authenticated control lane without widening `daemon::dial` or `DaemonTarget`.
+pub fn connect_paired_control(
+    client_directory: &Path,
+    credentials_directory: &Path,
+    draft: crate::daemon::ProfileDraft,
+    expected_backend: morino_api::BackendId,
+) -> Result<ClientControl, String> {
+    let store = crate::daemon::ProfileStore::new(client_directory.join("hosts"))
+        .map_err(|error| error.to_string())?
+        .with_credentials_dir(credentials_directory);
+    let (profile_id, catalog) = store
+        .add_paired(draft, expected_backend)
+        .map_err(|error| error.to_string())?;
+    let record = catalog
+        .get(&profile_id)
+        .ok_or_else(|| "paired profile missing after insert".to_owned())?;
+    let target =
+        crate::daemon::DaemonTarget::from_profile_record_in(record, credentials_directory)
+            .map_err(|error| error.to_string())?;
+    crate::daemon::dial::connect_target(&target, "probe-client", "test")
+        .map(|admitted| admitted.control)
+        .map_err(|error| error.to_string())
+}
+
 impl Connection {
     /// Start an isolated connection to an already running daemon socket.
     pub fn start_isolated(socket: PathBuf, client_directory: PathBuf) -> std::io::Result<Self> {

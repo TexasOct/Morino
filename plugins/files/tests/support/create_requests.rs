@@ -76,6 +76,7 @@ impl ScriptedRequests {
             backend_id: service.backend.as_str().to_owned(),
             epoch: Epoch(service.epoch),
             hostname: None,
+            app_version: None,
         };
         let server = thread::spawn(move || {
             let (session, mut transport) = accept_with(
@@ -211,6 +212,8 @@ pub(crate) fn bootstrap_for(service: &ServiceId) -> WireBootstrap {
         capabilities,
         can_manage_host: true,
         can_manage_pairing: true,
+        route_revision: 0,
+        host_info: Default::default(),
     }
 }
 

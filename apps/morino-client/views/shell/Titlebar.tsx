@@ -15,7 +15,7 @@ import {
   type IconName,
   type StatusTone,
 } from "@morino/kit";
-import { computed, effect, platform, reduceMotion, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
+import { colorScheme, computed, effect, platform, reduceMotion, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar as titleBarArea } from "nsh/desktop";
 import { CorePanelLeading } from "morino-client/native";
@@ -57,7 +57,7 @@ import {
   toggleMaximizeMainWindow,
   usesCustomWindowControls,
 } from "@/host/window";
-import { hostDotClass, hostDotToken, hostMenuPhaseLabelKey, selectedHostPhase } from "@/hosts/model";
+import { resolveHostDotColor, hostMenuPhaseLabelKey, selectedHostPhase } from "@/hosts/model";
 import { workspaceHostLabel } from "@/shell/sidebar/model";
 import { sidebarTooltip } from "@/shell/sidebar/SidebarControls";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
@@ -119,14 +119,18 @@ export function HostPill() {
           style={{
             width: 6,
             height: 6,
-            backgroundColor: token(hostDotToken(selectedHost()?.idx ?? 0)),
+            backgroundColor: resolveHostDotColor(
+              selectedHost()?.host.color,
+              selectedHost()?.idx ?? 0,
+              colorScheme() === "dark",
+            ),
             opacity: selectedHost()?.host.connected ? 1 : 0.45,
           }}
         />
       </If>
       <View class="flex-none">
         <Icon
-          name={selectedHost()?.host.isRelay === true ? "cloud" : "server"}
+          name="server"
           size={13}
           tintColor={token("icon")}
         />
@@ -260,8 +264,13 @@ export function HostPill() {
                 >
                   <View class="w-[20px] h-[20px] items-center justify-center flex-none">
                     <View
-                      class={`rounded-full ${hostDotClass(idx())}`}
-                      style={{ width: 8, height: 8, opacity: host().connected ? 1 : 0.45 }}
+                      class="rounded-full"
+                      style={{
+                        width: 8,
+                        height: 8,
+                        backgroundColor: resolveHostDotColor(host().color, idx(), colorScheme() === "dark"),
+                        opacity: host().connected ? 1 : 0.45,
+                      }}
                     />
                   </View>
                   <View class="flex-1 min-w-0 flex-col gap-0.5">
@@ -275,11 +284,6 @@ export function HostPill() {
                       {subtitle()}
                     </Text>
                   </View>
-                  <If when={host().isRelay === true}>
-                    <View testID={`host-menu-relay-icon-${host().key}`} class="flex-none">
-                      <Icon name="cloud" size={14} tintColor={token("icon")} />
-                    </View>
-                  </If>
                   <If when={isSelected()}>
                     <Icon name="check" size={16} tintColor={token("icon-active")} />
                   </If>
@@ -397,8 +401,13 @@ export function HostPill() {
             >
               <View class="w-[16px] h-[16px] items-center justify-center flex-none">
                 <View
-                  class={`rounded-full ${hostDotClass(idx())}`}
-                  style={{ width: 7, height: 7, opacity: host().connected ? 1 : 0.45 }}
+                  class="rounded-full"
+                  style={{
+                    width: 7,
+                    height: 7,
+                    backgroundColor: resolveHostDotColor(host().color, idx(), colorScheme() === "dark"),
+                    opacity: host().connected ? 1 : 0.45,
+                  }}
                 />
               </View>
               <View class="flex-1 min-w-0 flex-col gap-[1.5px]">
@@ -418,11 +427,6 @@ export function HostPill() {
                   {subtitle()}
                 </Text>
               </View>
-              <If when={host().isRelay === true}>
-                <View testID={`host-menu-relay-icon-${host().key}`} class="flex-none">
-                  <Icon name="cloud" size={12} tintColor={token("icon")} />
-                </View>
-              </If>
             </MenuItem>
           );
         }}

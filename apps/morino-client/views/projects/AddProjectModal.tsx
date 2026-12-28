@@ -1,8 +1,8 @@
 import { Button, Dialog, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, ICON_SIZE, isTouchCompact, MOTION_CLASS, Spinner, TYPE, asIconName } from "@morino/kit";
-import { cleanup, computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
+import { cleanup, colorScheme, computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { MorinoRuntime, type HostSummary } from "morino-client/native";
-import { hostDotToken } from "@/hosts/model";
+import { resolveHostDotColor } from "@/hosts/model";
 import { isLocalHost } from "@/shell/sidebar/model";
 import {
   addProjectDialogOpen,
@@ -340,7 +340,7 @@ function AddProjectHostPicker() {
               style={{
                 width: 6,
                 height: 6,
-                backgroundColor: token(hostDotToken(activeIdx())),
+                backgroundColor: resolveHostDotColor(activeHost()?.color, activeIdx(), colorScheme() === "dark"),
                 opacity: activeHost()?.connected ? 1 : 0.45,
               }}
             />
@@ -370,7 +370,7 @@ function AddProjectHostPicker() {
                 style={{
                   width: 6,
                   height: 6,
-                  backgroundColor: token(hostDotToken(activeIdx())),
+                  backgroundColor: resolveHostDotColor(activeHost()?.color, activeIdx(), colorScheme() === "dark"),
                   opacity: activeHost()?.connected ? 1 : 0.45,
                 }}
               />
@@ -413,7 +413,7 @@ function AddProjectHostPicker() {
                     style={{
                       width: 7,
                       height: 7,
-                      backgroundColor: token(hostDotToken(idx())),
+                      backgroundColor: resolveHostDotColor(host().color, idx(), colorScheme() === "dark"),
                       opacity: host().connected ? 1 : 0.45,
                     }}
                   />

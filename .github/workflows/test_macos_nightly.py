@@ -514,6 +514,56 @@ class InstallerReleaseTests(unittest.TestCase):
         self.assertTrue((output / "build-provenance-android-arm64.json").is_file())
         self.assertTrue((output / "build-provenance-ios-arm64.json").is_file())
 
+    def test_inject_daemon_manifest_entries_signs_verifiable_manifest(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            key_pem = root / "ed25519.pem"
+            subprocess.run(
+                [str(nightly.openssl()), "genpkey", "-algorithm", "ED25519", "-out", str(key_pem)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            pub_der = subprocess.check_output(
+                [str(nightly.openssl()), "pkey", "-in", str(key_pem), "-pubout", "-outform", "DER"]
+            )
+            priv_der = subprocess.check_output(
+                [str(nightly.openssl()), "pkey", "-in", str(key_pem), "-outform", "DER"]
+            )
+            pub_b64 = base64.b64encode(pub_der[len(publish_release.PUBLIC_DER_PREFIX):]).decode()
+            secret_file = root / "manifest.secret"
+            secret_file.write_text(base64.b64encode(priv_der[16:]).decode() + "\n", encoding="utf-8")
+
+            latest = root / "latest.json"
+            signature = root / "latest.json.sig"
+            latest.write_text(
+                json.dumps({"version": "0.2.0", "platforms": {"macos-aarch64": {"url": "https://example.com/app.tar.gz"}}}),
+                encoding="utf-8",
+            )
+            base_url = "https://github.com/TexasOct/Morino/releases/download/v0.2.0"
+            daemon_archives = {}
+            for target in publish_release.DAEMON_TARGETS:
+                archive = root / f"morino-daemon-0.2.0-{target}.tar.gz"
+                archive.write_bytes(f"daemon-{target}-payload".encode())
+                daemon_archives[f"daemon-{target}"] = archive
+
+            with patch.dict(os.environ, {"MORINO_OTA_PUBLIC_KEYS": pub_b64}):
+                publish_release.inject_daemon_manifest_entries(
+                    root, latest, signature, secret_file, base_url, daemon_archives
+                )
+                verified = nightly.verify_manifest(
+                    root, latest.read_bytes(), signature.read_bytes()
+                )
+
+            for target, archive in zip(publish_release.DAEMON_TARGETS, daemon_archives.values()):
+                entry = verified["platforms"][f"daemon-{target}"]
+                self.assertEqual(entry["url"], f"{base_url}/{archive.name}")
+                self.assertEqual(entry["sha256"], publish_release.sha(archive))
+            self.assertEqual(
+                verified["platforms"]["macos-aarch64"]["url"],
+                "https://example.com/app.tar.gz",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

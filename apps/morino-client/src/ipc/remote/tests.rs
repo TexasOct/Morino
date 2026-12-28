@@ -168,6 +168,7 @@ fn test_client_with_lane(
             backend_id: "capture".to_owned(),
             epoch: Epoch(1),
             hostname: None,
+            app_version: None,
         },
         limits: Limits::default(),
         wire_schema: WIRE_SCHEMA_VERSION,

@@ -61,6 +61,7 @@ setWorkspaceSnapshotForTest({
   archiveError: null,
   archiveChips: [],
   archiveEntries: [],
+  routeSyncSeq: 0,
   archivedWorkspaces: [
     {
       key: "ws-online",

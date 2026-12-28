@@ -82,6 +82,7 @@ function snapshot(selected: string | null): WorkspaceBridgeSnapshot {
     archiveError: null,
     archiveChips: [],
     archiveEntries: [],
+    routeSyncSeq: 0,
     workspaces: [
       {
         key: "\"ws-a\"",

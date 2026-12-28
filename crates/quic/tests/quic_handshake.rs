@@ -29,6 +29,7 @@ fn protocol_server() -> protocol::ServerIdentity {
         backend_id: "quic-test".to_owned(),
         epoch: Epoch(1),
         hostname: None,
+        app_version: None,
     }
 }
 

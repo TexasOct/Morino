@@ -25,7 +25,7 @@ use crate::{
     },
     model::{
         P2pHostEvent, P2pHostSignaling, RelayClientGrant, RelayDialer, RelayEndpoint,
-        RelayHostControl, RelayIncoming, RelayProviderKind, RelayStatus,
+        RelayHostControl, RelayHostStartOptions, RelayIncoming, RelayProviderKind, RelayStatus,
     },
     protocol::{
         ClientStreamSignal, ControlFromHost, ControlToHost, HostStandbySignal, MAX_STANDBY_POOL,
@@ -44,11 +44,12 @@ const READY_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-/// Host-side Cloudflare Worker relay control handle.
+/// Host-side Morino Relay control handle (native server or Cloudflare Worker).
 pub struct CloudflareRelayHost {
-    url: String,
+    public_url: String,
     secret: Vec<u8>,
     host_id: String,
+    allow_p2p: bool,
     status: Arc<Mutex<RelayStatus>>,
     revoked: Arc<Mutex<BTreeSet<String>>>,
     cmd_tx: mpsc::UnboundedSender<ControlFromHost>,
@@ -63,9 +64,32 @@ impl CloudflareRelayHost {
         host_id: String,
         initial_revoked: Vec<String>,
     ) -> io::Result<(Arc<dyn RelayHostControl>, RelayIncoming)> {
+        Self::start_with_options(
+            url,
+            None,
+            secret,
+            host_id,
+            initial_revoked,
+            RelayHostStartOptions::default(),
+        )
+    }
+
+    pub fn start_with_options(
+        url: String,
+        public_url: Option<String>,
+        secret: String,
+        host_id: String,
+        initial_revoked: Vec<String>,
+        options: RelayHostStartOptions,
+    ) -> io::Result<(Arc<dyn RelayHostControl>, RelayIncoming)> {
         let trimmed_url = url.trim().trim_end_matches('/').to_owned();
         // Validate URL upfront so bad configs fail closed immediately.
         let _ = build_ws_url(&trimmed_url, PATH_HOST_CONTROL)?;
+        let effective_public_url = public_url
+            .map(|value| value.trim().trim_end_matches('/').to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| trimmed_url.clone());
+        let _ = build_ws_url(&effective_public_url, PATH_CLIENT_CONNECT)?;
         if secret.trim().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -86,20 +110,26 @@ impl CloudflareRelayHost {
         let (p2p_tx, p2p_rx) = mpsc::channel(64);
         let (stop_tx, stop_rx) = watch::channel(false);
 
-        let p2p_signaling = P2pHostSignaling {
-            relay_url: trimmed_url.clone(),
-            events: p2p_rx,
-            outbound: cmd_tx.clone(),
+        let p2p_signaling = if options.allow_p2p {
+            Some(P2pHostSignaling {
+                relay_url: trimmed_url.clone(),
+                events: p2p_rx,
+                outbound: cmd_tx.clone(),
+            })
+        } else {
+            drop(p2p_rx);
+            None
         };
 
         let host = Arc::new(Self {
-            url: trimmed_url.clone(),
+            public_url: effective_public_url,
             secret: secret_bytes.clone(),
             host_id: normalized_host_id.clone(),
+            allow_p2p: options.allow_p2p,
             status: status.clone(),
             revoked: revoked.clone(),
             cmd_tx,
-            p2p_signaling: Mutex::new(Some(p2p_signaling)),
+            p2p_signaling: Mutex::new(p2p_signaling),
             stop_tx,
         });
 
@@ -107,6 +137,8 @@ impl CloudflareRelayHost {
             url: trimmed_url,
             secret: secret_bytes,
             host_id: normalized_host_id,
+            standby_cap: options.standby_cap.min(MAX_STANDBY_POOL as u8),
+            allow_p2p: options.allow_p2p,
             status,
             revoked,
             incoming_tx,
@@ -127,7 +159,7 @@ impl Drop for CloudflareRelayHost {
 
 impl RelayHostControl for CloudflareRelayHost {
     fn kind(&self) -> RelayProviderKind {
-        RelayProviderKind::CloudflareWorker
+        RelayProviderKind::MorinoRelay
     }
 
     fn status(&self) -> RelayStatus {
@@ -139,20 +171,21 @@ impl RelayHostControl for CloudflareRelayHost {
 
     fn mint_pairing_endpoint(&self, session_id: &str, ttl_secs: u64) -> io::Result<RelayEndpoint> {
         let pair_token = sign_pair_token(&self.secret, &self.host_id, session_id, ttl_secs)?;
-        Ok(RelayEndpoint::CloudflareWorker {
-            url: self.url.clone(),
-            host_id: self.host_id.clone(),
+        Ok(RelayEndpoint::MorinoRelay {
+            url: self.public_url.clone(),
+            host_id: None,
             pair_token,
         })
     }
 
     fn mint_client_grant(&self, device_id: &str) -> io::Result<RelayClientGrant> {
         let device_key = derive_device_key(&self.secret, &self.host_id, device_id);
-        Ok(RelayClientGrant::CloudflareWorker {
-            url: self.url.clone(),
+        Ok(RelayClientGrant::MorinoRelay {
+            url: self.public_url.clone(),
             host_id: self.host_id.clone(),
             device_id: device_id.to_owned(),
             device_relay_key_b64: encode_device_key_b64(&device_key),
+            allow_p2p: self.allow_p2p,
         })
     }
 
@@ -178,6 +211,8 @@ struct ControlLoopContext {
     url: String,
     secret: Vec<u8>,
     host_id: String,
+    standby_cap: u8,
+    allow_p2p: bool,
     status: Arc<Mutex<RelayStatus>>,
     revoked: Arc<Mutex<BTreeSet<String>>>,
     incoming_tx: mpsc::Sender<BoxedAsyncStream>,
@@ -354,11 +389,15 @@ async fn run_control_loop(
                                     stun_addr,
                                     ..
                                 } => {
-                                    let _ = ctx.p2p_tx.try_send(P2pHostEvent::ServerReady {
-                                        p2p_supported,
-                                        stun_addr,
-                                    });
-                                    standby_target = (advertised as usize).min(MAX_STANDBY_POOL as usize);
+                                    if ctx.allow_p2p {
+                                        let _ = ctx.p2p_tx.try_send(P2pHostEvent::ServerReady {
+                                            p2p_supported,
+                                            stun_addr,
+                                        });
+                                    }
+                                    standby_target = (advertised as usize)
+                                        .min(ctx.standby_cap as usize)
+                                        .min(MAX_STANDBY_POOL as usize);
                                     ensure_standby_pool(
                                         &ctx,
                                         standby_target,
@@ -762,7 +801,7 @@ impl CloudflareRelayDialer {
 
 impl RelayDialer for CloudflareRelayDialer {
     fn kind(&self) -> RelayProviderKind {
-        RelayProviderKind::CloudflareWorker
+        RelayProviderKind::MorinoRelay
     }
 
     fn dial(
@@ -838,6 +877,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use crate::{
+        RelayClientGrant, RelayProviderKind,
         auth::{
             AUTHORIZATION_SCHEME, AuthError, PROTOCOL_VERSION, RelayClaims, RelayRole,
             derive_device_key, derive_host_key, derive_pair_key, sign_authorization,
@@ -946,20 +986,30 @@ mod tests {
         assert!(verify_authorization(SECRET, &tampered, RelayRole::Client, now).is_err());
     }
 
-    #[test]
-    fn tailscale_provider_returns_explicit_unsupported() {
-        let err = start_relay_host(
+    #[tokio::test]
+    async fn tailscale_provider_starts_and_mints_upstream_auth_grant() {
+        let (host, _incoming) = start_relay_host(
             RelayHostConfig::Tailscale {
                 auth_key: None,
                 hostname: "morino-host".into(),
+                tailnet_id: Some("example.ts.net".into()),
                 state_dir: "/tmp/ts".into(),
             },
             HOST_ID.into(),
             Vec::new(),
         )
-        .err()
-        .expect("tailscale placeholder must return Unsupported");
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+        .expect("tailscale host should initialize");
+        assert_eq!(host.kind(), RelayProviderKind::Tailscale);
+        let grant = host.mint_client_grant("dev-1").expect("grant");
+        assert!(matches!(
+            grant,
+            RelayClientGrant::Tailscale {
+                target,
+                port: 47879,
+                tailnet_id: Some(ref tid),
+                enrollment_url: Some(_),
+            } if target == "morino-host.example.ts.net" && tid == "example.ts.net"
+        ));
     }
 
     #[tokio::test]
@@ -972,8 +1022,9 @@ mod tests {
         let host_id = server_id.pin_hex();
 
         let (host, mut incoming) = start_relay_host(
-            RelayHostConfig::CloudflareWorker {
+            RelayHostConfig::MorinoRelay {
                 url: relay_server.url().to_owned(),
+                public_url: None,
                 secret: relay_server.secret().to_owned(),
             },
             host_id.clone(),
@@ -994,7 +1045,7 @@ mod tests {
 
         // 1. Pairing ALPN over relay.
         let pair_endpoint = host.mint_pairing_endpoint("sess-wan-1", 180).unwrap();
-        let pair_dialer = build_pairing_dialer(&pair_endpoint).unwrap();
+        let pair_dialer = build_pairing_dialer(&pair_endpoint, Some(&host_id)).unwrap();
         let pair_connector = to_transport_connector(pair_dialer);
         let acceptor = server_id.acceptor();
         let accept_pair = tokio::spawn(async move {
@@ -1075,8 +1126,12 @@ mod tests {
         let host_id = server_id.pin_hex();
 
         let (host, mut incoming) = start_relay_host(
-            RelayHostConfig::CloudflareWorker { url, secret },
-            host_id,
+            RelayHostConfig::MorinoRelay {
+                url,
+                public_url: None,
+                secret,
+            },
+            host_id.clone(),
             Vec::new(),
         )
         .unwrap();
@@ -1097,7 +1152,9 @@ mod tests {
 
         // 1. Pairing ALPN over live workerd DO.
         let pair_endpoint = host.mint_pairing_endpoint("sess-live-1", 180).unwrap();
-        let pair_connector = to_transport_connector(build_pairing_dialer(&pair_endpoint).unwrap());
+        let pair_connector = to_transport_connector(
+            build_pairing_dialer(&pair_endpoint, Some(&host_id)).unwrap(),
+        );
         let acceptor = server_id.acceptor();
         let accept_pair = tokio::spawn(async move {
             let raw = incoming.accept().await.expect("incoming live pair stream");

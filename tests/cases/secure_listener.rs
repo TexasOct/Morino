@@ -291,6 +291,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         code: Some(pairing.code.clone()),
         token: None,
         device_name: "Paired Phone".into(),
+        user_override: None,
     };
     let pair_thread = thread::spawn(move || pair_with_host(pair_input, &pair_dir));
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -453,6 +454,7 @@ fn paired_tls_business_workflows_cover_workspaces_sessions_files_git_and_revocat
         code: Some(nested_session.code.clone()),
         token: None,
         device_name: "Phone via Mac".into(),
+        user_override: None,
     };
     let nested_pair_dir = nested_dir.join("paired-credentials");
     let nested_thread = thread::spawn(move || pair_with_host(nested_input, &nested_pair_dir));
@@ -1224,6 +1226,7 @@ fn paired_tls_joins_already_active_working_daemon_sessions_and_permissions() {
         code: Some(pairing.code.clone()),
         token: None,
         device_name: "Late-Joining Phone".into(),
+        user_override: None,
     };
     let pair_thread = thread::spawn(move || pair_with_host(pair_input, &pair_dir));
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1450,6 +1453,7 @@ fn paired_tls_persists_credentials_and_profiles_inside_readonly_ios_container() 
         code: Some(pairing.code.clone()),
         token: None,
         device_name: "Legacy iPhone".into(),
+        user_override: None,
     };
     let legacy_thread = thread::spawn(move || pair_with_host(legacy_input, &legacy_dir));
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1489,6 +1493,7 @@ fn paired_tls_persists_credentials_and_profiles_inside_readonly_ios_container() 
         code: Some(pairing.code.clone()),
         token: None,
         device_name: "iPhone Sandbox".into(),
+        user_override: None,
     };
     let ios_thread = thread::spawn(move || pair_with_host(ios_input, &pair_dir));
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1734,9 +1739,7 @@ fn paired_relay_live_business_workflows_run_over_cloudflare_worker() {
     let service_b = control_b.daemon_service_id().unwrap();
     let pairing = control_b.pairing_begin(&service_b).unwrap();
     let payload = PairingPayload::decode_uri(&pairing.pair_uri).unwrap();
-    let relay_ep = payload
-        .relay
-        .clone()
+    let relay_ep = payload.effective_relays().into_iter().next()
         .expect("pairing URI must include Cloudflare Worker relay");
     // Give daemon_b's outbound control WebSocket a moment to register at the Cloudflare edge.
     thread::sleep(Duration::from_secs(2));
@@ -1753,6 +1756,7 @@ fn paired_relay_live_business_workflows_run_over_cloudflare_worker() {
         code: Some(payload.code),
         token: Some(payload.token),
         device_name: "Relay Phone".into(),
+        user_override: None,
     };
     let pair_thread =
         thread::spawn(move || pair_with_host_with_relay(pair_input, Some(relay_ep), &pair_dir));

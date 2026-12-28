@@ -46,9 +46,9 @@ Unified L5 server crate providing both the **native Rust binary** (`morino-relay
    ```
 5. Point your Morino daemon at the self-hosted URL:
    ```sh
-   morino-daemon pair transport relay --provider cloudflare --url https://relay.example.com
+   morino-daemon pair transport add --provider morino --label "My Relay" --url https://relay.example.com --secret-stdin
    ```
-   (Paste the contents of `/etc/morino-relay/relay.secret` when prompted, or pass `--secret-stdin`.)
+   (Pipe or enter the contents of `/etc/morino-relay/relay.secret` on stdin.)
 
 ### Environment variables
 
@@ -116,7 +116,11 @@ WantedBy=multi-user.target
    export MORINO_RELAY_URL="https://morino-relay.<your-subdomain>.workers.dev"
    export MORINO_RELAY_SECRET="<same-secret>"
    ```
-   Or write owner-only (`chmod 600`) `~/.morino/secrets/daemon/remote-tls/relay.json`:
+   Or add it to your running daemon via the CLI (preferred over hand-editing `transport.json`):
+   ```sh
+   printf '%s\n' "<same-secret>" | morino-daemon pair transport add --provider morino --label "Cloudflare Relay" --url https://morino-relay.<your-subdomain>.workers.dev --secret-stdin
+   ```
+   Legacy owner-only (`chmod 600`) `~/.morino/secrets/daemon/remote-tls/relay.json` files are automatically migrated to `transport.json` v2 on daemon startup:
    ```json
    {
      "kind": "cloudflare_worker",

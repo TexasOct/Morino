@@ -913,7 +913,7 @@ impl Worker {
             }
             PlatformSignal::Network(change) => {
                 if change.interface_changed {
-                    morino_transport::remote_tls::notify_network_changed();
+                    crate::daemon::dial::notify_network_transition();
                 }
                 if matches!(change.kind, NetworkKind::Offline) {
                     self.reconnect.set_suspended(true);

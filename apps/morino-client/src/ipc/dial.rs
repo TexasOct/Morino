@@ -10,6 +10,8 @@ pub(crate) use local::connect_local;
 pub(crate) use local::connect_local_at;
 pub use local::hello_for_socket;
 pub use pairing::{
-    CompletedPairing, DiscoveredHost, PairInput, default_device_name, discover_nearby_hosts,
-    pair_with_host, pair_with_host_with_relay, parse_host_port_override,
+    CompletedPairing, DiscoveredHost, PairInput, default_device_name,
+    discover_host_by_pin, discover_nearby_hosts, pair_with_host, pair_with_host_with_relay,
+    pair_with_host_with_relays, parse_host_port_override,
 };
+pub(crate) use pairing::DeviceRoutesStream;

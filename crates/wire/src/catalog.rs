@@ -15,7 +15,7 @@ mod registry;
 #[cfg(test)]
 mod tests;
 
-pub use bootstrap::{WireBootstrap, WireCapabilities, WireLifetimePolicy};
+pub use bootstrap::{WireBootstrap, WireCapabilities, WireLifetimePolicy, WireUpdateChannel};
 pub use command::{WireCommand, WireCommandResult};
 pub use operations::{
     COMMAND_CATALOG, FEATURE_SHARED_WORKSPACE_OBSERVATION, OPERATION_BOOTSTRAP, OPERATION_COMMAND,

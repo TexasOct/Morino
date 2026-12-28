@@ -49,20 +49,49 @@ const MAX_OPEN_DAEMONS: usize = 8;
 pub(in crate::runtime) struct DaemonPool {
     startup_profile: Option<ProfileId>,
     startup_label: Option<String>,
+    local_color: Option<String>,
     primary_cached: CachedRegistry,
     last_primary_backend: Option<BackendId>,
     primary_hostname: Option<String>,
+    primary_app_version: Option<String>,
+    primary_install_mode: Option<String>,
+    primary_can_upgrade: bool,
+    primary_update_channel: Option<String>,
     primary_link_health: Option<LinkHealthSnapshot>,
     primary_error: Option<String>,
     primary_reconnect: ReconnectSnapshot,
     pub(super) secondary: Vec<SecondaryDaemon>,
     pub(super) dials: Vec<SecondaryDial>,
+    route_streams: HashMap<String, crate::ipc::DeviceRoutesStream>,
+    route_stream_tasks: Vec<tokio::task::JoinHandle<Option<(String, crate::ipc::DeviceRoutesStream)>>>,
+    route_sync_seq: u64,
+    route_sync_tx: Option<std::sync::mpsc::Sender<RouteSyncEvent>>,
+    route_sync_rx: Option<std::sync::mpsc::Receiver<RouteSyncEvent>>,
     member_activity: Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
     populated_workspaces: Arc<HashSet<WorkspaceKey>>,
     surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
     surface_sync_backends: Arc<HashSet<BackendId>>,
     stopping: bool,
     dirty: bool,
+}
+
+enum RouteSyncEvent {
+    Bundle {
+        device_id: String,
+        bundle: morino_wire::pairing::WireDeviceRouteBundle,
+    },
+    DiscoveredLan {
+        device_id: String,
+        endpoints: Vec<String>,
+        port: u16,
+    },
+    PromoteReady {
+        profile_id: ProfileId,
+    },
+    RegistryRefreshed {
+        service: ServiceId,
+        registry: RegistrySnapshot,
+    },
 }
 
 impl DaemonPool {
@@ -115,6 +144,25 @@ impl DaemonPool {
             }
         }
         self.dirty = true;
+    }
+
+    pub(in crate::runtime) fn registry_refresh_callback(
+        &mut self,
+    ) -> impl FnOnce(ServiceId, RegistrySnapshot) + Send + 'static {
+        let tx = self.route_sync_sender();
+        move |service, registry| {
+            let _ = tx.send(RouteSyncEvent::RegistryRefreshed { service, registry });
+        }
+    }
+
+    fn route_sync_sender(&mut self) -> std::sync::mpsc::Sender<RouteSyncEvent> {
+        if let Some(tx) = &self.route_sync_tx {
+            return tx.clone();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.route_sync_tx = Some(tx.clone());
+        self.route_sync_rx = Some(rx);
+        tx
     }
 
     pub(in crate::runtime) fn set_primary_connected(
@@ -283,6 +331,7 @@ impl DaemonPool {
     }
 
     fn reconcile_catalog(&mut self, catalog: ProfileCatalog, primary: &BackendOwner) {
+        self.local_color = catalog.local_color.as_ref().map(|c| c.as_str().to_owned());
         self.startup_label = self
             .startup_profile
             .as_ref()
@@ -303,10 +352,8 @@ impl DaemonPool {
                 if existing.record.configuration.endpoint == record.configuration.endpoint
                     && existing.record.expected_backend == record.expected_backend
                 {
-                    // A label change does not revoke a live lane. An in-flight
-                    // dial is still fenced against the old record below.
+                    // A label or color change does not revoke a live lane.
                     existing.record = record;
-                    existing.refresh_relay_address(primary.credentials_directory());
                     next.push(existing);
                     continue;
                 }
@@ -374,6 +421,10 @@ impl DaemonPool {
                 }
                 ProfileEdit::Update { id, configuration }
             }
+            ProfileChange::UpdateAppearance { id, label, color } => {
+                ProfileEdit::UpdateAppearance { id, label, color }
+            }
+            ProfileChange::SetLocalColor(color) => ProfileEdit::SetLocalColor { color },
             ProfileChange::Remove(id) => ProfileEdit::Remove { id },
         };
         let catalog = store.edit(revision, edit)?;
@@ -715,9 +766,20 @@ impl DaemonPool {
         let backend = service.backend.clone();
         let hostname = owner.server_hostname().flatten();
         let link_health = owner.link_health();
+        let paired_device = match &installed.configuration.endpoint {
+            ProfileEndpoint::PairedTls { device_id, .. } => Some(device_id.clone()),
+            _ => None,
+        };
+        let sync_target = paired_device.as_ref().and_then(|device_id| {
+            let control = owner.control().ok()?.clone();
+            let bootstrap_rev = control.bootstrap().route_revision;
+            let creds_dir = primary.credentials_directory().to_path_buf();
+            Some((device_id.clone(), control, service.clone(), bootstrap_rev, creds_dir))
+        });
         let sec = &mut self.secondary[index];
         sec.record = installed;
-        sec.refresh_relay_address(primary.credentials_directory());
+        sec.capture_bootstrap_info(&owner);
+        sec.upstream_auth = None;
         sec.owner = Some(owner);
         sec.cached.set(service, &registry);
         sec.hostname = hostname;
@@ -726,6 +788,34 @@ impl DaemonPool {
         sec.wake_verified_seq = link_health.map_or(0, |h| h.wake_verified_seq);
         sec.reconnect.clear();
         sec.error = None;
+        if let Some((device_id, control, svc, bootstrap_rev, creds_dir)) = sync_target {
+            let tx = self.route_sync_sender();
+            let device_id_for_get = device_id.clone();
+            let control_for_get = control.clone();
+            let svc_for_get = svc.clone();
+            let _ = crate::async_runtime::spawn_blocking(move || {
+                let stored_rev = crate::daemon::credentials::CredentialStore::new(&creds_dir)
+                    .load(&device_id_for_get)
+                    .map(|c| c.route_revision)
+                    .unwrap_or(0);
+                if bootstrap_rev > stored_rev
+                    && let Ok(bundle) = control_for_get.device_routes_get(&svc_for_get)
+                {
+                    let _ = tx.send(RouteSyncEvent::Bundle {
+                        device_id: device_id_for_get,
+                        bundle,
+                    });
+                }
+            });
+            self.route_streams.remove(&device_id);
+            let task = crate::async_runtime::spawn_blocking(move || {
+                control
+                    .observe_device_routes(&svc)
+                    .ok()
+                    .map(|stream| (device_id, stream))
+            });
+            self.route_stream_tasks.push(task);
+        }
         self.dirty = true;
         Ok(backend)
     }
@@ -782,7 +872,12 @@ impl DaemonPool {
 
     fn record_dial_failure(&mut self, index: usize, error: &str, reconnect: bool) {
         let sec = &mut self.secondary[index];
-        sec.error = Some(error.to_owned());
+        if let Some(hint) = crate::daemon::dial::parse_upstream_auth_error(error) {
+            sec.error = Some(format!("{} authorization required", hint.network_label));
+            sec.upstream_auth = Some(hint);
+        } else {
+            sec.error = Some(error.to_owned());
+        }
         if (reconnect || sec.record.expected_backend.is_some())
             && !sec.explicitly_disconnected
             && error != ProfileError::Conflict.to_string()
@@ -850,17 +945,50 @@ impl DaemonPool {
                 }
             }
         }
+        let mut dhcp_heal_targets = Vec::new();
         for sec in &mut self.secondary {
             sec.reconnect.set_suspended(false);
             if sec.connected {
                 if let Some(owner) = &sec.owner {
                     owner.probe_wake_now();
                 }
+                if let ProfileEndpoint::PairedTls { device_id, .. } =
+                    &sec.record.configuration.endpoint
+                    && crate::daemon::dial::should_promote_to_lan(device_id)
+                {
+                    sec.lan_promote_at = Some(now + std::time::Duration::from_millis(1500));
+                }
             } else if !sec.explicitly_disconnected
                 && (sec.cached.service.is_some() || sec.record.expected_backend.is_some())
                 && !sec.record.configuration.endpoint.is_unsupported()
             {
+                if let ProfileEndpoint::PairedTls {
+                    device_id,
+                    server_pin,
+                    ..
+                } = &sec.record.configuration.endpoint
+                {
+                    dhcp_heal_targets.push((device_id.clone(), server_pin.clone()));
+                }
                 sec.reconnect.reset_and_retry_now(now);
+            }
+        }
+        if !dhcp_heal_targets.is_empty() {
+            let tx = self.route_sync_sender();
+            for (device_id, pin) in dhcp_heal_targets {
+                let tx_clone = tx.clone();
+                let _ = crate::async_runtime::spawn_blocking(move || {
+                    if let Some((endpoints, port)) = crate::ipc::discover_host_by_pin(
+                        &pin,
+                        std::time::Duration::from_millis(1500),
+                    ) {
+                        let _ = tx_clone.send(RouteSyncEvent::DiscoveredLan {
+                            device_id,
+                            endpoints,
+                            port,
+                        });
+                    }
+                });
             }
         }
         self.dirty = true;
@@ -903,6 +1031,141 @@ impl DaemonPool {
         if self.primary_link_health != primary_health {
             self.primary_link_health = primary_health;
             self.dirty = true;
+        }
+        if primary_connected
+            && self.primary_app_version.is_none()
+            && let Ok(control) = primary.control()
+        {
+            let bootstrap = control.bootstrap();
+            let info = &bootstrap.host_info;
+            if !info.app_version.is_empty() {
+                self.primary_app_version = Some(info.app_version.clone());
+                self.primary_install_mode = Some(super::secondary::format_install_mode(
+                    info.install_mode,
+                ));
+                self.primary_can_upgrade = info.can_upgrade;
+                self.primary_update_channel = Some(super::secondary::format_update_channel(
+                    info.channel,
+                ));
+                self.dirty = true;
+            } else if let Some(version) = control.client().server().app_version.clone() {
+                self.primary_app_version = Some(version);
+                self.dirty = true;
+            }
+        }
+        // Drain background route stream opens, live broadcast events, and DHCP self-healing.
+        let mut idx = 0;
+        while idx < self.route_stream_tasks.len() {
+            let Poll::Ready(res) = Pin::new(&mut self.route_stream_tasks[idx])
+                .poll(&mut Context::from_waker(waker))
+            else {
+                idx += 1;
+                continue;
+            };
+            self.route_stream_tasks.swap_remove(idx);
+            if let Ok(Some((device_id, stream))) = res {
+                self.route_streams.insert(device_id, stream);
+            }
+        }
+        let mut dead_streams = Vec::new();
+        let mut incoming_bundles = Vec::new();
+        for (device_id, stream) in &mut self.route_streams {
+            match stream.poll() {
+                Ok(Some(bundle)) => incoming_bundles.push((device_id.clone(), bundle)),
+                Ok(None) => {}
+                Err(()) => dead_streams.push(device_id.clone()),
+            }
+        }
+        for device_id in dead_streams {
+            self.route_streams.remove(&device_id);
+        }
+        let mut promote_ids = Vec::new();
+        let mut refreshed_registries = Vec::new();
+        if let Some(rx) = self.route_sync_rx.as_ref() {
+            while let Ok(event) = rx.try_recv() {
+                match event {
+                    RouteSyncEvent::Bundle { device_id, bundle } => {
+                        incoming_bundles.push((device_id, bundle));
+                    }
+                    RouteSyncEvent::DiscoveredLan {
+                        device_id,
+                        endpoints,
+                        port,
+                    } => {
+                        crate::daemon::dial::inject_discovered_direct(&device_id, endpoints, port);
+                    }
+                    RouteSyncEvent::PromoteReady { profile_id } => {
+                        promote_ids.push(profile_id);
+                    }
+                    RouteSyncEvent::RegistryRefreshed { service, registry } => {
+                        refreshed_registries.push((service, registry));
+                    }
+                }
+            }
+        }
+        for (service, registry) in refreshed_registries {
+            if self.update_registry_for(&service, &registry)
+                && model.registry_service.as_ref() == Some(&service)
+            {
+                model.registry(&service.backend, &registry);
+                report.changed = true;
+            }
+        }
+        for (device_id, bundle) in incoming_bundles {
+            if let Ok(updated) =
+                crate::daemon::credentials::CredentialStore::new(primary.credentials_directory())
+                    .apply_route_bundle(&device_id, &bundle)
+            {
+                let normalized = morino_wire::pairing::WireDeviceRouteBundle {
+                    schema: morino_wire::WIRE_SCHEMA_VERSION,
+                    device_id: updated.device_id,
+                    route_revision: updated.route_revision,
+                    direct: updated.direct,
+                    relays: updated.relays,
+                };
+                crate::daemon::dial::apply_live_routes(&device_id, &normalized);
+                self.route_sync_seq = self.route_sync_seq.wrapping_add(1);
+                model.route_sync_seq = self.route_sync_seq;
+                self.dirty = true;
+                report.changed = true;
+            }
+        }
+        // Trigger 1.5s-debounced Wi-Fi return promotion probes.
+        let mut due_promotes = Vec::new();
+        for sec in &mut self.secondary {
+            if sec.lan_promote_at.is_some_and(|at| at <= now) {
+                sec.lan_promote_at = None;
+                if sec.connected
+                    && let ProfileEndpoint::PairedTls { device_id, .. } =
+                        &sec.record.configuration.endpoint
+                {
+                    due_promotes.push((sec.record.id.clone(), device_id.clone()));
+                }
+            }
+        }
+        for (profile_id, device_id) in due_promotes {
+            let tx = self.route_sync_sender();
+            let _ = crate::async_runtime::spawn_blocking(move || {
+                if crate::daemon::dial::probe_direct_identity(
+                    &device_id,
+                    std::time::Duration::from_secs(3),
+                )
+                .is_some()
+                {
+                    let _ = tx.send(RouteSyncEvent::PromoteReady { profile_id });
+                }
+            });
+        }
+        for profile_id in promote_ids {
+            if let Some(sec) = self
+                .secondary
+                .iter_mut()
+                .find(|s| s.record.id == profile_id && s.connected)
+            {
+                sec.disconnect(false);
+                let _ = self.start_secondary(&profile_id, primary, None, true);
+                self.dirty = true;
+            }
         }
         let reconnect_snap = primary_reconnect.snapshot();
         if self.primary_reconnect != reconnect_snap {
@@ -1217,6 +1480,14 @@ impl DaemonPool {
                 link_health: self.primary_link_health,
                 reconnect: self.primary_reconnect,
                 error: self.primary_error.clone(),
+                color: self.local_color.clone(),
+                app_version: self.primary_app_version.clone(),
+                install_mode: self.primary_install_mode.clone(),
+                can_upgrade: self.primary_can_upgrade,
+                update_channel: self.primary_update_channel.clone(),
+                upstream_auth_endpoint_id: None,
+                upstream_auth_label: None,
+                upstream_auth_url: None,
                 registry_version: self.primary_cached.version.clone(),
                 projects: self.primary_cached.projects.clone(),
                 workspaces: self.primary_cached.workspaces.clone(),
@@ -1244,6 +1515,14 @@ impl DaemonPool {
                     link_health: None,
                     reconnect: Default::default(),
                     error: None,
+                    color: self.local_color.clone(),
+                    app_version: self.primary_app_version.clone(),
+                    install_mode: self.primary_install_mode.clone(),
+                    can_upgrade: self.primary_can_upgrade,
+                    update_channel: self.primary_update_channel.clone(),
+                    upstream_auth_endpoint_id: None,
+                    upstream_auth_label: None,
+                    upstream_auth_url: None,
                     registry_version: None,
                     projects: vec![],
                     workspaces: vec![],

@@ -42,10 +42,7 @@ pub(crate) fn compute(state: &PairState, term_cols: u16, term_rows: u16) -> Layo
     }
 
     if state.tab == ActiveTab::Transport {
-        let wanted = match state.transport_form.mode {
-            morino_wire::pairing::WireTransportMode::Direct => 14,
-            morino_wire::pairing::WireTransportMode::Relay => 18,
-        };
+        let wanted = 14;
         return LayoutPlan {
             qr: QrPlacement::Hidden,
             inline_height: wanted.min(max_inline).max(12),
@@ -151,6 +148,7 @@ mod tests {
             pin: "a4f918c27d55e1209876543210abcdef0123456789abcdef0123456789ab90e3".into(),
             token: "0123456789abcdef".into(),
             code: "482913".into(),
+            relays: Vec::new(),
             relay: None,
         }
         .encode_uri();
@@ -166,6 +164,7 @@ mod tests {
                 pin: "a4f918c27d55e1209876543210abcdef0123456789abcdef0123456789ab90e3".into(),
                 host_name: "fedora-texas".into(),
                 expires_in_secs: 180,
+                bootstrap_relays: Vec::new(),
             })),
             Instant::now(),
         );

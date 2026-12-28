@@ -58,4 +58,4 @@ Authorization: MorinoRelayV1 <base64url(claims_json)>.<base64url(hmac_sha256)>
 
 自托管部署指南见 [apps/morino-relay/README.md](../../apps/morino-relay/README.md)（统一 crate `morino-relay-server`：同时提供集成原生 Rust 二进制与 Cloudflare Worker `wasm32` `cdylib`；两端均支持 `auto`/`relay-only`/`p2p-only` 模式、预热暖备流池 `/v1/host/standby` 与 P2P ICE 信令 `/v1/p2p/signal`；原生节点内置 RFC 5389 STUN 反射器，Worker 默认广告 `stun.cloudflare.com:3478`；`ControlToHost::Ready` 省略新字段时默认为 `0`/`false`/`None`，兼容旧版 Worker）。
 
-在 Relay 模式下，客户端优先以 `is`（Sans-IO ICE）+ `morino-quic::DemuxUdpSocket`（RFC 7983 首字节分流，与 QUIC 共享同一 UDP 端口）发起 **800ms Happy Eyeballs 并行竞速**：P2P 打通则全部业务流与 PTY 流直接复用该 P2P QUIC 连接（零中继流量）；若服务端不支持 P2P（如 Cloudflare Worker 或 `relay-only` 返回 `404`/`503`）或超时，则无缝回退至暖备 Relay。
+在多通道模式下，客户端以统一 Tier 0–3 Happy Eyeballs 并发竞速：Tier 0 局域网 QUIC / 就绪 overlay → Tier 1 直连 TCP+TLS → Tier 2（前 2 条 `allow_p2p` 通道）`is`（Sans-IO ICE）+ `morino-quic::DemuxUdpSocket`（RFC 7983 首字节分流，与 QUIC 共享同一 UDP 端口）**`P2P_HEAD_START = 1000ms`** 先手竞速 → Tier 3 按优先级错峰拨号就绪的 Relay 通道。P2P 打通则全部业务流与 PTY 流直接复用该 P2P QUIC 连接（零中继流量）；若服务端不支持 P2P（如 Cloudflare Worker 或 `relay-only` 返回 `404`/`503`）或超时，则无缝回退至暖备 Relay。

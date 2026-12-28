@@ -136,6 +136,7 @@ mod tests {
                         backend_id: "memory-backend".into(),
                         epoch: Epoch(7),
                         hostname: None,
+                        app_version: None,
                     },
                     Limits::default(),
                     WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
@@ -170,6 +171,8 @@ mod tests {
                                 capabilities,
                                 can_manage_host: true,
                                 can_manage_pairing: true,
+                                route_revision: 0,
+                                host_info: Default::default(),
                             })
                             .unwrap()
                         }

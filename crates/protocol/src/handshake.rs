@@ -117,6 +117,9 @@ pub struct ServerIdentity {
     /// Daemon-reported machine name for display only, never a trust or identity key.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub hostname: Option<String>,
+    /// Daemon-reported application version for display and mismatch diagnostics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
 }
 
 impl ServerIdentity {
@@ -124,6 +127,23 @@ impl ServerIdentity {
     pub fn check_display_metadata(&self) -> Result<(), Refusal> {
         if let Some(name) = &self.hostname {
             Self::validate_hostname(name)?;
+        }
+        if let Some(version) = &self.app_version {
+            Self::validate_app_version(version)?;
+        }
+        Ok(())
+    }
+
+    /// Shared producer/consumer bound for optional server application version strings.
+    pub fn validate_app_version(version: &str) -> Result<(), Refusal> {
+        if version.is_empty()
+            || version.len() > 64
+            || version.trim() != version
+            || version.chars().any(char::is_control)
+        {
+            return Err(Refusal::invalid_request(
+                "invalid server app_version metadata",
+            ));
         }
         Ok(())
     }
@@ -218,9 +238,21 @@ pub struct Refusal {
     /// Structured payload-schema detail for a range mismatch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wire_schema: Option<WireSchemaRefusal>,
+    /// Server application version reported even when refusing a handshake before `Ready`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_app_version: Option<String>,
 }
 
 impl Refusal {
+    /// Attach the server's application version for mismatch diagnostics.
+    pub fn with_server_app_version(mut self, version: impl Into<String>) -> Self {
+        let value = version.into();
+        if ServerIdentity::validate_app_version(&value).is_ok() {
+            self.server_app_version = Some(value);
+        }
+        self
+    }
+
     /// Refuse a version outside this build's window.
     pub fn version_mismatch(received: u16) -> Self {
         Self {
@@ -233,6 +265,7 @@ impl Refusal {
                 "protocol version {received} is outside {MIN_PROTOCOL_VERSION}..={PROTOCOL_VERSION}"
             )),
             wire_schema: None,
+            server_app_version: None,
         }
     }
 
@@ -242,6 +275,7 @@ impl Refusal {
             reason: RefusalReason::InvalidRequest,
             message: Some(error.to_string()),
             wire_schema: None,
+            server_app_version: None,
         }
     }
 
@@ -254,6 +288,7 @@ impl Refusal {
                 client.min, client.max, server.min, server.max
             )),
             wire_schema: Some(WireSchemaRefusal::new(server, client)),
+            server_app_version: None,
         }
     }
 
@@ -263,6 +298,7 @@ impl Refusal {
             reason: RefusalReason::Unauthorized,
             message: None,
             wire_schema: None,
+            server_app_version: None,
         }
     }
 
@@ -272,6 +308,7 @@ impl Refusal {
             reason: RefusalReason::Busy,
             message: None,
             wire_schema: None,
+            server_app_version: None,
         }
     }
 
@@ -281,6 +318,7 @@ impl Refusal {
             reason: RefusalReason::ShuttingDown,
             message: None,
             wire_schema: None,
+            server_app_version: None,
         }
     }
 }
@@ -318,6 +356,7 @@ mod tests {
                 backend_id: "local".to_owned(),
                 epoch: Epoch(7),
                 hostname: None,
+                app_version: None,
             },
             limits,
         }
@@ -520,6 +559,7 @@ mod tests {
             },
             message: None,
             wire_schema: None,
+            server_app_version: None,
         };
 
         assert_eq!(
@@ -552,5 +592,30 @@ mod tests {
             RefusalReason::ShuttingDown
         ));
         assert!(Refusal::invalid_request("bad limits").message.is_some());
+    }
+
+    #[test]
+    fn app_version_metadata_round_trips_and_validates() {
+        let mut offer = ready(PROTOCOL_VERSION, Limits::default());
+        offer.server.app_version = Some("0.2.4".to_owned());
+        assert!(offer.check(&Limits::default()).is_ok());
+
+        for bad in ["", " 0.2.4", "0.2.4\n", &"1".repeat(65)] {
+            let mut invalid = ready(PROTOCOL_VERSION, Limits::default());
+            invalid.server.app_version = Some(bad.to_owned());
+            assert_eq!(
+                invalid.check(&Limits::default()).unwrap_err().reason,
+                RefusalReason::InvalidRequest
+            );
+        }
+
+        let refusal = Refusal::wire_schema_mismatch(
+            WireSchemaRange::new(29, 29),
+            WireSchemaRange::new(30, 30),
+        )
+        .with_server_app_version("0.2.4");
+        let json = serde_json::to_value(&refusal).unwrap();
+        assert_eq!(json["server_app_version"], "0.2.4");
+        assert_eq!(serde_json::from_value::<Refusal>(json).unwrap(), refusal);
     }
 }

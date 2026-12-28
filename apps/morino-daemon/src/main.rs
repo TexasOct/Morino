@@ -48,6 +48,7 @@ mod logging;
 mod metadata;
 mod pair;
 mod remote_tls;
+mod updater;
 
 use anyhow::{Context, Result, anyhow};
 use backend::{
@@ -62,6 +63,10 @@ use morino_transport::{
 };
 
 fn main() -> ExitCode {
+    let raw_args: Vec<String> = std::env::args().collect();
+    if let Some(code) = updater::maybe_run_finish_upgrade_helper(&raw_args) {
+        return code;
+    }
     // Native agent hooks run the daemon executable, never a UI entrypoint.
     if morino_terminal_agents::run_hook_helper() || morino_terminal_agents::run_shell_helper() {
         return ExitCode::SUCCESS;
@@ -152,9 +157,13 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         .unwrap_or_else(|| config.data_dir.join("worktrees"));
     let store_lock = StoreLock::acquire(&config.data_dir)
         .inspect_err(|_| logging::start_failed("store_lock"))?;
-    let container = std::env::var_os(process_supervisor::CONTAINER_SOCKET_ENV)
+    let container_socket = std::env::var_os(process_supervisor::CONTAINER_SOCKET_ENV)
         .or_else(|| std::env::var_os("MORINO_SUPERVISOR_SOCKET"))
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.is_empty());
+    let supervisor_state_dir = container_socket
+        .as_ref()
+        .and_then(|path| Path::new(path).parent().map(Path::to_path_buf));
+    let container = container_socket
         .map(process_supervisor::container::client::ContainerClient::connect);
     let process_host = container.as_ref().map(|client| {
         Arc::new(agents::process_host::SupervisorProcessHost::new(
@@ -191,6 +200,10 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
             .with_store_lock(store_lock)
             .with_process_host(host_trait)
             .with_worktrees_root(worktrees_dir);
+    state.updater = Some(updater::HostUpdater::new(
+        supervisor_state_dir,
+        listen.unix.clone(),
+    ));
     if state.pty.is_supervised() {
         let adopted = runtime.block_on(state.pty.adopt_from_supervisor(service));
         if adopted > 0 {
@@ -290,6 +303,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         backend_id: state.info().backend_id.clone(),
         epoch: state.info().epoch,
         hostname: metadata::hostname(),
+        app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
     };
     let (stop, _) = watch::channel(false);
     let context = Connections {
@@ -340,7 +354,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
 // slots for business/control connections and bounded in-flight handshakes.
 const MAX_CONNECTIONS: usize = 256;
 // Handshakes on the optional listener cannot consume Unix management slots.
-const MAX_TLS_CONNECTIONS: usize = 32;
+const MAX_TLS_CONNECTIONS: usize = 64;
 
 #[derive(Clone)]
 struct Connections {

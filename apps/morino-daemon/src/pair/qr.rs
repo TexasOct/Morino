@@ -100,7 +100,8 @@ mod tests {
             pin: "a4f918c27d55e1209876543210abcdef0123456789abcdef0123456789ab90e3".into(),
             token: "0123456789abcdef0123456789abcdef".into(),
             code: "482913".into(),
-            relay,
+            relays: relay.into_iter().collect(),
+            relay: None,
         }
         .encode_uri()
     }
@@ -128,9 +129,9 @@ mod tests {
             assert!(line.chars().all(|ch| matches!(ch, '█' | '▀' | '▄' | ' ')));
         }
 
-        let relay_uri = sample_uri(Some(WirePairingRelay::CloudflareWorker {
+        let relay_uri = sample_uri(Some(WirePairingRelay::MorinoRelay {
             url: "https://relay.example.com".into(),
-            host_id: "0".repeat(64),
+            host_id: Some("0".repeat(64)),
             pair_token: "tok_example_1234567890abcdef".into(),
         }));
         let relay_qr = render_qr(&relay_uri).unwrap();

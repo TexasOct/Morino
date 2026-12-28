@@ -12,18 +12,22 @@ use morino_sync::PoisonExt;
 use morino_wire::{
     error::{WireBackendError, WireErrorCode},
     files::OPERATION_FILES_TREE,
+    host_update::OPERATION_HOST_UPDATE_OBSERVE,
     lifecycle::{OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE},
     observe::{
         OPERATION_OBSERVE_GIT_OVERVIEW, OPERATION_OBSERVE_MEMBERS, OPERATION_OBSERVE_SESSION_DETAIL,
     },
+    pairing::OPERATION_DEVICE_ROUTES_OBSERVE,
     surface::OPERATION_OBSERVE_SURFACE,
 };
 use tokio::sync::Notify;
 
 use crate::{backend::state::DaemonState, ipc::control::writer::Writer};
 
+mod device_routes;
 mod files_tree;
 mod git_overview;
+mod host_update;
 mod members;
 mod session_detail;
 mod subscription;
@@ -130,6 +134,14 @@ impl StreamRegistry {
             }
             OPERATION_FILES_TREE => {
                 files_tree::route(state, origin, request, writer, self);
+                None
+            }
+            OPERATION_DEVICE_ROUTES_OBSERVE => {
+                device_routes::open(state, origin, request, writer, self);
+                None
+            }
+            OPERATION_HOST_UPDATE_OBSERVE => {
+                host_update::open(state, request, writer, self);
                 None
             }
             _ => Some(request),

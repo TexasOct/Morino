@@ -34,6 +34,8 @@ pub(super) fn bootstrap() -> WireBootstrap {
         capabilities: WireCapabilities::catalog(),
         can_manage_host: true,
         can_manage_pairing: true,
+        route_revision: 0,
+        host_info: Default::default(),
     }
 }
 

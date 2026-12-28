@@ -212,6 +212,7 @@ fn open_agent_with_saved_locator_probes_lookup_before_open() {
             backend_id: workspace.backend.as_str().to_owned(),
             epoch: Epoch(service.epoch),
             hostname: None,
+            app_version: None,
         },
     ));
     let opener = PtyOpener::new(
@@ -338,6 +339,7 @@ fn attach_existing_only_probes_lookup_and_list_terminals_uses_pty_list() {
                 backend_id: workspace.backend.as_str().to_owned(),
                 epoch: Epoch(service.epoch),
                 hostname: None,
+                app_version: None,
             },
         ));
         let opener = PtyOpener::new(

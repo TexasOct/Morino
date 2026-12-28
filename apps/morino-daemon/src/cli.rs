@@ -30,14 +30,30 @@ pub(crate) enum PairCommand {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum TransportCommand {
-    Show,
+    List,
     Direct {
+        enable: Option<bool>,
         advertise: Vec<String>,
     },
-    Relay {
+    Add {
         provider: String,
         url: Option<String>,
+        public_url: Option<String>,
         secret_stdin: bool,
+        relay_only: bool,
+        hostname: Option<String>,
+        tailnet: Option<String>,
+        label: Option<String>,
+    },
+    Update {
+        endpoint_id: String,
+        enable: Option<bool>,
+        label: Option<String>,
+        priority: Option<u16>,
+        allow_p2p: Option<bool>,
+    },
+    Remove {
+        endpoint_id: String,
     },
 }
 
@@ -134,7 +150,7 @@ enum PairSubcommand {
 
 #[derive(Debug, Args)]
 #[command(
-    about = "Inspect or switch host connection mode (Direct vs Relay)",
+    about = "List or manage host connection transports",
     disable_help_subcommand = true
 )]
 struct TransportArgs {
@@ -144,32 +160,83 @@ struct TransportArgs {
 
 #[derive(Debug, Subcommand)]
 enum TransportSubcommand {
-    /// Switch to Direct (LAN / TCP / QUIC) mode.
+    /// List configured host transports and live status.
+    List,
+    /// Configure Direct (LAN / TCP / QUIC) listener and advertised hosts.
     Direct(TransportDirectArgs),
-    /// Switch to Relay (outbound zero-inbound-port) mode.
-    Relay(TransportRelayArgs),
+    /// Add or reuse a Morino Relay or Tailscale transport entry.
+    Add(TransportAddArgs),
+    /// Update an existing transport entry.
+    Update(TransportUpdateArgs),
+    /// Remove a non-environment-managed transport entry.
+    Remove(TransportRemoveArgs),
 }
 
 #[derive(Debug, Args)]
 struct TransportDirectArgs {
+    /// Enable the direct LAN/TCP/QUIC listener.
+    #[arg(long, conflicts_with = "disable")]
+    enable: bool,
+    /// Disable the direct LAN/TCP/QUIC listener.
+    #[arg(long, conflicts_with = "enable")]
+    disable: bool,
     /// Extra reachable host or IP to advertise (repeatable).
     #[arg(long = "advertise", value_name = "HOST", action = ArgAction::Append)]
     advertise: Vec<String>,
 }
 
 #[derive(Debug, Args)]
-struct TransportRelayArgs {
-    /// Relay provider backend (`morino` or `tailscale`).
+struct TransportAddArgs {
+    /// Provider backend (`morino` or `tailscale`).
     #[arg(long, default_value = "morino", value_name = "PROVIDER")]
     provider: String,
-
-    /// Relay server URL (required when configuring a new relay server).
+    /// Relay server URL (internal/outbound URL for `morino`).
     #[arg(long, value_name = "URL")]
     url: Option<String>,
-
+    /// Optional public relay URL advertised to paired clients.
+    #[arg(long, value_name = "URL")]
+    public_url: Option<String>,
     /// Read the relay secret from stdin instead of prompting interactively.
     #[arg(long)]
     secret_stdin: bool,
+    /// Disable ICE P2P punching and force relay-only mode.
+    #[arg(long)]
+    relay_only: bool,
+    /// Tailscale hostname (`--provider tailscale`).
+    #[arg(long, value_name = "NAME")]
+    hostname: Option<String>,
+    /// Tailnet domain (`--provider tailscale`).
+    #[arg(long, value_name = "TAILNET")]
+    tailnet: Option<String>,
+    /// Optional display label.
+    #[arg(long, value_name = "LABEL")]
+    label: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct TransportUpdateArgs {
+    /// Transport endpoint ID to update.
+    #[arg(long = "endpoint", value_name = "ID")]
+    endpoint_id: String,
+    #[arg(long, conflicts_with = "disable")]
+    enable: bool,
+    #[arg(long, conflicts_with = "enable")]
+    disable: bool,
+    #[arg(long, value_name = "LABEL")]
+    label: Option<String>,
+    #[arg(long, value_name = "N")]
+    priority: Option<u16>,
+    #[arg(long, conflicts_with = "allow_p2p")]
+    relay_only: bool,
+    #[arg(long, conflicts_with = "relay_only")]
+    allow_p2p: bool,
+}
+
+#[derive(Debug, Args)]
+struct TransportRemoveArgs {
+    /// Transport endpoint ID to remove.
+    #[arg(long = "endpoint", value_name = "ID")]
+    endpoint_id: String,
 }
 
 #[derive(Debug, Args)]
@@ -257,12 +324,19 @@ fn resolve(
                         bail!("--plain and --no-qr cannot be used with `pair transport`");
                     }
                     let sub = match transport.command {
-                        None => TransportCommand::Show,
+                        None | Some(TransportSubcommand::List) => TransportCommand::List,
                         Some(TransportSubcommand::Direct(direct)) => TransportCommand::Direct {
+                            enable: if direct.enable {
+                                Some(true)
+                            } else if direct.disable {
+                                Some(false)
+                            } else {
+                                None
+                            },
                             advertise: direct.advertise,
                         },
-                        Some(TransportSubcommand::Relay(relay)) => {
-                            let provider = relay.provider.trim().to_ascii_lowercase();
+                        Some(TransportSubcommand::Add(add)) => {
+                            let provider = add.provider.trim().to_ascii_lowercase();
                             if !matches!(
                                 provider.as_str(),
                                 "morino"
@@ -272,16 +346,43 @@ fn resolve(
                                     | "tailscale"
                             ) {
                                 bail!(
-                                    "unsupported relay provider `{}`; expected `morino` or `tailscale`",
-                                    relay.provider
+                                    "unsupported provider `{}`; expected `morino` or `tailscale`",
+                                    add.provider
                                 );
                             }
-                            TransportCommand::Relay {
+                            TransportCommand::Add {
                                 provider,
-                                url: relay.url,
-                                secret_stdin: relay.secret_stdin,
+                                url: add.url,
+                                public_url: add.public_url,
+                                secret_stdin: add.secret_stdin,
+                                relay_only: add.relay_only,
+                                hostname: add.hostname,
+                                tailnet: add.tailnet,
+                                label: add.label,
                             }
                         }
+                        Some(TransportSubcommand::Update(upd)) => TransportCommand::Update {
+                            endpoint_id: upd.endpoint_id,
+                            enable: if upd.enable {
+                                Some(true)
+                            } else if upd.disable {
+                                Some(false)
+                            } else {
+                                None
+                            },
+                            label: upd.label,
+                            priority: upd.priority,
+                            allow_p2p: if upd.allow_p2p {
+                                Some(true)
+                            } else if upd.relay_only {
+                                Some(false)
+                            } else {
+                                None
+                            },
+                        },
+                        Some(TransportSubcommand::Remove(rem)) => TransportCommand::Remove {
+                            endpoint_id: rem.endpoint_id,
+                        },
                     };
                     PairCommand::Transport(sub)
                 }
@@ -709,7 +810,7 @@ mod tests {
             vec!["morino-daemon", "pair", "--help"],
             vec!["morino-daemon", "pair", "revoke", "--help"],
             vec!["morino-daemon", "pair", "transport", "--help"],
-            vec!["morino-daemon", "pair", "transport", "relay", "--help"],
+            vec!["morino-daemon", "pair", "transport", "add", "--help"],
         ] {
             assert_eq!(
                 Cli::try_parse_from(&args).unwrap_err().kind(),
@@ -721,12 +822,12 @@ mod tests {
         let Action::Pair(action) =
             parse_with_env(&["morino-daemon", "pair", "transport", "--json"], None).unwrap()
         else {
-            panic!("expected transport show");
+            panic!("expected transport list");
         };
         assert!(action.json);
         assert_eq!(
             action.command,
-            PairCommand::Transport(TransportCommand::Show)
+            PairCommand::Transport(TransportCommand::List)
         );
 
         let Action::Pair(action) = parse_with_env(
@@ -735,6 +836,7 @@ mod tests {
                 "pair",
                 "transport",
                 "direct",
+                "--enable",
                 "--advertise",
                 "box.example.com",
                 "--advertise",
@@ -748,6 +850,7 @@ mod tests {
         assert_eq!(
             action.command,
             PairCommand::Transport(TransportCommand::Direct {
+                enable: Some(true),
                 advertise: vec!["box.example.com".into(), "100.64.0.8".into()],
             })
         );
@@ -757,22 +860,28 @@ mod tests {
                 "morino-daemon",
                 "pair",
                 "transport",
-                "relay",
+                "add",
                 "--url",
                 "https://relay.example.com",
+                "--relay-only",
                 "--secret-stdin",
             ],
             None,
         )
         .unwrap() else {
-            panic!("expected transport relay default provider");
+            panic!("expected transport add default provider");
         };
         assert_eq!(
             action.command,
-            PairCommand::Transport(TransportCommand::Relay {
+            PairCommand::Transport(TransportCommand::Add {
                 provider: "morino".into(),
                 url: Some("https://relay.example.com".into()),
+                public_url: None,
                 secret_stdin: true,
+                relay_only: true,
+                hostname: None,
+                tailnet: None,
+                label: None,
             })
         );
 
@@ -781,24 +890,25 @@ mod tests {
                 "morino-daemon",
                 "pair",
                 "transport",
-                "relay",
-                "--provider",
-                "cloudflare",
-                "--url",
-                "https://relay.example.com",
-                "--secret-stdin",
+                "update",
+                "--endpoint",
+                "relay-1",
+                "--disable",
+                "--allow-p2p",
             ],
             None,
         )
         .unwrap() else {
-            panic!("expected transport relay");
+            panic!("expected transport update");
         };
         assert_eq!(
             action.command,
-            PairCommand::Transport(TransportCommand::Relay {
-                provider: "cloudflare".into(),
-                url: Some("https://relay.example.com".into()),
-                secret_stdin: true,
+            PairCommand::Transport(TransportCommand::Update {
+                endpoint_id: "relay-1".into(),
+                enable: Some(false),
+                label: None,
+                priority: None,
+                allow_p2p: Some(true),
             })
         );
 
@@ -808,7 +918,7 @@ mod tests {
                     "morino-daemon",
                     "pair",
                     "transport",
-                    "relay",
+                    "add",
                     "--provider",
                     "bad"
                 ],

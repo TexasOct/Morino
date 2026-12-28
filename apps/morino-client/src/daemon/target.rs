@@ -29,7 +29,7 @@ pub(crate) enum DaemonTarget {
         device_id: String,
         expected_backend: Option<String>,
         credentials_directory: PathBuf,
-        relay_address: Option<String>,
+        user_override: Option<super::DirectEndpointOverride>,
     },
     #[cfg(test)]
     Connector(Arc<dyn crate::ipc::BusinessConnector>),
@@ -98,29 +98,19 @@ impl DaemonTarget {
                 server_pin,
                 device_id,
                 endpoints,
+                user_override,
             } => {
-                let list = if *port == 0 {
-                    Vec::new()
-                } else {
-                    let mut list = Vec::with_capacity(endpoints.len() + 1);
+                let mut list = Vec::with_capacity(endpoints.len() + 1);
+                if *port != 0 {
                     for ep in endpoints {
                         if !ep.trim().is_empty() && !list.contains(ep) {
                             list.push(ep.clone());
                         }
                     }
-                    if !host.trim().is_empty() && !list.contains(host) {
+                    if !host.trim().is_empty() && host != "relay" && !list.contains(host) {
                         list.push(host.clone());
                     }
-                    list
-                };
-                let relay_address = if *port == 0 {
-                    crate::daemon::credentials::relay_address_for_device(
-                        credentials_directory,
-                        device_id,
-                    )
-                } else {
-                    None
-                };
+                }
                 Ok(Self::PairedTls {
                     endpoints: list,
                     port: *port,
@@ -128,7 +118,7 @@ impl DaemonTarget {
                     device_id: device_id.clone(),
                     expected_backend,
                     credentials_directory: credentials_directory.to_path_buf(),
-                    relay_address,
+                    user_override: user_override.clone(),
                 })
             }
             endpoint if endpoint.remote_tcp().is_some() => {
@@ -173,17 +163,22 @@ impl DaemonTarget {
                 endpoints,
                 port,
                 device_id,
-                relay_address,
+                user_override,
                 ..
-            } => DaemonEndpointSummary::PairedTls {
-                host: if *port == 0 {
-                    relay_address.clone().unwrap_or_default()
+            } => {
+                let (host, display_port) = if let Some(ov) = user_override {
+                    (ov.host.clone(), ov.port)
+                } else if *port != 0 {
+                    (endpoints.first().cloned().unwrap_or_default(), *port)
                 } else {
-                    endpoints.first().cloned().unwrap_or_default()
-                },
-                port: *port,
-                device_id: device_id.clone(),
-            },
+                    (String::new(), 0)
+                };
+                DaemonEndpointSummary::PairedTls {
+                    host,
+                    port: display_port,
+                    device_id: device_id.clone(),
+                }
+            }
             #[cfg(test)]
             Self::Connector(_) => DaemonEndpointSummary::Unix {
                 socket: PathBuf::new(),

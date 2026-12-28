@@ -12,22 +12,30 @@ use tokio::task::JoinHandle;
 
 use super::{commands::DialReply, registry_cache::CachedRegistry};
 use crate::{
-    daemon::{DaemonTarget, ProfileEndpoint, ProfileError, ProfileRecord},
+    daemon::{
+        DaemonTarget, ProfileEndpoint, ProfileError, ProfileRecord,
+        dial::UpstreamAuthHint,
+    },
     runtime::workspace::backend::BackendOwner,
 };
 
 pub(super) struct SecondaryDaemon {
     pub(super) record: ProfileRecord,
     pub(super) owner: Option<BackendOwner>,
-    pub(super) relay_address: Option<String>,
     pub(super) cached: CachedRegistry,
     pub(super) hostname: Option<String>,
+    pub(super) app_version: Option<String>,
+    pub(super) install_mode: Option<String>,
+    pub(super) can_upgrade: bool,
+    pub(super) update_channel: Option<String>,
+    pub(super) upstream_auth: Option<UpstreamAuthHint>,
     pub(super) connected: bool,
     pub(super) link_health: Option<LinkHealthSnapshot>,
     pub(super) wake_verified_seq: u64,
     pub(super) reconnect: ReconnectState,
     pub(super) error: Option<String>,
     pub(super) explicitly_disconnected: bool,
+    pub(super) lan_promote_at: Option<Instant>,
 }
 
 impl SecondaryDaemon {
@@ -39,15 +47,6 @@ impl SecondaryDaemon {
         let owner = DaemonTarget::from_profile_record_in(&record, credentials_directory)
             .ok()
             .map(|target| BackendOwner::new_target(target, client_directory.to_path_buf()));
-        let relay_address = match &record.configuration.endpoint {
-            ProfileEndpoint::PairedTls {
-                port: 0, device_id, ..
-            } => crate::daemon::credentials::relay_address_for_device(
-                credentials_directory,
-                device_id,
-            ),
-            _ => None,
-        };
         let error = if record.configuration.endpoint.is_unsupported() {
             Some(ProfileError::Unsupported.to_string())
         } else if record.expected_backend.is_none() {
@@ -61,28 +60,37 @@ impl SecondaryDaemon {
         Self {
             record,
             owner,
-            relay_address,
             cached: CachedRegistry::default(),
             hostname: None,
+            app_version: None,
+            install_mode: None,
+            can_upgrade: false,
+            update_channel: None,
+            upstream_auth: None,
             connected: false,
             link_health: None,
             wake_verified_seq: 0,
             reconnect: ReconnectState::default(),
             error,
             explicitly_disconnected: false,
+            lan_promote_at: None,
         }
     }
 
-    pub(super) fn refresh_relay_address(&mut self, credentials_directory: &Path) {
-        self.relay_address = match &self.record.configuration.endpoint {
-            ProfileEndpoint::PairedTls {
-                port: 0, device_id, ..
-            } => crate::daemon::credentials::relay_address_for_device(
-                credentials_directory,
-                device_id,
-            ),
-            _ => None,
+    pub(super) fn capture_bootstrap_info(&mut self, owner: &BackendOwner) {
+        let Ok(control) = owner.control() else {
+            return;
         };
+        let bootstrap = control.bootstrap();
+        let info = &bootstrap.host_info;
+        if !info.app_version.is_empty() {
+            self.app_version = Some(info.app_version.clone());
+            self.install_mode = Some(format_install_mode(info.install_mode));
+            self.can_upgrade = info.can_upgrade;
+            self.update_channel = Some(format_update_channel(info.channel));
+        } else if let Some(version) = control.client().server().app_version.clone() {
+            self.app_version = Some(version);
+        }
     }
 
     pub(super) fn backend_id(&self) -> Option<&BackendId> {
@@ -106,16 +114,20 @@ impl SecondaryDaemon {
                 host,
                 port,
                 device_id,
+                user_override,
                 ..
-            } => snapshot::DaemonEndpointSummary::PairedTls {
-                host: if *port == 0 {
-                    self.relay_address.clone().unwrap_or_else(|| host.clone())
+            } => {
+                let (display_host, display_port) = if let Some(ov) = user_override {
+                    (ov.host.clone(), ov.port)
                 } else {
-                    host.clone()
-                },
-                port: *port,
-                device_id: device_id.clone(),
-            },
+                    (host.clone(), *port)
+                };
+                snapshot::DaemonEndpointSummary::PairedTls {
+                    host: display_host,
+                    port: display_port,
+                    device_id: device_id.clone(),
+                }
+            }
             endpoint @ ProfileEndpoint::Url { .. } => {
                 let (_, host, port) = endpoint
                     .remote_tcp()
@@ -157,6 +169,20 @@ impl SecondaryDaemon {
             link_health: self.link_health,
             reconnect: self.reconnect.snapshot(),
             error: self.error.clone(),
+            color: self.record.color.as_ref().map(|c| c.as_str().to_owned()),
+            app_version: self.app_version.clone(),
+            install_mode: self.install_mode.clone(),
+            can_upgrade: self.can_upgrade,
+            update_channel: self.update_channel.clone(),
+            upstream_auth_endpoint_id: self
+                .upstream_auth
+                .as_ref()
+                .map(|h| h.endpoint_id.clone()),
+            upstream_auth_label: self
+                .upstream_auth
+                .as_ref()
+                .map(|h| h.network_label.clone()),
+            upstream_auth_url: self.upstream_auth.as_ref().map(|h| h.auth_url.clone()),
             registry_version: self.cached.version.clone(),
             projects: self.cached.projects.clone(),
             workspaces: self.cached.workspaces.clone(),
@@ -169,6 +195,7 @@ impl SecondaryDaemon {
         }
         self.connected = false;
         self.link_health = None;
+        self.lan_promote_at = None;
         self.cached.clear_authority();
         self.reconnect.clear();
         self.explicitly_disconnected = explicit;
@@ -184,6 +211,7 @@ impl SecondaryDaemon {
         self.connected = false;
         self.cached.mark_members_stale();
         self.link_health = None;
+        self.lan_promote_at = None;
         self.wake_verified_seq = 0;
         self.reconnect.clear();
         self.reconnect.set_suspended(true);
@@ -195,6 +223,7 @@ impl SecondaryDaemon {
         }
         self.connected = false;
         self.cached.mark_members_stale();
+        self.lan_promote_at = None;
         self.link_health = Some(LinkHealthSnapshot {
             health: LinkHealth::Closed,
             consecutive_misses: self.link_health.map_or(0, |h| h.consecutive_misses),
@@ -209,6 +238,27 @@ impl SecondaryDaemon {
             self.reconnect.schedule_keepalive(Instant::now());
         }
     }
+}
+
+pub(super) fn format_install_mode(mode: morino_wire::host_update::WireHostInstallMode) -> String {
+    use morino_wire::host_update::WireHostInstallMode;
+    match mode {
+        WireHostInstallMode::BundledDesktop => "bundled_desktop",
+        WireHostInstallMode::StandaloneSupervised => "standalone_supervised",
+        WireHostInstallMode::StandaloneUnsupervised => "standalone_unsupervised",
+        WireHostInstallMode::Container => "container",
+        WireHostInstallMode::External => "external",
+    }
+    .to_owned()
+}
+
+pub(super) fn format_update_channel(channel: morino_wire::catalog::WireUpdateChannel) -> String {
+    use morino_wire::catalog::WireUpdateChannel;
+    match channel {
+        WireUpdateChannel::Stable => "stable",
+        WireUpdateChannel::Nightly => "nightly",
+    }
+    .to_owned()
 }
 
 #[derive(Default)]

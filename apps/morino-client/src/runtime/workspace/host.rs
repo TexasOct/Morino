@@ -356,75 +356,83 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             change,
             reply,
         } = action;
-        let outcome = (|| {
-            let control = self.daemons.control_for_service(&self.backend, &service)?;
-            let lane = control.registry_client_at(&service).map_err(detail)?;
-            let mutation = match change {
-                HostChange::Name(name) => {
-                    registry::set_host_name(lane.requests(), &service, version, name)
-                        .map_err(|error| error.to_string())
-                }
-                HostChange::ProjectArchived { project, archived } => {
-                    registry::set_project_archived(
-                        lane.requests(),
-                        &service,
-                        project.as_path(),
-                        version,
-                        archived,
-                    )
-                    .map_err(|error| error.to_string())
-                }
-                HostChange::ProjectName { project, name } => lane
-                    .registry_command(&Command::RenameProject {
-                        backend: service.backend.clone(),
-                        project,
-                        expected_generation: version.generation,
-                        expected_revision: version.revision,
-                        name,
-                    })
-                    .map(|_| ())
-                    .map_err(detail),
-                HostChange::RegisterProject(root) => lane
-                    .validate_project(&root)
-                    .map_err(detail)
-                    .and_then(|project| {
-                        lane.register_project(
-                            project.id.as_path(),
-                            project.display_name,
-                            project.description,
-                        )
-                        .map(|_| ())
-                        .map_err(detail)
-                    }),
-            };
-            let mut registry = control.registry_snapshot_at(&service);
-            for _ in 0..4 {
-                if !matches!(&registry, Err(crate::ipc::RemoteError::Operation(error)) if error.code == ErrorCode::Busy)
-                    || self.stop.load(Ordering::Acquire)
-                {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(15));
-                registry = control.registry_snapshot_at(&service);
+        let control = match self.daemons.control_for_service(&self.backend, &service) {
+            Ok(control) => control.clone(),
+            Err(error) => {
+                let _ = reply.try_send(Err(error.to_owned()));
+                return;
             }
-            match registry {
-                Ok(registry) => {
-                    if self.daemons.update_registry_for(&service, &registry)
-                        && self.model.registry_service.as_ref() == Some(&service)
-                    {
-                        self.model.registry(&service.backend, &registry);
+        };
+        let stop = self.stop.clone();
+        let on_refresh = self.daemons.registry_refresh_callback();
+        let ui_wake = self.ui_wake.clone();
+        async_runtime::spawn_blocking(move || {
+            let outcome = (|| {
+                let lane = control.registry_client_at(&service).map_err(detail)?;
+                let mutation = match change {
+                    HostChange::Name(name) => {
+                        registry::set_host_name(lane.requests(), &service, version, name)
+                            .map_err(|error| error.to_string())
                     }
-                    mutation
+                    HostChange::ProjectArchived { project, archived } => {
+                        registry::set_project_archived(
+                            lane.requests(),
+                            &service,
+                            project.as_path(),
+                            version,
+                            archived,
+                        )
+                        .map_err(|error| error.to_string())
+                    }
+                    HostChange::ProjectName { project, name } => lane
+                        .registry_command(&Command::RenameProject {
+                            backend: service.backend.clone(),
+                            project,
+                            expected_generation: version.generation,
+                            expected_revision: version.revision,
+                            name,
+                        })
+                        .map(|_| ())
+                        .map_err(detail),
+                    HostChange::RegisterProject(root) => lane
+                        .validate_project(&root)
+                        .map_err(detail)
+                        .and_then(|project| {
+                            lane.register_project(
+                                project.id.as_path(),
+                                project.display_name,
+                                project.description,
+                            )
+                            .map(|_| ())
+                            .map_err(detail)
+                        }),
+                };
+                let mut registry = control.registry_snapshot_at(&service);
+                for _ in 0..4 {
+                    if !matches!(&registry, Err(crate::ipc::RemoteError::Operation(error)) if error.code == ErrorCode::Busy)
+                        || stop.load(Ordering::Acquire)
+                    {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                    registry = control.registry_snapshot_at(&service);
                 }
-                Err(error) => mutation.and_then(|()| {
-                    Err(format!(
-                        "Saved, but could not refresh this host: {}",
-                        detail(error)
-                    ))
-                }),
-            }
-        })();
-        let _ = reply.try_send(outcome);
+                match registry {
+                    Ok(registry) => {
+                        on_refresh(service, registry);
+                        ui_wake.notify_one();
+                        mutation
+                    }
+                    Err(error) => mutation.and_then(|()| {
+                        Err(format!(
+                            "Saved, but could not refresh this host: {}",
+                            detail(error)
+                        ))
+                    }),
+                }
+            })();
+            let _ = reply.try_send(outcome);
+        });
     }
 
     fn local_tls(&self, action: LocalTlsAction) {
@@ -441,56 +449,131 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
     }
 
     fn pairing(&self, action: PairingAction) {
-        let control = self
+        let control = match self
             .daemons
             .pairing_control_at(&self.backend, &action.service)
-            .map_err(detail);
-        match action.request {
+        {
+            Ok(control) => control.clone(),
+            Err(error) => {
+                let msg = error.to_owned();
+                match action.request {
+                    PairingRequest::Begin(reply) => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::Status(reply) => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::Decide { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::Cancel(reply) => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::Revoke { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::TransportsGet(reply) => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::TransportDirectSet { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::TransportUpsert { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::TransportUpdate { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::TransportRemove { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::HostUpdateStatus(reply) => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::HostUpdateCheck(reply) => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                    PairingRequest::HostUpdateApply { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                }
+                return;
+            }
+        };
+        let service = action.service;
+        async_runtime::spawn_blocking(move || match action.request {
             PairingRequest::Begin(reply) => {
-                let _ = reply.try_send(
-                    control.and_then(|c| c.pairing_begin(&action.service).map_err(detail)),
-                );
+                let _ = reply.try_send(control.pairing_begin(&service).map_err(detail));
             }
             PairingRequest::Status(reply) => {
-                let _ = reply.try_send(
-                    control.and_then(|c| c.pairing_status(&action.service).map_err(detail)),
-                );
+                let _ = reply.try_send(control.pairing_status(&service).map_err(detail));
             }
             PairingRequest::Decide {
                 request_id,
                 approve,
                 reply,
             } => {
-                let _ = reply.try_send(control.and_then(|c| {
-                    c.pairing_decide(&action.service, request_id, approve)
-                        .map_err(detail)
-                }));
-            }
-            PairingRequest::Cancel(reply) => {
                 let _ = reply.try_send(
-                    control.and_then(|c| c.pairing_cancel(&action.service).map_err(detail)),
+                    control
+                        .pairing_decide(&service, request_id, approve)
+                        .map_err(detail),
                 );
             }
+            PairingRequest::Cancel(reply) => {
+                let _ = reply.try_send(control.pairing_cancel(&service).map_err(detail));
+            }
             PairingRequest::Revoke { device_id, reply } => {
-                let _ = reply
-                    .try_send(control.and_then(|c| {
-                        c.pairing_revoke(&action.service, device_id).map_err(detail)
-                    }));
+                let _ = reply.try_send(
+                    control
+                        .pairing_revoke(&service, device_id)
+                        .map_err(detail),
+                );
             }
-            PairingRequest::TransportGet(reply) => {
-                let _ =
-                    reply
-                        .try_send(control.and_then(|c| {
-                            c.pairing_transport_get(&action.service).map_err(detail)
-                        }));
+            PairingRequest::TransportsGet(reply) => {
+                let _ = reply.try_send(control.transports_get(&service).map_err(detail));
             }
-            PairingRequest::TransportSet { request, reply } => {
-                let _ = reply.try_send(control.and_then(|c| {
-                    c.pairing_transport_set(&action.service, request)
-                        .map_err(detail)
-                }));
+            PairingRequest::TransportDirectSet { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .transport_direct_set(&service, request)
+                        .map_err(detail),
+                );
             }
-        }
+            PairingRequest::TransportUpsert { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .transport_upsert(&service, request)
+                        .map_err(detail),
+                );
+            }
+            PairingRequest::TransportUpdate { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .transport_update(&service, request)
+                        .map_err(detail),
+                );
+            }
+            PairingRequest::TransportRemove { endpoint_id, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .transport_remove(&service, endpoint_id)
+                        .map_err(detail),
+                );
+            }
+            PairingRequest::HostUpdateStatus(reply) => {
+                let _ = reply.try_send(control.host_update_status(&service).map_err(detail));
+            }
+            PairingRequest::HostUpdateCheck(reply) => {
+                let _ = reply.try_send(control.host_update_check(&service).map_err(detail));
+            }
+            PairingRequest::HostUpdateApply { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_update_apply(&service, request)
+                        .map_err(detail),
+                );
+            }
+        });
     }
 
     fn host_paths(&self, action: HostPathsAction) {

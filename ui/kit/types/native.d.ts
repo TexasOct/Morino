@@ -23,7 +23,7 @@ declare module "morino-ui-kit/native" {
   export type IconButtonTone = "default" | "muted" | "danger";
 
   /** Semantic icon names supported by the shared Rust icon registry (including aliases). */
-  export type IconName = "alert-circle" | "archive" | "arrow-left" | "arrow-up" | "bot" | "brain" | "check" | "arrows-maximize" | "browser" | "chevron-down" | "chevron-left" | "chevron-right" | "close" | "circle-x" | "columns-2" | "ellipsis" | "external-link" | "layout-dashboard" | "link" | "loader-circle" | "maximize" | "message-square" | "minimize" | "minus" | "panel-right-open" | "refresh-cw" | "replace" | "rows-2" | "copy" | "corner-down-left" | "dots" | "files" | "folder" | "folder-open" | "folder-plus" | "git" | "git-branch" | "globe" | "inbox" | "info-circle" | "list" | "message" | "moon" | "palette" | "panel-left" | "panel-left-fill" | "panel-right" | "panel-right-fill" | "paperclip" | "plus" | "refresh" | "search" | "server" | "settings" | "settings-2" | "square-terminal" | "stack" | "sun" | "case-sensitive" | "circle-check" | "code" | "grip-vertical" | "info" | "keyboard" | "undo-2" | "unlink" | "worktree" | "circle-gauge" | "circle-check-big" | "triangle-alert" | "pencil" | "trash" | "terminal" | "arrow-down" | "arrow-right" | "calendar" | "chevron-up" | "chevrons-up-down" | "clock" | "cloud" | "file" | "file-text" | "fold" | "git-all" | "git-commit" | "layers" | "panel-left-close" | "panel-left-open" | "panel-right-close" | "space" | "tag" | "unfold" | "user" | "window-close" | "window-maximize" | "window-minimize" | "window-restore" | "wrap-text";
+  export type IconName = "alert-circle" | "archive" | "arrow-left" | "arrow-up" | "bot" | "brain" | "check" | "arrows-maximize" | "browser" | "chevron-down" | "chevron-left" | "chevron-right" | "close" | "circle-x" | "columns-2" | "ellipsis" | "external-link" | "layout-dashboard" | "link" | "loader-circle" | "maximize" | "message-square" | "minimize" | "minus" | "panel-right-open" | "refresh-cw" | "replace" | "rows-2" | "copy" | "corner-down-left" | "dots" | "files" | "folder" | "folder-open" | "folder-plus" | "git" | "git-branch" | "globe" | "inbox" | "info-circle" | "list" | "message" | "moon" | "palette" | "panel-left" | "panel-left-fill" | "panel-right" | "panel-right-fill" | "paperclip" | "plus" | "refresh" | "search" | "server" | "settings" | "settings-2" | "square-terminal" | "stack" | "sun" | "case-sensitive" | "circle-check" | "code" | "grip-vertical" | "info" | "key" | "keyboard" | "undo-2" | "unlink" | "worktree" | "circle-gauge" | "circle-check-big" | "triangle-alert" | "pencil" | "trash" | "terminal" | "arrow-down" | "arrow-right" | "calendar" | "chevron-up" | "chevrons-up-down" | "clock" | "cloud" | "file" | "file-text" | "fold" | "git-all" | "git-commit" | "layers" | "panel-left-close" | "panel-left-open" | "panel-right-close" | "shield" | "signal" | "space" | "tag" | "tailscale" | "unfold" | "user" | "wifi" | "window-close" | "window-maximize" | "window-minimize" | "window-restore" | "wrap-text";
 
   /** Layout geometry and breakpoint constants mirrored from `ui/kit/src/design.rs`. */
   export interface LayoutTokens {
@@ -464,7 +464,7 @@ declare module "morino-ui-kit/native" {
     size?: number;
   }
 
-  /** Official multi-color agent brand SVG mark, falling back to the `bot` icon. */
+  /** Official agent brand SVG mark, falling back to the `bot` icon. Monochrome marks resolve `currentColor` to the reactive text color across light/dark modes while multi-color marks preserve their authored fills. */
   export const AgentIcon: ((props: AgentIconProps) => JSX.Element);
 
   export interface BadgeProps extends ComponentHostProps {
@@ -570,7 +570,7 @@ declare module "morino-ui-kit/native" {
     name: IconName;
     /** Square icon size in logical points. */
     size?: number;
-    /** Optional tint color override (defaults to foreground text color). */
+    /** Optional tint color override (defaults to the unified icon color). */
     tintColor?: string | null;
   }
 
@@ -638,7 +638,7 @@ declare module "morino-ui-kit/native" {
     name?: IconName;
     /** Square spinner size in logical points. */
     size?: number;
-    /** Optional tint color override (defaults to muted ink). */
+    /** Optional tint color override (defaults to the unified icon color). */
     tintColor?: string | null;
   }
 
@@ -656,6 +656,20 @@ declare module "morino-ui-kit/native" {
 
   /** Small semantic status dot with subtle breathing pulse while running. */
   export const StatusDot: ((props: StatusDotProps) => JSX.Element);
+
+  export interface SwitchProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
+    /** Controlled on/off state. */
+    checked: boolean;
+    /** Whether the switch ignores interaction. */
+    disabled?: boolean;
+    /** Accessibility label describing the toggled setting. */
+    accessibilityLabel?: string | null;
+    /** Requested checked state after user activation. */
+    onChange?: (event: { value: boolean }) => void;
+  }
+
+  /** Shared native pill toggle switch wrapping `nsh_base::switch()` and Morino tokens. */
+  export const Switch: ((props: SwitchProps) => JSX.Element);
 
   export interface WaveDotsProps extends ComponentHostProps {
     /** Diameter of each wave dot in logical points. */

@@ -7,6 +7,7 @@
 //! its own adapter file instead of spreading `cfg` arms through shared code.
 
 pub(crate) mod app;
+pub(crate) mod bonjour;
 pub(crate) mod host;
 pub(crate) mod material;
 pub(crate) mod power;

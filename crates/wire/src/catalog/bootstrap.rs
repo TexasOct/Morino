@@ -9,8 +9,18 @@ use super::{COMMAND_CATALOG, QUERY_CATALOG, operations::check};
 use crate::{
     MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
     error::WireBackendError,
+    host_update::WireHostAppInfo,
     ids::{WireBackendId, WireServiceId},
 };
+
+/// Release update channel reported by a host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireUpdateChannel {
+    #[default]
+    Stable,
+    Nightly,
+}
 
 /// Capabilities the daemon actually serves.
 ///
@@ -146,6 +156,10 @@ pub struct WireBootstrap {
     pub can_manage_host: bool,
     #[serde(default)]
     pub can_manage_pairing: bool,
+    #[serde(default)]
+    pub route_revision: u64,
+    #[serde(default)]
+    pub host_info: WireHostAppInfo,
 }
 
 impl WireBootstrap {

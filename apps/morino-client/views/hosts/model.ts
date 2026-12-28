@@ -4,6 +4,84 @@ export type HostPhase = "connected" | "syncing" | "connecting" | "reconnecting" 
 export type HostTone = "done" | "running" | "error" | "idle";
 export type LatencyTone = "done" | "warning" | "error" | "idle";
 
+export interface HostColorPreset {
+  key: "green" | "blue" | "amber" | "cyan" | "violet" | "rose";
+  labelKey: string;
+  lightHex: string;
+  darkHex: string;
+}
+
+/** Semantic host identification palette sourced from `apps/morino-client/theme.json`. */
+export const HOST_COLOR_PRESETS: readonly HostColorPreset[] = [
+  { key: "green", labelKey: "navigator-host-color-green", lightHex: "#1a7f49", darkHex: "#45c985" },
+  { key: "blue", labelKey: "navigator-host-color-blue", lightHex: "#32649c", darkHex: "#8db6e2" },
+  { key: "amber", labelKey: "navigator-host-color-amber", lightHex: "#975a26", darkHex: "#e1ad78" },
+  { key: "cyan", labelKey: "navigator-host-color-cyan", lightHex: "#287482", darkHex: "#7cc6ce" },
+  { key: "violet", labelKey: "navigator-host-color-violet", lightHex: "#704b9e", darkHex: "#bb9ce3" },
+  { key: "rose", labelKey: "navigator-host-color-rose", lightHex: "#974b70", darkHex: "#d9a0bc" },
+] as const;
+
+export function normalizeHex(raw: string | null | undefined): string | null {
+  const cleaned = String(raw ?? "").trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+    return `#${cleaned.split("").map((c) => c + c).join("").toLowerCase()}`;
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+    return `#${cleaned.toLowerCase()}`;
+  }
+  return null;
+}
+
+export function contrastCheckColor(hex: string): string {
+  const norm = normalizeHex(hex) ?? "#32649c";
+  const value = Number.parseInt(norm.slice(1), 16);
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  const lin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return lum > 0.45 ? "#1c1c1e" : "#ffffff";
+}
+
+export function hostColorPresetHex(key: HostColorPreset["key"], isDark: boolean): string {
+  const preset = HOST_COLOR_PRESETS.find((item) => item.key === key) ?? HOST_COLOR_PRESETS[1]!;
+  return isDark ? preset.darkHex : preset.lightHex;
+}
+
+/**
+ * Resolves a stored host color (`"preset:<key>"`, `"<key>"`, or `"#RRGGBB"`)
+ * to a concrete CSS hex string adapted for light/dark appearance.
+ */
+export function resolveHostDotColor(
+  color: string | null | undefined,
+  hostIndex = 0,
+  isDark = false,
+): string {
+  const raw = String(color ?? "").trim().toLowerCase();
+  if (raw.startsWith("preset:")) {
+    const key = raw.slice("preset:".length);
+    const match = HOST_COLOR_PRESETS.find((item) => item.key === key);
+    if (match) return isDark ? match.darkHex : match.lightHex;
+  }
+  const directPreset = HOST_COLOR_PRESETS.find((item) => item.key === raw);
+  if (directPreset) return isDark ? directPreset.darkHex : directPreset.lightHex;
+  const hex = normalizeHex(raw);
+  if (hex) return hex;
+  const normalizedIdx = Number.isFinite(hostIndex) && hostIndex >= 0 ? Math.floor(hostIndex) : 0;
+  const fallback = HOST_COLOR_PRESETS[normalizedIdx % HOST_COLOR_PRESETS.length]!;
+  return isDark ? fallback.darkHex : fallback.lightHex;
+}
+
+export function presetKeyFromStoredColor(color: string | null | undefined): HostColorPreset["key"] | null {
+  const raw = String(color ?? "").trim().toLowerCase();
+  const candidate = raw.startsWith("preset:") ? raw.slice("preset:".length) : raw;
+  const match = HOST_COLOR_PRESETS.find((item) => item.key === candidate);
+  return match ? match.key : null;
+}
+
 export function hasLatency(ms: number | null | undefined): ms is number {
   return typeof ms === "number" && Number.isFinite(ms) && ms >= 0;
 }
@@ -35,6 +113,20 @@ export function latencyToneTextClass(tone: LatencyTone): string {
   }
 }
 
+export function latencyToneToken(tone: LatencyTone): "status-done" | "status-warning" | "status-error" | "icon" {
+  switch (tone) {
+    case "done":
+      return "status-done";
+    case "warning":
+      return "status-warning";
+    case "error":
+      return "status-error";
+    case "idle":
+    default:
+      return "icon";
+  }
+}
+
 export interface HostMenuEntry {
   key: string;
   label: string;
@@ -57,6 +149,7 @@ export interface PairingSession {
   pin: string;
   hostName: string;
   expiresInSecs: number;
+  bootstrapRelays: string[];
 }
 
 export interface PendingPair {
@@ -68,13 +161,11 @@ export interface PendingPair {
 export interface PairedDevice {
   deviceId: string;
   deviceName: string;
-  fingerprint: string;
   pairedAtUnix: number;
   connected: boolean;
 }
 
-export type TransportMode = "direct" | "relay";
-export type RelayProviderKind = "cloudflare_worker" | "tailscale";
+export type RelayProviderKind = "morino_relay" | "tailscale";
 
 export type RelayStatus =
   | { state: "disabled" }
@@ -84,43 +175,97 @@ export type RelayStatus =
   | { state: "reconnecting"; attempt: number; lastError: string | null }
   | { state: "error"; message: string };
 
-export interface RelayProviderAvailability {
-  kind: RelayProviderKind;
-  available: boolean;
-  reason: string | null;
+export type StandbyPolicy =
+  | { mode: "auto" }
+  | { mode: "disabled" }
+  | { mode: "custom"; cap: number };
+
+export interface DirectTransportSnapshot {
+  enabled: boolean;
+  listeningPort: number | null;
+  endpoints: string[];
+  advertiseHosts: string[];
+  managedByEnv: boolean;
+  discoveryActive: boolean;
+  discoveryMdns: boolean;
+  discoveryUdpPort: number;
 }
 
-export interface TransportSnapshot {
-  mode: TransportMode;
-  direct: {
-    listeningPort: number | null;
-    endpoints: string[];
-    advertiseHosts: string[];
-    managedByEnv: boolean;
-  };
-  relay: {
-    provider: RelayProviderKind | null;
-    url: string | null;
-    secretConfigured: boolean;
-    managedByEnv: boolean;
-    status: RelayStatus;
-  };
-  availableProviders: RelayProviderAvailability[];
+export interface HostTransportEntryStatus {
+  id: string;
+  canonicalKeyShort: string;
+  label: string;
+  provider: RelayProviderKind;
+  enabled: boolean;
+  allowP2p: boolean;
+  priority: number;
+  standbyPolicy: StandbyPolicy;
+  standbyCap: number;
+  managedByEnv: boolean;
+  secretConfigured: boolean;
+  url: string | null;
+  publicUrl: string | null;
+  hostname: string | null;
+  tailnetId: string | null;
+  needsHostAuth: boolean;
+  hostAuthUrl: string | null;
+  enrollmentKind: "implicit" | "upstream_auth";
+  enrollmentLabel: string | null;
+  enrollmentUrl: string | null;
+  status: RelayStatus;
 }
 
-export interface TransportEnvelope {
+export interface HostTransportsSnapshot {
+  routeRevision: number;
+  direct: DirectTransportSnapshot;
+  transports: HostTransportEntryStatus[];
+  pairedDeviceCount: number;
+}
+
+export interface TransportsEnvelope {
   ok: boolean;
   error: string | null;
-  transport: TransportSnapshot | null;
-  synced: boolean;
-  syncError: string | null;
+  transports: HostTransportsSnapshot | null;
+}
+
+export interface TransportUpsertEnvelope {
+  ok: boolean;
+  error: string | null;
+  endpointId: string | null;
+  reused: boolean;
+  transports: HostTransportsSnapshot | null;
+}
+
+export type HostUpdateState =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "up_to_date" }
+  | { state: "available"; latestVersion: string; releaseNotes: string | null }
+  | { state: "downloading"; latestVersion: string; downloadedBytes: number; totalBytes: number | null }
+  | { state: "installing"; latestVersion: string }
+  | { state: "restarting"; latestVersion: string }
+  | { state: "failed"; message: string };
+
+export interface HostUpdateSnapshot {
+  currentVersion: string;
+  channel: string;
+  target: string;
+  installMode: string;
+  canUpgrade: boolean;
+  state: HostUpdateState;
+  lastCheckedAtUnix: number | null;
+}
+
+export interface HostUpdateEnvelope {
+  ok: boolean;
+  error: string | null;
+  update: HostUpdateSnapshot | null;
 }
 
 export interface PairingStatus {
   active: PairingSession | null;
   pending: PendingPair | null;
   devices: PairedDevice[];
-  transport: TransportSnapshot | null;
 }
 
 export interface PairingEnvelope {
@@ -165,7 +310,7 @@ export function hostPhaseLabelKey(phase: string): string {
   }
 }
 
-/** Rust `hosts/details.rs::phase_message` keys for Host Selector Menu & Host Manager. */
+/** Rust `hosts/details.rs::phase_message` keys for Host Selector Menu & tooltips. */
 export function hostMenuPhaseLabelKey(phase: string): string {
   switch (phase) {
     case "connected": return "navigator-host-online";
@@ -178,11 +323,52 @@ export function hostMenuPhaseLabelKey(phase: string): string {
   }
 }
 
+export function hostStatusPill(host: HostSummary | null | undefined): {
+  kind: "online" | "auth" | "connecting" | "offline";
+  label: string;
+  tone: "done" | "warning" | "running" | "error" | "muted";
+  dot: boolean;
+} {
+  if (!host) {
+    return { kind: "offline", label: "Offline", tone: "error", dot: true };
+  }
+  if (host.connected) {
+    return { kind: "online", label: "Online", tone: "done", dot: true };
+  }
+  if (host.upstreamAuthEndpointId) {
+    return { kind: "auth", label: "Auth", tone: "warning", dot: false };
+  }
+  if (host.phase === "connecting" || host.phase === "reconnecting" || host.phase === "syncing" || host.connecting) {
+    return {
+      kind: "connecting",
+      label: host.phase === "reconnecting" ? "Reconnecting" : "Connecting",
+      tone: "running",
+      dot: true,
+    };
+  }
+  return { kind: "offline", label: "Offline", tone: "error", dot: true };
+}
+
+export function installModeLabel(mode: string | null | undefined): string {
+  switch (mode) {
+    case "standalone_supervised":
+      return "Hot reload";
+    case "bundled_desktop":
+      return "App restart";
+    case "container":
+      return "Container";
+    default:
+      return "External";
+  }
+}
+
 export function hostMenuEntries(snapshot: WorkspaceBridgeSnapshot): HostMenuEntry[] {
   const hosts = snapshot.hosts ?? [];
   return hosts.map((host: HostSummary) => {
     const phase = normalizePhase(host.phase, host.connected, host.connecting);
-    const workspaces = (snapshot.workspaces ?? []).filter((ws) => ws.hostKey === host.key && !(ws as typeof ws & { archived?: boolean }).archived).length;
+    const workspaces = (snapshot.workspaces ?? []).filter(
+      (ws) => ws.hostKey === host.key && !(ws as typeof ws & { archived?: boolean }).archived,
+    ).length;
     return {
       key: host.key,
       label: host.hostname || host.label,
@@ -248,7 +434,14 @@ function parseSession(raw: unknown): PairingSession | null {
     endpoints: Array.isArray(data.endpoints) ? data.endpoints.filter((item): item is string => typeof item === "string") : [],
     pin: asString(data.pin) ?? "",
     hostName: asString(data.host_name ?? data.hostName) ?? "",
-    expiresInSecs: typeof data.expires_in_secs === "number" ? data.expires_in_secs : (typeof data.expiresInSecs === "number" ? data.expiresInSecs : 0),
+    expiresInSecs: typeof data.expires_in_secs === "number"
+      ? data.expires_in_secs
+      : typeof data.expiresInSecs === "number"
+        ? data.expiresInSecs
+        : 0,
+    bootstrapRelays: Array.isArray(data.bootstrap_relays ?? data.bootstrapRelays)
+      ? ((data.bootstrap_relays ?? data.bootstrapRelays) as unknown[]).filter((item): item is string => typeof item === "string")
+      : [],
   };
 }
 
@@ -290,129 +483,180 @@ function parseRelayStatus(raw: unknown): RelayStatus {
   }
 }
 
-export function parseTransportSnapshot(raw: unknown): TransportSnapshot | null {
+function parseStandbyPolicy(raw: unknown): StandbyPolicy {
+  if (typeof raw !== "object" || raw === null) return { mode: "auto" };
+  const data = raw as Record<string, unknown>;
+  if (data.mode === "disabled") return { mode: "disabled" };
+  if (data.mode === "custom" && typeof data.cap === "number") {
+    return { mode: "custom", cap: data.cap };
+  }
+  return { mode: "auto" };
+}
+
+export function parseHostTransportsSnapshot(raw: unknown): HostTransportsSnapshot | null {
   if (typeof raw !== "object" || raw === null) return null;
   const data = raw as Record<string, unknown>;
-  const mode: TransportMode = data.mode === "relay" ? "relay" : "direct";
   const directRaw = (typeof data.direct === "object" && data.direct !== null
     ? data.direct
     : {}) as Record<string, unknown>;
-  const relayRaw = (typeof data.relay === "object" && data.relay !== null
-    ? data.relay
-    : {}) as Record<string, unknown>;
-  const providerRaw = relayRaw.provider;
-  const provider: RelayProviderKind | null =
-    providerRaw === "cloudflare_worker" || providerRaw === "tailscale"
-      ? providerRaw
-      : null;
-  const providers: RelayProviderAvailability[] = Array.isArray(data.available_providers)
-    ? data.available_providers.flatMap((entry) => {
-        if (typeof entry !== "object" || entry === null) return [];
-        const item = entry as Record<string, unknown>;
-        const kind = item.kind;
-        if (kind !== "cloudflare_worker" && kind !== "tailscale") return [];
+  const transports: HostTransportEntryStatus[] = Array.isArray(data.transports)
+    ? data.transports.flatMap((item) => {
+        if (typeof item !== "object" || item === null) return [];
+        const entry = item as Record<string, unknown>;
+        const id = asString(entry.id);
+        if (!id) return [];
+        const providerRaw = asString(entry.provider);
+        const provider: RelayProviderKind = providerRaw === "tailscale" ? "tailscale" : "morino_relay";
+        const enrollmentRaw = (typeof entry.enrollment === "object" && entry.enrollment !== null
+          ? entry.enrollment
+          : {}) as Record<string, unknown>;
+        const isUpstream = enrollmentRaw.kind === "upstream_auth";
         return [{
-          kind,
-          available: item.available === true,
-          reason: asString(item.reason),
+          id,
+          canonicalKeyShort: asString(entry.canonical_key_short ?? entry.canonicalKeyShort) ?? "",
+          label: asString(entry.label) ?? id,
+          provider,
+          enabled: entry.enabled !== false,
+          allowP2p: entry.allow_p2p !== false,
+          priority: typeof entry.priority === "number" ? entry.priority : 0,
+          standbyPolicy: parseStandbyPolicy(entry.standby_policy ?? entry.standbyPolicy),
+          standbyCap: typeof entry.standby_cap === "number" ? entry.standby_cap : 0,
+          managedByEnv: entry.managed_by_env === true,
+          secretConfigured: entry.secret_configured === true,
+          url: asString(entry.url),
+          publicUrl: asString(entry.public_url ?? entry.publicUrl),
+          hostname: asString(entry.hostname),
+          tailnetId: asString(entry.tailnet_id ?? entry.tailnetId),
+          needsHostAuth: entry.needs_host_auth === true,
+          hostAuthUrl: asString(entry.host_auth_url ?? entry.hostAuthUrl),
+          enrollmentKind: isUpstream ? "upstream_auth" : "implicit",
+          enrollmentLabel: isUpstream ? asString(enrollmentRaw.network_label ?? enrollmentRaw.networkLabel) : null,
+          enrollmentUrl: isUpstream ? asString(enrollmentRaw.upstream_url ?? enrollmentRaw.upstreamUrl) : null,
+          status: parseRelayStatus(entry.status),
         }];
       })
     : [];
   return {
-    mode,
+    routeRevision: typeof data.route_revision === "number" ? data.route_revision : 0,
     direct: {
+      enabled: directRaw.enabled !== false,
       listeningPort: typeof directRaw.listening_port === "number" ? directRaw.listening_port : null,
       endpoints: Array.isArray(directRaw.endpoints)
-        ? directRaw.endpoints.filter((item): item is string => typeof item === "string")
+        ? directRaw.endpoints.filter((ep): ep is string => typeof ep === "string")
         : [],
       advertiseHosts: Array.isArray(directRaw.advertise_hosts)
-        ? directRaw.advertise_hosts.filter((item): item is string => typeof item === "string")
+        ? directRaw.advertise_hosts.filter((ep): ep is string => typeof ep === "string")
         : [],
       managedByEnv: directRaw.managed_by_env === true,
+      discoveryActive: directRaw.discovery_active === true,
+      discoveryMdns: directRaw.discovery_mdns === true,
+      discoveryUdpPort: typeof directRaw.discovery_udp_port === "number" ? directRaw.discovery_udp_port : 47878,
     },
-    relay: {
-      provider,
-      url: asString(relayRaw.url),
-      secretConfigured: relayRaw.secret_configured === true,
-      managedByEnv: relayRaw.managed_by_env === true,
-      status: parseRelayStatus(relayRaw.status),
-    },
-    availableProviders: providers,
+    transports,
+    pairedDeviceCount: typeof data.paired_device_count === "number" ? data.paired_device_count : 0,
   };
 }
 
-export function parseTransportEnvelope(raw: string): TransportEnvelope {
+export function parseTransportsEnvelope(raw: string): TransportsEnvelope {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object") {
-      return { ok: false, error: "invalid transport response", transport: null, synced: false, syncError: null };
+      return { ok: false, error: "Invalid transport response", transports: null };
     }
     return {
       ok: parsed.ok === true,
-      error: typeof parsed.error === "string" ? parsed.error : null,
-      transport: parseTransportSnapshot(parsed.transport),
-      synced: parsed.synced === true,
-      syncError: asString(parsed.syncError),
+      error: asString(parsed.error),
+      transports: parseHostTransportsSnapshot(parsed.transports),
     };
   } catch {
-    return { ok: false, error: "invalid transport response", transport: null, synced: false, syncError: null };
+    return { ok: false, error: "Invalid transport response", transports: null };
   }
 }
 
-export function transportProviderName(kind: RelayProviderKind | null): string {
-  if (kind === "tailscale") return "Tailscale";
-  return "Morino";
+export function parseTransportUpsertEnvelope(raw: string): TransportUpsertEnvelope {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") {
+      return { ok: false, error: "Invalid transport response", endpointId: null, reused: false, transports: null };
+    }
+    return {
+      ok: parsed.ok === true,
+      error: asString(parsed.error),
+      endpointId: asString(parsed.endpointId),
+      reused: parsed.reused === true,
+      transports: parseHostTransportsSnapshot(parsed.transports),
+    };
+  } catch {
+    return { ok: false, error: "Invalid transport response", endpointId: null, reused: false, transports: null };
+  }
 }
 
-export function transportStatusTone(snapshot: TransportSnapshot | null): "done" | "running" | "warning" | "error" | "muted" {
-  if (!snapshot) return "muted";
-  if (snapshot.mode === "direct") {
-    return snapshot.direct.listeningPort !== null ? "done" : "muted";
-  }
-  switch (snapshot.relay.status.state) {
-    case "connected":
-      return "done";
-    case "connecting":
-    case "reconnecting":
-      return "running";
-    case "needs_auth":
-      return "warning";
-    case "error":
-      return "error";
+export function parseHostUpdateSnapshot(raw: unknown): HostUpdateSnapshot | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const stateRaw = (typeof data.state === "object" && data.state !== null
+    ? data.state
+    : {}) as Record<string, unknown>;
+  let state: HostUpdateState = { state: "idle" };
+  switch (stateRaw.state) {
+    case "checking":
+      state = { state: "checking" };
+      break;
+    case "up_to_date":
+      state = { state: "up_to_date" };
+      break;
+    case "available":
+      state = {
+        state: "available",
+        latestVersion: asString(stateRaw.latest_version) ?? "",
+        releaseNotes: asString(stateRaw.release_notes),
+      };
+      break;
+    case "downloading":
+      state = {
+        state: "downloading",
+        latestVersion: asString(stateRaw.latest_version) ?? "",
+        downloadedBytes: typeof stateRaw.downloaded_bytes === "number" ? stateRaw.downloaded_bytes : 0,
+        totalBytes: typeof stateRaw.total_bytes === "number" ? stateRaw.total_bytes : null,
+      };
+      break;
+    case "installing":
+      state = { state: "installing", latestVersion: asString(stateRaw.latest_version) ?? "" };
+      break;
+    case "restarting":
+      state = { state: "restarting", latestVersion: asString(stateRaw.latest_version) ?? "" };
+      break;
+    case "failed":
+      state = { state: "failed", message: asString(stateRaw.message) ?? "" };
+      break;
     default:
-      return "muted";
+      state = { state: "idle" };
+      break;
   }
+  return {
+    currentVersion: asString(data.current_version) ?? "",
+    channel: asString(data.channel) ?? "stable",
+    target: asString(data.target) ?? "",
+    installMode: asString(data.install_mode) ?? "external",
+    canUpgrade: data.can_upgrade === true,
+    state,
+    lastCheckedAtUnix: typeof data.last_checked_at_unix === "number" ? data.last_checked_at_unix : null,
+  };
 }
 
-export function transportSummaryMeta(
-  snapshot: TransportSnapshot | null,
-  translate: (key: string, params?: Record<string, string>) => string,
-): string {
-  if (!snapshot) return "—";
-  if (snapshot.mode === "direct") {
-    const port = snapshot.direct.listeningPort;
-    return port !== null
-      ? `${translate("navigator-transport-mode-direct")} · :${port}`
-      : translate("navigator-transport-mode-direct");
-  }
-  const relay = translate("navigator-transport-mode-relay");
-  switch (snapshot.relay.status.state) {
-    case "connected":
-      return snapshot.relay.provider === "tailscale"
-        ? `${relay} · Tailscale`
-        : `${relay} · ${translate("navigator-transport-status-connected")}`;
-    case "connecting":
-      return `${relay} · ${translate("navigator-transport-status-connecting")}`;
-    case "reconnecting":
-      return `${relay} · ${translate("navigator-transport-status-reconnecting")}`;
-    case "needs_auth":
-      return `${relay} · ${translate("navigator-transport-status-needs-auth")}`;
-    case "error":
-      return `${relay} · ${translate("navigator-transport-status-error")}`;
-    default:
-      return snapshot.relay.provider === "tailscale"
-        ? `${relay} · Tailscale`
-        : relay;
+export function parseHostUpdateEnvelope(raw: string): HostUpdateEnvelope {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") {
+      return { ok: false, error: "Invalid update response", update: null };
+    }
+    return {
+      ok: parsed.ok === true,
+      error: asString(parsed.error),
+      update: parseHostUpdateSnapshot(parsed.update),
+    };
+  } catch {
+    return { ok: false, error: "Invalid update response", update: null };
   }
 }
 
@@ -428,7 +672,6 @@ export function parsePairingStatus(raw: unknown): PairingStatus | null {
         return [{
           deviceId,
           deviceName: asString(entry.device_name ?? entry.deviceName) ?? "",
-          fingerprint: asString(entry.fingerprint) ?? "",
           pairedAtUnix: typeof entry.paired_at_unix === "number" ? entry.paired_at_unix : 0,
           connected: entry.connected === true,
         }];
@@ -438,7 +681,6 @@ export function parsePairingStatus(raw: unknown): PairingStatus | null {
     active: parseSession(data.active),
     pending: parsePending(data.pending),
     devices,
-    transport: parseTransportSnapshot(data.transport),
   };
 }
 
@@ -446,16 +688,16 @@ export function parsePairingEnvelope(raw: string): PairingEnvelope {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object") {
-      return { ok: false, error: "invalid pairing response", session: null, status: null };
+      return { ok: false, error: "Invalid pairing response", session: null, status: null };
     }
     return {
       ok: parsed.ok === true,
-      error: typeof parsed.error === "string" ? parsed.error : null,
+      error: asString(parsed.error),
       session: parseSession(parsed.session),
       status: parsePairingStatus(parsed.status),
     };
   } catch {
-    return { ok: false, error: "invalid pairing response", session: null, status: null };
+    return { ok: false, error: "Invalid pairing response", session: null, status: null };
   }
 }
 
@@ -481,30 +723,51 @@ export function pairingCodeMatches(input: string, expected: string): boolean {
   return a.length > 0 && a === b;
 }
 
-const HOST_DOT_CLASSES = [
-  "bg-status-done",
-  "bg-status-running",
-  "bg-status-warning",
-  "bg-primary",
-  "bg-status-error",
-] as const;
-
-const HOST_DOT_TOKENS = [
-  "status-done",
-  "status-running",
-  "status-warning",
-  "primary",
-  "status-error",
-] as const;
-
-export function hostDotClass(index: number): string {
-  const normalized = Number.isFinite(index) && index >= 0 ? Math.floor(index) : 0;
-  return HOST_DOT_CLASSES[normalized % HOST_DOT_CLASSES.length]!;
+export function parsePairingLinkPreview(
+  uri: string,
+): { valid: true; hostName: string | null } | { valid: false } | null {
+  const trimmed = String(uri ?? "").trim();
+  if (!trimmed) return null;
+  if (!trimmed.toLowerCase().startsWith("morino-pair://v1?")) {
+    return { valid: false };
+  }
+  const query = trimmed.slice(trimmed.indexOf("?") + 1);
+  const match = query.match(/(?:^|&)name=([^&]+)/);
+  if (!match) return { valid: true, hostName: null };
+  try {
+    const decoded = decodeURIComponent(match[1]!.replace(/\+/g, " ")).trim();
+    return { valid: true, hostName: decoded || null };
+  } catch {
+    return { valid: true, hostName: match[1]!.trim() || null };
+  }
 }
 
-export function hostDotToken(index: number): (typeof HOST_DOT_TOKENS)[number] {
-  const normalized = Number.isFinite(index) && index >= 0 ? Math.floor(index) : 0;
-  return HOST_DOT_TOKENS[normalized % HOST_DOT_TOKENS.length]!;
+function normalizeUrlForKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\/+$/, "");
+}
+
+/** Lightweight client-side preview key matching existing channel URL/hostname hints. */
+export function computePreviewDedupKey(input: {
+  provider: RelayProviderKind;
+  url?: string;
+  publicUrl?: string;
+  hostname?: string;
+  tailnet?: string;
+}): string | null {
+  if (input.provider === "tailscale") {
+    const host = (input.hostname ?? "").trim().toLowerCase();
+    if (!host) return null;
+    const net = (input.tailnet ?? "").trim().toLowerCase();
+    return net ? `ts:${host}.${net}` : `ts:${host}`;
+  }
+  const base = normalizeUrlForKey(input.publicUrl || input.url || "");
+  if (!base) return null;
+  try {
+    const withoutScheme = base.replace(/^https?:\/\//, "").replace(/^wss?:\/\//, "");
+    return `relay:${withoutScheme}`;
+  } catch {
+    return `relay:${base}`;
+  }
 }
 
 export type HostTarget =
@@ -517,40 +780,34 @@ export type PairReturn = "list" | "details" | "devices";
 export interface ProfileEntry {
   id: string;
   label: string;
+  color: string | null;
   endpointText: string;
-  endpointHint: string | null;
   addressLocked: boolean;
   isPaired: boolean;
-  isRelay?: boolean;
-}
-
-export function isRelayHost(
-  host: HostSummary | null | undefined,
-  profile?: ProfileEntry | null,
-  transport?: TransportSnapshot | null,
-): boolean {
-  if (transport) return transport.mode === "relay";
-  if (host?.isRelay === true) return true;
-  if (profile?.isRelay === true) return true;
-  return false;
 }
 
 export interface ProfileCatalogEnvelope {
   ok: boolean;
   revision: number;
+  localColor: string | null;
   profiles: ProfileEntry[];
   error: string | null;
 }
+
+export type DiscoveryPermissionState = "waiting" | "granted" | "denied";
 
 export interface DiscoveredHost {
   hostName: string;
   pin: string;
   port: number;
   endpoints: string[];
+  pairingActive: boolean;
+  backendIdShort: string | null;
 }
 
 export interface ClientPairingSnapshot {
   discovering: boolean;
+  permissionState: DiscoveryPermissionState;
   hosts: DiscoveredHost[];
   waitingHost: string | null;
   completedHost: string | null;
@@ -560,21 +817,29 @@ export interface ClientPairingSnapshot {
 export type HostPage =
   | { kind: "list" }
   | { kind: "details"; target: HostTarget }
-  | { kind: "transport"; target: HostTarget }
+  | { kind: "host_transports"; target: HostTarget }
+  | { kind: "direct_config"; target: HostTarget }
+  | { kind: "transport_entry"; target: HostTarget; endpointId: string }
   | { kind: "devices"; target: HostTarget }
   | { kind: "projects"; target: HostTarget }
   | { kind: "pairHost"; target: HostTarget; returnTo: PairReturn }
   | { kind: "pairClient" }
-  | { kind: "edit"; profile: ProfileEntry }
+  | { kind: "addTransport"; target: HostTarget; returnToPair?: boolean }
+  | { kind: "tailscaleAuth"; target: HostTarget; scope: "host" | "client"; authUrl: string }
+  | { kind: "edit"; target: HostTarget; profile: ProfileEntry | null }
   | { kind: "remove"; profile: ProfileEntry }
+  | { kind: "upgradeHost"; target: HostTarget; targetVersion: string }
   | { kind: "name"; target: HostTarget; projectId: string | null; currentName: string };
 
 export function isSubdialogPage(page: HostPage): boolean {
   return (
     page.kind === "pairHost" ||
     page.kind === "pairClient" ||
+    page.kind === "addTransport" ||
+    page.kind === "tailscaleAuth" ||
     page.kind === "edit" ||
     page.kind === "remove" ||
+    page.kind === "upgradeHost" ||
     page.kind === "name"
   );
 }
@@ -589,20 +854,17 @@ export function findHostForTarget(snapshot: WorkspaceBridgeSnapshot, target: Hos
   const hosts = snapshot.hosts ?? [];
   if (target.kind === "local") {
     return (
-      hosts.find((h) => h.key === ":local" || (h as HostSummary & { isLocal?: boolean }).isLocal === true) ??
+      hosts.find((h) => h.key === ":local" || h.isLocal === true) ??
       hosts.find((h) => h.primary) ??
       hosts[0] ??
       null
     );
   }
   if (target.kind === "attached") {
-    return hosts.find((h) => h.key === ":attached" || (h as HostSummary & { isAttached?: boolean }).isAttached === true) ?? null;
+    return hosts.find((h) => h.key === ":attached" || h.isAttached === true) ?? null;
   }
   return (
-    hosts.find((h) => {
-      const pid = (h as HostSummary & { profileId?: string | null }).profileId;
-      return pid === target.profileId || h.key === target.profileId;
-    }) ?? null
+    hosts.find((h) => h.profileId === target.profileId || h.key === target.profileId) ?? null
   );
 }
 
@@ -610,7 +872,7 @@ export function parseProfileCatalog(raw: string): ProfileCatalogEnvelope {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object") {
-      return { ok: false, revision: 0, profiles: [], error: "Invalid profile catalog" };
+      return { ok: false, revision: 0, localColor: null, profiles: [], error: "Invalid profile catalog" };
     }
     const profiles = Array.isArray(parsed.profiles)
       ? parsed.profiles.flatMap((item) => {
@@ -621,22 +883,22 @@ export function parseProfileCatalog(raw: string): ProfileCatalogEnvelope {
           return [{
             id,
             label: asString(entry.label) ?? id,
+            color: asString(entry.color),
             endpointText: asString(entry.endpointText) ?? "",
-            endpointHint: asString(entry.endpointHint),
             addressLocked: entry.addressLocked === true,
             isPaired: entry.isPaired === true,
-            isRelay: entry.isRelay === true,
           }];
         })
       : [];
     return {
       ok: parsed.ok === true,
       revision: typeof parsed.revision === "number" ? parsed.revision : 0,
+      localColor: asString(parsed.localColor),
       profiles,
       error: asString(parsed.error),
     };
   } catch {
-    return { ok: false, revision: 0, profiles: [], error: "Invalid profile catalog" };
+    return { ok: false, revision: 0, localColor: null, profiles: [], error: "Invalid profile catalog" };
   }
 }
 
@@ -644,8 +906,18 @@ export function parseClientPairingSnapshot(raw: string): ClientPairingSnapshot {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object") {
-      return { discovering: false, hosts: [], waitingHost: null, completedHost: null, error: null };
+      return {
+        discovering: false,
+        permissionState: "waiting",
+        hosts: [],
+        waitingHost: null,
+        completedHost: null,
+        error: null,
+      };
     }
+    const permRaw = asString(parsed.permissionState);
+    const permissionState: DiscoveryPermissionState =
+      permRaw === "granted" || permRaw === "denied" ? permRaw : "waiting";
     const hosts = Array.isArray(parsed.hosts)
       ? parsed.hosts.flatMap((item) => {
           if (typeof item !== "object" || item === null) return [];
@@ -656,18 +928,30 @@ export function parseClientPairingSnapshot(raw: string): ClientPairingSnapshot {
             hostName: asString(entry.hostName) ?? "",
             pin,
             port: typeof entry.port === "number" ? entry.port : 0,
-            endpoints: Array.isArray(entry.endpoints) ? entry.endpoints.filter((ep): ep is string => typeof ep === "string") : [],
+            endpoints: Array.isArray(entry.endpoints)
+              ? entry.endpoints.filter((ep): ep is string => typeof ep === "string")
+              : [],
+            pairingActive: entry.pairingActive === true,
+            backendIdShort: asString(entry.backendIdShort),
           }];
         })
       : [];
     return {
       discovering: parsed.discovering === true,
+      permissionState,
       hosts,
       waitingHost: asString(parsed.waitingHost),
       completedHost: asString(parsed.completedHost),
       error: asString(parsed.error),
     };
   } catch {
-    return { discovering: false, hosts: [], waitingHost: null, completedHost: null, error: null };
+    return {
+      discovering: false,
+      permissionState: "waiting",
+      hosts: [],
+      waitingHost: null,
+      completedHost: null,
+      error: null,
+    };
   }
 }

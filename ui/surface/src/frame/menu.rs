@@ -72,7 +72,7 @@ pub fn add_menu_rows_with_placement(
                         if !blocked.get_untracked() {
                             item_sink(HostCommand::InvokeAddMenu {
                                 kind,
-                                id,
+                                id: id.clone(),
                                 placement,
                             });
                         }

@@ -1,5 +1,9 @@
 //! Session panels share a scoped store and mailbox.
-use morino_ui_kit::{brand::AgentMark, design::FeedbackLevel, style::StatusLight};
+use morino_ui_kit::{
+    brand::{AgentMark, agent_mark, mark_icon},
+    design::FeedbackLevel,
+    style::StatusLight,
+};
 use morino_ui_surface::{
     frame::{
         close::{CloseJob, CloseKind, ClosePromptItem},
@@ -7,7 +11,8 @@ use morino_ui_surface::{
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, FailureDisposition,
-        GuardKind, GuardLease, HostBridge, HostCommand, LifecycleEvent, MorinoPlugin, MountMode,
+        GuardKind, GuardLease, HostAgentsCache, HostBridge, HostCommand, LifecycleEvent, MorinoPlugin,
+        MountMode,
         PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
         PluginRegistry, RequestKind, ResourceKey, SearchEntry, SurfaceSlot, TabInlineEditor,
         TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
@@ -33,8 +38,12 @@ pub use draft::{
     DraftWorktreeProvisioner, DraftWorktreeRequest,
     catalog::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery},
 };
-use morino_api::{SessionKey, WorkspaceKey};
+use morino_api::{
+    SessionKey, WorkspaceKey,
+    commands::{InitialModel, ModelChoice, SessionInitialState, ThinkingChoice},
+};
 use morino_domain::workspace::{SessionTabLabel, SyncedTabKey};
+use morino_wire::host_agents::{WireAgentProbeStatus, WireHostAgentsSnapshot};
 use morino_plugin_sdk::i18n::message::UiText;
 use nsh_core::prelude::*;
 pub(crate) use worker::{SessionBinding, SessionBindingHandle};
@@ -68,6 +77,57 @@ fn session_priority_tier(row: &SessionRow, preferred: Option<&SessionKey>) -> u8
     } else {
         4
     }
+}
+
+fn active_host_agents(host: &HostBridge) -> Option<WireHostAgentsSnapshot> {
+    let raw = host.snapshot.workspace_id.get_untracked()?;
+    let workspace: WorkspaceKey = serde_json::from_str(&raw).ok()?;
+    let cache = host.service::<HostAgentsCache>()?;
+    let value = cache.get(workspace.backend.as_str())?;
+    serde_json::from_value(value).ok()
+}
+
+fn session_agent_usable(snapshot: &WireHostAgentsSnapshot, agent_id: &str) -> bool {
+    snapshot
+        .session_agents
+        .iter()
+        .find(|agent| agent.id == agent_id)
+        .is_some_and(|agent| {
+            agent.enabled && !matches!(agent.probe.status, WireAgentProbeStatus::Unavailable)
+        })
+}
+
+fn preset_initial_state(preset: &morino_wire::host_agents::WireAgentPreset) -> SessionInitialState {
+    let mut initial = SessionInitialState::default();
+    let agent = preset.agent.trim();
+    if !agent.is_empty() {
+        initial.agent = Some(agent.to_owned());
+    }
+    let model = preset.model.trim();
+    if !model.is_empty() {
+        initial.model = Some(InitialModel {
+            identity: ModelChoice::new(agent.to_owned(), model.to_owned()),
+            name: model.to_owned(),
+            reasoning: false,
+        });
+    }
+    let thinking = preset.thinking.trim();
+    if !thinking.is_empty() {
+        initial.thinking = Some(ThinkingChoice(thinking.to_owned()));
+    }
+    if !preset.system_prompt.trim().is_empty() {
+        eprintln!(
+            "session preset {} carries a system prompt that session creation does not apply yet",
+            preset.id
+        );
+    }
+    if !preset.mode.trim().is_empty() {
+        eprintln!(
+            "session preset {} carries mode {:?} that session creation does not apply yet",
+            preset.id, preset.mode
+        );
+    }
+    initial
 }
 
 fn prioritized_workspace_sessions(
@@ -304,20 +364,60 @@ impl PanelProvider for SessionProvider {
             }
             None => true,
         };
-        vec![AddMenuEntry {
-            id: "create-session",
+        let mut entries = vec![AddMenuEntry {
+            id: "create-session".into(),
             section: AddMenuSection::Primary,
             order: 0,
             icon: AddMenuIcon::Named("message-square"),
-            label: UiText::from_ref(crate::i18n::SessionsMessage::ShellCreateSession),
+            label: UiText::from_ref(crate::i18n::SessionsMessage::ShellAddSession),
             disabled,
-        }]
+        }];
+        if let Some(snapshot) = active_host_agents(host)
+            && !snapshot.presets.is_empty()
+        {
+            for (order, preset) in snapshot.presets.iter().enumerate() {
+                let label = if preset.name.trim().is_empty() {
+                    preset.agent.clone()
+                } else {
+                    preset.name.clone()
+                };
+                let icon_key = snapshot
+                    .session_agents
+                    .iter()
+                    .find(|agent| agent.id == preset.agent)
+                    .map(|agent| {
+                        if !agent.default_bin.trim().is_empty() {
+                            agent.default_bin.trim()
+                        } else {
+                            agent.id.trim()
+                        }
+                    })
+                    .unwrap_or_else(|| preset.agent.trim());
+                let icon = match agent_mark(icon_key) {
+                    Some(mark) => AddMenuIcon::Element(Box::new(mark_icon(mark).into_element())),
+                    None => AddMenuIcon::Named("bot"),
+                };
+                entries.push(AddMenuEntry {
+                    id: format!("preset:{}", preset.id).into(),
+                    section: AddMenuSection::Profile,
+                    order: order.min(u16::MAX as usize) as u16,
+                    icon,
+                    label: UiText::verbatim(label),
+                    disabled: !session_agent_usable(&snapshot, &preset.agent),
+                });
+            }
+        }
+        entries
     }
 
-    fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
-        if id != "create-session" {
+    fn invoke_add_menu(&self, id: &str, placement: PlacementHint, host: HostBridge) {
+        let preset_id = if id == "create-session" {
+            None
+        } else if let Some(preset_id) = id.strip_prefix("preset:") {
+            Some(preset_id)
+        } else {
             return;
-        }
+        };
         let state = shared_state(&self.state);
         let (Some(handle), Some(workspace)) =
             (&state.handle, state.scope.get_untracked().workspace)
@@ -330,10 +430,40 @@ impl PanelProvider for SessionProvider {
         {
             return;
         }
+        let snapshot = active_host_agents(&host);
+        let initial = match preset_id {
+            Some(preset_id) => {
+                let Some(snapshot) = snapshot.as_ref() else {
+                    return;
+                };
+                let Some(preset) = snapshot.presets.iter().find(|preset| preset.id == preset_id)
+                else {
+                    return;
+                };
+                if !session_agent_usable(snapshot, &preset.agent) {
+                    return;
+                }
+                Some(preset_initial_state(preset))
+            }
+            None => snapshot.as_ref().and_then(|snapshot| {
+                snapshot
+                    .presets
+                    .iter()
+                    .find(|preset| {
+                        preset.is_default && session_agent_usable(snapshot, &preset.agent)
+                    })
+                    .map(preset_initial_state)
+            }),
+        };
         state.awaiting_placement.set(Some(placement));
-        if let Err(error) =
-            crate::window::create_session(handle, workspace, state.awaiting_create, None, |_, _| {})
-        {
+        if let Err(error) = crate::window::create_session(
+            handle,
+            workspace,
+            state.awaiting_create,
+            initial,
+            None,
+            |_, _| {},
+        ) {
             state.awaiting_placement.set(None);
             let phase = host.snapshot.link_phase.get_untracked();
             match morino_ui_surface::plugin::evaluate_error_text(

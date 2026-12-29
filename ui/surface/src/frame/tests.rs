@@ -2976,7 +2976,7 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
         }
     }
     struct LaunchProvider {
-        calls: Rc<RefCell<Vec<(&'static str, PlacementHint)>>>,
+        calls: Rc<RefCell<Vec<(String, PlacementHint)>>>,
         kind: &'static str,
     }
     impl PanelProvider for LaunchProvider {
@@ -2985,7 +2985,7 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
         }
         fn add_menu_entries(&self, _host: &HostBridge) -> Vec<crate::plugin::AddMenuEntry> {
             vec![crate::plugin::AddMenuEntry {
-                id: "open-item",
+                id: "open-item".into(),
                 section: crate::plugin::AddMenuSection::Primary,
                 order: 0,
                 icon: crate::plugin::AddMenuIcon::Named("plus"),
@@ -2993,8 +2993,8 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
                 disabled: false,
             }]
         }
-        fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
-            self.calls.borrow_mut().push((id, placement));
+        fn invoke_add_menu(&self, id: &str, placement: PlacementHint, host: HostBridge) {
+            self.calls.borrow_mut().push((id.to_owned(), placement));
             let suffix = self.calls.borrow().len();
             host.dispatch(HostCommand::OpenPanel {
                 slot: SurfaceSlot::Tiling,
@@ -3034,7 +3034,7 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
                 None,
                 HostCommand::InvokeAddMenu {
                     kind: "mock.launcher",
-                    id: "open-item",
+                    id: "open-item".into(),
                     placement: PlacementHint::Leaf(fresh),
                 },
             )
@@ -3044,7 +3044,7 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
         }
         assert_eq!(
             *calls.borrow(),
-            vec![("open-item", PlacementHint::Leaf(fresh))]
+            vec![("open-item".to_owned(), PlacementHint::Leaf(fresh))]
         );
         assert_eq!(
             frame.stages().len(),
@@ -3063,7 +3063,7 @@ fn split_leaf_creates_placeholder_and_add_menu_populates_it_in_place() {
                 None,
                 HostCommand::InvokeAddMenu {
                     kind: "mock.launcher",
-                    id: "open-item",
+                    id: "open-item".into(),
                     placement: PlacementHint::AppendToStage,
                 },
             )

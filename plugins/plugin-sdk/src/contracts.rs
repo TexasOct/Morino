@@ -321,7 +321,7 @@ pub enum PanelSlot {
 pub enum AddMenuSection {
     /// Primary panel launchers.
     Primary,
-    /// Terminal or shell profile entries.
+    /// Saved session preset entries.
     Profile,
     /// Coding agent launcher entries.
     Agent,

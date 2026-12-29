@@ -265,6 +265,24 @@ impl SessionMailbox {
         workspace: WorkspaceKey,
         first: Option<FirstSession>,
     ) -> Result<u64, String> {
+        self.try_create_with_initial(workspace, first, None)
+    }
+
+    /// Submit an initialized session without a first prompt.
+    pub fn try_create_initialized(
+        &self,
+        workspace: WorkspaceKey,
+        initial: morino_api::commands::SessionInitialState,
+    ) -> Result<u64, String> {
+        self.try_create_with_initial(workspace, None, Some(initial))
+    }
+
+    fn try_create_with_initial(
+        &self,
+        workspace: WorkspaceKey,
+        first: Option<FirstSession>,
+        initial: Option<morino_api::commands::SessionInitialState>,
+    ) -> Result<u64, String> {
         if self.closed.load(Ordering::Acquire) {
             return Err("The connection worker has stopped".into());
         }
@@ -278,6 +296,7 @@ impl SessionMailbox {
                 workspace,
                 submission,
                 first,
+                initial,
             })
             .map_err(|_| busy())?;
         *sequence = submission;
@@ -659,6 +678,7 @@ pub struct CreateSession {
     pub workspace: WorkspaceKey,
     pub submission: u64,
     pub first: Option<FirstSession>,
+    pub initial: Option<morino_api::commands::SessionInitialState>,
 }
 
 impl SessionInbox {

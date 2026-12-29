@@ -8,6 +8,7 @@ mod demand;
 mod descriptor;
 mod event;
 mod guard;
+mod host_agents;
 mod native;
 mod preferences;
 mod registry;
@@ -35,6 +36,7 @@ pub use descriptor::{
 };
 pub use event::{DomainEvent, EventBus, EventSubscription};
 pub use guard::{GuardArbitrator, GuardKind, GuardLease, GuardSnapshot};
+pub use host_agents::HostAgentsCache;
 pub use native::{NativeBodyCx, NativeHost};
 pub use preferences::ClientPreferencesService;
 pub use registry::{PluginRegistry, RegistryError};

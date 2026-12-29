@@ -20,7 +20,9 @@ use std::{
 
 use base64::Engine as _;
 use morino_api::SessionKey;
-use morino_ui_surface::plugin::{DemandHandle, DemandKey, DemandLedger, ServiceContainer};
+use morino_ui_surface::plugin::{
+    DemandHandle, DemandKey, DemandLedger, HostAgentsCache, ServiceContainer,
+};
 use nsh_core::{
     element::{EngineId, create_root, engine_id},
     prelude::*,
@@ -187,7 +189,16 @@ fn wire_subscriber(rev: Signal<u64>, binding: SessionBindingHandle) {
     let naming = binding.naming;
     let (owner, ()) = create_root(|| {
         effect(move || {
-            let _ = scope.get();
+            let current_scope = scope.get();
+            if let Some(service) = current_scope.service.as_ref() {
+                RUNTIME.with(|slot| {
+                    if let Some(rt) = slot.borrow().as_ref()
+                        && let Some(cache) = rt.services.service::<HostAgentsCache>()
+                    {
+                        let _ = cache.get(service.backend.as_str());
+                    }
+                });
+            }
             store.with(|_| {});
             if in_matching_engine() {
                 untracked(|| {

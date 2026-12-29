@@ -943,3 +943,97 @@ fn pending_local_queue_projects_into_queue_cards_as_mutating_follow_up() {
     });
     owner.dispose();
 }
+
+#[test]
+fn project_selectors_filters_disabled_session_agents_but_keeps_selected() {
+    use morino_api::{
+        ServiceId,
+        snapshots::{SettingAction, SettingChoice, SettingControl},
+    };
+    use morino_ui_core::runtime::scope::ScopeStamp;
+    use morino_ui_surface::plugin::{DemandLedger, HostAgentsCache, ServiceContainer};
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    use crate::{controller::SettingsView, surface::SessionBinding};
+
+    let key = sample_key();
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let binding = SessionBinding::new(None);
+        binding.scope.set(ScopeStamp {
+            request: 1,
+            workspace: Some(key.workspace.clone()),
+            service: Some(ServiceId {
+                backend: key.workspace.backend.clone(),
+                epoch: 1,
+            }),
+        });
+        let services = ServiceContainer::default();
+        let cache = std::rc::Rc::new(HostAgentsCache::new());
+        cache.set(
+            key.workspace.backend.as_str(),
+            serde_json::json!({
+                "schema": morino_wire::WIRE_SCHEMA_VERSION,
+                "session_agents": [
+                    { "id": "pi", "label": "Pi", "kind": "builtin", "protocol": "custom", "enabled": false, "executable": "", "args": [], "env": [], "supports_system_prompt": true, "default_bin": "pi" },
+                    { "id": "claude", "label": "Claude Code", "kind": "builtin", "protocol": "custom", "enabled": false, "executable": "", "args": [], "env": [], "supports_system_prompt": true, "default_bin": "claude" },
+                    { "id": "codex", "label": "Codex", "kind": "builtin", "protocol": "custom", "enabled": true, "executable": "", "args": [], "env": [], "supports_system_prompt": true, "default_bin": "codex" }
+                ],
+                "presets": [],
+                "terminal_agents": []
+            }),
+        );
+        services.register(cache);
+        super::install_runtime(binding, DemandLedger::default(), services);
+        let mut pi_choice = SettingChoice::new(
+            "session-agent-option-pi",
+            "Pi",
+            SettingAction::EnsureRuntime {
+                session: key.clone(),
+            },
+        );
+        pi_choice.selected = true;
+        pi_choice.enabled = false;
+        let mut claude_choice = SettingChoice::new(
+            "session-agent-option-claude",
+            "Claude Code",
+            SettingAction::EnsureRuntime {
+                session: key.clone(),
+            },
+        );
+        claude_choice.enabled = true;
+        let mut codex_choice = SettingChoice::new(
+            "session-agent-option-codex",
+            "Codex",
+            SettingAction::EnsureRuntime {
+                session: key.clone(),
+            },
+        );
+        codex_choice.enabled = true;
+        let settings = SettingsView {
+            agent: Some(SettingControl::new(
+                "pi",
+                true,
+                vec![pi_choice, claude_choice, codex_choice],
+            )),
+            ..SettingsView::default()
+        };
+        super::with_runtime(|rt| {
+            let dto = projection::project_selectors(rt, &settings);
+            let ids = dto
+                .agent
+                .expect("agent selector")
+                .choices
+                .into_iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                ids,
+                vec!["session-agent-option-pi", "session-agent-option-codex"]
+            );
+        });
+        super::clear_runtime();
+    });
+    owner.dispose();
+}

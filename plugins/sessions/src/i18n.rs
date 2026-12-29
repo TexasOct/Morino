@@ -124,6 +124,7 @@ morino_plugin_sdk::i18n::plugin_messages! {
         ComposerDraftReceiptUnreadable,
         WorkspaceCloseCountSessions,
         ShellCreateSession,
+        ShellAddSession,
         WorkspaceDraftThinking,
         NavigatorHostConnectionClosed,
         NavigatorPairConnectHost,

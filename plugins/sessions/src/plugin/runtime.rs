@@ -529,6 +529,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             workspace,
             submission,
             first,
+            initial,
         }) = self.inbox.take_creation()
         else {
             return false;
@@ -541,6 +542,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             workspace,
             submission,
             first,
+            initial,
             (
                 ctx.current_request.load(Ordering::Acquire),
                 ctx.active_request,

@@ -179,7 +179,7 @@ impl PanelProvider for GitTilingProvider {
                 .get()
                 .is_some_and(|binding| binding.state.scope().is_some());
         vec![AddMenuEntry {
-            id: "open-git",
+            id: "open-git".into(),
             section: AddMenuSection::Primary,
             order: 20,
             icon: AddMenuIcon::Named("git"),
@@ -188,7 +188,7 @@ impl PanelProvider for GitTilingProvider {
         }]
     }
 
-    fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &str, placement: PlacementHint, host: HostBridge) {
         if id != "open-git" || !host.snapshot.connected.get_untracked() {
             return;
         }

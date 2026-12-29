@@ -7,7 +7,7 @@ use morino_domain::workspace::{
 };
 use morino_ui_kit::{
     self as ui_kit,
-    brand::agent_icon,
+    brand::{agent_icon, agent_mark, mark_icon},
     design::{FeedbackLevel, dimension::TAB_MARK_GAP},
     file_links::{FileOpenHost, FileTarget},
     style::{self, StatusLight, space},
@@ -16,7 +16,8 @@ use morino_ui_surface::{
     frame::close::{CloseJob, CloseKind, ClosePromptItem},
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, FailureDisposition,
-        GuardKind, GuardLease, HostBridge, HostCommand, MorinoPlugin, MountMode, PaneHeaderDivider,
+        GuardKind, GuardLease, HostAgentsCache, HostBridge, HostCommand, MorinoPlugin, MountMode,
+        PaneHeaderDivider,
         PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind,
         ResourceKey, ServiceContainer, SurfaceSlot, TabPresentation, WorkspaceVcsService,
     },
@@ -31,7 +32,8 @@ use std::{
     rc::Rc,
 };
 
-use morino_plugin_sdk::i18n::message::{MessageId, UiText};
+use morino_plugin_sdk::i18n::message::UiText;
+use morino_wire::host_agents::WireHostAgentsSnapshot;
 use nsh_core::prelude::*;
 use worker::{SharedState, TerminalBinding, shared_state};
 
@@ -141,6 +143,15 @@ fn encode_saved_terminal(workspace: &WorkspaceKey, saved: SavedTerminal) -> Opti
         restore,
     })
     .ok()
+}
+
+fn active_terminal_agents(host: &HostBridge) -> Option<WireHostAgentsSnapshot> {
+    let raw = host.snapshot.workspace_id.get_untracked()?;
+    let workspace: WorkspaceKey = serde_json::from_str(&raw).ok()?;
+    let cache = host.service::<HostAgentsCache>()?;
+    let value = cache.get(workspace.backend.as_str())?;
+    let snapshot: WireHostAgentsSnapshot = serde_json::from_value(value).ok()?;
+    (!snapshot.terminal_agents.is_empty()).then_some(snapshot)
 }
 
 /// Resolve either a legacy numeric resource key or a canonical
@@ -299,53 +310,119 @@ impl PanelProvider for TerminalProvider {
             }
             None => true,
         };
-        let mut entries = vec![
-            AddMenuEntry {
-                id: "open-terminal",
-                section: AddMenuSection::Primary,
-                order: 10,
-                icon: AddMenuIcon::Named("terminal"),
-                label: UiText::from_ref(crate::i18n::TerminalMessage::ShellOpenTerminal),
-                disabled,
-            },
-            AddMenuEntry {
-                id: "terminal-profiles",
-                section: AddMenuSection::Profile,
-                order: 0,
-                icon: AddMenuIcon::Named("bot"),
-                label: UiText::message(MessageId::ShellTerminalProfiles),
-                disabled: true,
-            },
-        ];
-        entries.extend(
-            TerminalAgentKind::ALL
+        let mut entries = vec![AddMenuEntry {
+            id: "open-terminal".into(),
+            section: AddMenuSection::Primary,
+            order: 10,
+            icon: AddMenuIcon::Named("terminal"),
+            label: UiText::from_ref(crate::i18n::TerminalMessage::ShellOpenTerminal),
+            disabled,
+        }];
+        let cached = active_terminal_agents(host);
+        let agent_entries = match cached.as_ref() {
+            Some(snapshot) => {
+                let mut agents: Vec<_> = snapshot
+                    .terminal_agents
+                    .iter()
+                    .filter(|agent| agent.enabled)
+                    .collect();
+                agents.sort_by_key(|agent| agent.order);
+                agents
+                    .into_iter()
+                    .enumerate()
+                    .map(|(order, agent)| {
+                        let kind = TerminalAgentKind::ALL
+                            .iter()
+                            .copied()
+                            .find(|kind| kind.name() == agent.id);
+                        let icon = match kind {
+                            Some(kind) => {
+                                AddMenuIcon::Element(Box::new(agent_icon(kind).into_element()))
+                            }
+                            None => {
+                                let stem = std::path::Path::new(agent.executable.trim())
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("");
+                                let mark = if !stem.is_empty() {
+                                    agent_mark(stem).or_else(|| agent_mark(agent.id.trim()))
+                                } else {
+                                    agent_mark(agent.id.trim())
+                                };
+                                match mark {
+                                    Some(mark) => AddMenuIcon::Element(Box::new(
+                                        mark_icon(mark).into_element(),
+                                    )),
+                                    None => AddMenuIcon::Named("terminal"),
+                                }
+                            }
+                        };
+                        AddMenuEntry {
+                            id: agent.id.clone().into(),
+                            section: AddMenuSection::Agent,
+                            order: order.min(u16::MAX as usize) as u16,
+                            icon,
+                            label: UiText::verbatim(agent.label.clone()),
+                            disabled,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }
+            None => TerminalAgentKind::ALL
                 .iter()
                 .enumerate()
                 .map(|(order, kind)| AddMenuEntry {
-                    id: kind.name(),
+                    id: kind.name().into(),
                     section: AddMenuSection::Agent,
                     order: order as u16,
                     icon: AddMenuIcon::Element(Box::new(agent_icon(*kind).into_element())),
                     label: UiText::verbatim(agent_product_name(*kind)),
                     disabled,
-                }),
-        );
+                })
+                .collect(),
+        };
+        entries.extend(agent_entries);
         entries
     }
 
-    fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
-        let agent = match id {
-            "open-terminal" => None,
-            "terminal-profiles" => return,
-            other => {
-                let Some(kind) = TerminalAgentKind::ALL
-                    .iter()
-                    .find(|kind| kind.name() == other)
-                    .copied()
-                else {
-                    return;
-                };
-                Some(kind)
+    fn invoke_add_menu(&self, id: &str, placement: PlacementHint, host: HostBridge) {
+        let agent = if id == "open-terminal" {
+            None
+        } else {
+            match active_terminal_agents(&host) {
+                Some(snapshot) => {
+                    let Some(entry) = snapshot
+                        .terminal_agents
+                        .iter()
+                        .find(|agent| agent.id == id && agent.enabled)
+                    else {
+                        return;
+                    };
+                    match TerminalAgentKind::ALL
+                        .iter()
+                        .copied()
+                        .find(|kind| kind.name() == entry.id)
+                    {
+                        Some(kind) => Some(kind),
+                        None => {
+                            eprintln!(
+                                "custom terminal agent {} cannot be launched directly yet; opening a plain terminal",
+                                entry.id
+                            );
+                            None
+                        }
+                    }
+                }
+                None => {
+                    let Some(kind) = TerminalAgentKind::ALL
+                        .iter()
+                        .find(|kind| kind.name() == id)
+                        .copied()
+                    else {
+                        return;
+                    };
+                    Some(kind)
+                }
             }
         };
         let state = shared_state(&self.state);

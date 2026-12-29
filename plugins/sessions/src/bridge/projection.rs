@@ -16,8 +16,9 @@ use morino_domain::{
 };
 use morino_plugin_sdk::i18n::{format::SystemTimeZone, message::UiText};
 use morino_ui_kit::{design::FeedbackLevel, style::StatusLight};
-use morino_ui_surface::plugin::WorkspaceVcsService;
+use morino_ui_surface::plugin::{HostAgentsCache, WorkspaceVcsService};
 use morino_ui_text::native::ReadingKind;
+use morino_wire::host_agents::WireHostAgentsSnapshot;
 
 use super::{BridgeRuntime, types::*};
 use crate::{
@@ -407,9 +408,36 @@ fn project_connect(conn: &SettingConnection) -> ConnectControlDto {
     }
 }
 
-fn project_selectors(settings: &SettingsView) -> SelectorsSnapshotDto {
+fn active_host_agents(rt: &BridgeRuntime) -> Option<WireHostAgentsSnapshot> {
+    let service = rt.binding.scope.get_untracked().service?;
+    let cache = rt.services.service::<HostAgentsCache>()?;
+    let raw = cache.get_untracked(service.backend.as_str())?;
+    serde_json::from_value(raw).ok()
+}
+
+pub(crate) fn project_selectors(rt: &BridgeRuntime, settings: &SettingsView) -> SelectorsSnapshotDto {
+    let agents_snapshot = active_host_agents(rt);
+    let agent = settings.agent.as_ref().map(|control| {
+        let mut dto = project_setting_control(control);
+        if let Some(snapshot) = agents_snapshot.as_ref() {
+            dto.choices.retain(|choice| {
+                if choice.selected {
+                    return true;
+                }
+                let id = choice
+                    .id
+                    .strip_prefix("session-agent-option-")
+                    .unwrap_or(&choice.id);
+                !snapshot
+                    .session_agents
+                    .iter()
+                    .any(|agent| agent.id == id && !agent.enabled)
+            });
+        }
+        dto
+    });
     SelectorsSnapshotDto {
-        agent: settings.agent.as_ref().map(project_setting_control),
+        agent,
         model: settings.model.as_ref().map(project_setting_control),
         thinking: settings.thinking.as_ref().map(project_setting_control),
         options: settings.options.as_ref().map(project_setting_control),
@@ -691,7 +719,7 @@ fn project_composer(
         permissions,
         extension,
         queue,
-        selectors: project_selectors(&row.session_settings),
+        selectors: project_selectors(rt, &row.session_settings),
         context_usage,
         notices,
     }

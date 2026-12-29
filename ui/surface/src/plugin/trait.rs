@@ -1,7 +1,11 @@
 //! The plugin contract: a plugin registers providers, a provider makes
 //! instances, an instance owns one panel's body and lifetime.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    rc::Rc,
+};
 
 use morino_api::WorkspaceKey;
 use morino_domain::workspace::{SyncedTabKey, SyncedTabRecord, WorkspaceTabsState};
@@ -49,7 +53,7 @@ pub enum AddMenuIcon {
 
 /// One extensible contribution to a tiling pane's `+` menu.
 pub struct AddMenuEntry {
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     pub section: AddMenuSection,
     pub order: u16,
     pub icon: AddMenuIcon,
@@ -334,7 +338,7 @@ pub trait PanelProvider: 'static {
     }
 
     /// Handle activation of one of this provider's `+` menu entries using `placement`.
-    fn invoke_add_menu(&self, _id: &'static str, _placement: PlacementHint, _host: HostBridge) {}
+    fn invoke_add_menu(&self, _id: &str, _placement: PlacementHint, _host: HostBridge) {}
 
     /// Two resources with the same merge key share one instance.
     fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {

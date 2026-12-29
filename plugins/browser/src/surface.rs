@@ -257,7 +257,7 @@ impl PanelProvider for BrowserProvider {
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
         vec![AddMenuEntry {
-            id: "open-browser",
+            id: "open-browser".into(),
             section: AddMenuSection::Primary,
             order: 20,
             icon: AddMenuIcon::Named("browser"),
@@ -266,7 +266,7 @@ impl PanelProvider for BrowserProvider {
         }]
     }
 
-    fn invoke_add_menu(&self, id: &'static str, placement: PlacementHint, host: HostBridge) {
+    fn invoke_add_menu(&self, id: &str, placement: PlacementHint, host: HostBridge) {
         if id != "open-browser" {
             return;
         }

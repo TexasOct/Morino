@@ -2,7 +2,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::message::navigation::{Navigation, NavigationIntent};
-use morino_api::{ErrorCode, WorkspaceKey};
+use morino_api::{ErrorCode, WorkspaceKey, commands::SessionInitialState};
 use nsh_core::prelude::Signal;
 
 use crate::{
@@ -71,11 +71,16 @@ pub fn create_session(
     sessions: &SessionsHandle,
     workspace: WorkspaceKey,
     awaiting: Signal<Option<u64>>,
+    initial: Option<SessionInitialState>,
     first: Option<FirstSession>,
     first_admitted: impl FnOnce(&FirstPromptReceipt, u64),
 ) -> Result<(), String> {
     let receipt = first.as_ref().map(|first| first.receipt.clone());
-    let submission = sessions.mailbox().try_create(workspace, first)?;
+    let submission = match (first, initial) {
+        (first @ Some(_), _) => sessions.mailbox().try_create(workspace, first)?,
+        (None, Some(initial)) => sessions.mailbox().try_create_initialized(workspace, initial)?,
+        (None, None) => sessions.mailbox().try_create(workspace, None)?,
+    };
     awaiting.set(Some(submission));
     if let Some(receipt) = receipt {
         first_admitted(&receipt, submission);

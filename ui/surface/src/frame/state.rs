@@ -3847,7 +3847,7 @@ impl FrameState {
                     let _ = self.focus_leaf(leaf);
                 }
                 if let Some(provider) = self.registry.provider(kind) {
-                    provider.invoke_add_menu(id, placement, self.host_bridge());
+                    provider.invoke_add_menu(id.as_ref(), placement, self.host_bridge());
                 }
                 Ok(())
             }

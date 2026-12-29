@@ -21,11 +21,17 @@ use morino_ui_core::runtime::{
     worker::{RuntimeEnv, WorkerEvent, WorkerHost},
 };
 use morino_wire::{
+    host_agents::{
+        WireHostAgentPresetUpsertRequest, WireHostAgentsSnapshot, WireHostSessionAgentUpsertRequest,
+        WireHostTerminalAgentReorderRequest, WireHostTerminalAgentUpsertRequest,
+    },
     host_paths::{
         WireHostBrowseDirectoriesResult, WireHostCloneRepositoryResult,
         WireHostCreateDirectoryResult,
     },
-    host_update::{WireHostUpdateApplyRequest, WireHostUpdateSnapshot},
+    host_update::{
+        WireHostUpdateApplyRequest, WireHostUpdateSetChannelRequest, WireHostUpdateSnapshot,
+    },
     pairing::{
         WireHostTransportsSnapshot, WirePairingAck, WirePairingRevokeResult, WirePairingSession,
         WirePairingStatus, WireTransportDirectSet, WireTransportUpdate, WireTransportUpsert,
@@ -114,6 +120,10 @@ pub enum PairingRequest {
         request: WireHostUpdateApplyRequest,
         reply: SyncSender<Result<WireHostUpdateSnapshot, String>>,
     },
+    HostUpdateSetChannel {
+        request: WireHostUpdateSetChannelRequest,
+        reply: SyncSender<Result<WireHostUpdateSnapshot, String>>,
+    },
 }
 
 pub type PairingBeginReply = Receiver<Result<WirePairingSession, String>>;
@@ -123,6 +133,54 @@ pub type PairingRevokeReply = Receiver<Result<WirePairingRevokeResult, String>>;
 pub type HostTransportsGetReply = Receiver<Result<WireHostTransportsSnapshot, String>>;
 pub type HostTransportUpsertReply = Receiver<Result<WireTransportUpsertResult, String>>;
 pub type HostUpdateReply = Receiver<Result<WireHostUpdateSnapshot, String>>;
+pub type HostAgentsReply = Receiver<Result<WireHostAgentsSnapshot, String>>;
+
+pub struct HostAgentsAction {
+    pub service: ServiceId,
+    pub request: HostAgentsRequest,
+}
+
+pub enum HostAgentsRequest {
+    Get {
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    SessionAgentUpsert {
+        request: WireHostSessionAgentUpsertRequest,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    SessionAgentRemove {
+        id: String,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    SessionAgentProbe {
+        id: String,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    AgentPresetUpsert {
+        request: WireHostAgentPresetUpsertRequest,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    AgentPresetRemove {
+        id: String,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    TerminalAgentUpsert {
+        request: WireHostTerminalAgentUpsertRequest,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    TerminalAgentRemove {
+        id: String,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    TerminalAgentReorder {
+        request: WireHostTerminalAgentReorderRequest,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+    TerminalAgentProbe {
+        id: String,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
+}
 
 pub struct HostPathsAction {
     pub service: ServiceId,
@@ -172,6 +230,7 @@ pub enum WorkspaceCommand<Obs: OriginalObservation + 'static> {
     LocalTls(LocalTlsAction),
     Pairing(PairingAction),
     HostPaths(HostPathsAction),
+    HostAgents(HostAgentsAction),
     Archive(ArchiveAction),
     Rename(RenameQueue<Obs>),
     CreateWorkspace(CreateWorkspaceAction),
@@ -439,6 +498,178 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
         Ok(receiver)
     }
 
+    pub fn host_update_set_channel(
+        &self,
+        service: ServiceId,
+        request: WireHostUpdateSetChannelRequest,
+    ) -> Result<HostUpdateReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Pairing(PairingAction {
+                service,
+                request: PairingRequest::HostUpdateSetChannel { request, reply },
+            }),
+            "Unable to queue host update channel switch",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_agents_get(&self, service: ServiceId) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::Get { reply },
+            }),
+            "Unable to queue host agents query",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_session_agent_upsert(
+        &self,
+        service: ServiceId,
+        request: WireHostSessionAgentUpsertRequest,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::SessionAgentUpsert { request, reply },
+            }),
+            "Unable to queue session agent update",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_session_agent_remove(
+        &self,
+        service: ServiceId,
+        id: String,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::SessionAgentRemove { id, reply },
+            }),
+            "Unable to queue session agent removal",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_session_agent_probe(
+        &self,
+        service: ServiceId,
+        id: String,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::SessionAgentProbe { id, reply },
+            }),
+            "Unable to queue session agent probe",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_agent_preset_upsert(
+        &self,
+        service: ServiceId,
+        request: WireHostAgentPresetUpsertRequest,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::AgentPresetUpsert { request, reply },
+            }),
+            "Unable to queue agent preset update",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_agent_preset_remove(
+        &self,
+        service: ServiceId,
+        id: String,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::AgentPresetRemove { id, reply },
+            }),
+            "Unable to queue agent preset removal",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_terminal_agent_upsert(
+        &self,
+        service: ServiceId,
+        request: WireHostTerminalAgentUpsertRequest,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::TerminalAgentUpsert { request, reply },
+            }),
+            "Unable to queue terminal agent update",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_terminal_agent_remove(
+        &self,
+        service: ServiceId,
+        id: String,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::TerminalAgentRemove { id, reply },
+            }),
+            "Unable to queue terminal agent removal",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_terminal_agent_reorder(
+        &self,
+        service: ServiceId,
+        request: WireHostTerminalAgentReorderRequest,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::TerminalAgentReorder { request, reply },
+            }),
+            "Unable to queue terminal agent reorder",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn host_terminal_agent_probe(
+        &self,
+        service: ServiceId,
+        id: String,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::TerminalAgentProbe { id, reply },
+            }),
+            "Unable to queue terminal agent probe",
+        )?;
+        Ok(receiver)
+    }
+
     pub fn host_browse_directories(
         &self,
         service: ServiceId,
@@ -627,6 +858,7 @@ pub trait WorkspaceRuntimeHost<Obs: OriginalObservation + 'static> {
     fn local_tls(&self, action: LocalTlsAction);
     fn pairing(&self, action: PairingAction);
     fn host_paths(&self, action: HostPathsAction);
+    fn host_agents(&self, action: HostAgentsAction);
     fn workspace_archive(&mut self, action: ArchiveAction, workers: &mut WorkspaceWorkers);
     fn create_workspace(
         &mut self,
@@ -717,6 +949,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
                 WorkspaceCommand::LocalTls(action) => host.local_tls(action),
                 WorkspaceCommand::Pairing(action) => host.pairing(action),
                 WorkspaceCommand::HostPaths(action) => host.host_paths(action),
+                WorkspaceCommand::HostAgents(action) => host.host_agents(action),
                 WorkspaceCommand::Archive(action) => {
                     host.workspace_archive(action, &mut self.workers);
                 }
@@ -843,6 +1076,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
                 | WorkspaceCommand::LocalTls(_)
                 | WorkspaceCommand::Pairing(_)
                 | WorkspaceCommand::HostPaths(_)
+                | WorkspaceCommand::HostAgents(_)
                 | WorkspaceCommand::Archive(_)
                 | WorkspaceCommand::Rename(_)
                 | WorkspaceCommand::DraftWorktree(_) => {}

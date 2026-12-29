@@ -1,5 +1,7 @@
 //! Client-facing commands and the small values they carry.
 
+use std::borrow::Cow;
+
 use morino_i18n::message::UiText;
 use morino_ui_kit::design::FeedbackLevel;
 use serde_json::Value;
@@ -111,7 +113,7 @@ pub enum HostCommand {
     FocusLeaf(LeafId),
     InvokeAddMenu {
         kind: &'static str,
-        id: &'static str,
+        id: Cow<'static, str>,
         placement: PlacementHint,
     },
     ResizeSplit {

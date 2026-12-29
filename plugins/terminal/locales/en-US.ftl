@@ -64,5 +64,5 @@ terminal-receipt-attach = Connect
 terminal-receipt-close = Close
 terminal-receipt-accepted = { $operation } request { $request } · generation { $generation }: confirmed
 terminal-receipt-rejected = { $operation } request { $request } · generation { $generation }: { $reason }
-shell-open-terminal = Open terminal tab
+shell-open-terminal = Terminal
 notice-cancel = Cancel

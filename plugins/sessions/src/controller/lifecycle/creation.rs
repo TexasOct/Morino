@@ -69,6 +69,7 @@ impl Creations {
         workspace: WorkspaceKey,
         submission: u64,
         first: Option<FirstSession>,
+        initial: Option<SessionInitialState>,
         request: (u64, u64),
         selected: Option<&WorkspaceKey>,
         observed: Option<(&WorkspaceKey, &BackendHandle)>,
@@ -79,12 +80,16 @@ impl Creations {
         } else if current != published || selected != Some(&workspace) {
             Err("The workspace changed before the session was requested".to_owned())
         } else if let Some((_, backend)) = observed.filter(|(key, _)| *key == &workspace) {
-            let command = match &first {
-                Some(first) => Command::CreateSessionInitialized {
+            let command = match (&first, initial) {
+                (Some(first), _) => Command::CreateSessionInitialized {
                     workspace: workspace.clone(),
                     initial: first.initial.clone(),
                 },
-                None => Command::CreateSession {
+                (None, Some(initial)) => Command::CreateSessionInitialized {
+                    workspace: workspace.clone(),
+                    initial,
+                },
+                (None, None) => Command::CreateSession {
                     workspace: workspace.clone(),
                 },
             };
@@ -360,6 +365,7 @@ mod tests {
                 key.workspace.clone(),
                 10,
                 Some(first),
+                None,
                 (1, 1),
                 Some(&key.workspace),
                 Some((&key.workspace, &backend)),

@@ -86,6 +86,7 @@ composer-delivery-refused = Delivery refused. Draft retained. { $reason }
 composer-draft-receipt-unreadable = Original local draft receipt unreadable; retaining its observer and immutable transaction. { $reason }
 workspace-close-count-sessions = { $count } running session(s)
 shell-create-session = Create session
+shell-add-session = Session
 navigator-host-connection-closed = Connection interrupted. Reconnecting automatically, or reconnect manually.
 navigator-pair-connect-host = Connect to host
 notice-stop-and-close = Stop and Close

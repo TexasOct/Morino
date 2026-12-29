@@ -1,4 +1,4 @@
-shell-open-browser = 打开浏览器标签
+shell-open-browser = Browser
 browser-tab = 浏览器
 browser-address = 输入 HTTP 或 HTTPS 地址
 browser-back = 后退

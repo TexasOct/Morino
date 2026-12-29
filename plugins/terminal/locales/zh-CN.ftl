@@ -64,5 +64,5 @@ terminal-receipt-attach = 连接
 terminal-receipt-close = 关闭
 terminal-receipt-accepted = { $operation }请求 { $request } · 代次 { $generation }：已确认
 terminal-receipt-rejected = { $operation }请求 { $request } · 代次 { $generation }：{ $reason }
-shell-open-terminal = 打开终端标签
+shell-open-terminal = Terminal
 notice-cancel = 取消

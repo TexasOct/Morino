@@ -289,7 +289,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
           <Each of={metadataParts()} key={(fact) => `${fact.icon}:${fact.text}`}>
             {(fact) => (
               <View class="flex-row items-center gap-1 min-w-0">
-                <Icon name={fact().icon} size={12} tintColor={token("icon")} />
+                <Icon name={fact().icon} size={compact() ? 13 : 12} tintColor={token("icon")} />
                 <Text
                   class={`${TYPE.workspaceMetadata} text-muted-foreground`}
                   style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}

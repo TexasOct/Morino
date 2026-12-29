@@ -355,7 +355,7 @@ export function beginCloseDrawer(): boolean {
     if (seq === drawerCloseSeq && drawerClosing()) {
       void dispatch({ type: "FinishCloseDrawer" });
     }
-  }, MOTION.drawerExitMs + DRAWER_EXIT_SETTLE_MS);
+  }, isDrawerOverlay() ? MOTION.drawerExitMs + 240 : MOTION.drawerExitMs + DRAWER_EXIT_SETTLE_MS);
   return true;
 }
 
@@ -414,8 +414,10 @@ export function dismissSidebarOverlay() {
   }
   const seq = sidebarOverlaySeq;
   sidebarOverlayClosing.set(true);
-  animateDisclosure();
-  sidebarOverlayTimer = setTimeout(() => finishSidebarOverlayClose(seq), 180);
+  sidebarOverlayTimer = setTimeout(
+    () => finishSidebarOverlayClose(seq),
+    MOTION.drawerExitMs + 240,
+  );
 }
 
 export function finishSidebarOverlayCloseImmediately() {

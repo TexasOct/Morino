@@ -152,12 +152,13 @@ fn project_snapshot_with_statuses_clears_stale_active_error_and_projects_archive
         }],
     }];
 
-    let projected = project_snapshot_with_statuses(
+    let projected = project_snapshot_with_statuses_and_vcs(
         &snap,
         WorkspaceStatusRollup {
             active: Some((ws_active.clone(), StatusLight::Normal)),
             background: HashMap::from([(ws_bg.clone(), StatusLight::Done)]),
         },
+        &HashMap::new(),
     );
     let light_for = |title: &str| {
         projected
@@ -327,4 +328,96 @@ fn host_endpoint_projects_paired_tls_without_relay_sentinel() {
     assert_eq!(summary.color.as_deref(), Some("preset:blue"));
     assert_eq!(summary.app_version.as_deref(), Some("0.2.3"));
     assert_eq!(summary.can_upgrade, Some(true));
+}
+
+#[test]
+fn project_snapshot_uses_daemon_vcs_summaries_for_remote_paths() {
+    use morino_api::{BackendId, ServiceId, snapshots::RegistryVersion};
+    use morino_domain::workspace::WorkspaceId;
+    use morino_ui_workspace::snapshot::{
+        DaemonEndpointSummary, DaemonRow, MemberFeedState, ProjectRow, WorkspaceRow,
+    };
+    use std::path::{Path, PathBuf};
+
+    let backend = BackendId::parse("remote").unwrap();
+    let service = ServiceId {
+        backend: backend.clone(),
+        epoch: 1,
+    };
+    let project_id = ProjectId::from_persisted_path(Path::new("/nonexistent/remote/repo")).unwrap();
+    let ws_key = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::parse("ws-remote").unwrap(),
+    };
+    let mut snap = Snapshot::connecting(2);
+    snap.connected = true;
+    snap.registry_service = Some(service.clone());
+    snap.daemons = vec![DaemonRow {
+        key: "remote-1".to_owned(),
+        id: None,
+        label: "Remote".to_owned(),
+        primary: true,
+        connected: true,
+        connecting: false,
+        connect_supported: true,
+        service: Some(service),
+        verified_backend: Some(backend),
+        registry_version: Some(RegistryVersion {
+            generation: "1".into(),
+            revision: 1,
+        }),
+        hostname: Some("mini-texas".to_owned()),
+        endpoint: DaemonEndpointSummary::PairedTls {
+            host: "127.0.0.1".to_owned(),
+            port: 47879,
+            device_id: "dev-1".to_owned(),
+        },
+        error: None,
+        color: None,
+        app_version: None,
+        install_mode: None,
+        can_upgrade: false,
+        update_channel: None,
+        upstream_auth_endpoint_id: None,
+        upstream_auth_label: None,
+        upstream_auth_url: None,
+        member_feed: MemberFeedState::Live,
+        link_health: None,
+        can_manage_host: true,
+        can_manage_pairing: true,
+        reconnect: Default::default(),
+        projects: vec![ProjectRow {
+            id: project_id.clone(),
+            title: "OneHOT".to_owned(),
+            archived: false,
+            version: None,
+        }],
+        workspaces: vec![WorkspaceRow {
+            key: ws_key.clone(),
+            title: "New workspace".to_owned(),
+            project: "OneHOT".to_owned(),
+            project_id,
+            checkout: None,
+            naming: None,
+        }],
+    }];
+    let vcs_summaries = HashMap::from([(
+        ws_key,
+        WorkspaceVcsSummary {
+            branch: Some("master".to_owned()),
+            worktree: PathBuf::from("/nonexistent/remote/repo-wt"),
+            linked_worktree: true,
+        },
+    )]);
+
+    let projected =
+        project_snapshot_with_statuses_and_vcs(&snap, WorkspaceStatusRollup::default(), &vcs_summaries);
+    let ws = projected
+        .workspaces
+        .iter()
+        .find(|w| w.title == "New workspace")
+        .expect("workspace row");
+    assert_eq!(ws.branch.as_deref(), Some("master"));
+    assert_eq!(ws.worktree.as_deref(), Some("/nonexistent/remote/repo-wt"));
+    assert!(ws.linked_worktree);
 }

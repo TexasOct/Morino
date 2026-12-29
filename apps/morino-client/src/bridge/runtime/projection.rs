@@ -7,7 +7,10 @@ use std::{
 
 use morino_api::WorkspaceKey;
 use morino_ui_kit::style::StatusLight;
-use morino_ui_surface::frame::{WorkspaceStatusRollup, activity::combine_status};
+use morino_ui_surface::{
+    frame::{WorkspaceStatusRollup, activity::combine_status},
+    plugin::WorkspaceVcsSummary,
+};
 use morino_ui_workspace::{
     archive::ArchiveProjection,
     hosts::{HostConnectionPhase, selected_link_phase},
@@ -373,9 +376,10 @@ pub(super) fn status_light_label(level: ActivityLevel) -> &'static str {
     }
 }
 
-pub(super) fn project_snapshot_with_statuses(
+pub(super) fn project_snapshot_with_statuses_and_vcs(
     snapshot: &Snapshot,
     workspace_statuses: WorkspaceStatusRollup,
+    vcs_summaries: &HashMap<WorkspaceKey, WorkspaceVcsSummary>,
 ) -> WorkspaceBridgeSnapshot {
     let status_overrides = resolve_workspace_statuses(snapshot, workspace_statuses);
     let selected_key = snapshot
@@ -433,7 +437,22 @@ pub(super) fn project_snapshot_with_statuses(
                 .unwrap_or_else(|| ActivityLevel::for_workspace(snapshot, &workspace.key));
             let resolved_light = status_light_label(resolved_level);
             let archived = archived_project_ids.contains(&workspace.project_id);
-            let vcs = vcs_summary_for(&key_json, workspace.root());
+            let (branch, worktree, linked_worktree) = match vcs_summaries.get(&workspace.key) {
+                Some(summary) => (
+                    summary.branch.clone(),
+                    Some(summary.worktree.display().to_string()),
+                    summary.linked_worktree,
+                ),
+                None => {
+                    let vcs = vcs_summary_for(&key_json, workspace.root());
+                    (
+                        vcs.as_ref().and_then(|summary| summary.branch.clone()),
+                        vcs.as_ref()
+                            .map(|summary| summary.worktree.display().to_string()),
+                        vcs.as_ref().is_some_and(|summary| summary.linked_worktree),
+                    )
+                }
+            };
             let row = WorkspaceSummary {
                 selected: selected_key.as_deref() == Some(key_json.as_str()),
                 key: key_json,
@@ -448,11 +467,9 @@ pub(super) fn project_snapshot_with_statuses(
                 unread: matches!(resolved_level, ActivityLevel::Done | ActivityLevel::Error),
                 attention: activity_name == "attention" && resolved_level == ActivityLevel::Running,
                 archived,
-                branch: vcs.as_ref().and_then(|summary| summary.branch.clone()),
-                worktree: vcs
-                    .as_ref()
-                    .map(|summary| summary.worktree.display().to_string()),
-                linked_worktree: vcs.as_ref().is_some_and(|summary| summary.linked_worktree),
+                branch,
+                worktree,
+                linked_worktree,
                 status_light: resolved_light.to_owned(),
             };
             if archived {
@@ -498,7 +515,22 @@ pub(super) fn project_snapshot_with_statuses(
                 .iter()
                 .find(|project| project.id == workspace.project_id)
                 .is_some_and(|project| project.archived);
-            let vcs = vcs_summary_for(&key_json, workspace.root());
+            let (branch, worktree, linked_worktree) = match vcs_summaries.get(&workspace.key) {
+                Some(summary) => (
+                    summary.branch.clone(),
+                    Some(summary.worktree.display().to_string()),
+                    summary.linked_worktree,
+                ),
+                None => {
+                    let vcs = vcs_summary_for(&key_json, workspace.root());
+                    (
+                        vcs.as_ref().and_then(|summary| summary.branch.clone()),
+                        vcs.as_ref()
+                            .map(|summary| summary.worktree.display().to_string()),
+                        vcs.as_ref().is_some_and(|summary| summary.linked_worktree),
+                    )
+                }
+            };
             let row = WorkspaceSummary {
                 selected: selected_key.as_deref() == Some(key_json.as_str()),
                 key: key_json,
@@ -518,11 +550,9 @@ pub(super) fn project_snapshot_with_statuses(
                 unread: matches!(resolved_level, ActivityLevel::Done | ActivityLevel::Error),
                 attention: activity_name == "attention" && resolved_level == ActivityLevel::Running,
                 archived,
-                branch: vcs.as_ref().and_then(|summary| summary.branch.clone()),
-                worktree: vcs
-                    .as_ref()
-                    .map(|summary| summary.worktree.display().to_string()),
-                linked_worktree: vcs.as_ref().is_some_and(|summary| summary.linked_worktree),
+                branch,
+                worktree,
+                linked_worktree,
                 status_light: resolved_light.to_owned(),
             };
             if archived {

@@ -2,6 +2,7 @@
 
 use std::{
     cell::RefCell,
+    collections::HashMap,
     rc::Rc,
     sync::{Arc, TryLockError},
     time::Duration,
@@ -9,7 +10,10 @@ use std::{
 
 use morino_api::WorkspaceKey;
 use morino_domain::workspace::ProjectId;
-use morino_ui_surface::frame::WorkspaceStatusRollup;
+use morino_ui_surface::{
+    frame::WorkspaceStatusRollup,
+    plugin::{WorkspaceVcsService, WorkspaceVcsSummary},
+};
 use morino_ui_workspace::{
     archive::ArchiveProjection,
     runtime::rename::{ProjectCapture, WorkspaceCapture, validate_name, validate_registry_name},
@@ -24,7 +28,7 @@ mod projection;
 mod tests;
 
 pub(in crate::bridge) use projection::host_summary;
-use projection::project_snapshot_with_statuses;
+use projection::project_snapshot_with_statuses_and_vcs;
 pub use projection::{HostSummary, RuntimeInfo, WorkspaceBridgeSnapshot};
 
 thread_local! {
@@ -33,6 +37,34 @@ thread_local! {
     static LATEST_SNAPSHOT: RefCell<Option<Snapshot>> = const { RefCell::new(None) };
     static LAST_WORKSPACE_STATUSES: RefCell<Option<WorkspaceStatusRollup>> =
         const { RefCell::new(None) };
+    static LAST_VCS_SUMMARIES: RefCell<Option<HashMap<WorkspaceKey, WorkspaceVcsSummary>>> =
+        const { RefCell::new(None) };
+}
+
+fn current_vcs_summaries(
+    core: &crate::core::client::ClientCore,
+    snapshot: &Snapshot,
+) -> HashMap<WorkspaceKey, WorkspaceVcsSummary> {
+    let frame = core.surface.frame.borrow();
+    let Some(vcs) = frame
+        .state()
+        .services()
+        .services
+        .service::<WorkspaceVcsService>()
+    else {
+        return HashMap::new();
+    };
+    let mut map = vcs.0.summaries();
+    if let Some((ws, summary)) = vcs.0.observed_summary(
+        snapshot.connected,
+        snapshot.request,
+        snapshot.registry_request,
+        snapshot.selected.as_ref(),
+        snapshot.registry_service.as_ref(),
+    ) {
+        map.insert(ws, summary);
+    }
+    map
 }
 
 pub(super) fn active_connection() -> Option<Rc<Connection>> {
@@ -113,9 +145,15 @@ impl MorinoRuntime {
         if already_started {
             if let Some(snapshot) = core.link.model.with_untracked(|m| Some(m.clone())) {
                 let statuses = core.surface.workspace_statuses();
+                let vcs_summaries = untracked(|| current_vcs_summaries(&core, &snapshot));
                 LATEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snapshot.clone()));
                 LAST_WORKSPACE_STATUSES.with(|slot| *slot.borrow_mut() = Some(statuses.clone()));
-                state.set(project_snapshot_with_statuses(&snapshot, statuses));
+                LAST_VCS_SUMMARIES.with(|slot| *slot.borrow_mut() = Some(vcs_summaries.clone()));
+                state.set(project_snapshot_with_statuses_and_vcs(
+                    &snapshot,
+                    statuses,
+                    &vcs_summaries,
+                ));
             }
             return state;
         }
@@ -123,16 +161,25 @@ impl MorinoRuntime {
         let initial = core.link.model.with_untracked(|m| Some(m.clone()));
         if let Some(snapshot) = initial {
             let statuses = core.surface.workspace_statuses();
+            let vcs_summaries = untracked(|| current_vcs_summaries(&core, &snapshot));
             LATEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snapshot.clone()));
             LAST_WORKSPACE_STATUSES.with(|slot| *slot.borrow_mut() = Some(statuses.clone()));
-            state.set(project_snapshot_with_statuses(&snapshot, statuses));
+            LAST_VCS_SUMMARIES.with(|slot| *slot.borrow_mut() = Some(vcs_summaries.clone()));
+            state.set(project_snapshot_with_statuses_and_vcs(
+                &snapshot,
+                statuses,
+                &vcs_summaries,
+            ));
         }
         effect(move || {
             let snapshot = core.link.model.with(|model| model.clone());
             let statuses = core.surface.workspace_statuses();
+            let vcs_summaries = current_vcs_summaries(&core, &snapshot);
             LATEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snapshot.clone()));
             LAST_WORKSPACE_STATUSES.with(|slot| *slot.borrow_mut() = Some(statuses.clone()));
-            let next = project_snapshot_with_statuses(&snapshot, statuses);
+            LAST_VCS_SUMMARIES.with(|slot| *slot.borrow_mut() = Some(vcs_summaries.clone()));
+            let next =
+                project_snapshot_with_statuses_and_vcs(&snapshot, statuses, &vcs_summaries);
             spawn(async move {
                 let _ = state.try_set(next);
             });
@@ -141,6 +188,7 @@ impl MorinoRuntime {
             ACTIVE_CONNECTION.with(|slot| *slot.borrow_mut() = None);
             LATEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = None);
             LAST_WORKSPACE_STATUSES.with(|slot| *slot.borrow_mut() = None);
+            LAST_VCS_SUMMARIES.with(|slot| *slot.borrow_mut() = None);
             WORKSPACE_LOOP_STARTED.with(|flag| *flag.borrow_mut() = false);
         });
         state
@@ -685,19 +733,24 @@ pub(in crate::bridge) fn sync_workspace_snapshot_for_statuses(
     core: &crate::core::client::ClientCore,
     statuses: WorkspaceStatusRollup,
 ) {
-    let _ = core;
-    let changed = LAST_WORKSPACE_STATUSES.with(|slot| {
-        let prev = slot.borrow();
-        prev.as_ref() != Some(&statuses)
-    });
-    if !changed {
-        return;
-    }
     let Some(snapshot) = LATEST_SNAPSHOT.with(|slot| slot.borrow().clone()) else {
         return;
     };
+    let vcs_summaries = current_vcs_summaries(core, &snapshot);
+    let statuses_changed = LAST_WORKSPACE_STATUSES.with(|slot| {
+        let prev = slot.borrow();
+        prev.as_ref() != Some(&statuses)
+    });
+    let vcs_changed = LAST_VCS_SUMMARIES.with(|slot| {
+        let prev = slot.borrow();
+        prev.as_ref() != Some(&vcs_summaries)
+    });
+    if !statuses_changed && !vcs_changed {
+        return;
+    }
     LAST_WORKSPACE_STATUSES.with(|slot| *slot.borrow_mut() = Some(statuses.clone()));
-    let next = project_snapshot_with_statuses(&snapshot, statuses);
+    LAST_VCS_SUMMARIES.with(|slot| *slot.borrow_mut() = Some(vcs_summaries.clone()));
+    let next = project_snapshot_with_statuses_and_vcs(&snapshot, statuses, &vcs_summaries);
     let state = global::<WorkspaceBridgeSnapshot>();
     let differs = state.with_untracked(|current| current != &next);
     if differs {

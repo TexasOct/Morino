@@ -12,7 +12,18 @@ import {
   TYPE,
   type IconName,
 } from "@morino/kit";
-import { cleanup, computed, effect, reduceMotion, safeArea, signal, Text, token, View } from "nsh";
+import {
+  cleanup,
+  computed,
+  createAnimatedValue,
+  Easing,
+  effect,
+  reduceMotion,
+  safeArea,
+  Text,
+  token,
+  View,
+} from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { dispatch } from "@/host/actions";
 import { getHostContext } from "@/host/context";
@@ -175,19 +186,78 @@ export function RightDrawer() {
   );
 }
 
-/** Sliding overlay or fullscreen right drawer layer for non-docked viewports. */
+const DRAWER_SPRING = { stiffness: 360, damping: 36 };
+const DISMISS_VELOCITY_THRESHOLD = 550;
+const DISMISS_DISTANCE_RATIO = 0.25;
+
+/** Sliding overlay or fullscreen right drawer layer driven natively by AnimatedValue. */
 export function OverlayDrawerLayer(props: { fullscreen?: boolean }) {
-  const slide = () => getDrawerGeometry().width + (props.fullscreen || isCompactLayout() ? 0 : LAYOUT.canvasInset);
-  const offsetX = signal(slide());
-  const scrimOpacity = signal(0);
-  const animating = signal(false);
-  const dragging = signal(false);
-  let dragStartX = 0;
-  let dragStartTime = 0;
+  const slide = () =>
+    Math.max(
+      1,
+      getDrawerGeometry().width
+        + (props.fullscreen || isCompactLayout() ? 0 : LAYOUT.canvasInset),
+    );
+  const initialX = reduceMotion() ? 0 : slide();
+  const initialScrim = reduceMotion() ? 1 : 0;
+  const tx = createAnimatedValue(initialX);
+  const scrim = createAnimatedValue(initialScrim);
+
+  let currentTx = initialX;
+  let dragging = false;
+  let gestureClosing = false;
+  let movedSinceGrant = false;
+  let animSeq = 0;
+  let grantPageX = 0;
+  let dragOriginX = 0;
+  let lastPageX = 0;
+  let lastMoveTime = 0;
+  let velocityX = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let first = true;
+
+  const stopAnimations = () => {
+    animSeq += 1;
+    void tx.stop();
+    void scrim.stop();
+  };
+
+  const animateTo = (
+    targetX: number,
+    targetScrim: number,
+    opts: {
+      spring?: { stiffness: number; damping: number; velocity?: number };
+      duration?: number;
+      onDone?: () => void;
+    },
+  ) => {
+    animSeq += 1;
+    const seq = animSeq;
+    const width = slide();
+    const ratio = Math.max(0.35, Math.min(1, Math.abs(targetX - currentTx) / width));
+    const scrimDuration = opts.duration ?? Math.max(80, Math.min(260, Math.round(MOTION.drawerExitMs * ratio)));
+    const txAnim = opts.spring
+      ? tx.spring(targetX, opts.spring)
+      : tx.timing(targetX, {
+          duration: opts.duration ?? MOTION.drawerExitMs,
+          easing: Easing.out(Easing.cubic),
+        });
+    const scrimAnim = scrim.timing(targetScrim, {
+      duration: scrimDuration,
+      easing: Easing.out(Easing.cubic),
+    });
+    void Promise.all([txAnim, scrimAnim]).then(() => {
+      if (seq !== animSeq) return;
+      currentTx = targetX;
+      opts.onDone?.();
+    });
+  };
+
   cleanup(() => {
+    animSeq += 1;
     if (timer !== null) clearTimeout(timer);
+    void tx.stop();
+    void scrim.stop();
   });
 
   effect(() => {
@@ -195,39 +265,42 @@ export function OverlayDrawerLayer(props: { fullscreen?: boolean }) {
     const closing = isDrawerClosing();
     const width = slide();
     if (!open && !closing) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
     if (reduceMotion()) {
-      queueMicrotask(() => {
-        offsetX.set(closing ? width : 0);
-        scrimOpacity.set(closing ? 0 : 1);
-        animating.set(false);
-      });
+      stopAnimations();
+      gestureClosing = false;
+      currentTx = closing ? width : 0;
+      tx.set(currentTx);
+      scrim.set(closing ? 0 : 1);
       return;
     }
     if (first) {
       first = false;
       if (closing) return;
-      if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
-        animating.set(true);
-        offsetX.set(0);
-        scrimOpacity.set(1);
+        if (dragging || isDrawerClosing()) return;
+        animateTo(0, 1, { spring: DRAWER_SPRING });
       }, 16);
       return;
     }
-    queueMicrotask(() => {
-      animating.set(true);
-      if (closing) {
-        offsetX.set(width);
-        scrimOpacity.set(0);
-      } else if (open) {
-        offsetX.set(0);
-        scrimOpacity.set(1);
-      }
-    });
+    if (closing) {
+      if (gestureClosing) return;
+      animateTo(width, 0, {
+        duration: MOTION.drawerExitMs,
+        onDone: () => {
+          void dispatch({ type: "FinishCloseDrawer" });
+        },
+      });
+    } else if (open && !dragging) {
+      gestureClosing = false;
+      animateTo(0, 1, { spring: DRAWER_SPRING });
+    }
   });
 
-  const duration = () => isDrawerClosing() ? MOTION.drawerExitMs : MOTION.overlayDrawerEnterMs;
   const content = (
     <>
       <View
@@ -235,11 +308,8 @@ export function OverlayDrawerLayer(props: { fullscreen?: boolean }) {
         class="absolute inset-0 bg-black/20"
         style={{
           zIndex: props.fullscreen ? 25 : 20,
-          opacity: scrimOpacity(),
+          opacity: scrim,
           pointerEvents: isDrawerClosing() ? "none" : "auto",
-          transitionProperty: animating() ? "opacity" : "none",
-          transitionDuration: `${duration()}ms`,
-          transitionTimingFunction: "ease-out",
         }}
         onPress={() => {
           void dispatch({ type: "CloseDrawer" });
@@ -257,41 +327,74 @@ export function OverlayDrawerLayer(props: { fullscreen?: boolean }) {
           width: props.fullscreen ? "100%" : getDrawerGeometry().width,
           zIndex: props.fullscreen ? 30 : 25,
           pointerEvents: isDrawerClosing() ? "none" : "auto",
-          transform: [{ translateX: offsetX() }],
-          transitionProperty: animating() && !dragging() ? "transform" : "none",
-          transitionDuration: `${duration()}ms`,
-          transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+          transform: [{ translateX: tx }],
         }}
-        onStartShouldSetResponder={() => (Boolean(props.fullscreen) || isCompactLayout()) && !isDrawerClosing()}
+        onMoveShouldSetResponderCapture={(_: unknown, g: { dx: number; dy: number }) =>
+          (Boolean(props.fullscreen) || isCompactLayout())
+          && !isDrawerClosing()
+          && !gestureClosing
+          && g.dx > 10
+          && Math.abs(g.dx) > Math.abs(g.dy) * 1.25}
         onResponderGrant={(e: { pageX: number }) => {
-          dragStartX = e.pageX;
-          dragStartTime = Date.now();
-          dragging.set(true);
+          animSeq += 1;
+          void scrim.stop();
+          dragging = true;
+          movedSinceGrant = false;
+          grantPageX = e.pageX;
+          dragOriginX = currentTx;
+          lastPageX = e.pageX;
+          lastMoveTime = Date.now();
+          velocityX = 0;
+          void tx.stop().then(({ value }) => {
+            if (dragging && !movedSinceGrant && Number.isFinite(value)) {
+              dragOriginX = value;
+              currentTx = value;
+            }
+          });
         }}
         onResponderMove={(e: { pageX: number }) => {
-          if (!dragging()) return;
-          const dx = Math.max(0, e.pageX - dragStartX);
-          const width = Math.max(1, slide());
-          offsetX.set(dx);
-          scrimOpacity.set(Math.max(0, 1 - dx / width));
+          if (!dragging) return;
+          movedSinceGrant = true;
+          const now = Date.now();
+          const dt = now - lastMoveTime;
+          if (dt > 0 && dt < 200) {
+            const instV = ((e.pageX - lastPageX) / dt) * 1000;
+            velocityX = velocityX * 0.4 + instV * 0.6;
+            lastPageX = e.pageX;
+            lastMoveTime = now;
+          }
+          const width = slide();
+          const next = Math.max(0, Math.min(width, dragOriginX + (e.pageX - grantPageX)));
+          currentTx = next;
+          tx.set(next);
+          scrim.set(Math.max(0, Math.min(1, 1 - next / width)));
         }}
         onResponderRelease={() => {
-          dragging.set(false);
-          const dt = Math.max(1, Date.now() - dragStartTime);
-          const velocity = (offsetX() / dt) * 1000;
-          if (offsetX() > 55 || velocity > 600) {
+          if (!dragging) return;
+          dragging = false;
+          const width = slide();
+          const releaseVelocity = Date.now() - lastMoveTime > 90 ? 0 : velocityX;
+          if (currentTx > width * DISMISS_DISTANCE_RATIO || releaseVelocity > DISMISS_VELOCITY_THRESHOLD) {
+            gestureClosing = true;
+            const v = Math.max(0, Math.min(2800, releaseVelocity));
+            animateTo(width, 0, {
+              spring: { ...DRAWER_SPRING, velocity: v },
+              onDone: () => {
+                void dispatch({ type: "FinishCloseDrawer" });
+              },
+            });
             void dispatch({ type: "CloseDrawer" });
           } else {
-            animating.set(true);
-            offsetX.set(0);
-            scrimOpacity.set(1);
+            const v = Math.max(-1800, Math.min(1800, releaseVelocity));
+            animateTo(0, 1, { spring: { ...DRAWER_SPRING, velocity: v } });
           }
         }}
         onResponderTerminate={() => {
-          dragging.set(false);
-          animating.set(true);
-          offsetX.set(0);
-          scrimOpacity.set(1);
+          if (!dragging) return;
+          dragging = false;
+          if (!gestureClosing && !isDrawerClosing()) {
+            animateTo(0, 1, { spring: DRAWER_SPRING });
+          }
         }}
       >
         <RightDrawer />

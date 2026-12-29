@@ -268,7 +268,7 @@ export function ViewSwitcher() {
   return (
     <View
       testID="sidebar-view-switcher"
-      class="flex-row items-center gap-1"
+      class={isSidebarFullscreen() ? "flex-row items-center gap-1.5" : "flex-row items-center gap-1"}
     >
       <BaseButton
         testID="sidebar-mode-projects"
@@ -277,7 +277,7 @@ export function ViewSwitcher() {
         tooltip={sidebarTooltip(() => t("navigator-view-projects"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "projects" })}
         class={`flex-row items-center justify-center rounded-full ${
-          isSidebarFullscreen() ? "h-9 px-3.5" : "h-[26px] px-2.5"
+          isSidebarFullscreen() ? "h-[38px] px-4" : "h-[26px] px-2.5"
         } ${MOTION_CLASS.button} ${
           mode() === "projects"
             ? "bg-glass-fill-hover"
@@ -306,7 +306,7 @@ export function ViewSwitcher() {
         tooltip={sidebarTooltip(() => t("navigator-view-activity"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "activity" })}
         class={`flex-row items-center justify-center rounded-full ${
-          isSidebarFullscreen() ? "h-9 px-3.5" : "h-[26px] px-2.5"
+          isSidebarFullscreen() ? "h-[38px] px-4" : "h-[26px] px-2.5"
         } ${MOTION_CLASS.button} ${
           mode() === "activity"
             ? "bg-glass-fill-hover"

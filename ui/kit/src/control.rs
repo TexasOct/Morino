@@ -32,11 +32,13 @@ pub fn switch(
         .disabled_style(|s| s.opacity(state::DISABLED_OPACITY))
         .track_class("w-9 h-5 rounded-full p-0.5")
         .track_style(move |s| {
-            s.bg(style::color(if checked() {
-                ColorRole::Accent
-            } else {
-                ColorRole::Border
-            }))
+            s.bg(move || {
+                style::color(if checked() {
+                    ColorRole::Accent
+                } else {
+                    ColorRole::ComposerBorder
+                })
+            })
             .style_when(
                 || !reduce_motion(),
                 |s| {
@@ -54,11 +56,13 @@ pub fn switch(
             }))
         })
         .thumb_style(move |s| {
-            s.bg(style::color(if checked() {
-                ColorRole::OnAccent
-            } else {
-                ColorRole::ControlThumb
-            }))
+            s.bg(move || {
+                style::color(if checked() {
+                    ColorRole::OnAccent
+                } else {
+                    ColorRole::ControlThumb
+                })
+            })
             .shadow(style::selected_row_shadows())
             .style_when(
                 || !reduce_motion(),

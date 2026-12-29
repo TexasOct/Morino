@@ -211,13 +211,13 @@ export function glassShadow(): BoxShadowLayer[] {
   return [{ x: 0, y: 1, blur: 0, spread: 0, color: token("glass-specular"), inset: true }];
 }
 
-/** Unified floating menu / select popup and item Tailwind classes (concentric 12 - 5 = 7px). */
+/** Unified floating menu / select popup and item Tailwind classes (concentric 14 - 6 = 8px). */
 export const MENU_CLASS = {
-  popup: "rounded-[12px] border border-border/70 bg-popover p-[5px] shadow-lg",
+  popup: "rounded-[14px] border-[0.5px] border-border/60 bg-popover p-[6px] shadow-lg",
   list: "gap-[2px]",
   search:
-    "h-[30px] w-full rounded-[7px] border border-border/70 bg-inset px-2.5 mb-[3px] text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:border-ring/60 focus:bg-composer",
-  item: "group flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] text-[12.9px] leading-[18px] text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6",
+    "h-[30px] w-full rounded-[8px] border-[0.5px] border-border/45 bg-foreground/5 px-2.5 mb-[4px] text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:border-border/80 focus:bg-inset",
+  item: "group flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] text-[12.9px] leading-[18px] text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6",
   itemSelected: "bg-selected-row text-foreground font-medium",
   separator: "my-1 mx-1.5 h-px bg-border/60",
 } as const;

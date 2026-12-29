@@ -43,6 +43,8 @@ export function Select(props: {
       disabled={props.disabled}
       searchable={props.searchable}
       searchPlaceholder={props.searchPlaceholder}
+      cover={false}
+      offset={6}
       style={props.style}
       class={`group ${props.class ?? ""}`}
       onChange={(e) => {
@@ -57,14 +59,14 @@ export function Select(props: {
       popupEndingClass={MOTION_CLASS.selectEnding}
       searchClass={
         isTouchCompact()
-          ? "min-h-[44px] w-full rounded-[12px] border border-border/70 bg-inset px-3 mb-1 text-[16px] leading-[22px] text-foreground placeholder:text-muted-foreground outline-none focus:border-ring/60 focus:bg-composer"
+          ? "min-h-[44px] w-full rounded-[12px] border border-border/70 bg-inset px-3 mb-1 text-[16px] leading-[22px] text-foreground placeholder:text-muted-foreground outline-none focus:border-border/80 focus:bg-composer"
           : MENU_CLASS.search
       }
       listClass={isTouchCompact() ? "gap-[4px] max-h-[360px]" : `${MENU_CLASS.list} max-h-[260px]`}
       itemClass={
         isTouchCompact()
           ? `group min-h-[44px] rounded-[12px] px-3 py-2.5 ${TYPE.mobileUi} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:text-foreground selected:font-medium`
-          : `group rounded-[7px] px-2.5 py-[6px] ${TYPE.pickerOption} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:text-foreground selected:font-medium`
+          : `group rounded-[8px] px-2.5 py-[6.5px] ${TYPE.pickerOption} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:text-foreground selected:font-medium`
       }
       renderItem={(item) => (
         <View class="flex-row items-center gap-2 w-full">

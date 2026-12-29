@@ -168,6 +168,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                                 name.as_str(),
                                                             )),
                                                         )
+                                                        .group("installed")
                                                     },
                                                 ));
                                             });
@@ -215,6 +216,49 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                             )
                                         })
                                         .disabled(move || blocked.get())
+                                        .render_item(|entry: &nsh_base::SelectEntry| {
+                                            let leading_icon = match entry.value.as_ref() {
+                                                "inherit" => Some("case-sensitive"),
+                                                "custom" => Some("pencil"),
+                                                _ => None,
+                                            };
+                                            let mut row = view()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(space::SM))
+                                                .w_full();
+                                            if let Some(icon_name) = leading_icon {
+                                                row = row.child(
+                                                    style::icon(icon_name)
+                                                        .w(px(13.0))
+                                                        .h(px(13.0))
+                                                        .text_color(style::color(ColorRole::Muted))
+                                                        .accessibility_elements_hidden(true),
+                                                );
+                                            }
+                                            row.child(
+                                                text(entry.title.clone())
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .truncate(),
+                                            )
+                                            .child(
+                                                view()
+                                                    .flex_none()
+                                                    .app_class(Some(
+                                                        "opacity-0 group-selected:opacity-100"
+                                                            .into(),
+                                                    ))
+                                                    .child(
+                                                        style::adaptive_icon(
+                                                            "check",
+                                                            style::dimension::MENU_ICON,
+                                                            style::dimension::MOBILE_ICON_SM,
+                                                        )
+                                                        .text_color(style::color(ColorRole::Accent)),
+                                                    ),
+                                            )
+                                        })
                                         .empty(
                                             text(move || copy.text(crate::i18n::SettingsMessage::SettingsSearchEmpty))
                                                 .px(px(space::MD))

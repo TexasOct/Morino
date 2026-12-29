@@ -1039,7 +1039,8 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
     crate::occlusion::animated_select()
         .align(Align::End)
         .placement(Placement::Bottom)
-        .offset(px(space::XS))
+        .cover(Some(false))
+        .offset(px(6.0))
         .backdrop_style(|s| s.bg(modal_scrim()))
         .popup_style(move |s| {
             if is_sheet_menu() {
@@ -1058,12 +1059,13 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
                     .gap(px(space::MOBILE_LIST_GAP));
             }
             s.modern_menu_card()
+                .rounded(px(14.0))
                 .border(px(0.5))
                 .border_color(surface_border())
                 .w(px(popup_width))
                 .max_w(percentage(0.9))
-                .p(px(5.0))
-                .gap(px(2.0))
+                .p(px(6.0))
+                .gap(px(4.0))
         })
         .list_style(move |s| {
             if is_sheet_menu() {
@@ -1071,7 +1073,7 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
                     px((crate::viewport::size().height.0 * 0.55).clamp(240.0, 440.0))
                 });
             }
-            s.gap(px(2.0)).max_h(px(dimension::SELECT_LIST_MAX))
+            s.gap(px(2.0)).max_h(px(260.0))
         })
         .search_style(move |s| {
             let base = s
@@ -1079,11 +1081,11 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
                 .min_h(px(30.0))
                 .px(px(10.0))
                 .py(px(5.0))
-                .mb(px(3.0))
-                .rounded(px(7.0))
+                .mb(px(2.0))
+                .rounded(px(8.0))
                 .border(px(0.5))
-                .border_color(surface_border())
-                .bg(color(ColorRole::Inset))
+                .border_color(line_border())
+                .bg(wash_surface())
                 .modern_type(typography::PICKER_SEARCH)
                 .text_color(color(ColorRole::Body));
             if is_sheet_menu() {
@@ -1093,19 +1095,22 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
                     .py(px(space::SM))
                     .mb(px(space::XS))
                     .rounded(px(shape::MOBILE_INPUT))
+                    .border(px(0.5))
+                    .border_color(line_border())
+                    .bg(color(ColorRole::Inset))
                     .border_curve(mobile_border_curve())
                     .modern_type(typography::MOBILE_UI);
             }
             base
         })
         .search_class(
-            "outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:!border-ring/60 focus:!bg-composer",
+            "outline-none placeholder:text-muted-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:!border-border/80 focus:!bg-inset",
         )
         .item_style(move |s| {
             let base = s
                 .px(px(10.0))
-                .py(px(6.0))
-                .rounded(px(7.0))
+                .py(px(6.5))
+                .rounded(px(8.0))
                 .modern_type(typography::PICKER_OPTION)
                 .text_color(color(ColorRole::Body));
             if is_sheet_menu() {
@@ -1122,6 +1127,13 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
         .item_class(
             "group transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:!text-foreground selected:font-medium",
         )
+        .render_group(|_group: &nsh_base::SelectGroup| {
+            view()
+                .w_full()
+                .py(px(4.0))
+                .px(px(6.0))
+                .child(view().w_full().h(px(1.0)).bg(line_border()))
+        })
         .render_item(|entry: &SelectEntry| {
             view()
                 .flex_row()

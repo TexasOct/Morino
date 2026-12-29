@@ -409,3 +409,166 @@ fn exported_agent_icons_adapt_monochrome_marks_and_preserve_brand_colors() {
     );
     mount_and_check("unknown-agent", icon_light, icon_dark, true);
 }
+
+#[test]
+fn switch_updates_track_and_thumb_colors_when_checked_changes() {
+    use std::collections::HashMap;
+    use morino_domain::settings::appearance::ThemePreset;
+    use nsh_core::{
+        ApproxTextEngine, Color, Core, EventKind, EventPayload, MountItem, NodeId, ViewStyle,
+        element::{Root, computed, signal},
+        platform::Appearance,
+        prelude::*,
+    };
+
+    use super::components::{Switch, SwitchProps};
+    use crate::style::{self, ColorRole};
+
+    #[component]
+    fn SwitchFixture() -> impl IntoElement {
+        let checked = signal(true);
+        style::install_preset(computed(|| ThemePreset::Original));
+        view()
+            .flex_col()
+            .child(Switch::element(SwitchProps {
+                checked: Prop::from(checked),
+                disabled: Prop::from(false),
+                accessibility_label: Prop::from(Some(SharedString::from("Agent enabled"))),
+            }))
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Toggle")
+                    .on_press(move || checked.update(|value| *value = !*value)),
+            )
+    }
+
+    let role_color = |role: ColorRole, dark: bool| -> Color {
+        let pair = design::surface_palette(Some(ThemePreset::Original));
+        let rgb_pair = match role {
+            ColorRole::ComposerBorder => pair.composer_border,
+            _ => {
+                let palette = design::preset_palette(ThemePreset::Original);
+                match role {
+                    ColorRole::Accent => {
+                        let parse = |hex: &str| u32::from_str_radix(&hex[1..], 16).unwrap();
+                        design::ColorPair {
+                            light: parse(palette.light[0]),
+                            dark: parse(palette.dark[0]),
+                        }
+                    }
+                    ColorRole::OnAccent => {
+                        let parse = |hex: &str| u32::from_str_radix(&hex[1..], 16).unwrap();
+                        design::ColorPair {
+                            light: design::color(ColorRole::OnAccent).light,
+                            dark: parse(palette.dark[3]),
+                        }
+                    }
+                    _ => design::color(role),
+                }
+            }
+        };
+        let value = if dark { rgb_pair.dark } else { rgb_pair.light };
+        nsh_core::color::rgb(value).to_packed()
+    };
+
+    let apply_batch = |batch: Option<nsh_core::MountBatch>,
+                       styles: &mut HashMap<NodeId, ViewStyle>,
+                       labels: &mut HashMap<String, NodeId>| {
+        if let Some(batch) = batch {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(label) = props.accessibility.label {
+                            labels.insert(label.to_string(), id);
+                        }
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, *style);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(240.0), Points(120.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_appearance(Appearance::Dark);
+    core.mount_root(&Root::new::<SwitchFixture>(|| ()));
+
+    let mut styles = HashMap::new();
+    let mut labels = HashMap::new();
+    apply_batch(core.commit(), &mut styles, &mut labels);
+
+    let toggle_id = labels["Toggle"];
+    let find_bg = |styles: &HashMap<NodeId, ViewStyle>, target: Color| -> bool {
+        styles
+            .values()
+            .any(|style| style.background_color == target)
+    };
+
+    for dark in [true, false] {
+        core.set_appearance(if dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        });
+        apply_batch(core.commit(), &mut styles, &mut labels);
+
+        let accent = role_color(ColorRole::Accent, dark);
+        let on_accent = role_color(ColorRole::OnAccent, dark);
+        let off_track = role_color(ColorRole::ComposerBorder, dark);
+        let off_thumb = role_color(ColorRole::ControlThumb, dark);
+
+        // Initial state: checked = true.
+        assert!(
+            find_bg(&styles, accent),
+            "checked=true track should use Accent (dark={dark}): {accent:?}"
+        );
+        assert!(
+            find_bg(&styles, on_accent),
+            "checked=true thumb should use OnAccent (dark={dark}): {on_accent:?}"
+        );
+
+        // Toggle to false.
+        assert!(core.component_event(toggle_id, EventKind::Press, &EventPayload::None));
+        core.run_component_tasks();
+        apply_batch(core.commit(), &mut styles, &mut labels);
+
+        assert!(
+            find_bg(&styles, off_track),
+            "checked=false track should use ComposerBorder (dark={dark}): {off_track:?}"
+        );
+        assert!(
+            find_bg(&styles, off_thumb),
+            "checked=false thumb should use ControlThumb (dark={dark}): {off_thumb:?}"
+        );
+        assert!(
+            !find_bg(&styles, accent),
+            "checked=false track must no longer use Accent (dark={dark})"
+        );
+        if on_accent != off_thumb {
+            assert!(
+                !find_bg(&styles, on_accent),
+                "checked=false thumb must no longer use OnAccent (dark={dark})"
+            );
+        }
+
+        // Toggle back to true.
+        assert!(core.component_event(toggle_id, EventKind::Press, &EventPayload::None));
+        core.run_component_tasks();
+        apply_batch(core.commit(), &mut styles, &mut labels);
+
+        assert!(
+            find_bg(&styles, accent),
+            "toggled back checked=true track should restore Accent (dark={dark})"
+        );
+        assert!(
+            find_bg(&styles, on_accent),
+            "toggled back checked=true thumb should restore OnAccent (dark={dark})"
+        );
+    }
+}

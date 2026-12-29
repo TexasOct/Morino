@@ -15,11 +15,13 @@ export interface SegmentedControlProps<T extends string = string> {
   items: readonly SegmentedItem<T>[];
   value: () => T;
   onChange: (value: T) => void;
+  disabled?: () => boolean;
   class?: string;
 }
 
 /** Unified responsive Dia glass segmented pill control. */
 export function SegmentedControl<T extends string = string>(props: SegmentedControlProps<T>) {
+  const disabled = () => props.disabled?.() === true;
   return (
     <View
       class={`flex-row items-stretch min-w-0 ${GLASS_CLASS.track} ${props.class ?? ""}`}
@@ -34,10 +36,13 @@ export function SegmentedControl<T extends string = string>(props: SegmentedCont
             <BaseButton
               testID={item().testID}
               selected={active()}
-              onPress={() => props.onChange(item().value)}
+              disabled={disabled()}
+              onPress={() => {
+                if (!disabled()) props.onChange(item().value);
+              }}
               class={`flex-1 min-w-0 flex-row items-center justify-center rounded-full ${MOTION_CLASS.button} ${
                 active() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"
-              }`}
+              } ${disabled() ? "opacity-45" : ""}`}
               style={{
                 height: CONTROL_SIZE.segmentedHeight(),
                 paddingLeft: 8,

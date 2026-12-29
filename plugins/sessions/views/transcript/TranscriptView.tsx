@@ -68,7 +68,9 @@ export function TranscriptView(props: {
   const rows = () => props.snapshot().rows;
 
   const scrolledAwayKey = signal<string | null>(null);
+  const overflowKey = signal<string | null>(null);
   const atLatest = () => scrolledAwayKey() !== sessionKey();
+  const hasOverflow = () => overflowKey() === sessionKey();
   const setAtLatest = (next: boolean) => {
     scrolledAwayKey.set(next ? null : sessionKey());
   };
@@ -211,7 +213,9 @@ export function TranscriptView(props: {
   };
 
   const showJumpLatest = () =>
-    history().detached || history().hasNewer || (!atLatest() && rows().length > 0);
+    history().detached ||
+    history().hasNewer ||
+    (!atLatest() && hasOverflow() && rows().length > 0);
 
   const columnClass = () => "w-full mx-auto px-[16px]";
 
@@ -314,6 +318,7 @@ export function TranscriptView(props: {
             header={hasHistoryHeader() ? historyHeader() : undefined}
             onLoadMoreAtStart={requestEarlier}
             onWheel={(e) => {
+              if (contentHeight <= viewportHeight + AT_LATEST_TOLERANCE) return;
               const now = Date.now();
               userInputUntil = now + USER_INPUT_GRACE_MS;
               if (e.delta.y < 0) {
@@ -347,8 +352,13 @@ export function TranscriptView(props: {
               contentHeight = e.contentSize.height;
               viewportHeight = e.size.height;
 
-              const remaining = Math.max(0, e.contentSize.height - (e.offset.y + e.size.height));
-              const nowAtLatest = remaining <= AT_LATEST_TOLERANCE;
+              const scrollable = e.contentSize.height > e.size.height + AT_LATEST_TOLERANCE;
+              overflowKey.set(scrollable ? sessionKey() : null);
+              const clampedOffsetY = Math.max(0, e.offset.y);
+              const remaining = scrollable
+                ? Math.max(0, e.contentSize.height - (clampedOffsetY + e.size.height))
+                : 0;
+              const nowAtLatest = !scrollable || remaining <= AT_LATEST_TOLERANCE;
               const now = Date.now();
 
               // Upward movement is always reader intent — never ignore it during programmatic tail-pinning.

@@ -5,15 +5,12 @@
  * grouping, history paging/recovery, IME composer binding/protocol, queue
  * custody, permissions, extensions, drafts store, and `.ftl` i18n catalogs
  * via `morino-ui-sessions/native`. All UI surfaces (session pane, transcript,
- * composer, header badges, inline rename, rename dialog, sidebar section, and
+ * composer, header badges, rename dialog, sidebar section, and
  * empty-workspace draft) are rendered in TSX under `views/`.
  */
 import { definePlugin, type MorinoPlugin } from "@morino/sdk";
 import { SessionDraftEmpty } from "./draft/SessionDraftEmpty";
-import {
-  SessionHeaderBadges,
-  SessionInlineRenameEditor,
-} from "./header/SessionPaneHeader";
+import { SessionHeaderBadges } from "./header/SessionPaneHeader";
 import { SessionRenameOverlay } from "./overlays/SessionRenameOverlay";
 import { SessionPane } from "./SessionPane";
 import { trCommon } from "./state/i18n";
@@ -21,15 +18,11 @@ import {
   dispatchSessionCommand,
   openSessionRename,
   resourceKeyToSessionJson,
-  useSessionRename,
   useWorkspaceSessionsSnapshot,
 } from "./state/store";
 
 export { SessionDraftEmpty } from "./draft/SessionDraftEmpty";
-export {
-  SessionHeaderBadges,
-  SessionInlineRenameEditor,
-} from "./header/SessionPaneHeader";
+export { SessionHeaderBadges } from "./header/SessionPaneHeader";
 export { SessionRenameOverlay } from "./overlays/SessionRenameOverlay";
 export { SessionPane } from "./SessionPane";
 export { SessionSidebarSection } from "./sidebar/SessionSidebarSection";
@@ -100,16 +93,6 @@ export const sessionsPlugin: MorinoPlugin = definePlugin({
             },
           },
         ];
-      },
-      tabInlineEditor(ctx) {
-        const key = resourceKeyToSessionJson(ctx.instance().resourceKey);
-        const rename = useSessionRename(ctx.host);
-        return {
-          active: () => rename()?.sessionKeyJson === key,
-          render(editorCtx) {
-            return <SessionInlineRenameEditor ctx={editorCtx} />;
-          },
-        };
       },
     },
   ],

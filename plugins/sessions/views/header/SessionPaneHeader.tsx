@@ -2,23 +2,13 @@ import {
   GLASS_CLASS,
   glassShadow,
   Icon,
-  ICON_SIZE,
   isTouchCompact,
   MOTION_CLASS,
   TYPE,
 } from "@morino/kit";
 import type { PanelRenderContext } from "@morino/sdk";
-import { signal, Text, token, View } from "nsh";
-import { Input } from "nsh/base";
-import {
-  cancelSessionRename,
-  commitSessionRename,
-  resourceKeyToSessionJson,
-  updateSessionRenameValue,
-  useSessionHeader,
-  useSessionRename,
-} from "../state/store";
-import { trSession } from "../state/i18n";
+import { Text, token, View } from "nsh";
+import { resourceKeyToSessionJson, useSessionHeader } from "../state/store";
 
 /** Renders branch & linked-worktree glass chips in the session pane header. */
 export function SessionHeaderBadges(props: { ctx: PanelRenderContext }) {
@@ -61,46 +51,5 @@ export function SessionHeaderBadges(props: { ctx: PanelRenderContext }) {
         </View>
       </If>
     </View>
-  );
-}
-
-/** Inline on-tab rename input owned in TSX and backed by Rust rename API tickets. */
-export function SessionInlineRenameEditor(props: { ctx: PanelRenderContext }) {
-  const renameState = useSessionRename(props.ctx.host);
-  const composing = signal(false);
-  const sessionKey = () => resourceKeyToSessionJson(props.ctx.instance().resourceKey);
-  const rename = () => {
-    const r = renameState();
-    if (!r) return null;
-    return r.sessionKeyJson === sessionKey() ? r : null;
-  };
-
-  return (
-    <If when={Boolean(rename())}>
-      <View testID="session-inline-rename" class="flex-row items-center min-w-[120px] max-w-[260px]">
-        <Input
-          testID="session-inline-rename-input"
-          value={rename()?.value ?? ""}
-          placeholder={trSession("sessions-untitled", undefined, props.ctx.host)}
-          accessibilityLabel={trSession("navigator-rename-open", undefined, props.ctx.host)}
-          autoFocus
-          returnKeyType="done"
-          onCompositionChange={(e: { composing: boolean }) => composing.set(e.composing)}
-          onChange={(e) => updateSessionRenameValue(e.value)}
-          onSubmit={() => {
-            if (!composing()) commitSessionRename(props.ctx.host);
-          }}
-          onKeyDown={(e: { key: string }) => {
-            if (e.key === "Escape" && !composing()) cancelSessionRename(props.ctx.host);
-          }}
-          class={`h-[26px] flex-1 rounded-[6px] border border-ring bg-composer px-2 ${TYPE.tab} text-foreground`}
-        />
-        <If when={Boolean(rename()?.error)}>
-          <View class="pl-1">
-            <Icon name="alert-circle" size={ICON_SIZE.xs()} tintColor={token("destructive")} />
-          </View>
-        </If>
-      </View>
-    </If>
   );
 }

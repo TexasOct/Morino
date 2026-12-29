@@ -43,6 +43,13 @@ test("TSX transcript renders user bubble, tool group disclosure, assistant markd
     throw new Error("expected jump-to-latest to be hidden when at latest");
   }
 
+  // Upward wheel on a short non-scrollable transcript must not reveal jump-to-latest.
+  await app.wheel("id:session-transcript-list", { x: 0, y: -120 });
+  await app.wait(80);
+  if (app.shows("id:session-jump-latest")) {
+    throw new Error("expected jump-to-latest to stay hidden without scrollable overflow");
+  }
+
   // Populate scrollable overflow rows, wheel upward while connected: unfollows and reveals jump-to-latest without yanking back.
   await app.press("id:transcript-add-overflow");
   await app.waitFor("History message #45 with enough vertical spacing to overflow the transcript viewport.");

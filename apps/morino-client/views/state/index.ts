@@ -21,6 +21,7 @@ import {
   applyRustTheme,
   attachLiveLocale,
   attachLivePreferences,
+  attachLiveSettingsNav,
   localeVersion,
   locales,
   preferences,
@@ -227,6 +228,11 @@ export function initAppStore(autoConnect = true) {
         attachLivePreferences(typeof accessor === "function" ? accessor : null);
       })
       .catch(() => attachLivePreferences(null));
+    MorinoPreferences.settingsNavState()
+      .then((accessor) => {
+        attachLiveSettingsNav(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => attachLiveSettingsNav(null));
     MorinoI18n.locale()
       .then((accessor) => {
         attachLiveLocale(typeof accessor === "function" ? accessor : null);

@@ -105,8 +105,18 @@ pub struct ThemeSnapshot {
     pub radius: String,
 }
 
+/// Reactive snapshot of the Settings navigation rail state consumed by the desktop titlebar.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SettingsNavSnapshot {
+    /// Localized title of the currently active Settings category.
+    pub active_title: String,
+    /// Whether the collapsible Settings search bar is currently open or non-empty.
+    pub search_open: bool,
+}
+
 thread_local! {
     static PREFERENCES_STATE_STARTED: Cell<bool> = const { Cell::new(false) };
+    static SETTINGS_NAV_STARTED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Client-global preference reader and atomic writer for TSX.
@@ -142,6 +152,52 @@ impl MorinoPreferences {
             });
         }
         state
+    }
+
+    /// Reactive Settings navigation snapshot for the shell titlebar breadcrumb and search toggle.
+    pub fn settings_nav_state(_cx: &mut ModuleCx) -> Signal<SettingsNavSnapshot> {
+        let state = global::<SettingsNavSnapshot>();
+        let core = ClientCore::ensure_for_tsx();
+        if let Some(settings) = core.settings.clone() {
+            let initial = SettingsNavSnapshot {
+                active_title: untracked(|| settings.active_category_title()),
+                search_open: untracked(|| settings.is_search_active()),
+            };
+            if state.get_untracked() != initial {
+                state.set(initial);
+            }
+            let already_started = SETTINGS_NAV_STARTED.with(|flag| {
+                if flag.get() {
+                    true
+                } else {
+                    flag.set(true);
+                    false
+                }
+            });
+            if !already_started {
+                effect(move || {
+                    let next = SettingsNavSnapshot {
+                        active_title: settings.active_category_title(),
+                        search_open: settings.is_search_active(),
+                    };
+                    nsh_core::element::spawn(async move {
+                        if state.get_untracked() != next {
+                            state.set(next);
+                        }
+                    });
+                });
+            }
+        }
+        state
+    }
+
+    /// Toggles the collapsible Settings sidebar search bar.
+    pub fn toggle_settings_search() {
+        if let Some(core) = ClientCore::current()
+            && let Some(settings) = core.settings.clone()
+        {
+            settings.toggle_search();
+        }
     }
 
     /// Reads the shared preference document, falling back to local storage only

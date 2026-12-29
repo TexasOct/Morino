@@ -5,7 +5,6 @@ use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
     design::{breakpoint, motion, weight},
     input::{search_field_frame, search_inner_input},
-    row::section_heading,
     style::{self, ColorRole, ModernStyled, dimension, shape::MOBILE_CARD, space, typography},
 };
 use nsh_core::{LayoutCurve, LayoutTransition, element::Composition, prelude::*};
@@ -17,10 +16,9 @@ use super::{
 };
 use crate::style::{
     dimension::{
-        SETTINGS_GROUP_GAP, SETTINGS_INSET_COMPACT_X, SETTINGS_INSET_COMPACT_Y, SETTINGS_INSET_Y,
+        SETTINGS_INSET_COMPACT_X, SETTINGS_INSET_COMPACT_Y, SETTINGS_INSET_Y,
         SETTINGS_NAV_INSET_X, SETTINGS_NAV_INSET_Y, SETTINGS_NAV_ROW_INSET_X, SETTINGS_READING,
-        SETTINGS_SEARCH_GAP, SETTINGS_SEARCH_MARGIN_BOTTOM, SETTINGS_SEARCH_MARGIN_TOP,
-        SETTINGS_SEARCH_MARGIN_X,
+        SETTINGS_SEARCH_GAP,
     },
     typography::SETTINGS_NAV,
 };
@@ -157,6 +155,7 @@ mod tests;
 pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let search = panel.search;
+    let search_open = panel.search_open;
     let search_composing = panel.search_composing;
     let composing = panel.composing;
     let picker_open = panel.font_picker_open;
@@ -170,7 +169,6 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .child(section_heading(move || copy.text(MessageId::SettingsTitle)))
         .child(
             search_field_frame(
                 None::<fn() -> bool>,
@@ -208,7 +206,10 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                                 .into(),
                         )
                     })
-                    .style_when(move || search.get().is_empty(), |s| s.hidden())
+                    .style_when(
+                        move || search.get().is_empty() && (compact() || !search_open.get()),
+                        |s| s.hidden(),
+                    )
                     .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || {
                         composing.get() || picker_open.get() || syntax_picker_open.get()
@@ -216,46 +217,64 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                     .on_press(move || {
                         if !composing.get() && !picker_open.get() && !syntax_picker_open.get() {
                             search.set(String::new());
+                            if !compact() {
+                                style::animate_disclosure();
+                                search_open.set(false);
+                            }
                         }
                     }),
             )
             .gap(px(SETTINGS_SEARCH_GAP))
+            .h(px(30.0))
             .rounded_full()
-            .px(px(12.0))
+            .px(px(10.0))
             .border(px(0.5))
             .border_color(style::line_border())
-            .shadow(style::glass_pill_shadows())
-            .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
-            .mx(px(SETTINGS_SEARCH_MARGIN_X))
-            .mt(px(SETTINGS_SEARCH_MARGIN_TOP))
-            .mb(px(SETTINGS_SEARCH_MARGIN_BOTTOM))
+            .bg(style::wash_surface())
+            .mx(px(10.0))
+            .mt(px(0.0))
+            .mb(px(8.0))
+            .style_when(
+                move || !compact() && !search_open.get() && search.get().is_empty(),
+                |s| s.hidden(),
+            )
             .style_when(compact, |s| {
-                s.mx(px(space::LG)).min_h(px(dimension::MOBILE_TOUCH))
+                s.mx(px(space::LG))
+                    .mt(px(space::XS))
+                    .min_h(px(dimension::MOBILE_TOUCH))
             }),
         )
         .child(
-            morino_ui_kit::style::quiet_scroll()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(nav_list(panel.clone())),
-        )
-        .child(
             view()
-                .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-                .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .pb(px(8.0))
                 .child(
-                    labeled_button(ButtonTone::Ghost, ButtonSize::Medium, "chevron-left")
-                        .test_id("settings-back")
-                        .w_full()
-                        .justify_start()
-                        .rounded_full()
-                        .modern_type(typography::SIDEBAR_FOOTER)
+                    text(move || copy.text(MessageId::SettingsTitle))
+                        .modern_type(SETTINGS_NAV)
+                        .font_weight(weight::STRONG)
                         .text_color(style::color(ColorRole::Muted))
-                        .hover(|s| {
-                            s.bg(style::wash_surface())
-                                .text_color(style::color(ColorRole::Text))
-                        })
-                        .px(px(12.0))
+                        .px(px(6.0)),
+                )
+                .child(
+                    labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "chevron-left")
+                        .test_id("settings-back")
+                        .h(px(26.0))
+                        .rounded_full()
+                        .border(px(0.5))
+                        .border_color(style::surface_border())
+                        .bg(style::color(ColorRole::SelectedRow))
+                        .shadow(style::glass_pill_shadows())
+                        .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
+                        .modern_type(typography::SECONDARY)
+                        .font_weight(weight::MEDIUM)
+                        .text_color(style::color(ColorRole::Text))
+                        .hover(|s| s.bg(style::hover_surface()))
+                        .px(px(10.0))
+                        .style_when(compact, |s| s.min_h(px(36.0)).px(px(12.0)))
                         .accessibility_label(move || {
                             Some(
                                 copy.text(crate::i18n::SettingsMessage::SettingsReturn)
@@ -274,6 +293,12 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                         })),
                 ),
         )
+        .child(
+            morino_ui_kit::style::quiet_scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(nav_list(panel.clone())),
+        )
 }
 
 fn nav_list(panel: SettingsPanel) -> impl IntoElement {
@@ -285,12 +310,24 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
     let updates = panel.updates;
     let active_page = computed(move || document.active.get().page());
     let row_frames = signal([None::<(f32, f32)>; Page::ALL.len()]);
+    let collapsed_interface = signal(false);
+    let collapsed_preferences = signal(false);
+    let group_collapsed = move |page: Page| {
+        if !search.get().trim().is_empty() {
+            return false;
+        }
+        if Page::INTERFACE.contains(&page) {
+            collapsed_interface.get()
+        } else {
+            collapsed_preferences.get()
+        }
+    };
     let indicator = computed(move || {
         let active = active_page.get();
-        if !matches(copy, active, &search.get()) {
+        if !matches(copy, active, &search.get()) || group_collapsed(active) {
             return None;
         }
-        row_frames.with(|frames| frames[active.index()])
+        row_frames.with(|frames| frames[active.index()].filter(|&(_, h)| h > 0.0))
     });
     let has_update_badge = computed(move || {
         updates.with(|model| {
@@ -303,28 +340,50 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
             )
         })
     });
-    let heading =
-        |caption: morino_i18n::message::MessageRef, items: &'static [Page], top_pad: f32| {
-            text(move || copy.text(caption))
-                .modern_type(typography::SIDEBAR_HEADING)
-                .font_weight(weight::STRONG)
-                .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
-                .text_color(style::color(ColorRole::Quiet))
-                .px(px(SETTINGS_NAV_ROW_INSET_X))
-                .pt(px(top_pad))
-                .pb(px(space::XS))
-                .style_when(
-                    move || !items.iter().any(|item| matches(copy, *item, &search.get())),
-                    |s| s.hidden(),
-                )
-        };
-    let show_divider = move || {
-        Page::INTERFACE
-            .iter()
-            .any(|item| matches(copy, *item, &search.get()))
-            && Page::PREFERENCES
-                .iter()
-                .any(|item| matches(copy, *item, &search.get()))
+    let heading = |caption: morino_i18n::message::MessageRef,
+                   items: &'static [Page],
+                   collapsed: Signal<bool>,
+                   top_pad: f32| {
+        nsh_base::button()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .justify_start()
+            .gap(px(6.0))
+            .px(px(6.0))
+            .pt(px(top_pad))
+            .pb(px(5.0))
+            .rounded(px(8.0))
+            .accessibility_label(move || Some(copy.text(caption).into()))
+            .hover(|s| s.text_color(style::color(ColorRole::Text)))
+            .text_color(style::color(ColorRole::Muted))
+            .style_when(
+                move || !items.iter().any(|item| matches(copy, *item, &search.get())),
+                |s| s.hidden(),
+            )
+            .on_press(move || {
+                style::animate_disclosure();
+                collapsed.update(|c| *c = !*c);
+            })
+            .child(
+                style::icon("chevron-down")
+                    .w(px(11.0))
+                    .h(px(11.0))
+                    .flex_none()
+                    .text_color(style::color(ColorRole::Quiet))
+                    .style_when(
+                        move || collapsed.get() && search.get().trim().is_empty(),
+                        |s| s.rotate(deg(-90.0)),
+                    )
+                    .accessibility_elements_hidden(true),
+            )
+            .child(
+                text(move || copy.text(caption))
+                    .modern_type(typography::SIDEBAR_HEADING)
+                    .font_weight(weight::STRONG)
+                    .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
+                    .text_color(style::color(ColorRole::Muted)),
+            )
     };
     let mut list = view()
         .relative()
@@ -340,17 +399,30 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                 .top(move || px(indicator.get().map_or(0.0, |(y, _)| y)))
                 .h(move || px(indicator.get().map_or(0.0, |(_, h)| h)))
                 .rounded(px(10.0))
+                .border(px(0.5))
+                .border_color(style::surface_border())
                 .bg(style::color(ColorRole::SelectedRow))
                 .shadow(style::glass_lifted_shadows())
                 .style_when(dark, |s| s.shadow(style::glass_lifted_shadows_for(true)))
-                .style_when(move || indicator.get().is_none(), |s| s.opacity(0.0))
+                .style_when(move || indicator.get().is_none(), |s| s.hidden())
                 .pointer_events(PointerEvents::None)
                 .accessibility_elements_hidden(true)
-                .test_id("settings-nav-indicator"),
+                .test_id("settings-nav-indicator")
+                .flex_row()
+                .items_center()
+                .pl(px(4.0))
+                .child(
+                    view()
+                        .w(px(2.5))
+                        .h(px(14.0))
+                        .rounded_full()
+                        .bg(style::color(ColorRole::Accent)),
+                ),
         )
         .child(heading(
             crate::i18n::SettingsMessage::SettingsInterface.into(),
             &Page::INTERFACE,
+            collapsed_interface,
             space::XS,
         ));
 
@@ -368,6 +440,7 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
             .w_full()
             .justify_start()
             .gap(px(space::SM))
+            .min_h(px(34.0))
             .selected(move || active_page.get() == item)
             .selected_style(|s| {
                 s.bg(AdaptiveColor::TRANSPARENT)
@@ -383,9 +456,12 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
             .font_weight(weight::MEDIUM)
             .text_color(style::color(ColorRole::Body))
             .px(px(SETTINGS_NAV_ROW_INSET_X))
-            .py(px(7.0))
+            .py(px(6.5))
             .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
-            .style_when(move || !matches(copy, item, &search.get()), |s| s.hidden())
+            .style_when(
+                move || !matches(copy, item, &search.get()) || group_collapsed(item),
+                |s| s.hidden(),
+            )
             .disabled_style(|s| s.opacity(1.0))
             .disabled(move || blocked.get())
             .accessibility_label(move || Some(copy.text(item.caption()).into()))
@@ -430,7 +506,7 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                 .flex_none()
                 .style_when(
                     move || active_page.get() == item,
-                    |s| s.text_color(style::color(ColorRole::IconActive)),
+                    |s| s.text_color(style::color(ColorRole::Accent)),
                 )
                 .style_when(
                     move || active_page.get() != item,
@@ -459,18 +535,12 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
     for item in Page::INTERFACE {
         list = list.child(make_row(item));
     }
-    list = list
-        .child(
-            crate::style::settings_hairline()
-                .my(px(space::SM))
-                .mx(px(SETTINGS_NAV_ROW_INSET_X))
-                .style_when(move || !show_divider(), |s| s.hidden()),
-        )
-        .child(heading(
-            crate::i18n::SettingsMessage::SettingsPreferences.into(),
-            &Page::PREFERENCES,
-            space::XXS,
-        ));
+    list = list.child(heading(
+        crate::i18n::SettingsMessage::SettingsPreferences.into(),
+        &Page::PREFERENCES,
+        collapsed_preferences,
+        space::SM,
+    ));
     for item in Page::PREFERENCES {
         list = list.child(make_row(item));
     }
@@ -494,6 +564,7 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
 /// Direct children of the content column: layout origins are content-relative.
 pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl IntoElement) -> View {
     let document = panel.document;
+    let active_page = panel.page;
     let page = section.page();
     let is_first = section == Section::first(page);
     let pruned = mobile_pruned();
@@ -527,6 +598,7 @@ pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl Into
         .flex_col()
         .min_w(px(0.0))
         .test_id(section.id())
+        .style_when(move || active_page.get() != page, |s| s.hidden())
         .on_layout(move |bounds: &Bounds<Points>| document.anchor(section, bounds))
         .child({
             let mut body = view().flex_col().min_w(px(0.0));
@@ -569,18 +641,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         .items_center()
         .flex_wrap()
         .gap(px(space::SM))
-        .pt(px(if page == Page::Appearance {
-            space::XS
-        } else {
-            SETTINGS_GROUP_GAP
-        }))
-        .style_when(compact, |s| {
-            s.pt(px(if page == Page::Appearance {
-                space::XS
-            } else {
-                space::XL
-            }))
-        })
+        .pt(px(space::XS))
         .pb(px(10.0))
         .px(px(4.0))
         .child(heading_text)
@@ -824,7 +885,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                                 .items_center()
                                 .justify_end()
                                 .gap(px(space::SM))
-                                .mt(px(SETTINGS_GROUP_GAP))
+                                .mt(px(space::XL))
                                 .pt(px(space::MD))
                                 .px(px(4.0))
                                 .style_when(move || !feedback.get().can_save(), |s| s.hidden())

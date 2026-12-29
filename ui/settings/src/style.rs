@@ -35,14 +35,10 @@ pub(crate) mod dimension {
     pub(crate) const SETTINGS_NAV_INSET_Y: f32 = 7.5;
     pub(crate) const SETTINGS_NAV_ROW_INSET_X: f32 = 12.0;
     pub(crate) const SETTINGS_NAV_ROW_INSET_Y: f32 = 8.0;
-    pub(crate) const SETTINGS_SEARCH_MARGIN_TOP: f32 = 5.25;
-    pub(crate) const SETTINGS_SEARCH_MARGIN_X: f32 = 13.5;
-    pub(crate) const SETTINGS_SEARCH_MARGIN_BOTTOM: f32 = 7.5;
     #[cfg(test)]
     pub(crate) const SETTINGS_SEARCH_INSET: f32 =
         morino_ui_kit::style::dimension::SEARCH_FIELD_INSET;
     pub(crate) const SETTINGS_SEARCH_GAP: f32 = 7.5;
-    pub(crate) const SETTINGS_GROUP_GAP: f32 = 24.0;
     pub(crate) const SETTINGS_ROW_INSET_Y: f32 = 16.0;
     pub(crate) const SETTINGS_ROW_GAP: f32 = 24.0;
     pub(crate) const SETTINGS_FONT_SELECT: f32 = 244.0;

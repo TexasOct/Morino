@@ -1,12 +1,11 @@
-//! Searchable platform catalog plus explicit custom-family fallback.
+//! Searchable platform font catalog selector.
 use std::sync::Arc;
 
 use morino_domain::settings::fonts::{
     FontTarget, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, terminal_font_size,
 };
-use morino_i18n::message::MessageId;
 use morino_ui_kit::{
-    button::{ButtonSize, ButtonTone, icon_button, labeled_button},
+    button::{ButtonSize, ButtonTone, icon_button},
     style::{
         self, ColorRole, ModernStyled, space,
         typography::{CODE, UI},
@@ -47,11 +46,8 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
     // Selection is permitted inside the popup; other page actions remain pinned.
     let blocked =
         computed(move || composing.get() || search_composing.get() || import_picker_open.get());
-    let draft = signal(String::new());
-    let custom = signal(false);
     let choose = panel.clone();
     let inventory = panel.font_catalog;
-    let apply = panel.clone();
     let title = title(target);
     let stepper = font_size_stepper(panel.clone(), target);
     let controls_width = SETTINGS_FONT_SELECT + SETTINGS_FONT_STEPPER + space::SM;
@@ -154,10 +150,6 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .items(move || {
                                             let mut items = vec![
                                                 SelectItem::new("inherit", copy.text(inherit)),
-                                                SelectItem::new(
-                                                    "custom",
-                                                    copy.text(crate::i18n::SettingsMessage::SettingsFontEntry),
-                                                ),
                                             ];
                                             inventory.with(|inventory| {
                                                 items.extend(inventory.iter().flatten().map(
@@ -219,7 +211,6 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .render_item(|entry: &nsh_base::SelectEntry| {
                                             let leading_icon = match entry.value.as_ref() {
                                                 "inherit" => Some("case-sensitive"),
-                                                "custom" => Some("pencil"),
                                                 _ => None,
                                             };
                                             let mut row = view()
@@ -272,14 +263,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                 return;
                                             }
                                             match value.as_ref().map(AsRef::as_ref) {
-                                                Some("custom") => {
-                                                    style::animate_disclosure();
-                                                    custom.set(true);
-                                                }
                                                 Some("inherit") => {
                                                     style::animate_disclosure();
                                                     choose.choose_font(target, None);
-                                                    custom.set(false);
                                                 }
                                                 Some(value) => {
                                                     if let Some(name) =
@@ -295,7 +281,6 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                             target,
                                                             Some(name.to_owned()),
                                                         );
-                                                        custom.set(false);
                                                     }
                                                 }
                                                 None => {}
@@ -316,88 +301,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                             },
                                             move || expanded.get(),
                                         )),
-                                )
-                                .child(
-                                    input()
-                                        .style_when(move || !custom.get(), |s| s.hidden())
-                                        .label(move || copy.text(title))
-                                        .placeholder(move || {
-                                            copy.text(crate::i18n::SettingsMessage::SettingsFontEntry)
-                                        })
-                                        .value(move || draft.get())
-                                        .disabled_style(|s| s.opacity(1.0))
-                                        .disabled(move || {
-                                            search_composing.get()
-                                                || picker_open.get()
-                                                || import_picker_open.get()
-                                        })
-                                        .on_change(move |value: &str| {
-                                            if !search_composing.get()
-                                                && !picker_open.get()
-                                                && !import_picker_open.get()
-                                            {
-                                                draft.set(value.to_owned());
-                                            }
-                                        })
-                                        .on_composition_change(move |event: &Composition| {
-                                            composing.set(event.composing)
-                                        })
-                                        .w_full()
-                                        .modern_value_field()
-                                        .focus(|s| s.bg(style::focus_surface())),
                                 ),
                         )
                         .child(stepper),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(space::SM))
-                .mt(px(space::SM))
-                .style_when(move || !custom.get(), |s| s.hidden())
-                .child(
-                    labeled_button(ButtonTone::Primary, ButtonSize::Default, "check")
-                        .rounded_full()
-                        .px(px(12.0))
-                        .accessibility_label(move || {
-                            Some(copy.text(crate::i18n::SettingsMessage::SessionSettingsApply).into())
-                        })
-                        .disabled_style(move |s| {
-                            s.opacity(move || {
-                                style::availability_opacity(draft.get().trim().is_empty(), 1.0)
-                            })
-                        })
-                        .disabled(move || {
-                            interaction_blocked.get() || draft.get().trim().is_empty()
-                        })
-                        .on_press(move || {
-                            if !interaction_blocked.get() {
-                                style::animate_disclosure();
-                                apply.choose_font(target, Some(draft.get()));
-                                custom.set(false);
-                            }
-                        })
-                        .child(text(move || copy.text(crate::i18n::SettingsMessage::SessionSettingsApply))),
-                )
-                .child(
-                    labeled_button(ButtonTone::Secondary, ButtonSize::Default, "close")
-                        .rounded_full()
-                        .px(px(12.0))
-                        .accessibility_label(move || {
-                            Some(copy.text(MessageId::CommonCancel).into())
-                        })
-                        .disabled_style(|s| s.opacity(1.0))
-                        .disabled(move || interaction_blocked.get())
-                        .on_press(move || {
-                            if !interaction_blocked.get() {
-                                style::animate_disclosure();
-                                custom.set(false);
-                            }
-                        })
-                        .child(text(move || copy.text(MessageId::CommonCancel))),
                 ),
         )
 }
@@ -433,6 +339,7 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
     let blocked = panel.interaction_blocked();
     let draft = signal(None::<String>);
     let composing = signal(false);
+    let panel_composing = panel.composing;
     let update = {
         let panel = panel.clone();
         move |size| {
@@ -514,7 +421,10 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
                 .disabled(move || blocked.get())
                 .submit_behavior(SubmitBehavior::Submit)
                 .on_change(move |value: &str| draft.set(Some(value.to_owned())))
-                .on_composition_change(move |event: &Composition| composing.set(event.composing))
+                .on_composition_change(move |event: &Composition| {
+                    composing.set(event.composing);
+                    panel_composing.set(event.composing);
+                })
                 .on_submit({
                     let commit = commit.clone();
                     move |_: &str| commit()

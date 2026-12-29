@@ -97,6 +97,7 @@ struct Geometry {
     height: f32,
     content: f32,
 }
+#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq)]
 struct Destination {
     section: Section,
@@ -109,6 +110,7 @@ pub(in crate::view) struct Document {
     /// An explicit directory activation, including repeated activation of the
     /// same section. The shell uses this only to dismiss its compact drawer.
     pub(in crate::view) requests: Signal<u64>,
+    #[allow(dead_code)]
     anchors: Signal<[Option<f32>; Section::ALL.len()]>,
     geometry: Signal<Geometry>,
     requested: Signal<Option<Section>>,
@@ -147,50 +149,19 @@ impl Document {
         self.layout_changed();
     }
     pub(in crate::view) fn jump(self, section: Section) {
+        let page_changed = self.active.get_untracked().page() != section.page();
         self.active.set(section);
         self.requests
             .update(|revision| *revision = revision.wrapping_add(1));
-        self.requested.set(Some(section));
+        self.requested.set(None);
         self.pinned.set(None);
-        self.resume_jump();
-    }
-    fn layout_changed(self) {
-        if self.requested.get_untracked().is_some() {
-            self.resume_jump();
-        } else {
-            self.sync_active();
+        self.in_flight.set(None);
+        if page_changed {
+            self.geometry.update(|geometry| geometry.offset = 0.0);
+            self.viewport.scroll_to(point(px(0.0), px(0.0)), false);
         }
     }
-    /// Layout may arrive after a click (hidden shell), or change after locale,
-    /// resize, catalog or draft expansion. Recompute the clamped destination
-    /// without feeding scrollspy back into navigation.
-    fn resume_jump(self) {
-        let Some(section) = self.requested.get_untracked() else {
-            return;
-        };
-        let Some(y) = self.anchors.get_untracked()[section.index()] else {
-            return;
-        };
-        let geometry = self.geometry.get_untracked();
-        if geometry.height <= 0.0 || geometry.content <= 0.0 {
-            return;
-        }
-        let offset = (y - 24.0).clamp(0.0, (geometry.content - geometry.height).max(0.0));
-        if self.in_flight.get_untracked().is_some() {
-            return;
-        }
-        if self
-            .pinned
-            .get_untracked()
-            .is_some_and(|pin| pin.section == section && (pin.offset - offset).abs() <= 0.5)
-        {
-            return;
-        }
-        let destination = Destination { section, offset };
-        self.pinned.set(Some(destination));
-        self.in_flight.set(Some(destination));
-        self.viewport.scroll_to(point(px(0.0), px(offset)), false);
-    }
+    fn layout_changed(self) {}
     pub(in crate::view) fn scrolled(self, event: &ScrollEvent) {
         let offset = event.offset.y.0.max(0.0);
         // Native offset-only events omit sizes. Keep the authoritative layout
@@ -204,46 +175,6 @@ impl Document {
                 geometry.content = event.content_size.height.0;
             }
         });
-        if let Some(command) = self.in_flight.get_untracked() {
-            self.in_flight.set(None);
-            let geometry = self.geometry.get_untracked();
-            let clamped = command
-                .offset
-                .clamp(0.0, (geometry.content - geometry.height).max(0.0));
-            if (offset - command.offset).abs() <= 1.0 || (offset - clamped).abs() <= 1.0 {
-                // Any reflow while the command was in flight is folded into
-                // this next destination, after the old report is consumed.
-                self.resume_jump();
-                if let Some(section) = self.requested.get_untracked() {
-                    self.active.set(section);
-                    return;
-                }
-            }
-            // A later click may have cleared the old pin while this command
-            // was pending. A mismatched viewport still cancels every pending
-            // target, not only the destination that issued this command.
-            self.drag_started();
-        }
-        if let Some(pin) = self.pinned.get_untracked() {
-            if (offset - pin.offset).abs() <= 1.0 {
-                self.active.set(pin.section);
-                return;
-            }
-            // Offset reports can be coalesced with a notch-wheel movement,
-            // which has no drag-start event. The actual viewport always wins;
-            // never wait indefinitely for a particular offset acknowledgement.
-            self.drag_started();
-        }
-        self.sync_active();
-    }
-    fn sync_active(self) {
-        let geometry = self.geometry.get_untracked();
-        self.active.set(section_at(
-            &self.anchors.get_untracked(),
-            geometry.offset,
-            geometry.height,
-            geometry.content,
-        ));
     }
     pub(in crate::view) fn drag_started(self) {
         self.in_flight.set(None);
@@ -252,6 +183,7 @@ impl Document {
     }
 }
 
+#[cfg(test)]
 fn section_at(
     anchors: &[Option<f32>; Section::ALL.len()],
     offset: f32,

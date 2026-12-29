@@ -44,8 +44,10 @@ import {
   isSidebarOpen,
   isSidebarSearchOpen,
   setSidebarSearchOpen,
+  settingsNavState,
   sidebarWidth,
   t,
+  toggleSettingsSearch,
   uiTypeStyle,
   workspace,
 } from "@/state";
@@ -500,15 +502,19 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
         </View>
 
         <View class="flex-row items-center gap-0.5 flex-none">
-          <If when={isSidebarOpen() && !settings()}>
+          <If when={isSidebarOpen()}>
             <BaseButton
               testID="toggle-sidebar-search"
               desktop={{ windowDrag: false }}
-              selected={isSidebarSearchOpen() || getSidebarSearch().length > 0}
-              accessibilityLabel={t("navigator-search-placeholder")}
+              selected={settings() ? settingsNavState().searchOpen : isSidebarSearchOpen() || getSidebarSearch().length > 0}
+              accessibilityLabel={settings() ? t("settings-title") : t("navigator-search-placeholder")}
               tooltip={sidebarTooltip(() => t("navigator-search-placeholder"))}
               onPress={() => {
                 animateDisclosure();
+                if (settings()) {
+                  toggleSettingsSearch();
+                  return;
+                }
                 if (isSidebarSearchOpen() || getSidebarSearch().length > 0) {
                   setSidebarSearchOpen(false);
                   if (getSidebarSearch().length > 0) {
@@ -521,7 +527,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
               onMouseEnter={() => toggleHovered.set("search")}
               onMouseLeave={() => toggleHovered.set(null)}
               class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
-                isSidebarSearchOpen() || getSidebarSearch().length > 0
+                (settings() ? settingsNavState().searchOpen : isSidebarSearchOpen() || getSidebarSearch().length > 0)
                   ? "rounded-full bg-glass-fill-hover"
                   : GLASS_CLASS.iconQuiet
               } focus-visible:outline-2 focus-visible:outline-ring`}
@@ -534,7 +540,8 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
                 name="search"
                 size={14}
                 tintColor={token(
-                  isSidebarSearchOpen() || getSidebarSearch().length > 0 || toggleHovered() === "search"
+                  (settings() ? settingsNavState().searchOpen : isSidebarSearchOpen() || getSidebarSearch().length > 0)
+                    || toggleHovered() === "search"
                     ? "icon-active"
                     : "icon",
                 )}
@@ -592,9 +599,48 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
         <If when={!showingPage() && hasWorkspace()}>
           <TopTabStrip />
         </If>
+        <If when={settings()}>
+          <View
+            testID="titlebar-settings-breadcrumb"
+            desktop={{ windowDrag: true }}
+            class="flex-row items-center gap-1.5 pl-0.5 min-w-0"
+          >
+            <Text
+              class={`${TYPE.secondary} text-muted-foreground`}
+              style={uiTypeStyle("secondary", { fontWeight: 500 })}
+            >
+              {t("settings-title")}
+            </Text>
+            <If when={settingsNavState().activeTitle.length > 0}>
+              <Text class={`${TYPE.secondary} text-muted-foreground/45`}>/</Text>
+              <Text
+                class={`${TYPE.secondary} text-foreground truncate`}
+                style={uiTypeStyle("secondary", { fontWeight: 560, numberOfLines: 1 })}
+              >
+                {settingsNavState().activeTitle}
+              </Text>
+            </If>
+          </View>
+        </If>
       </View>
 
       <View class="flex-row items-center gap-2 pl-2 flex-none">
+        <If when={settings()}>
+          <BaseButton
+            testID="titlebar-settings-shortcut-hint"
+            desktop={{ windowDrag: false }}
+            accessibilityLabel={t("shell-back")}
+            onPress={() => void runCommand("shell.close")}
+            class={`h-[26px] flex-row items-center rounded-full px-2 hover:bg-hover/70 ${MOTION_CLASS.button}`}
+          >
+            <Text
+              class={`${TYPE.caption} text-muted-foreground/80`}
+              style={uiTypeStyle("caption")}
+            >
+              {`${platform.os === "macos" ? "⌘," : "Ctrl+,"} ${t("shell-back")}`}
+            </Text>
+          </BaseButton>
+        </If>
         <If when={showingPage() && !settings()}>
           <BaseButton
             testID="titlebar-page-back"

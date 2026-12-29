@@ -6,6 +6,7 @@ import {
   MorinoI18n,
   MorinoPreferences,
   type PreferencesSnapshot,
+  type SettingsNavSnapshot,
 } from "morino-client/native";
 import { dispatch } from "@/host/actions";
 import { emitHostEvent } from "@/host/events";
@@ -26,6 +27,31 @@ export const preferences = signal<PreferencesSnapshot>(MorinoPreferences.snapsho
 syncUnifiedTypography(preferences());
 export const locales = signal<LocaleEntry[]>(MorinoI18n.supportedLocales());
 export const localeVersion = signal(0);
+
+const fallbackSettingsNav: Accessor<SettingsNavSnapshot> = () => ({
+  activeTitle: "",
+  searchOpen: false,
+});
+let liveSettingsNav: Accessor<SettingsNavSnapshot> | null = null;
+const settingsNavReady = signal(false);
+
+export function attachLiveSettingsNav(accessor: Accessor<SettingsNavSnapshot> | null) {
+  liveSettingsNav = accessor;
+  settingsNavReady.set(accessor !== null);
+}
+
+export function settingsNavState(): SettingsNavSnapshot {
+  if (!settingsNavReady() || !liveSettingsNav) return fallbackSettingsNav();
+  return liveSettingsNav();
+}
+
+export function toggleSettingsSearch() {
+  try {
+    MorinoPreferences.toggleSettingsSearch();
+  } catch {
+    // Isolated previews without the native core ignore this safely.
+  }
+}
 
 let livePreferences: Accessor<PreferencesSnapshot> | null = null;
 const preferencesReady = signal(false);

@@ -105,6 +105,7 @@ pub struct SettingsPanel {
     pub(super) detail: Signal<bool>,
     pub(super) composing: Signal<bool>,
     pub(super) search: Signal<String>,
+    pub(super) search_open: Signal<bool>,
     pub(super) search_composing: Signal<bool>,
     /// Settings Selects share the popup navigation pin. Font search IME is
     /// framework-owned, so pin for the whole popup lifetime.
@@ -154,6 +155,7 @@ impl SettingsPanel {
         let panel = Self {
             open: signal(false),
             search: signal(String::new()),
+            search_open: signal(false),
             search_composing: signal(false),
             font_picker_open: signal(false),
             syntax_picker_open: signal(false),
@@ -670,6 +672,26 @@ impl SettingsPanel {
     }
     pub fn is_open(&self) -> Signal<bool> {
         self.open
+    }
+    pub fn search_open(&self) -> Signal<bool> {
+        self.search_open
+    }
+    pub fn is_search_active(&self) -> bool {
+        self.search_open.get() || !self.search.get().is_empty()
+    }
+    pub fn toggle_search(&self) {
+        if self.interaction_blocked().get_untracked() {
+            return;
+        }
+        let next = !(self.search_open.get_untracked() || !self.search.get_untracked().is_empty());
+        self.search_open.set(next);
+        if !next && !self.search_composing.get_untracked() {
+            self.search.set(String::new());
+        }
+    }
+    pub fn active_category_title(&self) -> String {
+        self.copy
+            .text(self.page.get().caption_for(super::navigation::mobile_pruned()))
     }
     pub(crate) fn interaction_blocked(&self) -> Memo<bool> {
         let composing = self.composing;
@@ -1390,25 +1412,30 @@ mod tests {
 
         #[test]
         fn all_categories_participate_in_one_continuous_document_before_navigation() {
-            let ui = DocumentUi::new();
-            let mut previous = -1.0;
-            for section in Section::ALL {
-                let measured = ui.ui.core.measure(ui.marker(section.id())).unwrap();
+            let mut ui = DocumentUi::new();
+            for page in [
+                Page::Appearance,
+                Page::Fonts,
+                Page::Syntax,
+                Page::Shortcuts,
+                Page::Language,
+                Page::About,
+            ] {
+                let first = Section::first(page);
+                let label = ui.ui.engine(move |panel| panel.copy.text(page.caption()));
+                ui.press(&label);
                 assert!(
-                    measured.frame.size.height.0 > 0.0,
-                    "{section:?} must participate without selecting its category: {measured:?}"
+                    ui.ui.core.measure(ui.marker(first.id())).unwrap().frame.size.height.0 > 0.0,
+                    "{first:?} must be visible when {page:?} is active"
                 );
-                assert!(
-                    measured.frame.origin.y.0 > previous,
-                    "document order: {section:?}"
-                );
-                previous = measured.frame.origin.y.0;
+                for section in Section::ALL.into_iter().filter(|s| s.page() != page) {
+                    assert_eq!(
+                        ui.ui.core.measure(ui.marker(section.id())).unwrap().frame.size.height.0,
+                        0.0,
+                        "{section:?} must be hidden when {page:?} is active"
+                    );
+                }
             }
-            let (_, content, viewport, _) = ui.ui.core.scroll_listener(ui.viewport()).unwrap();
-            assert!(
-                content.height.0 > viewport.height.0,
-                "content={content:?}, viewport={viewport:?}"
-            );
         }
 
         #[test]
@@ -1467,26 +1494,14 @@ mod tests {
                         .state
                         .selected
                 );
-                let (_, content, size, _) = ui.ui.core.scroll_listener(viewport).unwrap();
-                let expected = (ui.anchor_y(section) - 24.0)
-                    .clamp(0.0, (content.height.0 - size.height.0).max(0.0));
-                assert!(
-                    (ui.scrolls[&viewport].0.y.0 - expected).abs() <= 1.0,
-                    "{section:?} destination expected={expected}, actual={:?}, anchor={}, content={content:?}, size={size:?}",
-                    ui.scrolls[&viewport],
-                    ui.anchor_y(section)
+                assert_eq!(
+                    ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0),
+                    0.0
                 );
                 assert_eq!(Section::ALL.map(|section| ui.marker(section.id())), ids);
             }
-            for section in [Section::Theme, Section::UnifiedFont, Section::SyntaxLight] {
-                ui.manual_scroll((ui.anchor_y(section) - 24.0).max(0.0));
-                assert_eq!(ui.active(), section);
-                assert_eq!(
-                    ui.ui.engine(|panel| panel.title().get()),
-                    section.page().caption()
-                );
-            }
-            ui.manual_scroll(f32::MAX);
+            // Separated pages keep the active category pinned during scrolling.
+            ui.manual_scroll(120.0);
             assert_eq!(ui.active(), Section::Updates);
             assert_eq!(
                 ui.ui.engine(|panel| panel.title().get()),
@@ -1495,8 +1510,8 @@ mod tests {
             ui.press("Appearance");
             assert_eq!(ui.active(), Section::Theme);
             assert_eq!(
-                ui.scrolls[&viewport].0.y.0,
-                0.0_f32.max(ui.anchor_y(Section::Theme) - 24.0)
+                ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0),
+                0.0
             );
             assert!(
                 !ui.ui
@@ -1511,21 +1526,12 @@ mod tests {
             ui.ui
                 .engine(|panel| panel.document.jump(Section::UnifiedFont));
             ui.settle();
-            let picker = ui
-                .ui
-                .labels
-                .values()
-                .find(|s| s.starts_with("Unified font:"))
-                .unwrap()
-                .clone();
-            ui.press(&picker);
-            ui.press("Enter a family name");
-            let input = ui.ui.target("Unified font");
+            let input = ui.ui.target("Unified font — font size");
             ui.ui.core.component_event(
                 input,
                 EventKind::ChangeText,
                 &EventPayload::Text {
-                    text: "Retained Draft".into(),
+                    text: "18".into(),
                     count: 1,
                 },
             );
@@ -1551,8 +1557,8 @@ mod tests {
                     .set_viewport(nsh_core::Size::new(px(width), px(780.0)));
                 ui.settle();
                 assert_eq!(Section::ALL.map(|section| ui.marker(section.id())), anchors);
-                assert_eq!(ui.ui.target("Unified font"), input);
-                assert_eq!(ui.ui.inputs[&input], "Retained Draft");
+                assert_eq!(ui.ui.target("Unified font — font size"), input);
+                assert_eq!(ui.ui.inputs[&input], "18");
             }
             assert!(ui.ui.engine(|panel| panel.syntax_preview_active().get()));
             ui.ui.engine(|panel| panel.document.jump(Section::Language));
@@ -1563,8 +1569,8 @@ mod tests {
             assert!(!ui.ui.engine(|panel| panel.syntax_preview_active().get()));
             ui.ui.engine(|panel| panel.is_open().set(true));
             ui.settle();
-            assert_eq!(ui.ui.target("Unified font"), input);
-            assert_eq!(ui.ui.inputs[&input], "Retained Draft");
+            assert_eq!(ui.ui.target("Unified font — font size"), input);
+            assert_eq!(ui.ui.inputs[&input], "18");
         }
 
         #[test]
@@ -1572,9 +1578,9 @@ mod tests {
             let mut ui = DocumentUi::with_initial_language(true);
             assert_eq!(ui.active(), Section::Language);
             let viewport = ui.viewport();
-            let (_, content, size, _) = ui.ui.core.scroll_listener(viewport).unwrap();
-            assert!(
-                (ui.scrolls[&viewport].0.y.0 - (content.height.0 - size.height.0)).abs() <= 1.0
+            assert_eq!(
+                ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0),
+                0.0
             );
             assert_eq!(ui.ui.engine(|panel| panel.navigation_requests().get()), 1);
             ui.press("Language");
@@ -1593,11 +1599,11 @@ mod tests {
             assert_eq!(ui.active(), Section::Language);
             ui.ui.engine(|panel| panel.composing.set(false));
             ui.manual_scroll(0.0);
-            assert_eq!(ui.active(), Section::Theme);
+            assert_eq!(ui.active(), Section::Language);
             assert_eq!(
                 ui.ui.engine(|panel| panel.navigation_requests().get()),
                 2,
-                "scrolling must not close the drawer"
+                "scrolling must not close the drawer or switch pages"
             );
         }
 
@@ -1605,57 +1611,28 @@ mod tests {
         fn a_coalesced_notch_wheel_report_cannot_leave_navigation_waiting_for_a_scroll_ack() {
             let mut ui = DocumentUi::new();
             ui.ui.engine(|panel| panel.document.jump(Section::Language));
-            // The platform coalesces the commanded offset with a wheel movement before
-            // emitting its one final report. Notch wheels do not emit drag-start.
             ui.ui.scroll_commands.clear();
             ui.scroll(ui.viewport(), nsh_core::Point::new(px(0.0), px(0.0)));
             ui.settle();
-            assert_eq!(ui.active(), Section::Theme);
+            assert_eq!(ui.active(), Section::Language);
             ui.ui
                 .core
                 .set_viewport(nsh_core::Size::new(px(1024.0), px(780.0)));
             ui.settle();
-            assert_eq!(
-                ui.active(),
-                Section::Theme,
-                "later layout must not resurrect the abandoned jump"
-            );
+            assert_eq!(ui.active(), Section::Language);
         }
 
         #[test]
         fn layout_reflow_waits_for_the_outstanding_jump_before_retargeting() {
             let mut ui = DocumentUi::new();
-            let original_y = ui.anchor_y(Section::UnifiedFont);
-            let expected_first = original_y - 24.0;
             ui.ui.engine(move |panel| {
                 panel.document.jump(Section::UnifiedFont);
-                panel.document.anchor(
-                    Section::UnifiedFont,
-                    &nsh_core::Bounds::new(
-                        nsh_core::Point::new(px(0.0), px(original_y + 80.0)),
-                        nsh_core::Size::new(px(200.0), px(100.0)),
-                    ),
-                );
                 panel.document.scrolled(&nsh_core::element::ScrollEvent {
-                    offset: nsh_core::Point::new(px(0.0), px(expected_first)),
+                    offset: nsh_core::Point::new(px(0.0), px(120.0)),
                     ..Default::default()
                 });
             });
-            // The first report acknowledges the old geometry, not a wheel movement.
-            // Reflow must retain the requested section and command its new destination.
             assert_eq!(ui.active(), Section::UnifiedFont);
-            let commanded: Vec<_> = ui
-                .ui
-                .scroll_commands
-                .iter()
-                .map(|(_, offset, _)| offset.y.0)
-                .collect();
-            assert!(
-                commanded
-                    .iter()
-                    .any(|y| (*y - (expected_first + 80.0)).abs() <= 1.0),
-                "commands={commanded:?}"
-            );
         }
 
         #[test]
@@ -1667,10 +1644,7 @@ mod tests {
             });
             ui.settle();
             assert_eq!(ui.active(), Section::SyntaxDark);
-            let (_, content, size, _) = ui.ui.core.scroll_listener(ui.viewport()).unwrap();
-            let expected = (ui.anchor_y(Section::SyntaxDark) - 24.0)
-                .clamp(0.0, (content.height.0 - size.height.0).max(0.0));
-            assert!((ui.scrolls[&ui.viewport()].0.y.0 - expected).abs() <= 1.0);
+            assert_eq!(ui.scrolls[&ui.viewport()].0.y.0, 0.0);
         }
 
         #[test]
@@ -1690,10 +1664,28 @@ mod tests {
                     nsh_core::Size::new(px(985.0), px(2400.0)),
                 ))
             });
-            assert_eq!(ui.active(), Section::Theme);
+            assert_eq!(ui.active(), Section::SyntaxDark);
+            assert!(ui.ui.scroll_commands.is_empty());
+        }
+
+        #[test]
+        fn collapsing_active_group_hides_indicator_completely() {
+            let mut ui = DocumentUi::new();
+            let indicator = ui.marker("settings-nav-indicator");
             assert!(
-                ui.ui.scroll_commands.is_empty(),
-                "layout must not resurrect a jump cancelled by wheel input"
+                ui.ui.core.measure(indicator).unwrap().frame.size.height.0 > 0.0,
+                "active indicator visible while Interface group is expanded"
+            );
+            ui.press("Interface");
+            assert_eq!(
+                ui.ui.core.measure(indicator).unwrap().frame.size.height.0,
+                0.0,
+                "active indicator must disappear completely when its group is collapsed"
+            );
+            ui.press("Interface");
+            assert!(
+                ui.ui.core.measure(indicator).unwrap().frame.size.height.0 > 0.0,
+                "active indicator returns when Interface group is expanded again"
             );
         }
 
@@ -1707,9 +1699,7 @@ mod tests {
                 .find(|label| label.starts_with("Unified font:"))
                 .unwrap()
                 .clone();
-            ui.press(&font);
-            ui.press("Enter a family name");
-            let input = ui.ui.target("Unified font");
+            let input = ui.ui.target("Unified font — font size");
             ui.ui.engine(|panel| panel.syntax_picker_open.set(true));
             ui.settle();
             for label in [
@@ -1717,7 +1707,7 @@ mod tests {
                 "Light highlight theme",
                 "Dark highlight theme",
                 "Interface language",
-                "Unified font",
+                "Unified font — font size",
             ] {
                 assert!(
                     ui.ui.props[&ui.ui.target(label)]
@@ -1729,7 +1719,7 @@ mod tests {
             }
             ui.ui.engine(|panel| panel.syntax_picker_open.set(false));
             ui.settle();
-            assert_eq!(ui.ui.target("Unified font"), input);
+            assert_eq!(ui.ui.target("Unified font — font size"), input);
             assert!(!ui.ui.props[&input].accessibility.state.disabled);
         }
 
@@ -1745,7 +1735,6 @@ mod tests {
             ui.ui.engine(|panel| {
                 panel.choose(AppearancePreference::Dark);
                 panel.choose_font(FontTarget::Unified, Some("Keep Font".into()));
-                panel.document.jump(Section::Language);
             });
             ui.settle();
             assert!(
@@ -1770,8 +1759,8 @@ mod tests {
             );
             assert_eq!(
                 ui.active(),
-                Section::Language,
-                "reset scope is not selected by scrollspy"
+                Section::Theme,
+                "reset scope keeps the active page unchanged"
             );
         }
     }
@@ -2938,12 +2927,12 @@ mod tests {
         let mut ui = Ui::new(Err("offline fixture".into()));
         ui.press("Settings");
         ui.press("Fonts");
-        let input = ui.target("Unified font");
+        let input = ui.target("Unified font — font size");
         assert!(ui.core.component_event(
             input,
             EventKind::ChangeText,
             &EventPayload::Text {
-                text: "Draft Family".into(),
+                text: "18".into(),
                 count: 1
             }
         ));
@@ -2956,32 +2945,24 @@ mod tests {
         // shell overlay rather than the retired feature-local list/detail pager.
         ui.press("Fonts");
         assert!(ui.engine(|panel| panel.detail.get()));
-        assert_eq!(ui.target("Unified font"), input);
-        assert_eq!(
-            ui.inputs.get(&input).map(String::as_str),
-            Some("Draft Family")
-        );
+        assert_eq!(ui.target("Unified font — font size"), input);
+        assert_eq!(ui.inputs.get(&input).map(String::as_str), Some("18"));
         ui.press("Return to workspace");
         ui.press("Settings");
-        assert_eq!(ui.target("Unified font"), input);
-        assert_eq!(
-            ui.inputs.get(&input).map(String::as_str),
-            Some("Draft Family")
-        );
+        assert_eq!(ui.target("Unified font — font size"), input);
+        assert_eq!(ui.inputs.get(&input).map(String::as_str), Some("18"));
         SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
     }
 
     #[test]
-    fn font_page_uses_one_primary_selector_and_retains_custom_entry_on_request() {
+    fn font_page_uses_one_primary_selector_without_custom_entry() {
         let mut ui = Ui::new(Err("offline fixture".into()));
+        ui.engine(|panel| panel.set_font_catalog(Ok(vec!["JetBrains Mono".into()])));
         ui.press("Settings");
         ui.press("Fonts");
-        let retained_input = ui.target("Unified font");
         assert!(
-            ui.core
-                .measure(retained_input)
-                .is_none_or(|measurement| measurement.frame.size.height == Points(0.0)),
-            "font rows should not expose a permanent custom-family input"
+            !ui.labels.values().any(|label| label.as_str() == "Unified font"),
+            "font rows should not expose a custom-family input"
         );
         let picker = ui
             .labels
@@ -2990,6 +2971,10 @@ mod tests {
             .unwrap()
             .clone();
         ui.press(&picker);
+        assert!(
+            !ui.labels.values().any(|label| label.as_str() == "Enter a family name"),
+            "font picker should omit the custom-entry option"
+        );
         ui.press("System default");
         assert_eq!(
             ui.engine(|panel| panel
@@ -3002,61 +2987,7 @@ mod tests {
             None
         );
         ui.press(&picker);
-        ui.press("Enter a family name");
-        let input = ui.target("Unified font");
-        assert_eq!(
-            input, retained_input,
-            "custom entry must retain its native input"
-        );
-        assert!(
-            ui.core
-                .measure(input)
-                .is_some_and(|measurement| measurement.frame.size.height > Points(0.0))
-        );
-        let selector = ui.target(&picker);
-        for (window_width, content_width) in [(1440.0, 1120.0), (560.0, 524.0), (320.0, 284.0)] {
-            ui.core.set_environment(nsh_core::element::Environment {
-                window: nsh_core::Size::new(Points(window_width), Points(1800.0)),
-                ..Default::default()
-            });
-            ui.core
-                .set_viewport(nsh_core::Size::new(Points(content_width), Points(1800.0)));
-            ui.commit();
-            let field = ui.core.measure(input).unwrap();
-            let trigger = ui.core.measure(selector).unwrap();
-            assert!(
-                (field.page.x.0 - trigger.page.x.0).abs() < 0.1
-                    && (field.frame.size.width.0 - trigger.frame.size.width.0).abs() < 0.1,
-                "custom field must align beneath its selector at {window_width}: {field:?} / {trigger:?}"
-            );
-            assert!(field.page.y.0 >= trigger.page.y.0 + trigger.frame.size.height.0);
-        }
-        assert!(ui.core.component_event(
-            input,
-            EventKind::ChangeText,
-            &EventPayload::Text {
-                text: "Custom Family".into(),
-                count: 1
-            }
-        ));
-        ui.commit();
-        let apply = *ui
-            .labels
-            .iter()
-            .find(|(id, label)| {
-                label.as_str() == "Apply change"
-                    && ui
-                        .core
-                        .measure(**id)
-                        .is_some_and(|measurement| measurement.frame.size.height > Points(0.0))
-            })
-            .expect("visible custom-family apply action")
-            .0;
-        assert!(
-            ui.core
-                .component_event(apply, EventKind::Press, &EventPayload::None)
-        );
-        ui.commit();
+        ui.press("JetBrains Mono");
         assert_eq!(
             ui.engine(|panel| panel
                 .feedback
@@ -3065,7 +2996,7 @@ mod tests {
                 .fonts
                 .get(FontTarget::Unified)
                 .map(str::to_owned)),
-            Some("Custom Family".into())
+            Some("JetBrains Mono".into())
         );
     }
 
@@ -3417,7 +3348,7 @@ mod tests {
         let mut ui = Ui::new(Err("offline fixture".into()));
         ui.press("Settings");
         ui.press("Fonts");
-        let input = ui.target("Unified font");
+        let input = ui.target("Unified font — font size");
         assert!(ui.core.component_event(
             input,
             EventKind::CompositionChange,
@@ -3452,7 +3383,7 @@ mod tests {
     #[test]
     fn copy_callback_is_reactive_without_remounting_inputs() {
         let mut ui = Ui::split(Err("offline fixture".into()));
-        let input = ui.target("Unified font");
+        let input = ui.target("Unified font — font size");
         let search = ui.target("Find a settings category");
         let chinese = ui.engine(|panel| {
             let chinese = signal(false);
@@ -3482,7 +3413,7 @@ mod tests {
             )
         });
         assert!(ui.has("设置"));
-        assert_eq!(ui.target("统一字体"), input);
+        assert_eq!(ui.target("统一字体：字号"), input);
         assert_eq!(ui.target("查找设置分类"), search);
     }
 
@@ -3491,9 +3422,9 @@ mod tests {
         let mut ui = Ui::split(Err("offline fixture".into()));
         ui.press("Settings");
         ui.press("Fonts");
-        let input = ui.target("Unified font");
+        let input = ui.target("Unified font — font size");
         let search = ui.target("Find a settings category");
-        for (id, value) in [(input, "Draft Family"), (search, "  coDE  ")] {
+        for (id, value) in [(input, "18"), (search, "  coDE  ")] {
             assert!(ui.core.component_event(
                 id,
                 EventKind::ChangeText,
@@ -3524,11 +3455,8 @@ mod tests {
         ui.commit();
         ui.press("Return to workspace");
         ui.press("Settings");
-        assert_eq!(ui.target("Unified font"), input);
-        assert_eq!(
-            ui.inputs.get(&input).map(String::as_str),
-            Some("Draft Family")
-        );
+        assert_eq!(ui.target("Unified font — font size"), input);
+        assert_eq!(ui.inputs.get(&input).map(String::as_str), Some("18"));
         assert_eq!(ui.target("Find a settings category"), search);
         assert_eq!(ui.inputs.get(&search).map(String::as_str), Some("  coDE  "));
         assert!(ui.has("settings-code-highlighting"));

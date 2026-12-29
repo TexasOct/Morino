@@ -72,21 +72,125 @@ function activateSearchResult(result: SearchResult) {
 }
 
 
-/** Shell navigation column hosting the Settings panel navigation (mount_navigation parity). */
+/** Shared bottom floating glass dock preserved identically across Workspace and Settings. */
+function SidebarFooterDock() {
+  const footerHover = signal<string | null>(null);
+  return (
+    <View
+      class={`flex-col flex-none ${isSidebarFullscreen() ? "gap-2 px-4 pt-1" : "gap-1.5 px-[10px] pt-1"}`}
+      style={{ paddingBottom: isSidebarFullscreen() ? Math.max(10, safeArea().bottom + 4) : 10 }}
+    >
+      <If when={!workspace().connected && workspace().linkPhase !== "connecting" && workspace().linkPhase !== "syncing"}>
+        <BaseButton
+          testID="sidebar-reconnect"
+          accessibilityLabel={t("shell-reconnect")}
+          onPress={() => void dispatch({ type: "RequestReconnect" })}
+          class={`w-full flex-row items-center justify-center ${isSidebarFullscreen() ? "h-10" : "h-[30px]"} ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+          style={{ boxShadow: glassShadow() }}
+        >
+          <Text class={`${TYPE.sidebarFooter} text-muted-foreground`} style={uiTypeStyle("sidebarFooter")}>
+            {t("shell-reconnect")}
+          </Text>
+        </BaseButton>
+      </If>
+      <View
+        testID="sidebar-footer-dock"
+        class={`w-full flex-row items-center justify-start ${GLASS_CLASS.track} ${
+          isSidebarFullscreen() ? "gap-1.5 p-[5px]" : "gap-1 p-[4px]"
+        }`}
+        style={{ boxShadow: glassShadow() }}
+      >
+        <View class="flex-none flex-row items-center gap-0">
+          <BaseButton
+            testID="open-settings"
+            selected={isSettingsOpen()}
+            accessibilityLabel={t("settings-title")}
+            tooltip={sidebarTooltip(() => t("settings-title"))}
+            onPress={() => void runCommand("shell.settings")}
+            onMouseEnter={() => footerHover.set("settings")}
+            onMouseLeave={() => footerHover.set(null)}
+            class={`flex-none p-0 items-center justify-center ${MOTION_CLASS.iconButton} ${
+              isSettingsOpen()
+                ? GLASS_CLASS.liftedPill
+                : footerHover() === "settings" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
+            }`}
+            style={{
+              width: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+              height: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+              boxShadow: isSettingsOpen() ? glassLiftedShadow() : undefined,
+            }}
+          >
+            <Icon
+              name="settings"
+              size={isSidebarFullscreen() ? 18 : 16}
+              tintColor={token(isSettingsOpen() || footerHover() === "settings" ? "icon-active" : "icon")}
+            />
+          </BaseButton>
+          <BaseButton
+            testID="sidebar-refresh"
+            accessibilityLabel={t("navigator-daemon-archives")}
+            tooltip={sidebarTooltip(() => t("navigator-daemon-archives"))}
+            disabled={isSurfaceBlocked()}
+            disabledStyle={{ opacity: 1 }}
+            onPress={() => void dispatch({ type: "RequestArchives" })}
+            onMouseEnter={() => footerHover.set("archive")}
+            onMouseLeave={() => footerHover.set(null)}
+            class={`flex-none p-0 items-center justify-center ${MOTION_CLASS.iconButton} ${
+              archivesDialogOpen()
+                ? GLASS_CLASS.liftedPill
+                : footerHover() === "archive" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
+            }`}
+            style={{
+              width: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+              height: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+              boxShadow: archivesDialogOpen() ? glassLiftedShadow() : undefined,
+            }}
+          >
+            <Icon name="inbox" size={isSidebarFullscreen() ? 18 : 16} tintColor={token(archivesDialogOpen() || footerHover() === "archive" ? "icon-active" : "icon")} />
+          </BaseButton>
+          <BaseButton
+            testID="sidebar-theme-toggle"
+            selected={colorScheme() === "dark"}
+            accessibilityLabel={t("settings-theme")}
+            tooltip={sidebarTooltip(() => t("settings-theme"))}
+            onPress={toggleQuickAppearance}
+            onMouseEnter={() => footerHover.set("theme")}
+            onMouseLeave={() => footerHover.set(null)}
+            class={`flex-none p-0 items-center justify-center ${MOTION_CLASS.iconButton} ${
+              footerHover() === "theme" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
+            }`}
+            style={{
+              width: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+              height: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+            }}
+          >
+            <Icon
+              name={colorScheme() === "dark" ? "moon" : "sun"}
+              size={isSidebarFullscreen() ? 18 : 16}
+              tintColor={token(footerHover() === "theme" ? "icon-active" : "icon")}
+            />
+          </BaseButton>
+        </View>
+        <View class="flex-1 min-w-0 flex-row items-center justify-end overflow-hidden">
+          <HostPill />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** Shell navigation column hosting the Settings panel navigation locked to the same width as Workspace. */
 export function SettingsSidebar(props: { fullWidth?: boolean } = {}) {
-  const host = getHostContext();
-  const settingsNavWidth = () => {
-    const width = windowSize().width;
-    if (width <= LAYOUT.denseBreakpoint) return 195;
-    return Math.max(180, Math.min(262.5, width * 0.127));
-  };
   return (
     <View
       testID="settings-navigation"
       class={`relative flex-col min-h-0 ${props.fullWidth ? "flex-1" : "flex-none"}`}
-      style={{ width: props.fullWidth ? "100%" : sidebarDisplayWidth() === 256 ? settingsNavWidth() : sidebarDisplayWidth() }}
+      style={{ width: props.fullWidth ? "100%" : sidebarDisplayWidth() }}
     >
-      <CoreMainPageNavigation kind="morino.settings" />
+      <View class="flex-1 min-h-0 flex-col">
+        <CoreMainPageNavigation kind="morino.settings" />
+      </View>
+      <SidebarFooterDock />
       <If when={!props.fullWidth}>
         <ResizeGrip
           testID="sidebar-resize-grip"
@@ -111,7 +215,6 @@ export function Sidebar() {
   const searchIndex = signal(0);
   const composing = signal(false);
   const addHovered = signal(false);
-  const footerHover = signal<string | null>(null);
   const queryActive = () => getSidebarSearch().trim().length > 0;
   const hasProjects = () => (workspace().projects ?? []).length > 0;
   const emptyStateMeta = () => {
@@ -189,14 +292,14 @@ export function Sidebar() {
     >
       {/* Collapsible search bar (desktop) / Always-visible search bar (fullscreen mobile) */}
       <If when={!isSettingsOpen() && (isSidebarFullscreen() || isSidebarSearchOpen() || getSidebarSearch().length > 0)}>
-      <View class={`${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pt-0 pb-2`}>
+      <View class={isSidebarFullscreen() ? "px-4 pt-0 pb-3.5" : "px-[10px] pt-0 pb-2"}>
         <View
           testID="sidebar-search-bar"
-          class={`w-full flex-row items-center gap-2 rounded-full border-[0.5px] border-border bg-glass-fill ${
-            isSidebarFullscreen() ? "h-10 px-3" : "h-[30px] px-2.5"
+          class={`w-full flex-row items-center rounded-full border-[0.5px] border-border bg-glass-fill ${
+            isSidebarFullscreen() ? "h-11 px-3.5 gap-2.5" : "h-[30px] px-2.5 gap-2"
           } transition-colors duration-[130ms] ease-out focus-within:border-border/80 focus-within:bg-selected-row`}
         >
-          <Icon name="search" size={13} tintColor={token("icon")} />
+          <Icon name="search" size={isSidebarFullscreen() ? 15 : 13} tintColor={token("icon")} />
           <Input
             testID="sidebar-search"
             value={getSidebarSearch()}
@@ -233,9 +336,9 @@ export function Sidebar() {
                 }
                 void dispatch({ type: "SetSidebarSearch", query: "" });
               }}
-              class="h-[22px] w-[22px] items-center justify-center rounded-full hover:bg-foreground/6"
+              class={`${isSidebarFullscreen() ? "h-7 w-7" : "h-[22px] w-[22px]"} items-center justify-center rounded-full hover:bg-foreground/6`}
             >
-              <Icon name="close" size={12} tintColor={token("icon")} />
+              <Icon name="close" size={isSidebarFullscreen() ? 14 : 12} tintColor={token("icon")} />
             </BaseButton>
           </If>
         </View>
@@ -244,7 +347,7 @@ export function Sidebar() {
 
       {/* Single navigation header row: text ViewSwitcher + B1 Add project pill */}
       <If when={!queryActive()}>
-      <View class={`flex-row items-center justify-between gap-1.5 ${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pb-1.5`}>
+      <View class={isSidebarFullscreen() ? "flex-row items-center justify-between gap-2 px-4 pb-3" : "flex-row items-center justify-between gap-1.5 px-[10px] pb-1.5"}>
         <ViewSwitcher />
         <BaseButton
           testID="sidebar-add-project"
@@ -252,7 +355,7 @@ export function Sidebar() {
           tooltip={sidebarTooltip(() => t("navigator-add-project"))}
           onPress={() => void dispatch({ type: "RequestAddProject" })}
           class={`flex-row items-center gap-1.5 rounded-full border-[0.5px] border-border/80 ${
-            isSidebarFullscreen() ? "h-9 px-3.5" : "h-[26px] px-2.5"
+            isSidebarFullscreen() ? "h-[38px] px-3.5" : "h-[26px] px-2.5"
           } ${MOTION_CLASS.button} ${
             addHovered() ? "bg-selected-row border-glass-edge" : "bg-selected-row/85"
           }`}
@@ -260,7 +363,7 @@ export function Sidebar() {
           onMouseEnter={() => addHovered.set(true)}
           onMouseLeave={() => addHovered.set(false)}
         >
-          <Icon name="folder-plus" size={13} tintColor={token(addHovered() ? "icon-active" : "icon")} />
+          <Icon name="folder-plus" size={isSidebarFullscreen() ? 14 : 13} tintColor={token(addHovered() ? "icon-active" : "icon")} />
           <Text
             class={`${isSidebarFullscreen() ? TYPE.workspace : TYPE.secondary} font-medium text-foreground`}
             style={uiTypeStyle(isSidebarFullscreen() ? "workspace" : "secondary", { fontWeight: 500, numberOfLines: 1 })}
@@ -269,11 +372,14 @@ export function Sidebar() {
           </Text>
         </BaseButton>
       </View>
+      <If when={isSidebarFullscreen()}>
+        <View class="mx-4 mb-1 h-px bg-border/35" />
+      </If>
       </If>
 
       <Scroll
         class="flex-1 min-w-0 min-h-0"
-        contentClass={`${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pt-[2px] pb-2.5`}
+        contentClass={isSidebarFullscreen() ? "px-4 pt-2 pb-4" : "px-[10px] pt-[2px] pb-2.5"}
         scrollbar={false}
         scrollable={!isSidebarOrderDragging()}
         fadingEdgeLength={{ start: 14, end: 14 }}
@@ -484,105 +590,7 @@ export function Sidebar() {
 
       <UpdateBanner />
 
-      {/* Row 5: Footer floating glass dock with left icon controls and right HostPill */}
-      <View
-        class={`flex-col flex-none ${isSidebarFullscreen() ? "gap-2 px-4 pt-1" : "gap-1.5 px-[10px] pt-1"}`}
-        style={{ paddingBottom: isSidebarFullscreen() ? Math.max(10, safeArea().bottom + 4) : 10 }}
-      >
-        <If when={!workspace().connected && workspace().linkPhase !== "connecting" && workspace().linkPhase !== "syncing"}>
-          <BaseButton
-            testID="sidebar-reconnect"
-            accessibilityLabel={t("shell-reconnect")}
-            onPress={() => void dispatch({ type: "RequestReconnect" })}
-            class={`w-full flex-row items-center justify-center ${isSidebarFullscreen() ? "h-10" : "h-[30px]"} ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
-            style={{ boxShadow: glassShadow() }}
-          >
-            <Text class={`${TYPE.sidebarFooter} text-muted-foreground`} style={uiTypeStyle("sidebarFooter")}>
-              {t("shell-reconnect")}
-            </Text>
-          </BaseButton>
-        </If>
-        <View
-          testID="sidebar-footer-dock"
-          class={`w-full flex-row items-center justify-start ${GLASS_CLASS.track} ${
-            isSidebarFullscreen() ? "gap-1.5 p-[5px]" : "gap-1 p-[4px]"
-          }`}
-          style={{ boxShadow: glassShadow() }}
-        >
-          <BaseButton
-            testID="open-settings"
-            selected={isSettingsOpen()}
-            accessibilityLabel={t("settings-title")}
-            tooltip={sidebarTooltip(() => t("settings-title"))}
-            onPress={() => void runCommand("shell.settings")}
-            onMouseEnter={() => footerHover.set("settings")}
-            onMouseLeave={() => footerHover.set(null)}
-            class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
-              isSettingsOpen()
-                ? GLASS_CLASS.liftedPill
-                : footerHover() === "settings" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
-            }`}
-            style={{
-              width: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
-              height: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
-              boxShadow: isSettingsOpen() ? glassLiftedShadow() : undefined,
-            }}
-          >
-            <Icon
-              name="settings"
-              size={isSidebarFullscreen() ? 18 : 16}
-              tintColor={token(isSettingsOpen() || footerHover() === "settings" ? "icon-active" : "icon")}
-            />
-          </BaseButton>
-          <BaseButton
-            testID="sidebar-refresh"
-            accessibilityLabel={t("navigator-daemon-archives")}
-            tooltip={sidebarTooltip(() => t("navigator-daemon-archives"))}
-            disabled={isSurfaceBlocked()}
-            disabledStyle={{ opacity: 1 }}
-            onPress={() => void dispatch({ type: "RequestArchives" })}
-            onMouseEnter={() => footerHover.set("archive")}
-            onMouseLeave={() => footerHover.set(null)}
-            class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
-              archivesDialogOpen()
-                ? GLASS_CLASS.liftedPill
-                : footerHover() === "archive" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
-            }`}
-            style={{
-              width: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
-              height: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
-              boxShadow: archivesDialogOpen() ? glassLiftedShadow() : undefined,
-            }}
-          >
-            <Icon name="inbox" size={isSidebarFullscreen() ? 18 : 16} tintColor={token(archivesDialogOpen() || footerHover() === "archive" ? "icon-active" : "icon")} />
-          </BaseButton>
-          <BaseButton
-            testID="sidebar-theme-toggle"
-            selected={colorScheme() === "dark"}
-            accessibilityLabel={t("settings-theme")}
-            tooltip={sidebarTooltip(() => t("settings-theme"))}
-            onPress={toggleQuickAppearance}
-            onMouseEnter={() => footerHover.set("theme")}
-            onMouseLeave={() => footerHover.set(null)}
-            class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
-              footerHover() === "theme" ? "rounded-full bg-glass-fill-hover" : GLASS_CLASS.iconQuiet
-            }`}
-            style={{
-              width: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
-              height: isSidebarFullscreen() ? 44 : LAYOUT.sidebarFooterButton,
-            }}
-          >
-            <Icon
-              name={colorScheme() === "dark" ? "moon" : "sun"}
-              size={isSidebarFullscreen() ? 18 : 16}
-              tintColor={token(footerHover() === "theme" ? "icon-active" : "icon")}
-            />
-          </BaseButton>
-          <View class="flex-1 min-w-0 flex-row items-center justify-end overflow-hidden pl-1">
-            <HostPill />
-          </View>
-        </View>
-      </View>
+      <SidebarFooterDock />
       <If when={!isSidebarOverlay()}>
         <ResizeGrip
           testID="sidebar-resize-grip"

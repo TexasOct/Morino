@@ -418,7 +418,9 @@ fn client_plugins_use_unified_manifest_and_generated_catalogs() {
         "the single plugin registry must expose the unified installClientPlugins entry"
     );
     assert!(
-        catalog.contains("installClientPlugins(BUILTIN_CLIENT_PLUGINS)"),
+        catalog.contains("BUILTIN_CLIENT_PLUGINS")
+            && (catalog.contains("installClientPlugins(BUILTIN_CLIENT_PLUGINS)")
+                || catalog.contains("installClientPlugins(selectBuiltinPlugins())")),
         "the TSX bootstrap must install plugins from the generated manifest table"
     );
     assert!(

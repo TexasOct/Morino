@@ -347,7 +347,8 @@ const DESKTOP_READING_CLASSES: TextViewClasses = {
   heading6: "text-[14.5px] leading-[23.2px] mt-[4px] text-muted-foreground",
   strong: "font-semibold text-foreground",
   code: "text-[11.8px] leading-[23.2px] text-foreground bg-foreground/7 px-[5px] py-[1px] rounded-[4.5px]",
-  link: "text-primary underline",
+  link: "text-primary underline decoration-solid decoration-primary/40 hover:decoration-primary/85",
+  underline: "underline decoration-solid decoration-foreground/35",
   blockquote: "pl-[12px] py-[4px] border-l-2 border-border text-foreground",
   alert: "pl-[16px] rounded-[10px] text-foreground",
   codeBlock: "w-full min-w-0 my-[8px] rounded-[12px] overflow-hidden border border-border/60 bg-card",
@@ -375,7 +376,8 @@ const MOBILE_READING_CLASSES: TextViewClasses = {
   heading6: "text-[14px] leading-[21px] mt-[4px] text-muted-foreground",
   strong: "font-semibold text-foreground",
   code: "text-[12px] leading-[19px] text-foreground bg-foreground/7 px-[4.5px] py-[1px] rounded-[4px]",
-  link: "text-primary underline",
+  link: "text-primary underline decoration-solid decoration-primary/40 hover:decoration-primary/85",
+  underline: "underline decoration-solid decoration-foreground/35",
   blockquote: "pl-[12px] py-[4px] border-l-2 border-border text-foreground",
   alert: "pl-[16px] rounded-[10px] text-foreground",
   codeBlock: "w-full min-w-0 my-[6px] rounded-[10px] overflow-hidden border border-border/60 bg-card",
@@ -403,7 +405,8 @@ const COMPACT_READING_CLASSES: TextViewClasses = {
   heading6: "text-[13px] leading-[19px] font-semibold m-0 text-muted-foreground",
   strong: "font-semibold text-foreground",
   code: "text-[12.5px] leading-[19px] bg-transparent px-0 py-0",
-  link: "text-primary underline",
+  link: "text-primary underline decoration-solid decoration-primary/40 hover:decoration-primary/85",
+  underline: "underline decoration-solid decoration-foreground/35",
   blockquote: "pl-[8px] text-muted-foreground",
   codeBlock: "w-full min-w-0 my-0 rounded-none border-0 bg-transparent",
   codeBlockScroll: "w-full min-w-0",
@@ -430,7 +433,8 @@ const MOBILE_COMPACT_READING_CLASSES: TextViewClasses = {
   heading6: "text-[12px] leading-[17px] font-semibold m-0 text-muted-foreground",
   strong: "font-semibold text-foreground",
   code: "text-[11.5px] leading-[17px] bg-transparent px-0 py-0",
-  link: "text-primary underline",
+  link: "text-primary underline decoration-solid decoration-primary/40 hover:decoration-primary/85",
+  underline: "underline decoration-solid decoration-foreground/35",
   blockquote: "pl-[8px] text-muted-foreground",
   codeBlock: "w-full min-w-0 my-0 rounded-none border-0 bg-transparent",
   codeBlockScroll: "w-full min-w-0",
@@ -451,6 +455,14 @@ export function markdownClasses(compact: boolean, mobile: boolean): TextViewClas
   return mobile ? MOBILE_READING_CLASSES : DESKTOP_READING_CLASSES;
 }
 
+/** Computes font-proportioned thickness and breathing offset for prose underlines, snapped to 0.5pt. */
+export function proseUnderlineStyle(fontSize: number, scale: number) {
+  return {
+    textDecorationThickness: Math.max(1, Math.round(fontSize * 0.075 * scale * 2) / 2),
+    textUnderlineOffset: Math.max(1.5, Math.round(fontSize * 0.17 * scale * 2) / 2),
+  };
+}
+
 /** Returns inline part overrides for `<TextView>` that Tailwind classes alone cannot express, including live unified font family and scale. */
 export function markdownStyles(compact: boolean, mobile: boolean): TextViewStyles {
   const s = unifiedUiFontScale();
@@ -459,6 +471,7 @@ export function markdownStyles(compact: boolean, mobile: boolean): TextViewStyle
   if (compact) {
     const body = mobile ? MOBILE_STREAM_TYPO.compact : { size: 12.5, lineHeight: 19 };
     const heading = mobile ? MOBILE_STREAM_TYPO.compactHeading : { size: 13, lineHeight: 19 };
+    const underline = proseUnderlineStyle(body.size, s);
     return {
       root: { fontSize: body.size * s, lineHeight: body.lineHeight * s, fontFamily: uiFont },
       heading: { fontFamily: uiFont },
@@ -468,6 +481,8 @@ export function markdownStyles(compact: boolean, mobile: boolean): TextViewStyle
       heading4: { fontSize: heading.size * s, lineHeight: heading.lineHeight * s, fontFamily: uiFont },
       heading5: { fontSize: heading.size * s, lineHeight: heading.lineHeight * s, fontFamily: uiFont },
       heading6: { fontSize: heading.size * s, lineHeight: heading.lineHeight * s, fontFamily: uiFont },
+      link: underline,
+      underline,
       code: {
         fontSize: body.size * s,
         lineHeight: body.lineHeight * s,
@@ -493,6 +508,7 @@ export function markdownStyles(compact: boolean, mobile: boolean): TextViewStyle
   const inlineCodeLH = mobile ? MOBILE_STREAM_TYPO.inlineCode.lineHeight : 23.2;
   const codeBlockSize = mobile ? MOBILE_STREAM_TYPO.codeBlock.size : 13;
   const codeBlockLH = mobile ? MOBILE_STREAM_TYPO.codeBlock.lineHeight : 20;
+  const underline = proseUnderlineStyle(bodySize, s);
   return {
     root: { fontSize: bodySize * s, lineHeight: bodyLH * s, fontFamily: uiFont },
     heading: { fontFamily: uiFont },
@@ -512,6 +528,8 @@ export function markdownStyles(compact: boolean, mobile: boolean): TextViewStyle
     heading4: { fontSize: h3Size * s, lineHeight: h3LH * s, fontFamily: uiFont },
     heading5: { fontSize: bodySize * s, lineHeight: bodyLH * s, fontFamily: uiFont },
     heading6: { fontSize: bodySize * s, lineHeight: bodyLH * s, fontFamily: uiFont },
+    link: underline,
+    underline,
     code: { fontSize: inlineCodeSize * s, lineHeight: inlineCodeLH * s, fontFamily: monoFont },
     codeBlockCode: { fontSize: codeBlockSize * s, lineHeight: codeBlockLH * s, fontFamily: monoFont },
     table: { fontSize: bodySize * s, lineHeight: bodyLH * s, fontFamily: uiFont },

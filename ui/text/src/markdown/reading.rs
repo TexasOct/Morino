@@ -21,10 +21,27 @@ pub fn file_reading_styles() -> TextViewStyles {
     reading_styles_with(style::file_type)
 }
 
+fn prose_underline_thickness(size: f32) -> f32 {
+    ((size * 0.075 * 2.0).round() / 2.0).max(1.0)
+}
+
+fn prose_underline_offset(size: f32) -> f32 {
+    ((size * 0.17 * 2.0).round() / 2.0).max(1.5)
+}
+
 fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
     type_for: impl Fn(style::TypeRole) -> F,
 ) -> TextViewStyles {
     let base = StyleRefinement::default;
+    let body_desktop = type_for(typography::BODY);
+    let body_mobile = type_for(typography::MOBILE_BODY);
+    let body_size = move || {
+        if style::is_mobile_layout() {
+            body_mobile().size
+        } else {
+            body_desktop().size
+        }
+    };
     let typed = |role| {
         let metrics = type_for(role);
         base()
@@ -104,7 +121,21 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
                 .py(px(dimension::INLINE_CODE_Y))
                 .rounded(px(shape::INLINE)),
         ),
-        link: part(base().text_color(style::color(ColorRole::Link)).underline()),
+        link: part(
+            base()
+                .text_color(style::color(ColorRole::Link))
+                .underline()
+                .text_decoration_color(style::color(ColorRole::Link).opacity(0.40))
+                .text_decoration_thickness(move || px(prose_underline_thickness(body_size())))
+                .underline_offset(move || px(prose_underline_offset(body_size()))),
+        ),
+        underline: part(
+            base()
+                .underline()
+                .text_decoration_color(style::color(ColorRole::Body).opacity(0.35))
+                .text_decoration_thickness(move || px(prose_underline_thickness(body_size())))
+                .underline_offset(move || px(prose_underline_offset(body_size()))),
+        ),
         blockquote: part(
             base()
                 .ps(px(space::MD))
@@ -166,5 +197,39 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
         list_marker: part(base().text_color(style::color(ColorRole::SecondaryControl))),
         rule: part(base().border_color(style::color(ColorRole::SoftBorder))),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prose_underline_scales_with_font_size() {
+        assert_eq!(prose_underline_thickness(14.5), 1.0);
+        assert_eq!(prose_underline_offset(14.5), 2.5);
+        assert_eq!(prose_underline_thickness(14.0), 1.0);
+        assert_eq!(prose_underline_offset(14.0), 2.5);
+        assert_eq!(prose_underline_thickness(12.5), 1.0);
+        assert_eq!(prose_underline_offset(12.5), 2.0);
+        assert_eq!(prose_underline_thickness(20.0), 1.5);
+        assert_eq!(prose_underline_offset(20.0), 3.5);
+    }
+
+    #[test]
+    fn reading_styles_populate_link_and_underline_parts() {
+        use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root};
+
+        #[component]
+        fn Probe() -> impl IntoElement {
+            let styles = reading_styles();
+            assert!(styles.link.is_some());
+            assert!(styles.underline.is_some());
+            view()
+        }
+
+        let mut core = Core::new(ApproxTextEngine, Size::new(Points(400.0), Points(300.0)));
+        core.mount_root(&Root::new::<Probe>(|| ()));
+        core.commit().unwrap();
     }
 }

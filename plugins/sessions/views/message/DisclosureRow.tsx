@@ -418,7 +418,7 @@ export function WorkFooterRow(props: {
         >
           <If when={reveal.mountBody()}>
             <View
-              class="w-full min-w-0 flex-col gap-2 pt-1.5 pl-5"
+              class={`w-full min-w-0 flex-col gap-2 pt-1.5 ${isTouchCompact() ? "pl-1.5" : "pl-2"}`}
               style={reveal.contentTransitionStyle()}
             >
               <Each of={props.row().children} key={(child) => child.id}>
@@ -725,7 +725,7 @@ export function DisclosureRow(props: {
               <If
                 when={isGroup()}
                 else={
-                  <View class="w-full min-w-0 flex-col gap-2 pt-1 pb-1.5 pl-6">
+                  <View class={`w-full min-w-0 flex-col gap-2 pt-1 pb-1.5 ${isTouchCompact() ? "pl-1" : "pl-2"}`}>
                     <Each of={props.row().children} key={(child) => child.id}>
                       {(child) => props.renderRow(child, props.depth + 1) as never}
                     </Each>
@@ -749,7 +749,7 @@ export function DisclosureRow(props: {
                 >
                   <View
                     class={`w-full min-w-0 flex-col gap-[1px] pb-[4px] ${
-                      isTouchCompact() ? "pl-[6px] pr-[4px]" : "pl-[10px] pr-[6px]"
+                      isTouchCompact() ? "px-[4px]" : "px-[6px]"
                     }`}
                   >
                     <Each of={props.row().children} key={(child) => child.id}>

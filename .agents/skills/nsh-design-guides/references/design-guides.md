@@ -1,7 +1,7 @@
 ---
 title: Design Guides
 description: "Product and interaction design guidance for apps built with Native Shell: hierarchy, color and tokens, spacing, density, components, interaction states, overlays, motion, data-heavy views, interface copy, and platform fit."
-order: 29
+order: 90
 group: ui
 ---
 
@@ -17,8 +17,8 @@ radii, type and spacing from the first screen to the last. The app decides how i
 be true however it looks.
 
 This is a normative guide. **Must** identifies a correctness or ecosystem constraint, **should** is the default that
-needs a concrete reason to override, and **may** is an optional technique. The Elements and
-API pages remain the authority for individual props and methods.
+needs a concrete reason to override, and **may** is an optional technique. The [Elements](https://nsh.dev/elements/) and
+[API](https://nsh.dev/modules/) pages remain the authority for individual props and methods.
 
 The rules build on behavior in `nsh/base` (`nsh_base` in Rust), the theme and its tokens, and the interaction each
 platform's users already know. NSH renders with each platform's own UI and leaves the look to the app: `nsh/base`'s
@@ -36,7 +36,7 @@ decoration should support them rather than compete with them.
 2. **Composition before invention.** Start with established components and compose them into product-specific
    workflows. Create a new primitive only when its behavior is genuinely new.
 3. **Tokens before values.** Colors, radii, typography, and spacing should form a system. Avoid isolated literals that
-   cannot respond to themes. See Styling, Tailwind and the theme.
+   cannot respond to themes. See [Styling](https://nsh.dev/docs/styling/), [Tailwind](https://nsh.dev/docs/tailwind/) and [the theme](https://nsh.dev/docs/rust/#theme).
 4. **Platform before web convention.** Preserve keyboard access, window chrome, menus, dense data views, resizable
    regions, and persistent navigation on the desktops, and the system's headers, back gesture, alerts and touch
    targets on phones and tablets, where the task benefits from them.
@@ -71,7 +71,7 @@ with the app's needs, keeping every control complete.
 NSH has three layers: `nsh-core` provides the primitives, layout and rendering; `nsh-base` (`nsh/base`) provides
 unstyled components with behavior, state, focus and accessibility; the styled layer above them belongs to the app (its
 `ui` layer) or a community library. The default theme supplies starting tokens; the app's styled components turn them into a complete visual
-system. See Coding Guides.
+system. See [Coding Guides](https://nsh.dev/docs/coding-guides/#build-the-apps-ui-foundations-before-pages).
 
 ### The app's `ui` layer
 
@@ -115,7 +115,7 @@ screenshot looks right.
 | `ui` component | Wraps | Not |
 |---|---|---|
 | `Button`, `IconButton` | `Button` | a pressable `View` with a `Text` |
-| `Select` | `Select` (popup as wide as the trigger on desktop, sheet on phones) | a `Popover` with a list, a `Menu` of values |
+| `Select` | `Select` (popup at least as wide as the trigger and expanding to fit items on desktop, sheet on phones) | a `Popover` with a list, a `Menu` of values |
 | `Combobox` | `Combobox` | an `Input` plus a hand-placed list |
 | `Menu`, context menus | `Menu` with `Submenu` for nested items | rows that expand nested items in place, `MenuButton` as an anchored drop-down |
 | `Tabs`, segmented control | `Tabs` / `Tab`, `ToggleGroup` | a row of pressables with a selected flag |
@@ -134,8 +134,8 @@ as icons in GUI targets: they change with the font, misalign with the text basel
 TUI targets, which draw cells, are the exception.
 
 **Common mistakes** (each seen in generated apps):
-- A select built from `Popover`, whose list is narrower or wider than the field. Wrap `Select`; its popup already
-  matches the trigger width.
+- A select built from `Popover`, whose list is narrower than the field or overflows the screen. Wrap `Select`; its popup
+  is already at least as wide as the trigger and expands cleanly to fit its items.
 - A `▾` character as the drop-down indicator. Use the `ui` `Icon` chevron in the trigger.
 - A text (I-beam) cursor over a button, tab or menu item, usually from a selectable region or `cursor` set around it.
   Leave `cursor` unset on controls; keep text selection off containers of controls.
@@ -182,7 +182,7 @@ character grid.
 A component keeps its value, events and accessibility meaning across families while its presentation changes: a popup
 with a pointer, a sheet on a phone, a framed list in TUI. Use device and idiom information (`platform.idiom`,
 `platform.desktop`), not assumptions. Validate the `ui` layer in each target's appearances, input modes and viewports,
-including terminal cells when TUI is a target (TUI).
+including terminal cells when TUI is a target ([TUI](https://nsh.dev/docs/tui/)).
 
 ## Learning from Shadcn
 
@@ -195,7 +195,7 @@ Shadcn's most useful contribution is not a particular border color. It is a way 
 - separate behavior primitives from the styled layer.
 
 NSH applies those ideas through the split between the primitives of `nsh`, the unstyled base components of
-`nsh/base`, and the styled layer, which belongs to the app (Three layers).
+`nsh/base`, and the styled layer, which belongs to the app ([Three layers](https://nsh.dev/docs/architecture/#three-layers)).
 Applications build their components on `nsh/base`, in TSX or in the app's Rust crate; reusable behavior belongs in
 `nsh/base`, and visual policy stays above it.
 
@@ -317,7 +317,7 @@ grouping decision.
 
 Application UI should not contain raw hex, `rgb()`/`rgba()`, or `hsl()` colors, or palette classes such as
 `bg-zinc-100`. Resolve colors from the theme by semantic role. If the required role does not exist, define it in the
-app's theme file (Theme tokens: `"up": "#16a34a"` in its `light` and `dark` makes
+app's theme file ([Theme tokens](https://nsh.dev/docs/tailwind/#theme-tokens): `"up": "#16a34a"` in its `light` and `dark` makes
 `text-up`, `bg-up/30`, `token("up")` in TSX and `theme().color("up")` in Rust) rather than embedding a palette value
 at the call site. Raw colors belong only inside theme definitions or in audited data/raster content whose color is itself the data.
 
@@ -415,7 +415,7 @@ role.
   one-third/two-thirds starting point is often useful, but content constraints are authoritative. On a phone the two
   become two pages of a `NavStack`.
 - Inspectors and auxiliary sheets should not cover the primary object by default. They should be resizable or
-  dismissible when their content grows; a `Sheet` closes with its backdrop, Escape and back.
+  dismissible when their content grows; a [`Sheet`](https://nsh.dev/elements/sheet/) closes with its backdrop, Escape and back.
 - Dialog width comes from the decision: an `AlertDialog` for a short confirmation, a medium form, or a dedicated
   window/page for complex work. Do not enlarge a dialog simply to create whitespace.
 - Reserve the strongest elevation for the topmost decision layer. Within a layer, use background and hairlines—not
@@ -496,7 +496,7 @@ Medium is the default. Change density for the whole local context, not one isola
 - **extra compact / xsmall:** exceptional high-density utilities, never the automatic choice for an entire application.
 
 Use a bounded scale rather than arbitrary sizing. On touch screens every pressable target is at least 44 × 44 points
-(Touch targets). With a pointer, buttons commonly move through approximately 24, 28,
+([Touch targets](https://nsh.dev/docs/accessibility/#touch-targets)). With a pointer, buttons commonly move through approximately 24, 28,
 and 32 pt frames, inputs extend to about 40 pt at large size, and table rows use about 28, 32, and 40 pt. Give the
 app's components a size that changes typography, icon, padding, and hit target together; a custom height that changes
 only the outer box is usually incomplete.
@@ -509,7 +509,7 @@ size—not merely when every object becomes larger.
 
 NSH's lengths are points, and the user's text size (Dynamic Type on iOS, font size on Android, the desktops' text
 scaling, a host app's own setting) scales text: every text and input that allows font scaling grows, while spacing,
-radii, borders and images keep their size (Text size). The app's base text
+radii, borders and images keep their size ([Text size](https://nsh.dev/docs/device-and-environment/#text-size)). The app's base text
 size (Tailwind's `text-base`, 16 points) is the body size the type scale steps around.
 
 Design in ratios:
@@ -552,7 +552,7 @@ A see-through surface must be frosted. A translucent fill alone lets the content
 letters run into the text on top. Every translucent surface that content passes under (a composer over a timeline, a
 floating toolbar, a pill over a list, a control over a photo) takes a blur of what is behind it: `backdropFilter`
 (`"blur(20px)"`), with `glassEffect` where Liquid Glass is drawn and the blur as its fallback
-(Filters and blending). Plain alpha is for washes inside a surface (hover,
+([Filters and blending](https://nsh.dev/docs/styling/#filters-and-blending)). Plain alpha is for washes inside a surface (hover,
 selection, a tint), never for a surface that content moves under. Where a platform draws no backdrop, the surface
 stays opaque rather than see-through.
 
@@ -573,6 +573,10 @@ show. Linux draws no window material.
 - Check it with the window active (Windows draws Mica and Acrylic solid in an inactive window), over a busy wallpaper,
   in both appearances. When a region looks flat, sample its pixels: a neutral grey where the wallpaper's tint should
   show means an opaque layer is still in the way.
+
+For platform-by-platform Liquid Glass setup (macOS 26+, earlier macOS, iOS, Android, Windows Acrylic, and Linux),
+interactive glass controls, tinting, and macOS window chrome details, see
+[Liquid Glass and macOS-style interfaces](#liquid-glass-and-macos-style-interfaces).
 
 ### Scroll edges
 
@@ -624,7 +628,7 @@ intended behavior instead of rebuilding scrolling or virtualization from nested 
 On the desktops, draw the app's own title bar by default. The system's title bar is painted in the operating system's
 colors, so on top of a themed app it reads as a light strip above a dark window (or the reverse), repeats the app name the
 sidebar already shows, and spends a row of height on nothing. Hide it (`titleBar: { style: "hidden", height }` in
-`nsh/desktop`, `TitleBarStyle::Hidden` in Rust) and let the app's
+[`nsh/desktop`](https://nsh.dev/modules/nsh-desktop/#a-title-bar-of-your-own), `TitleBarStyle::Hidden` in Rust) and let the app's
 first row take its place:
 
 - the bar uses the app's surface tokens, so it follows the app's light, dark and custom themes; in a sidebar workspace the
@@ -663,8 +667,8 @@ overflow.
 
 Use a visible label for each field and place help or validation next to the field it describes. Align related fields,
 but do not force long labels into a narrow fixed column. Use the appropriate control: `Checkbox` for independent
-choices, a `RadioGroup` of `Radio`s for a small visible set, a `Menu` of choices for a longer set,
-and `Switch` for a setting that takes effect immediately. Their parts (the switch's track and
+choices, a [`RadioGroup`](https://nsh.dev/elements/radio/) of `Radio`s for a small visible set, a `Menu` of choices for a longer set,
+and [`Switch`](https://nsh.dev/elements/switch/) for a setting that takes effect immediately. Their parts (the switch's track and
 thumb, the checkbox's indicator) are the app's to style, with `checked:`, `indeterminate:` and `disabled:` classes
 that follow the control:
 
@@ -927,7 +931,7 @@ Every interactive control should be designed for:
 | Loading | | Preserve context, prevent duplicate action, explain long waits |
 | Error | | State what happened and how to recover |
 
-Bind commands that should work from the keyboard with `keymap` on the desktops and
+Bind commands that should work from the keyboard with [`keymap`](https://nsh.dev/modules/nsh/#keymap) on the desktops and
 the web. Match familiar platform shortcuts (`"mod+k"` is Command on macOS, Control elsewhere), expose shortcuts in
 menus or tooltips, and keep focus in a logical place after opening or dismissing an overlay.
 
@@ -980,7 +984,7 @@ template habit, not a native convention; it breaks the item's rounded silhouette
 column that already aligns on its text.
 
 For destructive actions, distinguish between reversible and irreversible work. Prefer undo or a temporary notification
-for reversible changes. Use an `AlertDialog` when the consequence is serious and cannot
+for reversible changes. Use an [`AlertDialog`](https://nsh.dev/elements/alert-dialog/) when the consequence is serious and cannot
 be undone; name the specific object and consequence in the confirmation copy.
 
 ### Pointer conventions
@@ -999,12 +1003,12 @@ commands remain available through selection, keyboard, or a context menu.
 Use command frequency and scope to choose where an action lives:
 
 - keep the primary or frequent action visible as a labeled button or familiar toolbar control;
-- put secondary actions for the current region behind a visible `Menu` trigger;
+- put secondary actions for the current region behind a visible [`Menu`](https://nsh.dev/elements/menu/) trigger;
 - put commands that act on the object under the pointer or finger in a `ContextMenu`: a right click on the desktops,
   a held finger on touch screens;
-- expose the same important command through a keyboard shortcut (`keymap`) when it has
+- expose the same important command through a keyboard shortcut ([`keymap`](https://nsh.dev/modules/nsh/#keymap)) when it has
   a natural keyboard form, and in the application menu (`Menu.setApplicationMenu` from
-  `nsh/desktop`);
+  [`nsh/desktop`](https://nsh.dev/modules/nsh-desktop/));
 - use a hover-revealed icon only as a shortcut to a command that remains reachable elsewhere.
 
 This is more than a visual preference. `nsh/base`'s menus already own placement at the trigger, cascading submenus on
@@ -1103,7 +1107,7 @@ shortcut, enabled state, and result everywhere it appears.
 On macOS the menu bar is where people look for an app's commands, read its shortcuts, and search with Help. An app
 that ships only the default menu (About, Hide, Quit, Edit, Minimize, Zoom, Close) leaves its own commands
 undiscoverable. A desktop app must set its own menu with `Menu.setApplicationMenu`
-(`nsh/desktop`) and lay it out as a native app does:
+([`nsh/desktop`](https://nsh.dev/modules/nsh-desktop/)) and lay it out as a native app does:
 
 - **The app menu**: About, Settings… (Cmd+,) when the app has settings, Check for Updates… when it updates itself,
   then Hide, Hide Others, Show All and Quit (the `about`, `hide`, `hideOthers`, `showAll` and `quit` roles).
@@ -1158,13 +1162,13 @@ the button's variant or the navigation component's selected state, never by lyin
 
 Choose the smallest surface that fits the decision:
 
-- tooltip: a short explanation or shortcut (`Tooltip`, or any element's `tooltip`);
-- popover: contextual controls that do not interrupt the task (`Popover`);
-- menu: a compact list of actions (`Menu`);
+- tooltip: a short explanation or shortcut ([`Tooltip`](https://nsh.dev/elements/tooltip/), or any element's `tooltip`);
+- popover: contextual controls that do not interrupt the task ([`Popover`](https://nsh.dev/elements/popover/));
+- menu: a compact list of actions ([`Menu`](https://nsh.dev/elements/menu/));
 - notification: asynchronous status that does not require a decision;
-- dialog: a focused decision or short form (`Dialog`);
-- alert dialog: explicit confirmation of a consequential action (`AlertDialog`);
-- sheet: supplementary work that benefits from more persistent space (`Sheet`).
+- dialog: a focused decision or short form ([`Dialog`](https://nsh.dev/elements/dialog/));
+- alert dialog: explicit confirmation of a consequential action ([`AlertDialog`](https://nsh.dev/elements/alert-dialog/));
+- sheet: supplementary work that benefits from more persistent space ([`Sheet`](https://nsh.dev/elements/sheet/)).
 
 Each takes the form its device expects, from one structure the app styles (`popupClass`, `backdropClass`):
 
@@ -1223,8 +1227,8 @@ never a default animation added to every component.
 | The value follows a scroll offset or pointer | Animated values bound to it (`interpolate`, arithmetic) | A sticky header folding, a selection following a scrolled list |
 
 Pick the lightest tool that says the change: a transition before a motion, a motion before an animated value, an
-animated value before a shader. See Animation for the APIs and
-Shader for shaders.
+animated value before a shader. See [Animation](https://nsh.dev/docs/animation/) for the APIs and
+[Shader](https://nsh.dev/elements/shader/) for shaders.
 
 ### Motion inventory (required)
 
@@ -1324,8 +1328,9 @@ view()
   capped at the first 10–12 rows so a long list never waits. A recycled cell, a re-render or a data tick plays
   nothing; rows scrolled into view later come in on their own, quickly.
 - **Loading gives way, it does not pop.** A skeleton pulses slowly and fades out while the content fades in over it.
-- **Navigation follows history**: going back animates back, going forward animates forward; switching between sibling
-  sections cross-fades rather than sliding.
+- **Navigation follows history**: on mobile, going back animates back and going forward animates forward. On desktop a
+  page changes at once (`NavPage`'s default there): a whole page crossing a large window is heavy. Switching between
+  sibling sections cross-fades or changes at once; it never slides.
 - **Layout changes glide only when they are the user's doing** (a sidebar collapsing, an item added or removed, a
   breakpoint): call `LayoutAnimation` before that update, not on every resize.
 
@@ -1582,16 +1587,16 @@ NSH apps run on phones, tablets, desktops, and the web, and often inside a host 
 
 - **System UI keeps the platform's look.** On iOS and Android a page's header is the system's (`NavPage`'s `title` and
   header options); the desktops and the web show the page's `header` slot, which the app draws. Give every page both
-  (Navigation). Confirmations use `AlertDialog`; the status bar follows the
+  ([Navigation](https://nsh.dev/docs/navigation/#navpage-and-the-header)). Confirmations use `AlertDialog`; the status bar follows the
   page or dialog on top (`statusBar`).
 - **The host's theme.** An embedded app can be given its host's theme; classes and Rust bindings that read tokens
-  follow it natively (Theme tokens).
+  follow it natively ([Theme tokens](https://nsh.dev/docs/tailwind/#theme-tokens)).
 - **Safe areas and the keyboard.** Keep content inside the safe area (`env(safe-area-inset-*)`, `safeAreaInsets()`) and inputs
-  above the software keyboard (`env(keyboard-inset-height)`) (Device and environment).
+  above the software keyboard (`env(keyboard-inset-height)`) ([Device and environment](https://nsh.dev/docs/device-and-environment/)).
 - **Appearance, text size, and motion.** Every surface works in light and dark (`dark:`, `colorScheme()`), at the
   user's text size, and with reduced motion (`motion-reduce:`, `reduceMotion()`).
 - **Right to left.** The layout direction follows the locale, and the `direction` style sets it for a view and its
-  subtree; start and end properties mirror (Right to left).
+  subtree; start and end properties mirror ([Right to left](https://nsh.dev/docs/layout/#right-to-left)).
 - **Touch and pointer.** Touch targets are at least 44 × 44 points; hover and tooltips exist only with a pointer.
 
 ```tsx tabs
@@ -1610,6 +1615,219 @@ nav_page()
     .header(page_header("Inbox"))
     .child(inbox())
 ```
+
+## Liquid Glass and macOS-style interfaces
+
+Liquid Glass works best when treated as a cross-platform material system rather than a single CSS property. Apple's
+native Liquid Glass draws on macOS 26 and iOS 26 and later; NSH pairs it with a matching glass shader on Android 13+,
+AppKit `NSVisualEffectView` backdrops on earlier macOS, Acrylic/Mica on Windows 11, and crisp opaque surfaces on Linux
+and older mobile OS versions. Build one glass helper in your app's `ui` layer so every screen gets the right material
+for the platform it runs on.
+
+### Cross-platform material strategy
+
+Decide what each platform draws from the window down, and gate fallbacks on OS version—not on a feature flag alone:
+
+| Platform | Window chrome / behind-window glass | Floating surfaces (popovers, composers, sheets, pills) |
+| --- | --- | --- |
+| **macOS 26+** | Transparent window (`transparent: true`) with `glassEffect: "regular"` and calibrated `glassTintColor` + wash, or system `backdrop: "sidebar"` | `glassEffect: "regular"` (or `"regular interactive"` on controls) + `backdropFilter` fallback; light wash on dense lists, bare on floating pills |
+| **macOS 14–15** | Transparent window + `macos={{ backdrop: { material: "underWindowBackground", blending: "behindWindow", state: "active" } }}` under a denser theme wash (~0.75–0.85) | `backdropFilter: "blur(24px) saturate(1.4)"` + tinted wash (`glassEffect` draws nothing before macOS 26) |
+| **iOS 26+** | Native `NavPage` chrome | **Bare native glass**: `glassEffect: "regular"`, `backgroundColor: "transparent"`, `borderWidth: 0`, `boxShadow: "none"` (plus `backdropFilter` fallback) |
+| **iOS < 26** | Native `NavPage` chrome | `backdropFilter: "blur(20px)"` with a light tint on floating composers (~0.25) or near-opaque fill (~0.90) + 1 pt hairline on menus and sheets |
+| **Android 13+ (API 33+)** | Solid or lightly tinted theme surface | `glassEffect` + `glassTintColor` + `backdropFilter` (NSH renders a matching frosted glass material with refracting edge) |
+| **Android < 12 (API < 31)** | Opaque theme surface | **Opaque** fill (no backdrop blur is available) |
+| **Windows 11** | `backdrop: "popover"` (Acrylic) in `nsh.json` `window` or `<Window>` for main windows, `"sidebar"` (Mica Alt) for secondary windows; single-layer tint over it | Keep popups/menus near-opaque (~0.96); inline floating bars over NSH views can use `backdropFilter: "blur(20px)"` with a medium wash |
+| **Linux** | **Opaque** theme surface (no compositor backdrop) | **Opaque** surface with crisp 1 pt hairline and soft shadow |
+
+Key rules that prevent broken translucency across platforms:
+
+- **Open the window ready for material from frame one.** A window's `transparent` flag on macOS and `backdrop` on
+  Windows are fixed when the window opens. If the user can switch between Glass and an opaque Classic mode at runtime,
+  open the window transparent on macOS and with `backdrop: "popover"` (or `"sidebar"`) on Windows, and let Classic mode
+  paint an opaque ground over it—no window recreation needed.
+- **Do not rely on `backdropFilter` alone to blur the desktop on macOS 14–15.** On macOS, `backdropFilter` blurs
+  `withinWindow` only, and `glassEffect` / `glassTintColor` draw nothing before macOS 26. A transparent window with a
+  light wash intended for Liquid Glass will show what is behind the window **sharp and unblurred** on macOS 15. Check
+  `parseInt(platform.version, 10) < 26` and apply an explicit `behindWindow` `macos.backdrop` (`.macos_backdrop(...)` in
+  Rust) only on those older versions. Leave `macos.backdrop` `undefined` (`None`) on macOS 26+, because an explicit
+  backdrop overrides `glassEffect`.
+- **Keep iOS 26+ floating glass bare.** iOS draws a view's `backgroundColor` *over* its glass material. Even a 30–50%
+  fill veils Liquid Glass on floating composers, menus, and sheets. On iOS 26+, set `backgroundColor: "transparent"`,
+  `borderWidth: 0`, and `boxShadow: "none"` on those surfaces and let the material supply its own rim and elevation.
+- **Reproduce the translucent window cleanly on Windows 11.** Use Acrylic (`backdrop: "popover"`) rather than Mica when
+  you want the desktop behind the window to show through—Mica only tints with the wallpaper. Turn off `NavPage`'s
+  `contentBackground={false}` on pages that should expose the material. For popups and overlays over native canvases on
+  Windows, keep the panel near-opaque (~0.96): popup windows and partial redraws over native surfaces do not reliably
+  blur what is behind them and can leave stale-frame ghosts.
+- **Keep Linux and pre-Android 12 opaque.** Never ship a bare 50% translucent background where no blur exists; legible
+  text always wins over translucency.
+
+```tsx tabs
+import { platform, type MacOsBackdrop, type ViewStyle } from "nsh";
+
+const isMac = platform.os === "macos";
+const preLiquidMac = isMac && parseInt(platform.version, 10) < 26;
+const isIosGlass = platform.os === "ios" && parseFloat(platform.version) >= 26;
+const noBlur = platform.os === "linux" || (platform.os === "android" && Number(platform.version) < 31);
+
+/** Behind-window blur fallback on macOS 14–15 only (an explicit backdrop overrides glassEffect on macOS 26+). */
+export function glassWindowBackdrop(): MacOsBackdrop | undefined {
+  return preLiquidMac
+    ? { material: "underWindowBackground", blending: "behindWindow", state: "active" }
+    : undefined;
+}
+
+/** Floating panel or menu surface across Apple Liquid Glass, Windows, Android, and Linux. */
+export function floatingGlassSurface(tint: string, radius: number): ViewStyle {
+  if (isIosGlass) {
+    return {
+      borderRadius: radius,
+      borderCurve: "continuous",
+      borderWidth: 0,
+      backgroundColor: "transparent",
+      boxShadow: "none",
+      glassEffect: "regular",
+      backdropFilter: "blur(20px)",
+    };
+  }
+  if (noBlur || platform.os === "windows") {
+    return { borderRadius: radius, borderCurve: "continuous", backgroundColor: tint };
+  }
+  return {
+    borderRadius: radius,
+    borderCurve: "continuous",
+    glassEffect: "regular",
+    backdropFilter: "blur(24px) saturate(1.6)",
+    backgroundColor: tint, // pass translucent tint token (e.g. ~0.72 alpha on macOS)
+  };
+}
+```
+
+```rust tabs
+use nsh_core::effects::{
+    GlassEffect, MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropMaterial, MacOsBackdropState,
+};
+use nsh_core::style::BorderCurve;
+
+fn macos_pre_liquid_backdrop(pre_liquid_mac: bool) -> Option<MacOsBackdrop> {
+    if !pre_liquid_mac {
+        return None;
+    }
+    let mut b = MacOsBackdrop::default();
+    b.material = MacOsBackdropMaterial::UnderWindowBackground;
+    b.blending = MacOsBackdropBlending::BehindWindow;
+    b.state = MacOsBackdropState::Active;
+    Some(b)
+}
+
+fn interactive_glass_pill<E: StyleBuilder>(el: E, is_mac_glass: bool) -> E {
+    let el = el.rounded_full().border_curve(BorderCurve::Circular);
+    if is_mac_glass {
+        el.glass_effect(GlassEffect::Regular.interactive())
+            .backdrop_blur(px(24.0))
+    } else {
+        el
+    }
+}
+```
+
+### Where glass belongs: chrome, floating panes, and content
+
+Choose one of two proven desktop compositions rather than making every container translucent:
+
+1. **Glass chrome + opaque work canvas.** Put Liquid Glass on the window ground (sidebar, toolbar, gutters between
+   panes) and floating overlays (command palette, popovers, dialogs, toasts). Keep the primary work surface (editor,
+   terminal, document canvas) **opaque** in its theme's exact background color so text contrast never fights the
+   wallpaper and light themes never wash out.
+2. **Floating clear-glass pane on system material.** Put the window on the system sidebar material (`backdrop: "sidebar"`
+   on macOS, `"popover"` Acrylic on Windows) and float the primary content pane inset from the window edges with
+   `glassEffect: "clear"` and `backgroundColor: "transparent"` on macOS, marked by a faint hairline rim and **no drop
+   shadow** (a shadow under a large translucent pane both reads as a smudge and forces extra mask redraws while resizing).
+   On Windows, give the window tint one strong layer and let the inset pane add only a thin wash (~0.25–0.30 alpha)—or
+   match the window and pane opacity—so the sidebar and content read as one continuous sheet of glass rather than two
+   competing greys.
+
+Keep glass to **one layer per region**:
+
+- **Never stack `glassEffect` inside `glassEffect`.** Do not put a glass sidebar inside a glass window root, or a glass
+  active tab inside a glass tab strip. Nested glass doubles tinting, muddies vibrancy, and collides two specular rims.
+- **Part adjacent glass regions with a two-line bevel divider.** In split windows where two sibling regions each carry
+  glass (such as a Settings sidebar next to a detail canvas), separate them with a 1 px specular highlight next to a
+  1 px dark hairline (for example, `rgba(255,255,255,0.10)` beside `rgba(0,0,0,0.50)` in dark mode, and
+  `rgba(0,0,0,0.09)` beside `rgba(255,255,255,0.85)` in light mode) instead of heavy borders or nested boxes.
+
+### Tinting, curves, interactive pills, and overlays
+
+Small calibration mistakes are what make Liquid Glass look either muddy or unreadable:
+
+- **Calibrate light and dark glass separately.** Light Liquid Glass needs a gentle `glassTintColor` (~0.25–0.30 alpha)
+  and an airy, brightened wash (mixing the chrome token toward white) so it stays luminous rather than turning beige or
+  grey. Dark Liquid Glass takes a stronger `glassTintColor` (~0.55–0.65) and denser wash (~0.55–0.66) so bright
+  wallpaper highlights diffuse cleanly behind sidebar labels while ambient depth remains. When an app offers a "tint
+  with theme" toggle, fall back to neutral white/black tint and wash when off.
+- **Do not dim light panes by mixing black.** Darkening an inactive light pane by mixing black turns warm or tinted
+  light themes muddy grey. Keep inactive light panes on their clean theme background and signal focus through dimmed
+  headers, content, or edge contrast instead.
+- **Never smother interactive Liquid Glass controls.** Use `glassEffect: "regular interactive"`
+  (`GlassEffect::Regular.interactive()`) for active sidebar/toolbar tabs, back/forward navigation capsules, active
+  segmented-control pills, and floating toolbar buttons. Do **not** paint an opaque `backgroundColor`, solid `border`,
+  or heavy `boxShadow` on top of them—they block Liquid Glass's lensing, specular rim, and pointer highlight. Apply at
+  most a faint `glassTintColor` (~0.06 white in dark mode, ~0.22 in light) and let the material draw its own edge. When
+  switching a tab or pill from bordered (unselected or Classic) to borderless glass (selected), add the 1 pt border
+  width into its horizontal padding so icons and labels never shift by a pixel.
+- **Keep corners on one curve.** Use `borderCurve: "continuous"` (`.border_curve(BorderCurve::Continuous)`,
+  `corner-squircle`) on cards, menus, dialogs, and sheets, and `borderCurve: "circular"` on capsules and pills so the
+  glass material, tint fill, hairline, and clipping mask match identically. Give rows inside a glass popup concentric
+  radii (`outerRadius − padding`).
+- **Lighten hover, pressed, and shadow treatments on glass.** Solid opaque hover tokens look like flat patches pasted
+  onto glass. Switch hover and pressed fills on glass to low-alpha foreground washes (and scale highlights to ~0.6× on
+  Windows Acrylic) so the material stays visible beneath them. On floating glass panels, drop the solid border and
+  multi-layer drop shadow in favor of a single hairline shadow (`0 0 0 0.5px rgba(0,0,0,0.16)`) and a soft lift; heavy
+  shadows show through translucent glass as dark smudges.
+- **Handle inactive windows intentionally.** When a desktop window loses focus (`window.state()?.focused === false`),
+  painting the glass ground opaque in the theme's chrome color keeps background windows calm and legible instead of
+  letting unrelated desktop clutter bleed through inactive chrome.
+- **Keep floating overlays legible over busy content.** Give dense lists and dialogs a stronger wash (~0.72 alpha on
+  macOS) and brief toasts a clearer wash (~0.48) with a subtle specular edge. Behind modal dialogs over dense text or
+  terminals, dim the underlying content or scrim so background letters do not read through the dialog. On macOS 26+
+  under Glass, compact confirmation alerts fit a softly rounded glass card (~22 pt radius) with the symbol above
+  left-aligned text and equal-width full-row capsule buttons rather than a separate shaded footer bar.
+
+### macOS window geometry, settings, and controls
+
+Native polish on macOS comes from geometry and window behavior as much as from materials:
+
+- **Place traffic lights optically with `controlsOffset`.** AppKit places its 14 × 14 pt traffic lights 9 pt from the
+  window's left edge, tuned for a 32 pt system bar. On a taller custom hidden title bar (40–52 pt), vertical centering
+  leaves a 13–19 pt top gap while the left gap stays at 9 pt, which looks lopsided. Set
+  `titleBar: { style: "hidden", height, controlsOffset: { x, y } }` (`TitleBarOptions.controls_offset` in Rust) so `x`
+  matches the top gap `(height - 14) / 2`—or aligns cleanly with the sidebar rows' icon spine. On Windows, when an inset
+  floating card sits in the top-right corner, pass `controlsOffset: { x: inset, y: inset }` so the system caption
+  buttons' hover fill stays inside the card. When traffic lights sit over a top-left content pane's header (for example
+  when the sidebar is hidden or on the right), reserve a clear leading inset past the zoom button and keep free header
+  space draggable (`desktop={{ windowDrag: true }}` / `.window_drag(true)`) while marking interactive titles and
+  buttons `windowDrag: false`.
+- **Wire Dock reopen and secondary-window focus.** On macOS, closing the last window leaves the app running in the Dock.
+  Always register `Application.on("reopen", ...)` (`on_reopen` in Rust) so clicking the Dock icon focuses an existing
+  window (raising it from minimization) or reopens the main window. Opening a secondary window (Settings, Diagnostics)
+  that is already open must call `Window.get(id)?.focus()` and keep its current page unless a specific page was
+  requested, rather than opening a duplicate or doing nothing. Clamp secondary windows inside
+  `window.state()?.display?.visibleBounds` on open so a parent-centered window never hangs off a smaller display.
+- **Use macOS inset-grouped Settings windows.** Open Settings in a dedicated secondary window (`parent="main"`,
+  `defaultPosition="parentCenter"`, `closeOnEscape`): a narrow navigation sidebar (~214 pt) with a recessed capsule
+  search field and grouped rows carrying compact rounded-square category icons beside a detail area with a back/forward
+  navigation pill (`NavPill`) in its title bar and a centered inset-grouped form canvas (~560–600 pt max width, grouped
+  cards separated by inset 1 px hairlines, muted footnotes below cards). When one `Scroll` hosts multiple Settings
+  pages, call `scroll.scrollTo({ y: 0, animated: false })` whenever the active page changes so switching from a scrolled
+  page never opens the next page halfway down.
+- **Keep desktop pop-ups, narrow sidebars, and shortcut recording tidy.** For trailing pop-up `Select` controls in form
+  rows, pass `cover={false}`, `placement="bottom"`, and `align="end"` with vertically centered menu rows so menus wider
+  than their trigger drop inside the card rather than past its right edge. In a resizable sidebar, progressively hide
+  secondary title-bar icons as width narrows instead of clipping the primary action (`+`), and keep the inner content at
+  its full width sliding off the outer edge when collapsing rather than squashing rows. While a Settings shortcut
+  recorder is active, temporarily omit shortcuts from `Menu.setApplicationMenu` so recorded keys reach the recorder
+  instead of triggering the menu bar, and deduplicate shortcuts by platform key identity (`Super+W` and `⌘W`) so the
+  menu bar and `keymap` always agree.
 
 ## Guidance for AI-generated interfaces
 
@@ -1747,7 +1965,7 @@ report each group as passed or as what was fixed. A group not checked is not pas
 - [ ] Every new look or behavior a feature needed was added to `ui` as a variant, size or component.
 - [ ] Every `ui` control wraps its `nsh/base` counterpart ("Build each `ui` control on its `nsh/base` counterpart");
   none is rebuilt from a view and a pressable.
-- [ ] Select and combobox popups are as wide as their trigger on desktop and web.
+- [ ] Select and combobox popups are at least as wide as their trigger on desktop and web, expanding to fit their items.
 - [ ] Every icon comes from the `ui` `Icon` component; no text characters or emoji used as icons in GUI targets.
 - [ ] Buttons, tabs, menu items and rows show the default cursor, never the text cursor.
 
@@ -1780,9 +1998,22 @@ report each group as passed or as what was fixed. A group not checked is not pas
 - [ ] Desktop and web share one design; mobile follows iOS / Android sizes and navigation (44pt / 48dp targets,
   sheets, back); TUI works by keyboard on whole cells in 16 colors.
 - [ ] Desktop windows draw their own title bar in the app's theme (hidden system bar, controls' room from
-  `titleBar()`, drag region kept); no OS-colored strip above the app.
+  `titleBar()`, optical `controlsOffset` on taller macOS bars or inset Windows cards, drag region kept); no OS-colored
+  strip above the app.
 - [ ] On macOS the app sets its own application menu: app menu with Settings… and Quit, Edit, View, the app's own
-  menus, Window and Help; every `keymap` command appears there with its shortcut and enabled state.
+  menus, Window and Help; every `keymap` command appears there with its shortcut and enabled state, and `reopen`
+  restores or focuses the main window while already-open secondary windows focus in place.
+
+**Liquid Glass and translucent surfaces** (when the app uses glass or window materials)
+- [ ] Window `transparent` (macOS) / `backdrop` (Windows) is configured at creation; no opaque fill or default
+  `NavPage` `contentBackground` sits between the material and content.
+- [ ] Glass is single-layer per region (no `glassEffect` nested inside `glassEffect`); interactive glass controls
+  (`"regular interactive"`) have no opaque fill, solid border, or heavy drop shadow smothering them.
+- [ ] Fallbacks verified per platform: `behindWindow` `macos.backdrop` on macOS 14–15 (unset on macOS 26+), bare glass
+  on iOS 26+ with blur fallback on earlier iOS, near-opaque popups on Windows, and opaque surfaces on Linux and
+  Android < 12.
+- [ ] Checked active and inactive, in light and dark, over a busy wallpaper; primary reading/editing content remains
+  legible and hover/selected washes stay translucent rather than flat grey slabs.
 
 **Platforms and states of content**
 - [ ] Empty, loading, error and long-content states designed, not left blank.

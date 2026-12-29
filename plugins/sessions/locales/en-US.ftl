@@ -1,4 +1,5 @@
-session-composer-placeholder = Enter instructions, or @ to reference a file…
+session-empty-open-menu = Open menu
+session-empty-menu-hint = Create a session or pick a preset from the menu
 session-composer-queue-placeholder = Enter a message to queue…
 session-extension-response-placeholder = Your response
 session-extension-disconnected = Disconnected. Reply was not sent.

@@ -65,6 +65,7 @@ export {
   type TabMenuEntry,
 } from "./plugin";
 export {
+  type AddMenuService,
   type CommandService,
   type DaemonService,
   type DialogService,

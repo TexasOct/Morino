@@ -1,5 +1,6 @@
 import { trPlugin, type HostContext, type PanelRenderContext } from "@morino/sdk";
 import { signal } from "nsh";
+import { renderMockAddMenu } from "./mock-menu";
 import {
   emptyDraftSnapshot,
   emptySessionSnapshot,
@@ -322,6 +323,9 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     settings: {
       category: () => "appearance",
       setCategory: () => {},
+    },
+    addMenu: {
+      render: (options) => renderMockAddMenu(options),
     },
   });
 

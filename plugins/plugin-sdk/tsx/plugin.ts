@@ -16,6 +16,7 @@ import type { JSX } from "nsh";
 import type { ActionHandlers, AppAction, PlacementHint } from "./actions";
 import type { PluginI18nDefinition } from "./i18n";
 import type {
+  AddMenuService,
   CommandService,
   DaemonService,
   DialogService,
@@ -53,6 +54,7 @@ export interface HostContext {
   events: EventBus;
   dialog: DialogService;
   settings: SettingsService;
+  addMenu: AddMenuService;
 }
 
 /** Reactive render context passed to a plugin panel renderer. */

@@ -225,6 +225,9 @@ export function createMockHost(dispatched?: unknown[]): HostContext {
       category: () => "appearance",
       setCategory: () => {},
     },
+    addMenu: {
+      render: (options) => options.trigger,
+    },
   };
 }
 

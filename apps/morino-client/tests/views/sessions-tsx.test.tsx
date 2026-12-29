@@ -75,13 +75,15 @@ test("TSX session sidebar, header chips, and empty draft render and respond", as
   await app.waitFor("id:pane-header-branch-chip");
   await app.waitFor("id:pane-header-worktree-chip");
   await app.waitFor("id:session-empty-draft");
-  await app.waitFor("id:session-draft-input");
+  await app.waitFor("id:session-empty-open-menu");
   await app.waitFor("visual-ok");
-
-  // Local TSX empty-draft typing & submit (no Rust draftEdit round-trips).
-  await app.type("id:session-draft-input", "Start here");
-  await app.press("id:session-draft-send");
-  await app.waitFor("draftSubmit:Start here");
+  if (app.count("id:session-draft-input") !== 0) {
+    throw new Error("empty workspace must not render the inline draft composer");
+  }
+  await app.press("id:session-empty-open-menu");
+  await app.waitFor("id:session-empty-add-mock-new-session");
+  await app.press("id:session-empty-add-mock-new-session");
+  await app.waitUntil(() => !app.shows("id:session-empty-add-mock-new-session"));
 
   // Local TSX rename dialog open, edit, and commit API ticket.
   await app.press("id:shell-open-rename");

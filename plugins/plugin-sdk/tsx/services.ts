@@ -7,6 +7,8 @@ import type {
   WorkspaceSnapshot,
   WorkspaceSummary,
 } from "morino-plugin-sdk/native";
+import type { JSX } from "nsh";
+import type { PlacementHint } from "./actions";
 import type { PluginI18nDefinition } from "./i18n";
 
 export type { CommandInfo, WorkspaceSnapshot };
@@ -53,6 +55,16 @@ export interface SurfaceService {
   activatePanel(id: string): void;
   closePanel(id: string): void;
   openDrawer(drawerId: string): void;
+}
+
+/** Host-positioned `+` add menu for plugins that expose the standard creation menu. */
+export interface AddMenuService {
+  /** Renders the host's add-menu popup/sheet around `trigger`, invoking entries at `placement`. */
+  render(options: {
+    trigger: JSX.Element;
+    testIdPrefix: string;
+    placement?: PlacementHint;
+  }): JSX.Element;
 }
 
 /** Host command dispatch service. */

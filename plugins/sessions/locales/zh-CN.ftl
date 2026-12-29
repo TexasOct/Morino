@@ -1,4 +1,5 @@
-session-composer-placeholder = 输入指令，或 @ 引用文件…
+session-empty-open-menu = 打开菜单
+session-empty-menu-hint = 从菜单选择新建 Session 或会话预设
 session-composer-queue-placeholder = 输入消息加入队列…
 session-extension-response-placeholder = 输入回复
 session-extension-disconnected = 当前已断连，回复未发送

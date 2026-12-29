@@ -11,6 +11,7 @@ import { signal } from "nsh";
 import { collectLeaves } from "@/surface/model";
 import { getActiveDrawerId, getActivePanelId, getActiveStageId, getFocusedLeafId, getMainPageId, getMaximizedLeafId, getOpenPanels, getStages } from "@/surface/store";
 import { actions, dispatch } from "@/host/actions";
+import { renderHostAddMenu } from "@/host/addMenu";
 import { emitHostEvent, onHostEvent } from "@/host/events";
 import {
   activeSettingsCategory,
@@ -192,6 +193,9 @@ export function getHostContext(): HostContext {
       setCategory: (category) => {
         void dispatch({ type: "SetSettingsCategory", category });
       },
+    },
+    addMenu: {
+      render: (options) => renderHostAddMenu(options),
     },
   };
   cachedContext = host;

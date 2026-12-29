@@ -714,7 +714,10 @@ mod tests {
             Some([23; 16])
         );
         state.sent(&[23; 16], now + WAKE_RESPONSE + WAKE_RETRY);
-        state.pong(&[23; 16], now + WAKE_RESPONSE + WAKE_RETRY + Duration::from_millis(10));
+        state.pong(
+            &[23; 16],
+            now + WAKE_RESPONSE + WAKE_RETRY + Duration::from_millis(10),
+        );
         assert!(!state.snapshot.wake_probe_active);
         assert_eq!(state.snapshot.wake_verified_seq, 1);
         assert_eq!(state.snapshot.health, LinkHealth::Responsive);

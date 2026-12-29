@@ -18,10 +18,7 @@ use tokio::sync::{Notify, oneshot};
 use super::{StreamRegistry, task};
 use crate::{
     backend::state::DaemonState,
-    ipc::{
-        control::writer::Writer,
-        outcome,
-    },
+    ipc::{control::writer::Writer, outcome},
 };
 
 pub(super) fn open(
@@ -76,7 +73,17 @@ pub(super) fn open(
         let slots = streams.clone();
         async move {
             if started.await.is_ok() {
-                run(remote_tls, device_id, subscription, rx, writer, stop.clone(), wake, &slots).await;
+                run(
+                    remote_tls,
+                    device_id,
+                    subscription,
+                    rx,
+                    writer,
+                    stop.clone(),
+                    wake,
+                    &slots,
+                )
+                .await;
             }
             slots.remove_if_same(subscription, &stop);
         }

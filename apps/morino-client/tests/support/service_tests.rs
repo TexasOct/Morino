@@ -150,9 +150,8 @@ pub fn connect_paired_control(
     let record = catalog
         .get(&profile_id)
         .ok_or_else(|| "paired profile missing after insert".to_owned())?;
-    let target =
-        crate::daemon::DaemonTarget::from_profile_record_in(record, credentials_directory)
-            .map_err(|error| error.to_string())?;
+    let target = crate::daemon::DaemonTarget::from_profile_record_in(record, credentials_directory)
+        .map_err(|error| error.to_string())?;
     crate::daemon::dial::connect_target(&target, "probe-client", "test")
         .map(|admitted| admitted.control)
         .map_err(|error| error.to_string())

@@ -18,10 +18,7 @@ use tokio::sync::{Notify, oneshot};
 use super::{StreamRegistry, task};
 use crate::{
     backend::state::DaemonState,
-    ipc::{
-        control::writer::Writer,
-        outcome,
-    },
+    ipc::{control::writer::Writer, outcome},
 };
 
 pub(super) fn open(
@@ -41,7 +38,10 @@ pub(super) fn open(
         return writer.send_failed(id, error);
     }
     let Some(updater) = state.updater.clone() else {
-        return writer.send_failed(id, WireBackendError::unsupported("host updater unavailable"));
+        return writer.send_failed(
+            id,
+            WireBackendError::unsupported("host updater unavailable"),
+        );
     };
     let subscription = req.subscription;
     let stop = Arc::new(AtomicBool::new(false));

@@ -1201,9 +1201,14 @@ pub async fn connect_pairing_with_relays(
         return Ok(stream);
     }
     if !has_direct {
-        let (_winner, stream) =
-            race_named_relays(relays, connector, PAIRING_ALPN, RelayDialPurpose::Pairing, Duration::ZERO)
-                .await?;
+        let (_winner, stream) = race_named_relays(
+            relays,
+            connector,
+            PAIRING_ALPN,
+            RelayDialPurpose::Pairing,
+            Duration::ZERO,
+        )
+        .await?;
         return Ok(stream);
     }
     let direct_conn = connector.clone();
@@ -1238,7 +1243,8 @@ pub async fn connect_pairing_with_relays(
             Err(err) => last_err = Some(io::Error::other(err)),
         }
     }
-    Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no host endpoints")))
+    Err(last_err
+        .unwrap_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no host endpoints")))
 }
 
 /// Dial a host's pairing ALPN with SPKI pinning, racing direct endpoints and an optional relay.

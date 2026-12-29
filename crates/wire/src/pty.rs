@@ -379,7 +379,10 @@ mod tests {
         let encoded_focus = serde_json::to_string(&focus).unwrap();
         let decoded_focus: WirePtyFocus = serde_json::from_str(&encoded_focus).unwrap();
         assert_eq!(decoded_focus.target.terminal, 7);
-        assert_eq!(decoded_focus.size.map(|s| (s.rows, s.columns)), Some((40, 120)));
+        assert_eq!(
+            decoded_focus.size.map(|s| (s.rows, s.columns)),
+            Some((40, 120))
+        );
 
         let metadata: WirePtyOutputMetadata = serde_json::from_value(serde_json::json!({
             "schema": crate::WIRE_SCHEMA_VERSION,

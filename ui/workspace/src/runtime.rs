@@ -22,8 +22,9 @@ use morino_ui_core::runtime::{
 };
 use morino_wire::{
     host_agents::{
-        WireHostAgentPresetUpsertRequest, WireHostAgentsSnapshot, WireHostSessionAgentUpsertRequest,
-        WireHostTerminalAgentReorderRequest, WireHostTerminalAgentUpsertRequest,
+        WireHostAgentPresetUpsertRequest, WireHostAgentsSnapshot,
+        WireHostSessionAgentUpsertRequest, WireHostTerminalAgentReorderRequest,
+        WireHostTerminalAgentUpsertRequest,
     },
     host_paths::{
         WireHostBrowseDirectoriesResult, WireHostCloneRepositoryResult,

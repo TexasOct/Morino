@@ -1152,9 +1152,8 @@ mod tests {
 
         // 1. Pairing ALPN over live workerd DO.
         let pair_endpoint = host.mint_pairing_endpoint("sess-live-1", 180).unwrap();
-        let pair_connector = to_transport_connector(
-            build_pairing_dialer(&pair_endpoint, Some(&host_id)).unwrap(),
-        );
+        let pair_connector =
+            to_transport_connector(build_pairing_dialer(&pair_endpoint, Some(&host_id)).unwrap());
         let acceptor = server_id.acceptor();
         let accept_pair = tokio::spawn(async move {
             let raw = incoming.accept().await.expect("incoming live pair stream");

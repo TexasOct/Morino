@@ -40,7 +40,11 @@ pub struct MdnsServiceRecord {
 
 impl MdnsServiceRecord {
     pub fn fq_instance(&self) -> String {
-        format!("{}.{}", sanitize_label(&self.instance_name), MDNS_SERVICE_TYPE)
+        format!(
+            "{}.{}",
+            sanitize_label(&self.instance_name),
+            MDNS_SERVICE_TYPE
+        )
     }
 
     pub fn fq_host(&self) -> String {
@@ -470,8 +474,7 @@ fn is_service_ptr_query(packet: &[u8]) -> bool {
         }
         let qtype = u16::from_be_bytes([packet[offset], packet[offset + 1]]);
         offset += 4;
-        if name.eq_ignore_ascii_case(MDNS_SERVICE_TYPE)
-            && (qtype == TYPE_PTR || qtype == TYPE_ANY)
+        if name.eq_ignore_ascii_case(MDNS_SERVICE_TYPE) && (qtype == TYPE_PTR || qtype == TYPE_ANY)
         {
             return true;
         }

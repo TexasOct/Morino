@@ -695,7 +695,11 @@ fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
 
     // Claim focus for origin 10: rapid resizes from origin 10 coalesce to the latest size.
     let observer_a = Arc::new(Notify::new());
-    term_a.observers.lock().unwrap().push(Arc::downgrade(&observer_a));
+    term_a
+        .observers
+        .lock()
+        .unwrap()
+        .push(Arc::downgrade(&observer_a));
     pty.focus_for_origin(&workspace, &service, 1, 10, Some(s1))
         .unwrap();
     pty.resize_for_origin(&workspace, &service, 1, Some(10), s2)
@@ -706,10 +710,26 @@ fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
     assert!(!term_a.is_focus_owner(Some(20)));
 
     // Mapping/read reflect focus_owned per origin.
-    assert!(pty.mapping_for_origin(&workspace, &service, 1, Some(10)).unwrap().focus_owned);
-    assert!(!pty.mapping_for_origin(&workspace, &service, 1, Some(20)).unwrap().focus_owned);
-    assert!(pty.read_for_origin(&workspace, &service, 1, 0, Some(10)).unwrap().focus_owned);
-    assert!(!pty.read_for_origin(&workspace, &service, 1, 0, Some(20)).unwrap().focus_owned);
+    assert!(
+        pty.mapping_for_origin(&workspace, &service, 1, Some(10))
+            .unwrap()
+            .focus_owned
+    );
+    assert!(
+        !pty.mapping_for_origin(&workspace, &service, 1, Some(20))
+            .unwrap()
+            .focus_owned
+    );
+    assert!(
+        pty.read_for_origin(&workspace, &service, 1, 0, Some(10))
+            .unwrap()
+            .focus_owned
+    );
+    assert!(
+        !pty.read_for_origin(&workspace, &service, 1, 0, Some(20))
+            .unwrap()
+            .focus_owned
+    );
 
     // Non-owner resize remembers size without stealing focus or queuing PTY resize.
     pty.resize_for_origin(&workspace, &service, 1, Some(20), s3)
@@ -736,5 +756,9 @@ fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
     assert!(!term_a.is_focus_owner(Some(10)));
     assert!(!term_a.is_focus_owner(Some(20)));
     assert!(term_a.take_pending_resize().is_none());
-    assert!(!pty.mapping_for_origin(&workspace, &service, 1, Some(10)).unwrap().focus_owned);
+    assert!(
+        !pty.mapping_for_origin(&workspace, &service, 1, Some(10))
+            .unwrap()
+            .focus_owned
+    );
 }

@@ -166,7 +166,8 @@ impl CredentialStore {
                 "paired credentials exceed 64 KiB",
             ));
         }
-        let mut creds: PairedCredentials = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let mut creds: PairedCredentials =
+            serde_json::from_slice(&bytes).map_err(io::Error::other)?;
         if creds.device_id != device_id {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

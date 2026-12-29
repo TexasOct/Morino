@@ -63,7 +63,8 @@ pub(in crate::runtime) struct DaemonPool {
     pub(super) secondary: Vec<SecondaryDaemon>,
     pub(super) dials: Vec<SecondaryDial>,
     route_streams: HashMap<String, crate::ipc::DeviceRoutesStream>,
-    route_stream_tasks: Vec<tokio::task::JoinHandle<Option<(String, crate::ipc::DeviceRoutesStream)>>>,
+    route_stream_tasks:
+        Vec<tokio::task::JoinHandle<Option<(String, crate::ipc::DeviceRoutesStream)>>>,
     route_sync_seq: u64,
     route_sync_tx: Option<std::sync::mpsc::Sender<RouteSyncEvent>>,
     route_sync_rx: Option<std::sync::mpsc::Receiver<RouteSyncEvent>>,
@@ -774,7 +775,13 @@ impl DaemonPool {
             let control = owner.control().ok()?.clone();
             let bootstrap_rev = control.bootstrap().route_revision;
             let creds_dir = primary.credentials_directory().to_path_buf();
-            Some((device_id.clone(), control, service.clone(), bootstrap_rev, creds_dir))
+            Some((
+                device_id.clone(),
+                control,
+                service.clone(),
+                bootstrap_rev,
+                creds_dir,
+            ))
         });
         let sec = &mut self.secondary[index];
         sec.record = installed;
@@ -1040,13 +1047,11 @@ impl DaemonPool {
             let info = &bootstrap.host_info;
             if !info.app_version.is_empty() {
                 self.primary_app_version = Some(info.app_version.clone());
-                self.primary_install_mode = Some(super::secondary::format_install_mode(
-                    info.install_mode,
-                ));
+                self.primary_install_mode =
+                    Some(super::secondary::format_install_mode(info.install_mode));
                 self.primary_can_upgrade = info.can_upgrade;
-                self.primary_update_channel = Some(super::secondary::format_update_channel(
-                    info.channel,
-                ));
+                self.primary_update_channel =
+                    Some(super::secondary::format_update_channel(info.channel));
                 self.dirty = true;
             } else if let Some(version) = control.client().server().app_version.clone() {
                 self.primary_app_version = Some(version);
@@ -1056,8 +1061,8 @@ impl DaemonPool {
         // Drain background route stream opens, live broadcast events, and DHCP self-healing.
         let mut idx = 0;
         while idx < self.route_stream_tasks.len() {
-            let Poll::Ready(res) = Pin::new(&mut self.route_stream_tasks[idx])
-                .poll(&mut Context::from_waker(waker))
+            let Poll::Ready(res) =
+                Pin::new(&mut self.route_stream_tasks[idx]).poll(&mut Context::from_waker(waker))
             else {
                 idx += 1;
                 continue;

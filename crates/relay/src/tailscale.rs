@@ -51,7 +51,10 @@ pub fn local_tailscale_ipv4() -> Option<Ipv4Addr> {
                 }
                 let name = CStr::from_ptr(ifa.ifa_name).to_string_lossy();
                 let lower = name.to_ascii_lowercase();
-                if !(lower.starts_with("tailscale") || lower.starts_with("utun") || lower.starts_with("ts")) {
+                if !(lower.starts_with("tailscale")
+                    || lower.starts_with("utun")
+                    || lower.starts_with("ts"))
+                {
                     continue;
                 }
                 let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
@@ -138,7 +141,11 @@ impl RelayHostControl for TailscaleRelayHost {
         }
     }
 
-    fn mint_pairing_endpoint(&self, _session_id: &str, _ttl_secs: u64) -> io::Result<RelayEndpoint> {
+    fn mint_pairing_endpoint(
+        &self,
+        _session_id: &str,
+        _ttl_secs: u64,
+    ) -> io::Result<RelayEndpoint> {
         Ok(RelayEndpoint::Tailscale {
             target: self.advertised_target(),
             port: self.listen_port,

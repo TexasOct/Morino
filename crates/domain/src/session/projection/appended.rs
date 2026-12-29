@@ -6,9 +6,8 @@ use std::{
 };
 
 use super::{
-    super::reading::SlotId, ConversationPhase, ConversationState, HistoryEffect,
-    MessageVisibility, NormalizedMessage, SessionEntry, SessionEntryKind, TimelineItem,
-    TimelineSource,
+    super::reading::SlotId, ConversationPhase, ConversationState, HistoryEffect, MessageVisibility,
+    NormalizedMessage, SessionEntry, SessionEntryKind, TimelineItem, TimelineSource,
 };
 
 /// Confirmed and provisional rows share exact source identities. Content-only

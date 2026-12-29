@@ -415,7 +415,10 @@ fn active_host_agents(rt: &BridgeRuntime) -> Option<WireHostAgentsSnapshot> {
     serde_json::from_value(raw).ok()
 }
 
-pub(crate) fn project_selectors(rt: &BridgeRuntime, settings: &SettingsView) -> SelectorsSnapshotDto {
+pub(crate) fn project_selectors(
+    rt: &BridgeRuntime,
+    settings: &SettingsView,
+) -> SelectorsSnapshotDto {
     let agents_snapshot = active_host_agents(rt);
     let agent = settings.agent.as_ref().map(|control| {
         let mut dto = project_setting_control(control);

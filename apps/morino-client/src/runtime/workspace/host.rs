@@ -625,11 +625,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                 let _ = reply.try_send(control.pairing_cancel(&service).map_err(detail));
             }
             PairingRequest::Revoke { device_id, reply } => {
-                let _ = reply.try_send(
-                    control
-                        .pairing_revoke(&service, device_id)
-                        .map_err(detail),
-                );
+                let _ = reply.try_send(control.pairing_revoke(&service, device_id).map_err(detail));
             }
             PairingRequest::TransportsGet(reply) => {
                 let _ = reply.try_send(control.transports_get(&service).map_err(detail));
@@ -642,18 +638,10 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                 );
             }
             PairingRequest::TransportUpsert { request, reply } => {
-                let _ = reply.try_send(
-                    control
-                        .transport_upsert(&service, request)
-                        .map_err(detail),
-                );
+                let _ = reply.try_send(control.transport_upsert(&service, request).map_err(detail));
             }
             PairingRequest::TransportUpdate { request, reply } => {
-                let _ = reply.try_send(
-                    control
-                        .transport_update(&service, request)
-                        .map_err(detail),
-                );
+                let _ = reply.try_send(control.transport_update(&service, request).map_err(detail));
             }
             PairingRequest::TransportRemove { endpoint_id, reply } => {
                 let _ = reply.try_send(
@@ -669,11 +657,8 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                 let _ = reply.try_send(control.host_update_check(&service).map_err(detail));
             }
             PairingRequest::HostUpdateApply { request, reply } => {
-                let _ = reply.try_send(
-                    control
-                        .host_update_apply(&service, request)
-                        .map_err(detail),
-                );
+                let _ =
+                    reply.try_send(control.host_update_apply(&service, request).map_err(detail));
             }
             PairingRequest::HostUpdateSetChannel { request, reply } => {
                 let _ = reply.try_send(
@@ -684,7 +669,6 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             }
         });
     }
-
 
     fn host_paths(&self, action: HostPathsAction) {
         let control = match self

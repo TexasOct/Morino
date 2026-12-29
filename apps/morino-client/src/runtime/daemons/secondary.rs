@@ -12,10 +12,7 @@ use tokio::task::JoinHandle;
 
 use super::{commands::DialReply, registry_cache::CachedRegistry};
 use crate::{
-    daemon::{
-        DaemonTarget, ProfileEndpoint, ProfileError, ProfileRecord,
-        dial::UpstreamAuthHint,
-    },
+    daemon::{DaemonTarget, ProfileEndpoint, ProfileError, ProfileRecord, dial::UpstreamAuthHint},
     runtime::workspace::backend::BackendOwner,
 };
 
@@ -174,14 +171,8 @@ impl SecondaryDaemon {
             install_mode: self.install_mode.clone(),
             can_upgrade: self.can_upgrade,
             update_channel: self.update_channel.clone(),
-            upstream_auth_endpoint_id: self
-                .upstream_auth
-                .as_ref()
-                .map(|h| h.endpoint_id.clone()),
-            upstream_auth_label: self
-                .upstream_auth
-                .as_ref()
-                .map(|h| h.network_label.clone()),
+            upstream_auth_endpoint_id: self.upstream_auth.as_ref().map(|h| h.endpoint_id.clone()),
+            upstream_auth_label: self.upstream_auth.as_ref().map(|h| h.network_label.clone()),
             upstream_auth_url: self.upstream_auth.as_ref().map(|h| h.auth_url.clone()),
             registry_version: self.cached.version.clone(),
             projects: self.cached.projects.clone(),

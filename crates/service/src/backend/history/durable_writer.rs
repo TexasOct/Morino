@@ -371,11 +371,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         self.schedule_durable_history_save_with_policy(id, true);
     }
 
-    fn schedule_durable_history_save_with_policy(
-        &mut self,
-        id: &SessionId,
-        include_pending: bool,
-    ) {
+    fn schedule_durable_history_save_with_policy(&mut self, id: &SessionId, include_pending: bool) {
         if !self
             .state
             .services

@@ -493,23 +493,25 @@ impl DeviceRoutesStream {
         service: &ServiceId,
         schema: u32,
     ) -> Result<Self, RemoteError> {
-        let stream = morino_ui_core::ipc::subscription::BoundSubscription::reserve(requests.clone());
+        let stream =
+            morino_ui_core::ipc::subscription::BoundSubscription::reserve(requests.clone());
         let subscription = stream.id();
         let req = morino_wire::pairing::WireDeviceRoutesObserve {
             schema,
             service: service.into(),
             subscription,
         };
-        let args = serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?;
-        let ack: u64 = requests.call(
-            morino_wire::pairing::OPERATION_DEVICE_ROUTES_OBSERVE,
-            args,
-        )?;
+        let args =
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?;
+        let ack: u64 =
+            requests.call(morino_wire::pairing::OPERATION_DEVICE_ROUTES_OBSERVE, args)?;
         if ack != subscription {
-            return Err(RemoteError::from(RequestError::Operation(BackendError::new(
-                ErrorCode::InvalidInput,
-                "device routes subscription mismatch",
-            ))));
+            return Err(RemoteError::from(RequestError::Operation(
+                BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "device routes subscription mismatch",
+                ),
+            )));
         }
         Ok(Self { stream })
     }
@@ -554,9 +556,11 @@ fn is_loopback_endpoint(ep: &str) -> bool {
 
 fn is_virtual_iface_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    ["docker", "virbr", "br-", "veth", "podman", "cni", "flannel", "utun", "awdl", "llw"]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
+    [
+        "docker", "virbr", "br-", "veth", "podman", "cni", "flannel", "utun", "awdl", "llw",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
 }
 
 fn collect_interface_probes() -> Vec<(Ipv4Addr, SocketAddr)> {
@@ -808,7 +812,9 @@ pub fn discover_host_by_pin(pin: &str, timeout: Duration) -> Option<(Vec<String>
     let (_browser, rx) = crate::platform::bonjour::BonjourBrowser::start();
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        let wait = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(200));
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(200));
         if let Ok(crate::platform::bonjour::BonjourEvent::Upserted(record)) = rx.recv_timeout(wait)
             && parse_pin_hex(&record.pin).ok() == Some(target_pin)
             && record.port != 0
@@ -889,7 +895,8 @@ pub fn pair_with_host_with_relays(
         .to_owned();
     let (tx, rx) = mpsc::sync_channel(1);
     morino_ui_core::ipc::async_runtime::io_runtime().spawn(async move {
-        let result = run_pair_exchange(endpoints, port, expected_pin, pin_hex, relays, request).await;
+        let result =
+            run_pair_exchange(endpoints, port, expected_pin, pin_hex, relays, request).await;
         let _ = tx.send(result);
     });
     let response = rx

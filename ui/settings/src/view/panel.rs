@@ -690,8 +690,11 @@ impl SettingsPanel {
         }
     }
     pub fn active_category_title(&self) -> String {
-        self.copy
-            .text(self.page.get().caption_for(super::navigation::mobile_pruned()))
+        self.copy.text(
+            self.page
+                .get()
+                .caption_for(super::navigation::mobile_pruned()),
+        )
     }
     pub(crate) fn interaction_blocked(&self) -> Memo<bool> {
         let composing = self.composing;
@@ -1425,12 +1428,27 @@ mod tests {
                 let label = ui.ui.engine(move |panel| panel.copy.text(page.caption()));
                 ui.press(&label);
                 assert!(
-                    ui.ui.core.measure(ui.marker(first.id())).unwrap().frame.size.height.0 > 0.0,
+                    ui.ui
+                        .core
+                        .measure(ui.marker(first.id()))
+                        .unwrap()
+                        .frame
+                        .size
+                        .height
+                        .0
+                        > 0.0,
                     "{first:?} must be visible when {page:?} is active"
                 );
                 for section in Section::ALL.into_iter().filter(|s| s.page() != page) {
                     assert_eq!(
-                        ui.ui.core.measure(ui.marker(section.id())).unwrap().frame.size.height.0,
+                        ui.ui
+                            .core
+                            .measure(ui.marker(section.id()))
+                            .unwrap()
+                            .frame
+                            .size
+                            .height
+                            .0,
                         0.0,
                         "{section:?} must be hidden when {page:?} is active"
                     );
@@ -1494,10 +1512,7 @@ mod tests {
                         .state
                         .selected
                 );
-                assert_eq!(
-                    ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0),
-                    0.0
-                );
+                assert_eq!(ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0), 0.0);
                 assert_eq!(Section::ALL.map(|section| ui.marker(section.id())), ids);
             }
             // Separated pages keep the active category pinned during scrolling.
@@ -1509,10 +1524,7 @@ mod tests {
             );
             ui.press("Appearance");
             assert_eq!(ui.active(), Section::Theme);
-            assert_eq!(
-                ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0),
-                0.0
-            );
+            assert_eq!(ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0), 0.0);
             assert!(
                 !ui.ui
                     .engine(|panel| panel.feedback.get().appearance.unsaved)
@@ -1578,10 +1590,7 @@ mod tests {
             let mut ui = DocumentUi::with_initial_language(true);
             assert_eq!(ui.active(), Section::Language);
             let viewport = ui.viewport();
-            assert_eq!(
-                ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0),
-                0.0
-            );
+            assert_eq!(ui.scrolls.get(&viewport).map_or(0.0, |(p, _)| p.y.0), 0.0);
             assert_eq!(ui.ui.engine(|panel| panel.navigation_requests().get()), 1);
             ui.press("Language");
             assert_eq!(
@@ -2961,7 +2970,9 @@ mod tests {
         ui.press("Settings");
         ui.press("Fonts");
         assert!(
-            !ui.labels.values().any(|label| label.as_str() == "Unified font"),
+            !ui.labels
+                .values()
+                .any(|label| label.as_str() == "Unified font"),
             "font rows should not expose a custom-family input"
         );
         let picker = ui
@@ -2972,7 +2983,9 @@ mod tests {
             .clone();
         ui.press(&picker);
         assert!(
-            !ui.labels.values().any(|label| label.as_str() == "Enter a family name"),
+            !ui.labels
+                .values()
+                .any(|label| label.as_str() == "Enter a family name"),
             "font picker should omit the custom-entry option"
         );
         ui.press("System default");

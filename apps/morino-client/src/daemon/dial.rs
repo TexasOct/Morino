@@ -269,7 +269,8 @@ impl ClientRouteTable {
                 if fallback_port == d.port {
                     for ep in fallback_endpoints {
                         let trimmed = ep.trim();
-                        if !trimmed.is_empty() && !d.endpoints.iter().any(|existing| existing == trimmed)
+                        if !trimmed.is_empty()
+                            && !d.endpoints.iter().any(|existing| existing == trimmed)
                         {
                             d.endpoints.push(trimmed.to_owned());
                         }
@@ -794,8 +795,7 @@ impl PairedRemoteLane {
                     let mut last_err = morino_transport::TransportError::Closed;
                     for (endpoint_id, label, p2p) in p2p_candidates {
                         let attempt = async {
-                            let bind_addr =
-                                SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+                            let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
                             let (demux_socket, stun_handle) = DemuxUdpSocket::bind(bind_addr)
                                 .map_err(morino_transport::TransportError::Io)?;
                             let (stop_tx, stop_rx) = watch::channel(false);

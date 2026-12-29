@@ -4293,10 +4293,26 @@ mod tests {
         let mut snapshot = test_snapshot(&key);
         snapshot.input_capabilities = Some(follow_up_capabilities());
 
-        let first = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 1, "first", "local-1");
+        let first = prompt_intent(
+            &key,
+            &service,
+            &snapshot,
+            &composers.states[&key],
+            1,
+            "first",
+            "local-1",
+        );
         composers.send(&backend, &snapshot, first).unwrap();
         composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
-        let second = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 2, "second", "local-2");
+        let second = prompt_intent(
+            &key,
+            &service,
+            &snapshot,
+            &composers.states[&key],
+            2,
+            "second",
+            "local-2",
+        );
         composers.send(&backend, &snapshot, second).unwrap();
         assert_eq!(transport.commands.lock().unwrap().len(), 1);
         assert!(matches!(
@@ -4337,7 +4353,9 @@ mod tests {
             }
             other => panic!("expected PromptWithImages follow-up, got {other:?}"),
         }
-        let pending = composers.in_flight_follow_up(&key).expect("in-flight follow-up");
+        let pending = composers
+            .in_flight_follow_up(&key)
+            .expect("in-flight follow-up");
         assert_eq!(pending.text, "second");
     }
 
@@ -4359,7 +4377,15 @@ mod tests {
         let mut snapshot = test_snapshot(&key);
         snapshot.input_capabilities = Some(follow_up_capabilities());
 
-        let first = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 1, "first", "local-1");
+        let first = prompt_intent(
+            &key,
+            &service,
+            &snapshot,
+            &composers.states[&key],
+            1,
+            "first",
+            "local-1",
+        );
         composers.send(&backend, &snapshot, first).unwrap();
         let first_req = transport.next();
         let req_id = first_req.id().clone();
@@ -4384,7 +4410,15 @@ mod tests {
         ));
 
         composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
-        let second = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 2, "second", "local-2");
+        let second = prompt_intent(
+            &key,
+            &service,
+            &snapshot,
+            &composers.states[&key],
+            2,
+            "second",
+            "local-2",
+        );
         composers.send(&backend, &snapshot, second).unwrap();
         assert_eq!(composers.states[&key].drafts.prompt, "");
         assert_eq!(composers.states[&key].outbox.len(), 1);
@@ -4402,7 +4436,9 @@ mod tests {
             }
             other => panic!("expected PromptWithImages follow-up, got {other:?}"),
         }
-        let pending = composers.in_flight_follow_up(&key).expect("in-flight follow-up");
+        let pending = composers
+            .in_flight_follow_up(&key)
+            .expect("in-flight follow-up");
         assert_eq!(pending.text, "second");
     }
 
@@ -4424,10 +4460,26 @@ mod tests {
         let mut snapshot = test_snapshot(&key);
         snapshot.input_capabilities = Some(follow_up_capabilities());
 
-        let first = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 1, "first", "local-1");
+        let first = prompt_intent(
+            &key,
+            &service,
+            &snapshot,
+            &composers.states[&key],
+            1,
+            "first",
+            "local-1",
+        );
         composers.send(&backend, &snapshot, first).unwrap();
         composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
-        let second = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 2, "second", "local-2");
+        let second = prompt_intent(
+            &key,
+            &service,
+            &snapshot,
+            &composers.states[&key],
+            2,
+            "second",
+            "local-2",
+        );
         composers.send(&backend, &snapshot, second).unwrap();
 
         let first_req = transport.next();
@@ -4472,10 +4524,26 @@ mod tests {
         let mut snapshot = test_snapshot(&key);
         snapshot.input_capabilities = Some(follow_up_capabilities());
 
-        let first = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 1, "first", "local-1");
+        let first = prompt_intent(
+            &key,
+            &service,
+            &snapshot,
+            &composers.states[&key],
+            1,
+            "first",
+            "local-1",
+        );
         composers.send(&backend, &snapshot, first).unwrap();
         composers.states.get_mut(&key).unwrap().drafts.prompt = "second".into();
-        let second = prompt_intent(&key, &service, &snapshot, &composers.states[&key], 2, "second", "local-2");
+        let second = prompt_intent(
+            &key,
+            &service,
+            &snapshot,
+            &composers.states[&key],
+            2,
+            "second",
+            "local-2",
+        );
         composers.send(&backend, &snapshot, second).unwrap();
 
         assert!(composers.confirm_local_messages(&key, &["local-1".into()]));

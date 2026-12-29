@@ -23,7 +23,9 @@ pub use attachment_draft::{
     MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, load_workspace_attachment,
 };
 pub use composer::{ComposerView, ConfirmedSend, SendIntent};
-pub use outbox::{LocalDeliveryState, LocalMessageView, PendingLocalQueueItem, next_client_message_id};
+pub use outbox::{
+    LocalDeliveryState, LocalMessageView, PendingLocalQueueItem, next_client_message_id,
+};
 pub use store::SessionDraftStore;
 
 type PersistenceFactory =

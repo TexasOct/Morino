@@ -235,17 +235,10 @@ impl AgentProbeCache {
     }
 
     /// Schedule bounded background warm-up probes for a batch of agent specs.
-    pub(crate) fn warm_targets(
-        self: &Arc<Self>,
-        targets: Vec<(String, Option<String>, String)>,
-    ) {
+    pub(crate) fn warm_targets(self: &Arc<Self>, targets: Vec<(String, Option<String>, String)>) {
         for (explicit, env_var, default_bin) in targets {
-            let _ = self.resolve_cached_or_schedule(
-                &explicit,
-                env_var.as_deref(),
-                &default_bin,
-                true,
-            );
+            let _ =
+                self.resolve_cached_or_schedule(&explicit, env_var.as_deref(), &default_bin, true);
         }
     }
 

@@ -348,8 +348,5 @@ fn local_model_choice_adopts_completed_cached_model_catalog_enrichment() {
         RequestPoll::Ready(Ok(_))
     ));
     let snapshot = h.worker.session_snapshot(&key).expect("session snapshot");
-    assert_eq!(
-        snapshot.settings.controls.thinking.unwrap().value,
-        "Xhigh"
-    );
+    assert_eq!(snapshot.settings.controls.thinking.unwrap().value, "Xhigh");
 }

@@ -410,8 +410,11 @@ fn project_snapshot_uses_daemon_vcs_summaries_for_remote_paths() {
         },
     )]);
 
-    let projected =
-        project_snapshot_with_statuses_and_vcs(&snap, WorkspaceStatusRollup::default(), &vcs_summaries);
+    let projected = project_snapshot_with_statuses_and_vcs(
+        &snap,
+        WorkspaceStatusRollup::default(),
+        &vcs_summaries,
+    );
     let ws = projected
         .workspaces
         .iter()

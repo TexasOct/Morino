@@ -1936,9 +1936,18 @@ fn unfocused_running_terminal_shows_centered_focus_button_without_rendering_grid
             Ok(())
         }
     }
-    struct UnfocusedOpen(Arc<Mutex<VecDeque<PtyRead>>>, Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>, Arc<AtomicBool>, Arc<AtomicUsize>);
+    struct UnfocusedOpen(
+        Arc<Mutex<VecDeque<PtyRead>>>,
+        Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+        Arc<AtomicBool>,
+        Arc<AtomicUsize>,
+    );
     impl PtyOpen for UnfocusedOpen {
-        fn open_terminal(&self, _: TerminalSize, _: &WorkspaceTerminalId) -> Result<Box<dyn Pty>, String> {
+        fn open_terminal(
+            &self,
+            _: TerminalSize,
+            _: &WorkspaceTerminalId,
+        ) -> Result<Box<dyn Pty>, String> {
             Ok(Box::new(UnfocusedPty {
                 output: self.0.clone(),
                 wake: self.1.clone(),
@@ -1979,7 +1988,9 @@ fn unfocused_running_terminal_shows_centered_focus_button_without_rendering_grid
     }
     #[component]
     fn UnfocusedFixture() -> impl IntoElement {
-        let leaf = UNFOCUSED_LEAF.with(|slot| slot.borrow_mut().take()).unwrap();
+        let leaf = UNFOCUSED_LEAF
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap();
         terminal_body(leaf, None, copy())
     }
     UNFOCUSED_LEAF.with(|slot| *slot.borrow_mut() = Some(base.clone()));
@@ -2031,7 +2042,11 @@ fn unfocused_running_terminal_shows_centered_focus_button_without_rendering_grid
     );
 
     // 2. Pressing the confirm button sends explicit focus and switches to rendering.
-    core.component_event(btn, nsh_core::EventKind::Press, &nsh_core::EventPayload::None);
+    core.component_event(
+        btn,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
     let _ = core.commit();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {

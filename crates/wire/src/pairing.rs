@@ -794,7 +794,8 @@ mod tests {
             }),
             ..payload.clone()
         };
-        let decoded_legacy = PairingPayload::decode_uri(&legacy.encode_uri()).expect("legacy relay");
+        let decoded_legacy =
+            PairingPayload::decode_uri(&legacy.encode_uri()).expect("legacy relay");
         assert!(decoded_legacy.relay.is_none());
         assert_eq!(decoded_legacy.relays.len(), 1);
 
@@ -907,7 +908,10 @@ mod tests {
         assert_eq!(grant.priority, 100);
         assert!(matches!(
             grant.target,
-            WireRelayGrantTarget::MorinoRelay { allow_p2p: true, .. }
+            WireRelayGrantTarget::MorinoRelay {
+                allow_p2p: true,
+                ..
+            }
         ));
 
         let ts_raw = serde_json::json!({

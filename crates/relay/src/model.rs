@@ -181,10 +181,9 @@ pub fn validate_endpoint_id(id: &str) -> io::Result<()> {
             "endpoint_id must be 1..=48 ASCII characters",
         ));
     }
-    if !id
-        .bytes()
-        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-')
-    {
+    if !id.bytes().all(|byte| {
+        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+    }) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "endpoint_id may only contain lowercase ASCII letters, digits, '-' and '_'",
@@ -467,10 +466,9 @@ pub fn build_pairing_dialer(
             host_id,
             pair_token,
         } => {
-            let resolved_host_id = host_id
-                .as_deref()
-                .or(fallback_host_id)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing relay host_id"))?;
+            let resolved_host_id = host_id.as_deref().or(fallback_host_id).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "missing relay host_id")
+            })?;
             let dialer = CloudflareRelayDialer::for_pairing(
                 url.clone(),
                 resolved_host_id.to_owned(),

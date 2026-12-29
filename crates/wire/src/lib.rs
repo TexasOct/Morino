@@ -146,7 +146,9 @@ mod tests {
     #[test]
     fn schema_window_refuses_older_peers() {
         assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (30, 30));
-        for previous in [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29] {
+        for previous in [
+            14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
+        ] {
             assert_eq!(
                 check_schema(previous).unwrap_err().code,
                 WireErrorCode::Unsupported

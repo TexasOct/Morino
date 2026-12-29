@@ -17,11 +17,11 @@ pub use control::{
     PreparedWorkspaceReservation, RegistryCommandObservation, WorkspaceExecutionOriginal,
     WorkspaceReservationOriginal,
 };
+pub(crate) use dial::DeviceRoutesStream;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) use dial::connect_local;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) use dial::connect_local_at;
-pub(crate) use dial::DeviceRoutesStream;
 pub use dial::{
     CompletedPairing, DiscoveredHost, LocalDaemon, PairInput, default_device_name,
     discover_host_by_pin, discover_nearby_hosts, hello_for_socket, pair_with_host,

@@ -410,7 +410,8 @@ fn build_code_rail(
         theme.muted()
     };
 
-    let active_entry = transport.and_then(|snap| snap.transports.iter().find(|entry| entry.enabled));
+    let active_entry =
+        transport.and_then(|snap| snap.transports.iter().find(|entry| entry.enabled));
     let is_relay = relay.is_some();
 
     let mut lines = vec![

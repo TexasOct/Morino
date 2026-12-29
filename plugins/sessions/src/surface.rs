@@ -11,11 +11,10 @@ use morino_ui_surface::{
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, FailureDisposition,
-        GuardKind, GuardLease, HostAgentsCache, HostBridge, HostCommand, LifecycleEvent, MorinoPlugin,
-        MountMode,
-        PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, RequestKind, ResourceKey, SearchEntry, SurfaceSlot, TabInlineEditor,
-        TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
+        GuardKind, GuardLease, HostAgentsCache, HostBridge, HostCommand, LifecycleEvent,
+        MorinoPlugin, MountMode, PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider,
+        PlacementHint, PluginRegistry, RequestKind, ResourceKey, SearchEntry, SurfaceSlot,
+        TabInlineEditor, TabMenuEntry, TabPresentation, WorkspaceResourceSummary,
     },
 };
 
@@ -43,8 +42,8 @@ use morino_api::{
     commands::{InitialModel, ModelChoice, SessionInitialState, ThinkingChoice},
 };
 use morino_domain::workspace::{SessionTabLabel, SyncedTabKey};
-use morino_wire::host_agents::{WireAgentProbeStatus, WireHostAgentsSnapshot};
 use morino_plugin_sdk::i18n::message::UiText;
+use morino_wire::host_agents::{WireAgentProbeStatus, WireHostAgentsSnapshot};
 use nsh_core::prelude::*;
 pub(crate) use worker::{SessionBinding, SessionBindingHandle};
 use worker::{SharedState, shared_state};
@@ -436,7 +435,10 @@ impl PanelProvider for SessionProvider {
                 let Some(snapshot) = snapshot.as_ref() else {
                     return;
                 };
-                let Some(preset) = snapshot.presets.iter().find(|preset| preset.id == preset_id)
+                let Some(preset) = snapshot
+                    .presets
+                    .iter()
+                    .find(|preset| preset.id == preset_id)
                 else {
                     return;
                 };

@@ -193,7 +193,10 @@ pub fn terminal_body(
             }
             let size = pane_size.get_untracked().map(|sz| {
                 let font = font_fn.as_ref().map(|f| f()).unwrap_or_default();
-                super::super::nsh::estimate_terminal_size([0.0, 0.0, sz.width.0, sz.height.0], &font)
+                super::super::nsh::estimate_terminal_size(
+                    [0.0, 0.0, sz.width.0, sz.height.0],
+                    &font,
+                )
             });
             focus_pending.set(true);
             match controller.claim_focus(current.generation, size) {
@@ -250,9 +253,9 @@ pub fn terminal_body(
                     grid.setup();
                     let running = computed(move || {
                         status.with(|status| {
-                            status.as_ref().is_some_and(|s| {
-                                s.state == TerminalState::Running && s.focus_owned
-                            })
+                            status
+                                .as_ref()
+                                .is_some_and(|s| s.state == TerminalState::Running && s.focus_owned)
                         }) && failure_id.get().is_none()
                             && !shell_composing.is_some_and(|s| s.get())
                     });
@@ -663,56 +666,49 @@ pub fn terminal_body(
                 ))
         },
     );
-    let focus_confirm = when(
-        move || needs_focus_confirm.get(),
-        {
-            let copy = copy.clone();
-            move || {
-                view()
-                    .absolute()
-                    .inset_0()
-                    .flex_col()
-                    .child(
-                        ui_kit::surface::empty_state(
+    let focus_confirm = when(move || needs_focus_confirm.get(), {
+        let copy = copy.clone();
+        move || {
+            view().absolute().inset_0().flex_col().child(
+                ui_kit::surface::empty_state(
+                    "terminal",
+                    {
+                        let copy = copy.clone();
+                        move || copy(TerminalPageText::FocusTitle)
+                    },
+                    {
+                        let copy = copy.clone();
+                        move || copy(TerminalPageText::FocusDetail)
+                    },
+                )
+                .child(
+                    view().pt(px(space::XS)).child(
+                        ui_kit::button::labeled_button(
+                            ButtonTone::Primary,
+                            ButtonSize::Medium,
                             "terminal",
-                            {
-                                let copy = copy.clone();
-                                move || copy(TerminalPageText::FocusTitle)
-                            },
-                            {
-                                let copy = copy.clone();
-                                move || copy(TerminalPageText::FocusDetail)
-                            },
                         )
-                        .child(
-                            view().pt(px(space::XS)).child(
-                                ui_kit::button::labeled_button(
-                                    ButtonTone::Primary,
-                                    ButtonSize::Medium,
-                                    "terminal",
-                                )
-                                .test_id("terminal-focus-confirm")
-                                .disabled(move || focus_pending.get())
-                                .on_press({
-                                    let on_confirm_focus = on_confirm_focus.clone();
-                                    move || on_confirm_focus()
+                        .test_id("terminal-focus-confirm")
+                        .disabled(move || focus_pending.get())
+                        .on_press({
+                            let on_confirm_focus = on_confirm_focus.clone();
+                            move || on_confirm_focus()
+                        })
+                        .child(text({
+                            let copy = copy.clone();
+                            move || {
+                                copy(if focus_pending.get() {
+                                    TerminalPageText::FocusSwitching
+                                } else {
+                                    TerminalPageText::FocusAction
                                 })
-                                .child(text({
-                                    let copy = copy.clone();
-                                    move || {
-                                        copy(if focus_pending.get() {
-                                            TerminalPageText::FocusSwitching
-                                        } else {
-                                            TerminalPageText::FocusAction
-                                        })
-                                    }
-                                })),
-                            ),
-                        ),
-                    )
-            }
-        },
-    );
+                            }
+                        })),
+                    ),
+                ),
+            )
+        }
+    });
     let in_tree = super::super::in_tree_grid();
     // Entry operations live only in PaneOptions. No duplicate page/header/tab.
     view()

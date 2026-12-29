@@ -17,9 +17,9 @@ use morino_ui_surface::{
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, ClientPreferencesService, FailureDisposition,
         GuardKind, GuardLease, HostAgentsCache, HostBridge, HostCommand, MorinoPlugin, MountMode,
-        PaneHeaderDivider,
-        PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, PluginRegistry, RequestKind,
-        ResourceKey, ServiceContainer, SurfaceSlot, TabPresentation, WorkspaceVcsService,
+        PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, RequestKind, ResourceKey, ServiceContainer, SurfaceSlot, TabPresentation,
+        WorkspaceVcsService,
     },
 };
 use serde::{Deserialize, Serialize};

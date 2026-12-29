@@ -153,7 +153,12 @@ fn enabled_filter_hides_disabled_agents_and_preserves_existing_owners() {
     // Already-owned existing session remains accessible even if its agent is disabled.
     let existing = SessionId::new("existing-first");
     f.registry
-        .bind_session_agent(&f.workspace.workspace, existing.clone(), Some("first"), "first")
+        .bind_session_agent(
+            &f.workspace.workspace,
+            existing.clone(),
+            Some("first"),
+            "first",
+        )
         .unwrap();
     assert_eq!(
         directory.candidate_key(&existing, None).unwrap().as_str(),

@@ -272,7 +272,10 @@ pub(crate) fn run_transport_add(
 ) -> ExitCode {
     let config = match provider {
         "tailscale" => {
-            let Some(host) = hostname.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+            let Some(host) = hostname
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+            else {
                 eprintln!("error: --hostname <NAME> is required for --provider tailscale");
                 return ExitCode::FAILURE;
             };
@@ -446,7 +449,11 @@ fn print_transports_summary(snapshot: &WireHostTransportsSnapshot, use_color: bo
         for entry in &snapshot.transports {
             let kind = match entry.provider {
                 WireRelayProviderKind::MorinoRelay => {
-                    if entry.allow_p2p { "P2P · Relay" } else { "Relay" }
+                    if entry.allow_p2p {
+                        "P2P · Relay"
+                    } else {
+                        "Relay"
+                    }
                 }
                 WireRelayProviderKind::Tailscale => "Tailscale",
             };

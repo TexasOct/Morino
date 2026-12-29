@@ -178,8 +178,7 @@ impl MorinoRuntime {
             LATEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snapshot.clone()));
             LAST_WORKSPACE_STATUSES.with(|slot| *slot.borrow_mut() = Some(statuses.clone()));
             LAST_VCS_SUMMARIES.with(|slot| *slot.borrow_mut() = Some(vcs_summaries.clone()));
-            let next =
-                project_snapshot_with_statuses_and_vcs(&snapshot, statuses, &vcs_summaries);
+            let next = project_snapshot_with_statuses_and_vcs(&snapshot, statuses, &vcs_summaries);
             spawn(async move {
                 let _ = state.try_set(next);
             });

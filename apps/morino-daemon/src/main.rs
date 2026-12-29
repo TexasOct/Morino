@@ -164,8 +164,8 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let supervisor_state_dir = container_socket
         .as_ref()
         .and_then(|path| Path::new(path).parent().map(Path::to_path_buf));
-    let container = container_socket
-        .map(process_supervisor::container::client::ContainerClient::connect);
+    let container =
+        container_socket.map(process_supervisor::container::client::ContainerClient::connect);
     let process_host = container.as_ref().map(|client| {
         Arc::new(agents::process_host::SupervisorProcessHost::new(
             client.clone(),

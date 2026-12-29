@@ -225,7 +225,8 @@ mod apple {
 
     impl AppleBrowser {
         pub(super) fn start(tx: Sender<BonjourEvent>) -> Result<Self, StartError> {
-            let regtype = CString::new("_morino._tcp").map_err(|e| StartError::Unavailable(e.to_string()))?;
+            let regtype =
+                CString::new("_morino._tcp").map_err(|e| StartError::Unavailable(e.to_string()))?;
             let ctx = Box::new(BrowseContext {
                 tx: tx.clone(),
                 pending_resolves: Mutex::new(HashMap::new()),
@@ -254,7 +255,9 @@ mod apple {
             if err != K_DNS_SERVICE_ERR_NO_ERROR || sd_ref.is_null() {
                 // SAFETY: DNSServiceBrowse failed; reclaim ctx_ptr.
                 unsafe { drop(Box::from_raw(ctx_ptr)) };
-                return Err(StartError::Unavailable(format!("DNSServiceBrowse error {err}")));
+                return Err(StartError::Unavailable(format!(
+                    "DNSServiceBrowse error {err}"
+                )));
             }
             let _ = tx.send(BonjourEvent::Permission(DiscoveryPermissionState::Waiting));
             let stop = Arc::new(AtomicBool::new(false));
@@ -274,9 +277,9 @@ mod apple {
                             let rc = unsafe { DNSServiceProcessResult(sd_ref) };
                             if rc == K_DNS_SERVICE_ERR_POLICY_DENIED {
                                 // SAFETY: ctx_ptr valid until after loop.
-                                let _ = unsafe { &*ctx_ptr }
-                                    .tx
-                                    .send(BonjourEvent::Permission(DiscoveryPermissionState::Denied));
+                                let _ = unsafe { &*ctx_ptr }.tx.send(BonjourEvent::Permission(
+                                    DiscoveryPermissionState::Denied,
+                                ));
                                 break;
                             }
                             if rc != K_DNS_SERVICE_ERR_NO_ERROR {

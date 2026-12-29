@@ -48,9 +48,9 @@ pub use input::{
     ClearIntent, CommandInventory, CompletionView, ComposerView, ConfirmedSend, CreatedSession,
     DiscoveryIntent, DiscoveryState, DiscoveryTarget, DraftFactory, ImportAttachments,
     LocalDeliveryState, LocalMessageView, MAX_COMPOSER_ATTACHMENTS, PendingLocalQueueItem,
-    QueueCard, QueueIntent, QueueView, RemoveAttachment, SendIntent, SessionDraftStore, SettingsInput, SettingsSlot,
-    SettingsSubmission, SettingsView, StopIntent, StopTarget, StopView, advertised,
-    load_workspace_attachment, next_client_message_id,
+    QueueCard, QueueIntent, QueueView, RemoveAttachment, SendIntent, SessionDraftStore,
+    SettingsInput, SettingsSlot, SettingsSubmission, SettingsView, StopIntent, StopTarget,
+    StopView, advertised, load_workspace_attachment, next_client_message_id,
 };
 pub use interactions::{
     DecisionIntent, ExtensionIntent, ExtensionTarget, ExtensionView, PermissionTarget,

@@ -1434,7 +1434,9 @@ mod steer_tests {
     #[test]
     fn commit_steer_finalizes_prior_segments_and_keeps_identified_focus_contiguous() {
         let mut projection = StreamProjection::new(schema::SessionId::new("native"), "s".into());
-        projection.begin_prompt(1, &prompt_block("initial")).unwrap();
+        projection
+            .begin_prompt(1, &prompt_block("initial"))
+            .unwrap();
         projection
             .notification(&text_chunk(Some("seg-1"), "before tool"))
             .unwrap();
@@ -1477,7 +1479,9 @@ mod steer_tests {
             .notification(&text_chunk(Some("step-1"), " continued"))
             .unwrap();
         assert!(
-            !cont.iter().any(|e| matches!(e, SessionEvent::MessageStart { .. })),
+            !cont
+                .iter()
+                .any(|e| matches!(e, SessionEvent::MessageStart { .. })),
             "focused messageId must stay open without restarting: {cont:?}"
         );
 
@@ -1486,7 +1490,9 @@ mod steer_tests {
             .notification(&text_chunk(Some("seg-1"), "post steer"))
             .unwrap();
         assert!(
-            reused.iter().any(|e| matches!(e, SessionEvent::MessageStart { .. })),
+            reused
+                .iter()
+                .any(|e| matches!(e, SessionEvent::MessageStart { .. })),
             "reused finalized messageId must start a new message: {reused:?}"
         );
 

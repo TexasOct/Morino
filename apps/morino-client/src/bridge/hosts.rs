@@ -178,11 +178,15 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(session)) => serde_json::json!({ "ok": true, "session": session }).to_string(),
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Pairing timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(5)) {
+                Ok(Ok(session)) => {
+                    serde_json::json!({ "ok": true, "session": session }).to_string()
+                }
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Pairing timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Pairing task interrupted"))
     }
@@ -204,11 +208,13 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(4)) {
-            Ok(Ok(status)) => serde_json::json!({ "ok": true, "status": status }).to_string(),
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Pairing status timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(4)) {
+                Ok(Ok(status)) => serde_json::json!({ "ok": true, "status": status }).to_string(),
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Pairing status timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Pairing status task interrupted"))
     }
@@ -305,13 +311,15 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(transports)) => {
-                serde_json::json!({ "ok": true, "transports": transports }).to_string()
-            }
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Loading host transports timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(5)) {
+                Ok(Ok(transports)) => {
+                    serde_json::json!({ "ok": true, "transports": transports }).to_string()
+                }
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Loading host transports timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Transport query interrupted"))
     }
@@ -352,13 +360,15 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(8)) {
-            Ok(Ok(transports)) => {
-                serde_json::json!({ "ok": true, "transports": transports }).to_string()
-            }
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Direct transport update timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(8)) {
+                Ok(Ok(transports)) => {
+                    serde_json::json!({ "ok": true, "transports": transports }).to_string()
+                }
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Direct transport update timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Direct transport update interrupted"))
     }
@@ -409,17 +419,19 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(15)) {
-            Ok(Ok(result)) => serde_json::json!({
-                "ok": true,
-                "endpointId": result.endpoint_id,
-                "reused": result.reused,
-                "transports": result.transports,
-            })
-            .to_string(),
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Adding transport timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(15)) {
+                Ok(Ok(result)) => serde_json::json!({
+                    "ok": true,
+                    "endpointId": result.endpoint_id,
+                    "reused": result.reused,
+                    "transports": result.transports,
+                })
+                .to_string(),
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Adding transport timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Add transport interrupted"))
     }
@@ -477,13 +489,15 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(8)) {
-            Ok(Ok(transports)) => {
-                serde_json::json!({ "ok": true, "transports": transports }).to_string()
-            }
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Transport update timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(8)) {
+                Ok(Ok(transports)) => {
+                    serde_json::json!({ "ok": true, "transports": transports }).to_string()
+                }
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Transport update timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Transport update interrupted"))
     }
@@ -505,13 +519,15 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(8)) {
-            Ok(Ok(transports)) => {
-                serde_json::json!({ "ok": true, "transports": transports }).to_string()
-            }
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Removing transport timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(8)) {
+                Ok(Ok(transports)) => {
+                    serde_json::json!({ "ok": true, "transports": transports }).to_string()
+                }
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Removing transport timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Remove transport interrupted"))
     }
@@ -533,11 +549,13 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Host update status timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(5)) {
+                Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Host update status timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Host update status interrupted"))
     }
@@ -559,11 +577,13 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(20)) {
-            Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Checking for host updates timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(20)) {
+                Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Checking for host updates timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Host update check interrupted"))
     }
@@ -595,11 +615,13 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(20)) {
-            Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Switching host update channel timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(20)) {
+                Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Switching host update channel timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Host update channel switch interrupted"))
     }
@@ -626,11 +648,13 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(10)) {
-            Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Starting host upgrade timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(10)) {
+                Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Starting host upgrade timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Host upgrade request interrupted"))
     }
@@ -801,11 +825,13 @@ impl MorinoHosts {
             Err(error) => return err_json(&error),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(3)) {
-            Ok(Ok(catalog)) => serialize_profile_catalog(&catalog),
-            Ok(Err(error)) => err_json(&error),
-            Err(_) => err_json("Loading profiles timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(3)) {
+                Ok(Ok(catalog)) => serialize_profile_catalog(&catalog),
+                Ok(Err(error)) => err_json(&error),
+                Err(_) => err_json("Loading profiles timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Loading profiles interrupted"))
     }
@@ -900,11 +926,11 @@ impl MorinoHosts {
             Ok(Err(err)) => return err_json(&err),
             Err(_) => return err_json("Profile update interrupted"),
         };
-        let save_rx = match connection.edit_daemon_profiles(revision, ProfileChange::Update(id, draft))
-        {
-            Ok(rx) => rx,
-            Err(err) => return err_json(&err),
-        };
+        let save_rx =
+            match connection.edit_daemon_profiles(revision, ProfileChange::Update(id, draft)) {
+                Ok(rx) => rx,
+                Err(err) => return err_json(&err),
+            };
         connection.wake_worker();
         nsh_core::element::blocking(move || match save_rx.recv_timeout(Duration::from_secs(4)) {
             Ok(Ok(updated)) => serialize_profile_catalog(&updated),
@@ -1029,11 +1055,13 @@ impl MorinoHosts {
             Err(err) => return err_json(&err),
         };
         connection.wake_worker();
-        nsh_core::element::blocking(move || match receiver.recv_timeout(Duration::from_secs(4)) {
-            Ok(Ok(updated)) => serialize_profile_catalog(&updated),
-            Ok(Err(err)) => err_json(&err),
-            Err(_) => err_json("Removing profile timed out"),
-        })
+        nsh_core::element::blocking(
+            move || match receiver.recv_timeout(Duration::from_secs(4)) {
+                Ok(Ok(updated)) => serialize_profile_catalog(&updated),
+                Ok(Err(err)) => err_json(&err),
+                Err(_) => err_json("Removing profile timed out"),
+            },
+        )
         .await
         .unwrap_or_else(|_| err_json("Removing profile interrupted"))
     }

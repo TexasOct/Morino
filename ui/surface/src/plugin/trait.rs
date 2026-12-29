@@ -1,11 +1,7 @@
 //! The plugin contract: a plugin registers providers, a provider makes
 //! instances, an instance owns one panel's body and lifetime.
 
-use std::{
-    borrow::Cow,
-    collections::HashMap,
-    rc::Rc,
-};
+use std::{borrow::Cow, collections::HashMap, rc::Rc};
 
 use morino_api::WorkspaceKey;
 use morino_domain::workspace::{SyncedTabKey, SyncedTabRecord, WorkspaceTabsState};

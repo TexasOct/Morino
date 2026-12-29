@@ -69,13 +69,11 @@ fn wide_viewport_renders_qr_side_by_side_with_code_and_relay() {
         true,
     );
     state.apply_rpc(
-        RpcEvent::SessionStarted(Ok(sample_session(Some(
-            WirePairingRelay::MorinoRelay {
-                url: "https://relay.example.com".into(),
-                host_id: None,
-                pair_token: "tok-123".into(),
-            },
-        )))),
+        RpcEvent::SessionStarted(Ok(sample_session(Some(WirePairingRelay::MorinoRelay {
+            url: "https://relay.example.com".into(),
+            host_id: None,
+            pair_token: "tok-123".into(),
+        })))),
         now,
     );
     let text = render_text(&state, 140, 56, false);

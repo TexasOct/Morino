@@ -1204,7 +1204,12 @@ fn detached_full_resync_before_paging_resets_seeded_entries_to_new_tail_anchor()
                 );
                 msg.source_entry_id = Some((*id).into());
                 SessionEntry {
-                    meta: EntryMeta::new(Some((*id).into()), parent.map(str::to_owned), None, json!({})),
+                    meta: EntryMeta::new(
+                        Some((*id).into()),
+                        parent.map(str::to_owned),
+                        None,
+                        json!({}),
+                    ),
                     kind: SessionEntryKind::Message(msg),
                 }
             })
@@ -1232,7 +1237,11 @@ fn detached_full_resync_before_paging_resets_seeded_entries_to_new_tail_anchor()
 
     let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     // Cold pre-sync window with live-turn IDs (`pages == 0`).
-    let cold = make_snapshot(&[("live-1", Some("live-0")), ("live-2", Some("live-1"))], 1, 5);
+    let cold = make_snapshot(
+        &[("live-1", Some("live-0")), ("live-2", Some("live-1"))],
+        1,
+        5,
+    );
     pager.project(&key, &service, &cold).unwrap();
     assert_eq!(pager.sessions[&key].pages, 0);
     assert_eq!(
@@ -1250,7 +1259,10 @@ fn detached_full_resync_before_paging_resets_seeded_entries_to_new_tail_anchor()
 
     // Detached Full resync (e.g. ACP `session/load` replay IDs).
     let synced = make_snapshot(
-        &[("replay-10", Some("replay-9")), ("replay-11", Some("replay-10"))],
+        &[
+            ("replay-10", Some("replay-9")),
+            ("replay-11", Some("replay-10")),
+        ],
         2,
         10,
     );

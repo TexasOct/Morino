@@ -791,14 +791,9 @@ impl ClientCore {
             snapshot.keyboard_visible = host_ui.keyboard_visible;
             snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
             let services = FrameServices::default();
-            services
-                .services
-                .register(Rc::new(HostAgentsCache::new()));
+            services.services.register(Rc::new(HostAgentsCache::new()));
             let frame = Rc::new(RefCell::new(frame_from_parts(
-                registry,
-                snapshot,
-                services,
-                [0.0; 4],
+                registry, snapshot, services, [0.0; 4],
             )));
             let core = Rc::new(Self {
                 link: ClientLink {

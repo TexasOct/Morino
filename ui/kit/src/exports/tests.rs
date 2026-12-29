@@ -412,7 +412,6 @@ fn exported_agent_icons_adapt_monochrome_marks_and_preserve_brand_colors() {
 
 #[test]
 fn switch_updates_track_and_thumb_colors_when_checked_changes() {
-    use std::collections::HashMap;
     use morino_domain::settings::appearance::ThemePreset;
     use nsh_core::{
         ApproxTextEngine, Color, Core, EventKind, EventPayload, MountItem, NodeId, ViewStyle,
@@ -420,6 +419,7 @@ fn switch_updates_track_and_thumb_colors_when_checked_changes() {
         platform::Appearance,
         prelude::*,
     };
+    use std::collections::HashMap;
 
     use super::components::{Switch, SwitchProps};
     use crate::style::{self, ColorRole};

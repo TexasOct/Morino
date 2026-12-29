@@ -71,8 +71,7 @@ impl AgentDirectory {
                                     "workspace is not registered",
                                 )
                             })?;
-                        let stored =
-                            registry.project_agent(&project.id, default.as_str())?;
+                        let stored = registry.project_agent(&project.id, default.as_str())?;
                         if self.is_enabled(stored.as_str()) {
                             AgentKey::new(stored)
                         } else {

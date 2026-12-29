@@ -138,7 +138,8 @@ fn initialize(
                 .get()
                 .is_none_or(|s| s.focus_owned || s.state != TerminalState::Running);
             let next = focused
-                && (observed_composing.get() || visibility.as_ref().is_none_or(|visible| visible()));
+                && (observed_composing.get()
+                    || visibility.as_ref().is_none_or(|visible| visible()));
             active_display.set(next);
             display.set_display_active(next)
         });

@@ -150,7 +150,12 @@ async fn canonical_key_upsert_deduplicates_and_update_rejects_collisions() {
 #[test]
 fn advertise_hosts_validation_and_endpoint_collection() {
     assert_eq!(
-        validate_advertise_hosts(&[" host.example.com ".into(), "1.2.3.4".into(), "1.2.3.4".into()]).unwrap(),
+        validate_advertise_hosts(&[
+            " host.example.com ".into(),
+            "1.2.3.4".into(),
+            "1.2.3.4".into()
+        ])
+        .unwrap(),
         vec!["host.example.com", "1.2.3.4"]
     );
     assert!(validate_advertise_hosts(&["https://bad.example.com".into()]).is_err());
@@ -160,6 +165,11 @@ fn advertise_hosts_validation_and_endpoint_collection() {
     );
     assert_eq!(
         endpoints,
-        vec!["pub.example.com", "192.168.1.10", "192.168.1.20", "127.0.0.1"]
+        vec![
+            "pub.example.com",
+            "192.168.1.10",
+            "192.168.1.20",
+            "127.0.0.1"
+        ]
     );
 }

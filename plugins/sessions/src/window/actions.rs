@@ -78,7 +78,9 @@ pub fn create_session(
     let receipt = first.as_ref().map(|first| first.receipt.clone());
     let submission = match (first, initial) {
         (first @ Some(_), _) => sessions.mailbox().try_create(workspace, first)?,
-        (None, Some(initial)) => sessions.mailbox().try_create_initialized(workspace, initial)?,
+        (None, Some(initial)) => sessions
+            .mailbox()
+            .try_create_initialized(workspace, initial)?,
         (None, None) => sessions.mailbox().try_create(workspace, None)?,
     };
     awaiting.set(Some(submission));

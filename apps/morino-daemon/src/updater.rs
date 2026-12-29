@@ -174,10 +174,12 @@ impl HostUpdater {
     }
 
     fn manifest_url_for(&self, channel: WireUpdateChannel) -> String {
-        self.manifest_url_override.clone().unwrap_or_else(|| match channel {
-            WireUpdateChannel::Stable => DEFAULT_STABLE_MANIFEST_URL.to_owned(),
-            WireUpdateChannel::Nightly => DEFAULT_NIGHTLY_MANIFEST_URL.to_owned(),
-        })
+        self.manifest_url_override
+            .clone()
+            .unwrap_or_else(|| match channel {
+                WireUpdateChannel::Stable => DEFAULT_STABLE_MANIFEST_URL.to_owned(),
+                WireUpdateChannel::Nightly => DEFAULT_NIGHTLY_MANIFEST_URL.to_owned(),
+            })
     }
 
     pub(crate) fn host_app_info(&self) -> WireHostAppInfo {
@@ -239,10 +241,17 @@ impl HostUpdater {
         });
     }
 
-    pub(crate) fn start_check(self: &Arc<Self>) -> Result<WireHostUpdateSnapshot, WireBackendError> {
+    pub(crate) fn start_check(
+        self: &Arc<Self>,
+    ) -> Result<WireHostUpdateSnapshot, WireBackendError> {
         if self.public_keys_b64.is_empty() {
             let err_msg = "update public key is not configured on this daemon".to_owned();
-            self.set_state(WireHostUpdateState::Failed { message: err_msg.clone() }, Some(now_unix()));
+            self.set_state(
+                WireHostUpdateState::Failed {
+                    message: err_msg.clone(),
+                },
+                Some(now_unix()),
+            );
             return Ok(self.snapshot());
         }
         if self
@@ -278,12 +287,8 @@ impl HostUpdater {
             Ok(Some((manifest, entry))) => {
                 let latest = manifest.version.trim().trim_start_matches('v').to_owned();
                 let current_channel = detect_channel(&self.current_version);
-                let eligible = is_eligible_update(
-                    &self.current_version,
-                    current_channel,
-                    &latest,
-                    channel,
-                );
+                let eligible =
+                    is_eligible_update(&self.current_version, current_channel, &latest, channel);
                 if eligible {
                     if let Ok(mut slot) = self.checked.lock() {
                         *slot = Some(CheckedRelease {
@@ -552,7 +557,11 @@ impl HostUpdater {
         Ok(())
     }
 
-    fn download_with_progress(&self, release: &CheckedRelease, dest: &Path) -> Result<String, String> {
+    fn download_with_progress(
+        &self,
+        release: &CheckedRelease,
+        dest: &Path,
+    ) -> Result<String, String> {
         let mut response = ureq::get(&release.url)
             .call()
             .map_err(|error| format!("download failed: {error}"))?;
@@ -743,7 +752,9 @@ fn locate_bundle_contents(extract_dir: &Path) -> Result<(PathBuf, PathBuf, Build
         }
     }
     let (Some(daemon), Some(sup), Some(build_file)) = (daemon_path, sup_path, build_path) else {
-        return Err("archive missing bin/morino-daemon, bin/morino-supervisor, or build.json".into());
+        return Err(
+            "archive missing bin/morino-daemon, bin/morino-supervisor, or build.json".into(),
+        );
     };
     let raw = fs::read_to_string(&build_file).map_err(|error| error.to_string())?;
     let parsed: BuildJson =
@@ -872,7 +883,10 @@ fn detect_channel(version: &str) -> WireUpdateChannel {
 }
 
 fn is_newer_version(current: &str, candidate: &str) -> bool {
-    match (semver::Version::parse(current), semver::Version::parse(candidate)) {
+    match (
+        semver::Version::parse(current),
+        semver::Version::parse(candidate),
+    ) {
         (Ok(c), Ok(n)) => n > c,
         _ => candidate != current,
     }
@@ -889,7 +903,10 @@ fn is_eligible_update(
     if current_channel == candidate_channel {
         is_newer_version(current, candidate)
     } else {
-        match (semver::Version::parse(current), semver::Version::parse(candidate)) {
+        match (
+            semver::Version::parse(current),
+            semver::Version::parse(candidate),
+        ) {
             (Ok(c), Ok(n)) => n != c,
             _ => candidate != current,
         }
@@ -1018,7 +1035,9 @@ fn ensure_updater(state: &DaemonState) -> Result<&Arc<HostUpdater>, WireBackendE
 pub(crate) fn status(state: &DaemonState, request: &OperationRequest) -> Outcome {
     let Ok(req) = serde_json::from_value::<WireHostUpdateServiceRequest>(request.arguments.clone())
     else {
-        return failed(WireBackendError::invalid("invalid host update status request"));
+        return failed(WireBackendError::invalid(
+            "invalid host update status request",
+        ));
     };
     match state
         .check_host_service(req.schema, &req.service)
@@ -1032,7 +1051,9 @@ pub(crate) fn status(state: &DaemonState, request: &OperationRequest) -> Outcome
 pub(crate) fn check(state: &DaemonState, request: &OperationRequest) -> Outcome {
     let Ok(req) = serde_json::from_value::<WireHostUpdateServiceRequest>(request.arguments.clone())
     else {
-        return failed(WireBackendError::invalid("invalid host update check request"));
+        return failed(WireBackendError::invalid(
+            "invalid host update check request",
+        ));
     };
     match state
         .check_host_service(req.schema, &req.service)
@@ -1047,7 +1068,9 @@ pub(crate) fn check(state: &DaemonState, request: &OperationRequest) -> Outcome 
 pub(crate) fn apply(state: &DaemonState, request: &OperationRequest) -> Outcome {
     let Ok(req) = serde_json::from_value::<WireHostUpdateApplyRequest>(request.arguments.clone())
     else {
-        return failed(WireBackendError::invalid("invalid host update apply request"));
+        return failed(WireBackendError::invalid(
+            "invalid host update apply request",
+        ));
     };
     match state
         .check_host_service(req.schema, &req.service)
@@ -1130,7 +1153,9 @@ mod tests {
         let sig_b64 = STANDARD.encode(signing.sign(&msg).to_bytes());
 
         assert!(verify_manifest_signature(raw_json, &sig_b64, &[pub_b64.clone()]).is_ok());
-        assert!(verify_manifest_signature(br#"{"version":"0.2.1"}"#, &sig_b64, &[pub_b64]).is_err());
+        assert!(
+            verify_manifest_signature(br#"{"version":"0.2.1"}"#, &sig_b64, &[pub_b64]).is_err()
+        );
     }
 
     #[test]

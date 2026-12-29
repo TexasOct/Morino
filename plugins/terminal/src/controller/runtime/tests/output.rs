@@ -492,27 +492,25 @@ fn unfocused_runtime_syncs_title_blocks_resize_and_drops_replies_until_focus_cla
         cell_width: 8,
         cell_height: 16,
     };
-    let (completion, mut rx) = crate::controller::operation::Completion::channel(
-        crate::controller::OperationId {
+    let (completion, mut rx) =
+        crate::controller::operation::Completion::channel(crate::controller::OperationId {
             mount: 1,
             generation: 1,
             epoch: 1,
             sequence: 1,
-        },
-    );
+        });
     runtime.resize_applied(desired, completion);
     until(|| rx.try_recv().is_ok());
     assert!(resizes.lock().unwrap().is_empty());
 
     // Explicit focus claim enables focus_owned and sends target size.
-    let (completion, mut rx) = crate::controller::operation::Completion::channel(
-        crate::controller::OperationId {
+    let (completion, mut rx) =
+        crate::controller::operation::Completion::channel(crate::controller::OperationId {
             mount: 1,
             generation: 1,
             epoch: 1,
             sequence: 2,
-        },
-    );
+        });
     runtime.focus_applied(Some(desired), completion);
     until(|| rx.try_recv().is_ok());
     until(|| runtime.focus_owned());

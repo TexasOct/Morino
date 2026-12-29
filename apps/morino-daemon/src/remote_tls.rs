@@ -27,8 +27,8 @@ use morino_protocol::{OperationRequest, Outcome};
 use morino_quic::{DemuxUdpSocket, PairedQuicListener, StunSocketHandle};
 use morino_relay::{
     HostP2pHubHandle, MAX_ACTIVE_RELAYS, RelayClientGrant, RelayEndpoint, RelayHostConfig,
-    RelayHostControl, RelayHostStartOptions, RelayIncoming, RelayStatus,
-    StandbyPolicy, compute_canonical_key, normalize_host_id,
+    RelayHostControl, RelayHostStartOptions, RelayIncoming, RelayStatus, StandbyPolicy,
+    compute_canonical_key, normalize_host_id,
     p2p::{P2pUdpSocket, UdpPacket, spawn_host_p2p_hub},
     start_relay_host_with_options,
 };
@@ -42,12 +42,12 @@ use morino_wire::{
         PAIRING_DEFAULT_PORT, PAIRING_DISCOVERY_PORT, PAIRING_MAX_EXCHANGE_BYTES, PairWireRequest,
         PairWireResponse, PairingDiscoveryBeacon, PairingPayload, WireDeviceRouteBundle,
         WireDeviceRoutesGet, WireDirectRoute, WireDirectTransportSnapshot,
-        WireHostTransportEntryStatus, WireHostTransportsSnapshot, WirePairedDevice,
-        WirePairingAck, WirePairingDecide, WirePairingRelay, WirePairingRevoke,
-        WirePairingRevokeResult, WirePairingServiceRequest, WirePairingSession, WirePairingStatus,
-        WirePendingPair, WireRelayGrant, WireRelayGrantTarget, WireRelayProviderKind,
-        WireRelayStatus, WireRouteEnrollment, WireTransportDirectSet, WireTransportRemove,
-        WireTransportUpdate, WireTransportUpsert, WireTransportUpsertResult,
+        WireHostTransportEntryStatus, WireHostTransportsSnapshot, WirePairedDevice, WirePairingAck,
+        WirePairingDecide, WirePairingRelay, WirePairingRevoke, WirePairingRevokeResult,
+        WirePairingServiceRequest, WirePairingSession, WirePairingStatus, WirePendingPair,
+        WireRelayGrant, WireRelayGrantTarget, WireRelayProviderKind, WireRelayStatus,
+        WireRouteEnrollment, WireTransportDirectSet, WireTransportRemove, WireTransportUpdate,
+        WireTransportUpsert, WireTransportUpsertResult,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -441,7 +441,11 @@ async fn serve_pairing_stream(
         }
     };
     let (reply, rx) = oneshot::channel();
-    if control.send(Request::SubmitPair { request, reply }).await.is_err() {
+    if control
+        .send(Request::SubmitPair { request, reply })
+        .await
+        .is_err()
+    {
         let _ = write_pair_response(
             &mut stream,
             &PairWireResponse::Rejected {
@@ -580,11 +584,7 @@ impl Service {
 
     pub(crate) async fn next(&mut self) -> Option<IncomingPeer> {
         let expiry = self.active_session.as_ref().map(|s| s.expires_at);
-        let teardown_at = self
-            .pending_teardowns
-            .iter()
-            .map(|(at, _)| *at)
-            .min();
+        let teardown_at = self.pending_teardowns.iter().map(|(at, _)| *at).min();
         let retry_restore = self.restore_retry_at;
         let check_lan_ip = self.transport.direct.enabled && self.direct_tcp_listener.is_some();
         tokio::select! {
@@ -838,7 +838,8 @@ impl Service {
         self.transport_loaded = true;
         let (loaded, migrated) = config::load_or_migrate(&self.dir);
         self.transport = loaded;
-        self.route_revision_tx.send_replace(self.transport.route_revision);
+        self.route_revision_tx
+            .send_replace(self.transport.route_revision);
         if migrated && let Err(error) = config::save(&self.dir, &self.transport) {
             eprintln!("could not persist migrated transport.json v2: {error}");
         }
@@ -856,7 +857,9 @@ impl Service {
     fn effective_entries(&self) -> Vec<HostTransportEntry> {
         let mut out = self.transport.transports.clone();
         if let Some(ov) = &self.relay_config_override
-            && !out.iter().any(|entry| entry.canonical_key == ov.canonical_key)
+            && !out
+                .iter()
+                .any(|entry| entry.canonical_key == ov.canonical_key)
         {
             out.push(ov.clone());
         }
@@ -1464,7 +1467,8 @@ impl Service {
                     && matches!(active.host.status(), RelayStatus::Connected { .. })
             })
             .collect();
-        relay_candidates.sort_by(|a, b| (a.entry.priority, &a.entry.id).cmp(&(b.entry.priority, &b.entry.id)));
+        relay_candidates
+            .sort_by(|a, b| (a.entry.priority, &a.entry.id).cmp(&(b.entry.priority, &b.entry.id)));
         let mut relays = Vec::new();
         let mut bootstrap_relays = Vec::new();
         for active in relay_candidates.into_iter().take(2) {
@@ -1877,7 +1881,9 @@ impl Service {
             ));
         }
         let before = self.transport.transports.len();
-        self.transport.transports.retain(|entry| entry.id != endpoint_id);
+        self.transport
+            .transports
+            .retain(|entry| entry.id != endpoint_id);
         if self.transport.transports.len() == before {
             return Err(WireBackendError::new(
                 WireErrorCode::NotFound,
@@ -2547,9 +2553,7 @@ pub(crate) fn revoke(state: &DaemonState, request: &OperationRequest) -> Outcome
 pub(crate) fn transports_get(state: &DaemonState, request: &OperationRequest) -> Outcome {
     let Ok(req) = serde_json::from_value::<WirePairingServiceRequest>(request.arguments.clone())
     else {
-        return failed(WireBackendError::invalid(
-            "invalid transports get request",
-        ));
+        return failed(WireBackendError::invalid("invalid transports get request"));
     };
     match state
         .check_host_service(req.schema, &req.service)

@@ -8,6 +8,11 @@ import { t } from "@/state";
 export function CloseDialog() {
   const pending = () => getPendingClose();
   const items = () => pending()?.items ?? [];
+  const description = () => pending()?.detail ?? pending()?.prompt ?? t("workspace-close-explanation");
+  const singleItemPrompt = () => {
+    const prompt = items()[0]?.prompt || pending()?.prompt;
+    return prompt && prompt !== description() ? prompt : null;
+  };
 
   return (
     <Dialog
@@ -16,7 +21,7 @@ export function CloseDialog() {
         if (!open) cancelClosePanel();
       }}
       title={pending()?.title ?? t("workspace-close-pane-confirm")}
-      description={pending()?.detail ?? pending()?.prompt ?? t("workspace-close-explanation")}
+      description={description()}
       footer={
         <View class="flex-row gap-2">
           <Button testID="cancel-close-panel" variant="secondary" size="sm" label={pending()?.cancelLabel ?? (pending()?.needsDecision ? t("workspace-close-keep-open") : t("common-cancel"))} onPress={cancelClosePanel} />
@@ -36,9 +41,9 @@ export function CloseDialog() {
       <If
         when={items().length > 1}
         else={
-          <Text class={`${TYPE.small} text-muted-foreground`}>
-            {items()[0]?.prompt || pending()?.prompt || t("workspace-close-explanation")}
-          </Text>
+          <If when={singleItemPrompt() !== null}>
+            <Text class={`${TYPE.small} text-muted-foreground`}>{singleItemPrompt()}</Text>
+          </If>
         }
       >
         <View class="flex-col gap-1.5">

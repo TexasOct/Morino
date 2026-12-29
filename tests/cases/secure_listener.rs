@@ -1522,6 +1522,7 @@ fn paired_tls_persists_credentials_and_profiles_inside_readonly_ios_container() 
         server_pin,
         device_id,
         endpoints,
+        user_override,
     } = &completed.draft.endpoint
     else {
         panic!("expected PairedTls endpoint");
@@ -1563,11 +1564,13 @@ fn paired_tls_persists_credentials_and_profiles_inside_readonly_ios_container() 
             server_pin: saved_pin,
             device_id: saved_device,
             endpoints: saved_eps,
+            user_override: saved_override,
         } if saved_host == host
             && saved_port == port
             && saved_pin == server_pin
             && saved_device == device_id
             && saved_eps == endpoints
+            && saved_override == user_override
     ));
 
     // Confirm the paired daemon connects live over PairedTls and exposes the workspace.
@@ -1739,7 +1742,10 @@ fn paired_relay_live_business_workflows_run_over_cloudflare_worker() {
     let service_b = control_b.daemon_service_id().unwrap();
     let pairing = control_b.pairing_begin(&service_b).unwrap();
     let payload = PairingPayload::decode_uri(&pairing.pair_uri).unwrap();
-    let relay_ep = payload.effective_relays().into_iter().next()
+    let relay_ep = payload
+        .effective_relays()
+        .into_iter()
+        .next()
         .expect("pairing URI must include Cloudflare Worker relay");
     // Give daemon_b's outbound control WebSocket a moment to register at the Cloudflare edge.
     thread::sleep(Duration::from_secs(2));

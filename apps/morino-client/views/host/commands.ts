@@ -6,7 +6,7 @@ import { isSurfaceBlocked } from "@/surface/guards/gates";
 import { getTabDragState } from "@/surface/drag/coordinator";
 import { activePanel, getFocusedLeafId, getMainPageId, getStages } from "@/surface/store";
 import { collectLeaves } from "@/surface/model";
-import { getPreferences, getSidebarSearch, resolveDrawerToShow, isDrawerOpen, isDrawerOverlay, isSidebarOpen, isSidebarOverlay } from "@/state";
+import { getPreferences, getSidebarSearch, resolveDrawerToShow, isDrawerOpen, isDrawerOverlay, isSidebarOpen, isSidebarOverlay, setSidebarSearchOpen } from "@/state";
 import { dispatch } from "@/host/actions";
 import { getHostContext } from "@/host/context";
 import { t } from "@/state";
@@ -50,7 +50,10 @@ export const shellCommands: CommandContribution[] = [
       cancelClosePanel,
       dismissConfirmation,
       cancelDrag: () => void dispatch({ type: "CancelTabDrag" }),
-      clearSearch: () => void dispatch({ type: "SetSidebarSearch", query: "" }),
+      clearSearch: () => {
+        setSidebarSearchOpen(false);
+        void dispatch({ type: "SetSidebarSearch", query: "" });
+      },
       closeDrawer: () => void dispatch({ type: "CloseDrawer" }),
       closeSidebar: () => void dispatch({ type: "ToggleSidebar" }),
       closeMainPage: () => void dispatch({ type: "CloseSelf" }),

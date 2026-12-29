@@ -1,4 +1,4 @@
-import { Button, Dialog, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, ICON_SIZE, isTouchCompact, MOTION_CLASS, Spinner, TYPE, asIconName } from "@morino/kit";
+import { Button, Dialog, GLASS_CLASS, glassShadow, Icon, isTouchCompact, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { cleanup, colorScheme, computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { MorinoRuntime, type HostSummary } from "morino-client/native";
@@ -289,26 +289,6 @@ function submitAddProject() {
     .finally(() => addBusy.set(false));
 }
 
-function Keycap(props: { label?: string; icon?: "corner-down-left" }) {
-  return (
-    <View class="min-w-[20px] h-[18px] px-1.5 items-center justify-center rounded-[5px] border border-border/50 bg-foreground/7 flex-none">
-      <If
-        when={Boolean(props.icon)}
-        else={
-          <Text
-            class={`${TYPE.caption} text-muted-foreground`}
-            style={uiTypeStyle("caption", { fontWeight: 500 })}
-          >
-            {props.label ?? ""}
-          </Text>
-        }
-      >
-        <Icon name={asIconName(props.icon)} size={10} tintColor={token("icon")} />
-      </If>
-    </View>
-  );
-}
-
 function AddProjectHostPicker() {
   const hosts = () => workspace().hosts ?? [];
   const activeHost = computed(() => {
@@ -327,13 +307,18 @@ function AddProjectHostPicker() {
   };
   const compact = () => isTouchCompact();
   return (
-    <If when={hosts().length > 0}>
-      <If
-        when={hosts().length > 1}
-        else={
+    <If when={hosts().length > 1}>
+      <Menu
+        placement="bottom"
+        align="end"
+        offset={4}
+        trigger={
           <View
             testID="add-project-host-picker"
-            class={`${compact() ? "h-9 px-3" : "h-7 px-2.5"} max-w-[176px] flex-row items-center gap-1.5 rounded-full border border-border/55 bg-inset/80`}
+            accessibilityLabel={t("navigator-host-menu-title")}
+            hitSlop={compact() ? { top: 4, bottom: 4, left: 4, right: 4 } : undefined}
+            class={`${compact() ? "h-9 px-3" : "h-7 px-2.5"} max-w-[176px] flex-row items-center gap-1.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
+            style={{ boxShadow: glassShadow() }}
           >
             <View
               class="flex-none rounded-full"
@@ -345,98 +330,67 @@ function AddProjectHostPicker() {
               }}
             />
             <Text
-              class={`${TYPE.workspaceMetadata} font-medium text-foreground`}
+              class={`min-w-0 flex-1 truncate ${TYPE.workspaceMetadata} font-medium text-foreground`}
               style={uiTypeStyle("workspaceMetadata", { fontWeight: 500, numberOfLines: 1 })}
             >
               {activeLabel()}
             </Text>
+            <Icon name="chevron-down" size={11} tintColor={token("icon")} />
           </View>
         }
+        popupClass={`min-w-[220px] max-w-[290px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+        popupStartingClass={MOTION_CLASS.menuStartingDown}
+        popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
-        <Menu
-          placement="bottom"
-          align="end"
-          offset={4}
-          trigger={
-            <View
-              testID="add-project-host-picker"
-              accessibilityLabel={t("navigator-host-menu-title")}
-              hitSlop={compact() ? { top: 4, bottom: 4, left: 4, right: 4 } : undefined}
-              class={`${compact() ? "h-9 px-3" : "h-7 px-2.5"} max-w-[176px] flex-row items-center gap-1.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
-              style={{ boxShadow: glassShadow() }}
-            >
-              <View
-                class="flex-none rounded-full"
-                style={{
-                  width: 6,
-                  height: 6,
-                  backgroundColor: resolveHostDotColor(activeHost()?.color, activeIdx(), colorScheme() === "dark"),
-                  opacity: activeHost()?.connected ? 1 : 0.45,
+        <Each of={hosts()} key={(host) => host.key}>
+          {(host) => {
+            const selected = () => effectiveHostKey() === host().key;
+            const idx = () => hostIndexOf(hosts(), host().key);
+            return (
+              <MenuItem
+                testID={`add-project-host-item-${host().key}`}
+                disabled={!host().connected}
+                checked={selected()}
+                onSelect={() => {
+                  if (!host().connected || effectiveHostKey() === host().key) return;
+                  selectedHostKey.set(host().key);
+                  addError.set("");
+                  addParent.set("");
+                  resetBrowseState();
+                  requestBrowse(addPath(), 0);
                 }}
-              />
-              <Text
-                class={`min-w-0 flex-1 truncate ${TYPE.workspaceMetadata} font-medium text-foreground`}
-                style={uiTypeStyle("workspaceMetadata", { fontWeight: 500, numberOfLines: 1 })}
+                class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-2 ${MOTION_CLASS.row} ${
+                  selected() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/8 focus:bg-foreground/8"
+                }`}
               >
-                {activeLabel()}
-              </Text>
-              <Icon name="chevron-down" size={11} tintColor={token("icon")} />
-            </View>
-          }
-          popupClass={`min-w-[220px] max-w-[290px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
-          popupStartingClass={MOTION_CLASS.menuStartingDown}
-          popupEndingClass={MOTION_CLASS.menuEndingDown}
-        >
-          <Each of={hosts()} key={(host) => host.key}>
-            {(host) => {
-              const selected = () => effectiveHostKey() === host().key;
-              const idx = () => hostIndexOf(hosts(), host().key);
-              return (
-                <MenuItem
-                  testID={`add-project-host-item-${host().key}`}
-                  disabled={!host().connected}
-                  checked={selected()}
-                  onSelect={() => {
-                    if (!host().connected || effectiveHostKey() === host().key) return;
-                    selectedHostKey.set(host().key);
-                    addError.set("");
-                    addParent.set("");
-                    resetBrowseState();
-                    requestBrowse(addPath(), 0);
+                <View
+                  class="flex-none rounded-full"
+                  style={{
+                    width: 7,
+                    height: 7,
+                    backgroundColor: resolveHostDotColor(host().color, idx(), colorScheme() === "dark"),
+                    opacity: host().connected ? 1 : 0.45,
                   }}
-                  class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-2 ${MOTION_CLASS.row} ${
-                    selected() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/8 focus:bg-foreground/8"
-                  }`}
-                >
-                  <View
-                    class="flex-none rounded-full"
-                    style={{
-                      width: 7,
-                      height: 7,
-                      backgroundColor: resolveHostDotColor(host().color, idx(), colorScheme() === "dark"),
-                      opacity: host().connected ? 1 : 0.45,
-                    }}
-                  />
-                  <View class="flex-1 min-w-0 flex-col gap-[1px]">
-                    <Text
-                      class={`truncate ${TYPE.menu} ${selected() ? "text-foreground" : "text-popover-foreground/90"}`}
-                      style={uiTypeStyle("menu", { fontWeight: selected() ? 550 : undefined, numberOfLines: 1 })}
-                    >
-                      {host().hostname || host().label}
-                    </Text>
-                    <Text
-                      class={`truncate ${TYPE.workspaceMetadata} text-muted-foreground`}
-                      style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
-                    >
-                      {hostSubtitle(host())}
-                    </Text>
-                  </View>
-                </MenuItem>
-              );
-            }}
-          </Each>
-        </Menu>
-      </If>
+                />
+                <View class="flex-1 min-w-0 flex-col gap-[1px]">
+                  <Text
+                    class={`truncate ${TYPE.menu} ${selected() ? "text-foreground" : "text-popover-foreground/90"}`}
+                    style={uiTypeStyle("menu", { fontWeight: selected() ? 550 : undefined, numberOfLines: 1 })}
+                  >
+                    {host().hostname || host().label}
+                  </Text>
+                  <Text
+                    class={`truncate ${TYPE.workspaceMetadata} text-muted-foreground`}
+                    style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
+                  >
+                    {hostSubtitle(host())}
+                  </Text>
+                </View>
+              </MenuItem>
+            );
+          }}
+        </Each>
+      </Menu>
     </If>
   );
 }
@@ -453,7 +407,6 @@ function AddProjectModalBody() {
   const localHost = () => activeHostIsLocal();
   const tab = (
     mode: "existing" | "clone" | "new-folder",
-    icon: "folder" | "git-branch" | "folder-plus",
     key: string,
     testID: string,
   ) => {
@@ -468,16 +421,10 @@ function AddProjectModalBody() {
           addMode.set(mode);
           addError.set("");
         }}
-        class={`flex-1 h-7 flex-row items-center justify-center gap-1.5 rounded-full px-2.5 ${MOTION_CLASS.button} ${
-          active() ? GLASS_CLASS.liftedPill : "hover:bg-glass-fill"
+        class={`flex-1 h-7 flex-row items-center justify-center rounded-full px-2.5 ${MOTION_CLASS.button} ${
+          active() ? "bg-card" : "hover:bg-foreground/5"
         }`}
-        style={{ boxShadow: active() ? glassLiftedShadow() : undefined }}
       >
-        <Icon
-          name={icon}
-          size={13}
-          tintColor={token(active() ? "icon-active" : "icon")}
-        />
         <Text
           class={`${TYPE.secondary} ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}
           style={uiTypeStyle("secondary", { fontWeight: active() ? 500 : undefined })}
@@ -509,13 +456,10 @@ function AddProjectModalBody() {
   };
   return (
     <View class="gap-3">
-      <View
-        class={`flex-row p-[3px] gap-[2px] ${GLASS_CLASS.track}`}
-        style={{ boxShadow: glassShadow() }}
-      >
-        {tab("existing", "folder", "add-project-tab-existing", "add-project-tab-existing")}
-        {tab("clone", "git-branch", "add-project-tab-clone", "add-project-tab-clone")}
-        {tab("new-folder", "folder-plus", "add-project-tab-new-folder", "add-project-tab-new-folder")}
+      <View class="flex-row rounded-full bg-inset/75 p-[3px] gap-[2px]">
+        {tab("existing", "add-project-tab-existing", "add-project-tab-existing")}
+        {tab("clone", "add-project-tab-clone", "add-project-tab-clone")}
+        {tab("new-folder", "add-project-tab-new-folder", "add-project-tab-new-folder")}
       </View>
 
       <If when={addMode() === "existing"}>
@@ -559,10 +503,10 @@ function AddProjectModalBody() {
                 testID="add-project-browse"
                 disabled={addBusy()}
                 onPress={pickProjectFolder}
-                class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/60 bg-secondary px-3.5 hover:bg-hover ${MOTION_CLASS.button}`}
+                class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/55 bg-transparent px-3 hover:bg-foreground/6 ${MOTION_CLASS.button}`}
               >
-                <Icon name="folder-open" size={14} tintColor={token("icon-active")} />
-                <Text class={`${TYPE.small} font-medium text-foreground`} style={uiTypeStyle("small", { fontWeight: 500 })}>
+                <Icon name="folder-open" size={14} tintColor={token("icon")} />
+                <Text class={`${TYPE.small} text-foreground`} style={uiTypeStyle("small")}>
                   {t("add-project-browse")}
                 </Text>
               </BaseButton>
@@ -571,7 +515,7 @@ function AddProjectModalBody() {
 
           <View
             testID="add-project-dir-list"
-            class={`${isTouchCompact() ? "h-[260px]" : "h-[340px]"} rounded-[12px] bg-inset/65 overflow-hidden`}
+            class={`${isTouchCompact() ? "h-[240px]" : "h-[280px]"} rounded-[12px] border border-border/45 bg-inset/35 overflow-hidden`}
           >
             <If
               when={browseLoading() && browseEntries().length === 0}
@@ -606,7 +550,7 @@ function AddProjectModalBody() {
                             return (
                               <View
                                 class={`flex-row items-center gap-1 rounded-[8px] ${MOTION_CLASS.row} ${
-                                  selected() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/6"
+                                  selected() ? "bg-foreground/7" : "hover:bg-foreground/4"
                                 }`}
                               >
                                 <BaseButton
@@ -616,12 +560,12 @@ function AddProjectModalBody() {
                                     selectedIdx.set(idx());
                                     registerPathAndClose(entry().path, effectiveHostKey());
                                   }}
-                                  class={`flex-1 min-w-0 flex-row items-center gap-2.5 pl-2.5 pr-1 ${isTouchCompact() ? "min-h-[52px] py-2.5" : "py-2"}`}
+                                  class={`flex-1 min-w-0 flex-row items-center gap-2.5 pl-2.5 pr-1 ${isTouchCompact() ? "min-h-[46px] py-2" : "py-1.5"}`}
                                 >
-                                  <View class="w-[20px] h-[20px] items-center justify-center flex-none">
+                                  <View class="w-[18px] h-[18px] items-center justify-center flex-none">
                                     <Icon
                                       name={entry().isGitRepo ? "git-branch" : "folder"}
-                                      size={ICON_SIZE.md()}
+                                      size={14}
                                       tintColor={token(entry().isGitRepo ? "icon-active" : "icon")}
                                     />
                                   </View>
@@ -633,24 +577,21 @@ function AddProjectModalBody() {
                                       {entry().name}
                                     </Text>
                                     <Text
-                                      class={`truncate ${TYPE.workspaceMetadata} text-muted-foreground`}
-                                      style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
+                                      class={`truncate ${TYPE.caption} text-muted-foreground/80`}
+                                      style={uiTypeStyle("caption", { numberOfLines: 1 })}
                                     >
                                       {entry().displayPath}
                                     </Text>
                                   </View>
-                                  <If when={selected()}>
-                                    <Keycap icon="corner-down-left" />
-                                  </If>
                                 </BaseButton>
                                 <BaseButton
                                   testID={`add-project-dir-enter-${idx()}`}
                                   accessibilityLabel={t("add-project-hint-enter-dir")}
                                   disabled={addBusy()}
                                   onPress={() => drillIntoEntry(entry())}
-                                  class="h-7 w-7 mr-1 flex-none items-center justify-center rounded-full hover:bg-foreground/10"
+                                  class="h-7 w-7 mr-1 flex-none items-center justify-center rounded-full opacity-55 hover:opacity-100 hover:bg-foreground/10"
                                 >
-                                  <Icon name="chevron-right" size={13} tintColor={token("icon")} />
+                                  <Icon name="chevron-right" size={12} tintColor={token("icon")} />
                                 </BaseButton>
                               </View>
                             );
@@ -715,10 +656,10 @@ function AddProjectModalBody() {
                   testID="add-project-browse-parent"
                   disabled={addBusy()}
                   onPress={pickParentFolder}
-                  class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/60 bg-secondary px-3 hover:bg-hover ${MOTION_CLASS.button}`}
+                  class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/55 bg-transparent px-3 hover:bg-foreground/6 ${MOTION_CLASS.button}`}
                 >
-                  <Icon name="folder-open" size={14} tintColor={token("icon-active")} />
-                  <Text class={`${TYPE.small} font-medium text-foreground`} style={uiTypeStyle("small", { fontWeight: 500 })}>
+                  <Icon name="folder-open" size={14} tintColor={token("icon")} />
+                  <Text class={`${TYPE.small} text-foreground`} style={uiTypeStyle("small")}>
                     {t("add-project-browse")}
                   </Text>
                 </BaseButton>
@@ -763,10 +704,10 @@ function AddProjectModalBody() {
                   testID="add-project-browse-parent"
                   disabled={addBusy()}
                   onPress={pickParentFolder}
-                  class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/60 bg-secondary px-3 hover:bg-hover ${MOTION_CLASS.button}`}
+                  class={`h-9 flex-none flex-row items-center gap-1.5 rounded-full border border-border/55 bg-transparent px-3 hover:bg-foreground/6 ${MOTION_CLASS.button}`}
                 >
-                  <Icon name="folder-open" size={14} tintColor={token("icon-active")} />
-                  <Text class={`${TYPE.small} font-medium text-foreground`} style={uiTypeStyle("small", { fontWeight: 500 })}>
+                  <Icon name="folder-open" size={14} tintColor={token("icon")} />
+                  <Text class={`${TYPE.small} text-foreground`} style={uiTypeStyle("small")}>
                     {t("add-project-browse")}
                   </Text>
                 </BaseButton>
@@ -842,53 +783,29 @@ export function AddProjectModal() {
     <Dialog
       testID="add-project-dialog"
       occlusionReason="add-project"
-      class="w-[560px]"
+      class="w-[500px]"
       open={addProjectDialogOpen()}
       onOpenChange={(next) => { if (!next && !addBusy() && !pathComposing()) close(); }}
       title={t("navigator-add-project")}
-      description={t("navigator-add-project-folder")}
-      icon={
-        <View class="h-9 w-9 items-center justify-center rounded-[10px] bg-inset border border-border/50">
-          <Icon name="folder-plus" size={16} tintColor={token("icon")} />
-        </View>
-      }
       headerExtra={<AddProjectHostPicker />}
       footer={
-        <View class="flex-1 flex-row items-center justify-between gap-2">
-          <If when={platform.desktop && addMode() === "existing"} else={<View />}>
-            <View class="flex-row items-center gap-3">
-              <View class="flex-row items-center gap-1.5">
-                <Keycap label="↑↓" />
-                <Text class={`${TYPE.secondary} text-muted-foreground`} style={uiTypeStyle("secondary")}>
-                  {t("add-project-hint-move")}
-                </Text>
-              </View>
-              <View class="flex-row items-center gap-1.5">
-                <Keycap label="Tab" />
-                <Text class={`${TYPE.secondary} text-muted-foreground`} style={uiTypeStyle("secondary")}>
-                  {t("add-project-hint-enter-dir")}
-                </Text>
-              </View>
-            </View>
-          </If>
-          <View class={`flex-row ${isTouchCompact() ? "gap-2.5" : "gap-2"}`}>
-            <Button
-              testID="add-project-cancel"
-              variant="secondary"
-              size="sm"
-              disabled={addBusy()}
-              label={t("common-cancel")}
-              onPress={close}
-            />
-            <Button
-              testID="add-project-submit"
-              variant="primary"
-              size="sm"
-              disabled={addBusy()}
-              label={submitLabel()}
-              onPress={submitAddProject}
-            />
-          </View>
+        <View class={`flex-row ${isTouchCompact() ? "gap-2.5" : "gap-2"}`}>
+          <Button
+            testID="add-project-cancel"
+            variant="secondary"
+            size="sm"
+            disabled={addBusy()}
+            label={t("common-cancel")}
+            onPress={close}
+          />
+          <Button
+            testID="add-project-submit"
+            variant="primary"
+            size="sm"
+            disabled={addBusy()}
+            label={submitLabel()}
+            onPress={submitAddProject}
+          />
         </View>
       }
     >

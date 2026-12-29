@@ -19,6 +19,7 @@ import {
   isDrawerOverlay,
   isSidebarOpen,
   isSidebarOverlay,
+  isSidebarSearchOpen,
 } from "@/state";
 
 export type EscapeResolution =
@@ -41,7 +42,7 @@ export function resolveEscape(): EscapeResolution {
     return "dismiss-modal";
   }
   if (getTabDragState()) return "cancel-drag";
-  if (getSidebarSearch().length > 0) return "clear-sidebar-search";
+  if (getSidebarSearch().length > 0 || isSidebarSearchOpen()) return "clear-sidebar-search";
   if (isDrawerOpen() && isDrawerOverlay()) return "close-drawer";
   if (isSidebarOpen() && isSidebarOverlay()) return "close-sidebar";
   if (getMainPageId() !== null) return "close-main-page";

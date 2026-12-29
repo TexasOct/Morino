@@ -24,7 +24,12 @@ function actionTitle(action: ProjectActionDialog): string {
 function actionDescription(action: ProjectActionDialog): string {
   if (!action) return "";
   if (action.kind === "remove-project") return t("navigator-remove-project");
-  if (action.kind === "create-workspace") return t("workspace-create-project");
+  if (action.kind === "create-workspace") {
+    const projectTitle = workspace().projects.find((project) => project.id === action.projectId)?.title;
+    return projectTitle
+      ? `${t("workspace-create-project")}: ${projectTitle}`
+      : t("workspace-create-project");
+  }
   return t("navigator-rename-new-name");
 }
 

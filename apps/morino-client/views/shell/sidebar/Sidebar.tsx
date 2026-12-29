@@ -20,11 +20,13 @@ import {
   isSettingsOpen,
   isSidebarFullscreen,
   isSidebarOverlay,
+  isSidebarSearchOpen,
   resetSessionsHeight,
   resetSidebarWidth,
   sessionsHeight,
   sessionsHeightRange,
   setSessionsHeight,
+  setSidebarSearchOpen,
   setSidebarWidth,
   sidebarDisplayWidth,
   sidebarWidth,
@@ -35,6 +37,7 @@ import {
   workspace,
 } from "@/state";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { animateDisclosure } from "@/surface/motion";
 import { getOpenPanels } from "@/surface/store";
 import { ResizeGrip } from "@/surface/views/ResizeGrip";
 import { bindSidebarDragRoot } from "./drag";
@@ -184,13 +187,14 @@ export function Sidebar() {
       class={`relative flex-col min-h-0 ${isSidebarFullscreen() ? "flex-1" : "flex-none"}`}
       style={{ width: isSidebarFullscreen() ? "100%" : sidebarDisplayWidth() }}
     >
-      {/* Row 1: Full-width search bar */}
-      <If when={!isSettingsOpen()}>
-      <View class={`${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pt-0 pb-2.5`}>
+      {/* Collapsible search bar (desktop) / Always-visible search bar (fullscreen mobile) */}
+      <If when={!isSettingsOpen() && (isSidebarFullscreen() || isSidebarSearchOpen() || getSidebarSearch().length > 0)}>
+      <View class={`${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pt-0 pb-2`}>
         <View
           testID="sidebar-search-bar"
-          class={`w-full flex-row items-center gap-2 ${isSidebarFullscreen() ? "h-10" : "h-8"} ${GLASS_CLASS.track} px-3 transition-colors duration-[130ms] ease-out focus-within:border-glass-edge focus-within:bg-glass-fill-hover`}
-          style={{ boxShadow: glassShadow() }}
+          class={`w-full flex-row items-center gap-2 rounded-full border-[0.5px] border-border bg-glass-fill ${
+            isSidebarFullscreen() ? "h-10 px-3" : "h-[30px] px-2.5"
+          } transition-colors duration-[130ms] ease-out focus-within:border-border/80 focus-within:bg-selected-row`}
         >
           <Icon name="search" size={13} tintColor={token("icon")} />
           <Input
@@ -208,16 +212,27 @@ export function Sidebar() {
               if (e.key === "ArrowDown") { e.preventDefault?.(); moveSearchSelection(1); }
               else if (e.key === "ArrowUp") { e.preventDefault?.(); moveSearchSelection(-1); }
               else if (e.key === "Enter") { e.preventDefault?.(); confirmSearchSelection(); }
-              else if (e.key === "Escape") { e.preventDefault?.(); void dispatch({ type: "SetSidebarSearch", query: "" }); }
+              else if (e.key === "Escape") {
+                e.preventDefault?.();
+                animateDisclosure();
+                setSidebarSearchOpen(false);
+                void dispatch({ type: "SetSidebarSearch", query: "" });
+              }
             }}
             class={`flex-1 min-w-0 bg-transparent ${TYPE.workspace} text-foreground placeholder:text-muted-foreground`}
             style={uiInputStyle("workspace")}
           />
-          <If when={getSidebarSearch().length > 0}>
+          <If when={getSidebarSearch().length > 0 || (!isSidebarFullscreen() && isSidebarSearchOpen())}>
             <BaseButton
               testID="sidebar-search-clear"
               accessibilityLabel={t("navigator-search-clear")}
-              onPress={() => void dispatch({ type: "SetSidebarSearch", query: "" })}
+              onPress={() => {
+                if (!isSidebarFullscreen()) {
+                  animateDisclosure();
+                  setSidebarSearchOpen(false);
+                }
+                void dispatch({ type: "SetSidebarSearch", query: "" });
+              }}
               class="h-[22px] w-[22px] items-center justify-center rounded-full hover:bg-foreground/6"
             >
               <Icon name="close" size={12} tintColor={token("icon")} />
@@ -227,7 +242,7 @@ export function Sidebar() {
       </View>
       </If>
 
-      {/* Row 2: View switcher + Add Project button (hidden while searching) */}
+      {/* Single navigation header row: text ViewSwitcher + B1 Add project pill */}
       <If when={!queryActive()}>
       <View class={`flex-row items-center justify-between gap-1.5 ${isSidebarFullscreen() ? "px-4" : "px-[10px]"} pb-1.5`}>
         <ViewSwitcher />
@@ -236,12 +251,22 @@ export function Sidebar() {
           accessibilityLabel={t("navigator-add-project")}
           tooltip={sidebarTooltip(() => t("navigator-add-project"))}
           onPress={() => void dispatch({ type: "RequestAddProject" })}
-          class={`flex-row items-center gap-1.5 rounded-full px-3 ${isSidebarFullscreen() ? "h-10" : "h-[30px]"} ${MOTION_CLASS.button} ${addHovered() ? "bg-glass-fill-hover" : "bg-transparent"}`}
+          class={`flex-row items-center gap-1.5 rounded-full border-[0.5px] border-border/80 ${
+            isSidebarFullscreen() ? "h-9 px-3.5" : "h-[26px] px-2.5"
+          } ${MOTION_CLASS.button} ${
+            addHovered() ? "bg-selected-row border-glass-edge" : "bg-selected-row/85"
+          }`}
+          style={{ boxShadow: glassShadow() }}
           onMouseEnter={() => addHovered.set(true)}
           onMouseLeave={() => addHovered.set(false)}
         >
           <Icon name="folder-plus" size={13} tintColor={token(addHovered() ? "icon-active" : "icon")} />
-          <Text class={`${TYPE.workspace} ${addHovered() ? "text-foreground" : "text-muted-foreground"}`} style={uiTypeStyle("workspace", { fontWeight: 500 })}>{t("navigator-add-project")}</Text>
+          <Text
+            class={`${isSidebarFullscreen() ? TYPE.workspace : TYPE.secondary} font-medium text-foreground`}
+            style={uiTypeStyle(isSidebarFullscreen() ? "workspace" : "secondary", { fontWeight: 500, numberOfLines: 1 })}
+          >
+            {t("navigator-add-project")}
+          </Text>
         </BaseButton>
       </View>
       </If>

@@ -36,16 +36,20 @@ import {
 } from "@/surface/store";
 import {
   getHostFilter,
+  getSidebarSearch,
   isCompactLayout,
   isDrawerOpen,
   isSettingsOpen,
   isSidebarDocked,
   isSidebarOpen,
+  isSidebarSearchOpen,
+  setSidebarSearchOpen,
   sidebarWidth,
   t,
   uiTypeStyle,
   workspace,
 } from "@/state";
+import { animateDisclosure } from "@/surface/motion";
 import {
   computeTitlebarLeftClearance,
   getWindowMode,
@@ -459,7 +463,7 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
   const showingPage = () => page() !== null;
   const settings = () => page() === "settings";
   const hasWorkspace = () => workspace().selectedWorkspaceKey !== null || getOpenPanels().length > 0;
-  const toggleHovered = signal<"sidebar" | "drawer" | null>(null);
+  const toggleHovered = signal<"sidebar" | "search" | "drawer" | null>(null);
 
   const addMenuItems = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
   let rowRef: ViewRef | null = null;
@@ -482,42 +486,86 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
       }}
     >
       <View
-        class="flex-row items-center gap-2 pr-2 flex-none"
-        style={{ minWidth: props.leftZoneMinWidth() }}
+        class={`flex-row items-center gap-2 flex-none ${
+          isSidebarDocked() ? "justify-between pr-[10px]" : "pr-2"
+        }`}
+        style={isSidebarDocked() ? { width: props.leftZoneMinWidth() } : { minWidth: 0 }}
       >
         <View
           testID="titlebar-brand-logo"
           desktop={{ windowDrag: true }}
           class="flex-none items-center justify-center pr-0.5"
         >
-          <BrandLogo size={36} />
+          <BrandLogo size={24} />
         </View>
 
-        <BaseButton
-          testID="toggle-sidebar"
-          desktop={{ windowDrag: false }}
-          selected={isSidebarOpen()}
-          accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar")}
-          tooltip={sidebarTooltip(() => t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar"))}
-          onPress={() => void runCommand("shell.sidebar")}
-          onMouseEnter={() => toggleHovered.set("sidebar")}
-          onMouseLeave={() => toggleHovered.set(null)}
-          class={`items-center justify-center ${MOTION_CLASS.iconButton} ${GLASS_CLASS.iconQuiet} focus-visible:outline-2 focus-visible:outline-ring`}
-          style={{
-            width: LAYOUT.titlebarAction,
-            height: LAYOUT.titlebarAction,
-          }}
-        >
-          <Icon
-            name={isSidebarOpen() ? "panel-left-fill" : "panel-left"}
-            size={16}
-            tintColor={token(toggleHovered() === "sidebar" ? "icon-active" : "icon")}
-          />
-        </BaseButton>
+        <View class="flex-row items-center gap-0.5 flex-none">
+          <If when={isSidebarOpen() && !settings()}>
+            <BaseButton
+              testID="toggle-sidebar-search"
+              desktop={{ windowDrag: false }}
+              selected={isSidebarSearchOpen() || getSidebarSearch().length > 0}
+              accessibilityLabel={t("navigator-search-placeholder")}
+              tooltip={sidebarTooltip(() => t("navigator-search-placeholder"))}
+              onPress={() => {
+                animateDisclosure();
+                if (isSidebarSearchOpen() || getSidebarSearch().length > 0) {
+                  setSidebarSearchOpen(false);
+                  if (getSidebarSearch().length > 0) {
+                    void dispatch({ type: "SetSidebarSearch", query: "" });
+                  }
+                } else {
+                  setSidebarSearchOpen(true);
+                }
+              }}
+              onMouseEnter={() => toggleHovered.set("search")}
+              onMouseLeave={() => toggleHovered.set(null)}
+              class={`items-center justify-center ${MOTION_CLASS.iconButton} ${
+                isSidebarSearchOpen() || getSidebarSearch().length > 0
+                  ? "rounded-full bg-glass-fill-hover"
+                  : GLASS_CLASS.iconQuiet
+              } focus-visible:outline-2 focus-visible:outline-ring`}
+              style={{
+                width: LAYOUT.titlebarAction,
+                height: LAYOUT.titlebarAction,
+              }}
+            >
+              <Icon
+                name="search"
+                size={14}
+                tintColor={token(
+                  isSidebarSearchOpen() || getSidebarSearch().length > 0 || toggleHovered() === "search"
+                    ? "icon-active"
+                    : "icon",
+                )}
+              />
+            </BaseButton>
+          </If>
 
-        <If when={settings()}>
-          <View class="flex-row items-center gap-1">
-            <If when={!isSidebarOpen()}>
+          <BaseButton
+            testID="toggle-sidebar"
+            desktop={{ windowDrag: false }}
+            selected={isSidebarOpen()}
+            accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar")}
+            tooltip={sidebarTooltip(() => t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar"))}
+            onPress={() => void runCommand("shell.sidebar")}
+            onMouseEnter={() => toggleHovered.set("sidebar")}
+            onMouseLeave={() => toggleHovered.set(null)}
+            class={`items-center justify-center ${MOTION_CLASS.iconButton} ${GLASS_CLASS.iconQuiet} focus-visible:outline-2 focus-visible:outline-ring`}
+            style={{
+              width: LAYOUT.titlebarAction,
+              height: LAYOUT.titlebarAction,
+            }}
+          >
+            <Icon
+              name="panel-left"
+              size={15}
+              tintColor={token(toggleHovered() === "sidebar" ? "icon-active" : "icon")}
+            />
+          </BaseButton>
+
+          <If when={settings() && !isSidebarOpen()}>
+            <View class="flex-row items-center gap-1">
               <BaseButton
                 testID="titlebar-settings-back"
                 desktop={{ windowDrag: false }}
@@ -529,15 +577,15 @@ function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMinWidth:
                   {t("shell-back")}
                 </Text>
               </BaseButton>
-            </If>
-            <Text
-              class={`${TYPE.secondary} font-[550] text-muted-foreground px-1`}
-              style={{ lineHeight: 18.7, display: isSidebarOpen() ? "none" : "flex" }}
-            >
-              {t("settings-title")}
-            </Text>
-          </View>
-        </If>
+              <Text
+                class={`${TYPE.secondary} font-[550] text-muted-foreground px-1`}
+                style={{ lineHeight: 18.7 }}
+              >
+                {t("settings-title")}
+              </Text>
+            </View>
+          </If>
+        </View>
       </View>
 
       <View class="flex-1 flex-row items-center min-w-0 h-full">

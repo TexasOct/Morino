@@ -1,5 +1,5 @@
-import { GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, LAYOUT, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
-import { computed, platform, reduceMotion, signal, Text, token, View } from "nsh";
+import { GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { computed, platform, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import { dispatch } from "@/host/actions";
 import { updateBannerInfo } from "@/shell/updateModel";
@@ -265,49 +265,39 @@ export function UpdateBanner() {
 export function ViewSwitcher() {
   const mode = () => getNavigatorMode();
   const hovered = signal<string | null>(null);
-  const pillW = () => (isSidebarFullscreen() ? 42 : 30);
   return (
     <View
       testID="sidebar-view-switcher"
-      class={`relative flex-row items-center gap-[2px] p-[2.5px] ${GLASS_CLASS.track}`}
-      style={{
-        height: isSidebarFullscreen() ? 38 : LAYOUT.titlebarAction,
-        boxShadow: glassShadow(),
-      }}
+      class="flex-row items-center gap-1"
     >
-      <View
-        class={`absolute ${GLASS_CLASS.liftedPill}`}
-        style={{
-          left: 2.5,
-          top: 2.5,
-          bottom: 2.5,
-          width: pillW(),
-          pointerEvents: "none",
-          boxShadow: glassLiftedShadow(),
-          transform: [{ translateX: mode() === "activity" ? pillW() + 2 : 0 }],
-          transitionProperty: reduceMotion() ? "none" : "transform",
-          transitionDuration: "180ms",
-          transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
-        }}
-      />
       <BaseButton
         testID="sidebar-mode-projects"
         selected={mode() === "projects"}
         accessibilityLabel={t("navigator-view-projects")}
         tooltip={sidebarTooltip(() => t("navigator-view-projects"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "projects" })}
-        class={`h-full items-center justify-center rounded-full ${MOTION_CLASS.button} ${
-          mode() !== "projects" && hovered() === "projects" ? "bg-foreground/5" : ""
+        class={`flex-row items-center justify-center rounded-full ${
+          isSidebarFullscreen() ? "h-9 px-3.5" : "h-[26px] px-2.5"
+        } ${MOTION_CLASS.button} ${
+          mode() === "projects"
+            ? "bg-glass-fill-hover"
+            : hovered() === "projects"
+              ? "bg-glass-fill"
+              : "bg-transparent"
         }`}
-        style={{ width: pillW() }}
         onMouseEnter={() => hovered.set("projects")}
         onMouseLeave={() => hovered.set(null)}
       >
-        <Icon
-          name="folder"
-          size={isSidebarFullscreen() ? 17 : 15}
-          tintColor={token(hovered() === "projects" ? "icon-active" : "icon")}
-        />
+        <Text
+          class={`${isSidebarFullscreen() ? TYPE.workspace : TYPE.secondary} ${
+            mode() === "projects" ? "font-semibold text-foreground" : "text-muted-foreground"
+          }`}
+          style={uiTypeStyle(isSidebarFullscreen() ? "workspace" : "secondary", {
+            fontWeight: mode() === "projects" ? 600 : 500,
+          })}
+        >
+          {t("navigator-tab-projects")}
+        </Text>
       </BaseButton>
       <BaseButton
         testID="sidebar-mode-activity"
@@ -315,18 +305,28 @@ export function ViewSwitcher() {
         accessibilityLabel={t("navigator-view-activity")}
         tooltip={sidebarTooltip(() => t("navigator-view-activity"))}
         onPress={() => void dispatch({ type: "SetNavigatorMode", mode: "activity" })}
-        class={`h-full items-center justify-center rounded-full ${MOTION_CLASS.button} ${
-          mode() !== "activity" && hovered() === "activity" ? "bg-foreground/5" : ""
+        class={`flex-row items-center justify-center rounded-full ${
+          isSidebarFullscreen() ? "h-9 px-3.5" : "h-[26px] px-2.5"
+        } ${MOTION_CLASS.button} ${
+          mode() === "activity"
+            ? "bg-glass-fill-hover"
+            : hovered() === "activity"
+              ? "bg-glass-fill"
+              : "bg-transparent"
         }`}
-        style={{ width: pillW() }}
         onMouseEnter={() => hovered.set("activity")}
         onMouseLeave={() => hovered.set(null)}
       >
-        <Icon
-          name="list"
-          size={isSidebarFullscreen() ? 17 : 15}
-          tintColor={token(hovered() === "activity" ? "icon-active" : "icon")}
-        />
+        <Text
+          class={`${isSidebarFullscreen() ? TYPE.workspace : TYPE.secondary} ${
+            mode() === "activity" ? "font-semibold text-foreground" : "text-muted-foreground"
+          }`}
+          style={uiTypeStyle(isSidebarFullscreen() ? "workspace" : "secondary", {
+            fontWeight: mode() === "activity" ? 600 : 500,
+          })}
+        >
+          {t("navigator-tab-activity")}
+        </Text>
       </BaseButton>
     </View>
   );

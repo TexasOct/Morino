@@ -1,4 +1,4 @@
-import { ActionSheet, glassLiftedShadow, Icon, ICON_SIZE, ListRow, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
+import { ActionSheet, glassShadow, Icon, ICON_SIZE, ListRow, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type WorkspaceSummary } from "morino-client/native";
@@ -210,7 +210,9 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
     if (meta().linkedWorktree && meta().worktree) {
       facts.push({ icon: "worktree", text: meta().worktree!.split(/[\\/]/).pop() ?? meta().worktree! });
     }
-    if (hostDisplayName()) facts.push({ icon: "server", text: hostDisplayName() });
+    if (hostDisplayName() && (workspace().hosts ?? []).length > 1) {
+      facts.push({ icon: "server", text: hostDisplayName() });
+    }
     return facts;
   };
   const accessibility = () =>
@@ -251,12 +253,12 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
         dragging()
           ? "border-glass-edge bg-secondary shadow-md"
           : selected()
-            ? "border-glass-edge bg-selected-row"
+            ? "border-border bg-selected-row"
             : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"
       }`}
       style={{
         paddingRight: showActions() ? (compact() ? 42 : 34) : 11.5,
-        boxShadow: selected() && !dragging() ? glassLiftedShadow() : undefined,
+        boxShadow: selected() && !dragging() ? glassShadow() : undefined,
       }}
     >
       <View class="flex-row items-center min-w-0">

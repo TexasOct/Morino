@@ -118,6 +118,7 @@ export const drawerClosing = signal(false);
 export const drawerWidthRequest = signal<number | null>(null);
 export const settingsCategory = signal<SettingsCategory>("appearance");
 export const sidebarSearch = signal("");
+const sidebarSearchOpen = signal(false);
 
 let sidebarOverlayTimer: ReturnType<typeof setTimeout> | null = null;
 let sidebarOverlaySeq = 0;
@@ -505,6 +506,7 @@ export const isDrawerMounted = () => drawerGeometry().mounted;
 export const isSettingsOpen = () => getMainPageId() === "settings";
 export const activeSettingsCategory = () => settingsCategory();
 export const getSidebarSearch = () => sidebarSearch();
+export const isSidebarSearchOpen = () => sidebarSearchOpen();
 
 export function setSidebarOpen(open: boolean) {
   if (sidebarPresentation() !== "docked") {
@@ -564,4 +566,12 @@ export function setSettingsCategory(category: SettingsCategory) {
 
 export function setSidebarSearch(value: string) {
   sidebarSearch.set(value);
+}
+
+export function setSidebarSearchOpen(open: boolean) {
+  sidebarSearchOpen.set(open);
+}
+
+export function toggleSidebarSearchOpen() {
+  sidebarSearchOpen.update((v) => !v);
 }

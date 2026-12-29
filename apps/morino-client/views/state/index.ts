@@ -45,6 +45,7 @@ import {
   isDrawerOpen,
   isDrawerOverlay,
   isSidebarDocked,
+  isSidebarSearchOpen,
   isSinglePaneLayout,
   navigatorMode,
   projectOrder,
@@ -54,6 +55,7 @@ import {
   setSettingsCategory,
   setSidebarOpen,
   setSidebarSearch,
+  setSidebarSearchOpen,
   settingsCategory,
   sidebarOpen,
   sidebarOverlayClosing,
@@ -62,6 +64,7 @@ import {
   sidebarWidth,
   sidebarWidthRequest,
   toggleSidebar,
+  toggleSidebarSearchOpen,
   workspaceOrder,
 } from "@/state/layout";
 import {

@@ -149,7 +149,7 @@ export function updateBannerInfo(snapshot: UpdateSnapshot | null | undefined): U
     case "error:offline":
       return {
         ...base,
-        visible: true,
+        visible: false,
         phase: "error",
         tone: "error",
         labelKey: status === "error:offline" ? "settings-updates-offline" : "settings-updates-failed",
@@ -158,7 +158,7 @@ export function updateBannerInfo(snapshot: UpdateSnapshot | null | undefined): U
     case "checking":
       return {
         ...base,
-        visible: true,
+        visible: false,
         phase: "checking",
         tone: "running",
         labelKey: "settings-updates-checking",

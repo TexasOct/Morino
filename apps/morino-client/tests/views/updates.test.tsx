@@ -73,7 +73,19 @@ test("update banner projects one-click update-and-restart phases and versioned c
   check(!disabled.visible && !disabled.canCheck, "disabled banner hidden");
 
   const error = updateBannerInfo({ ...base, status: "error:offline", canInstall: false });
-  check(error.visible && error.canCheck && error.labelKey === "settings-updates-offline", "offline error mapping");
+  check(!error.visible && error.canCheck && error.labelKey === "settings-updates-offline", "offline error banner hidden");
+
+  const checkError = updateBannerInfo({ ...base, status: "error", canInstall: false });
+  check(!checkError.visible && checkError.canCheck, "check error banner hidden");
+
+  const checking = updateBannerInfo({ ...base, status: "checking", canInstall: false });
+  check(!checking.visible && checking.busy, "checking banner hidden");
+
+  const upToDate = updateBannerInfo({ ...base, status: "upToDate", canInstall: false });
+  check(!upToDate.visible, "upToDate banner hidden");
+
+  const idle = updateBannerInfo({ ...base, status: "idle", canInstall: false });
+  check(!idle.visible, "idle banner hidden");
 });
 
 test("updates bridge exposes a structured snapshot and check command", () => {

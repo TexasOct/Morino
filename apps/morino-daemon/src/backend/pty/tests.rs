@@ -17,6 +17,7 @@ fn terminal(workspace: WorkspaceKey, service: ServiceId) -> Terminal {
         service_unbound: AtomicBool::new(false),
         identity: None,
         launch: None,
+        launch_overrides: None,
         resume_record: None,
         preserve_resume: AtomicBool::new(false),
         handoff: AtomicBool::new(false),

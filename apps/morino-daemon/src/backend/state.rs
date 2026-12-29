@@ -23,7 +23,7 @@ use morino_api::{
 };
 use morino_domain::{
     session::permission::PermissionConsumerGuard,
-    workspace::{ProjectId, SyncedTabKey, WorkspaceTerminalId},
+    workspace::{ProjectId, SyncedTabKey, TerminalAgentKind, WorkspaceTerminalId},
 };
 use morino_host::{
     LocalBackendOwner, OwnerShutdownPoll, WorkspaceAcquirePoll, WorkspaceAcquireToken,
@@ -52,6 +52,7 @@ use morino_wire::{
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, RwLockReadGuard};
 
 use super::{
+    agents_config::AgentsConfigStore,
     files::FileService,
     git::GitService,
     host::lock::StoreLock,
@@ -81,6 +82,7 @@ pub struct DaemonState {
     pub(crate) local_tls: Option<crate::local_tls::Control>,
     pub(crate) remote_tls: Option<crate::remote_tls::Control>,
     pub(crate) updater: Option<Arc<crate::updater::HostUpdater>>,
+    pub(crate) agents_config: Arc<AgentsConfigStore>,
     info: BackendInfo,
     service: ServiceId,
     capabilities: WireCapabilities,
@@ -225,6 +227,7 @@ impl DaemonState {
             local_tls: None,
             remote_tls: None,
             updater: None,
+            agents_config: Arc::new(AgentsConfigStore::in_memory()),
             info,
             service,
             capabilities,
@@ -1199,7 +1202,12 @@ impl DaemonState {
             admission,
         };
         let service = slot.handle.identity();
-        let agent_kind = agent.request.as_ref().map(|req| req.kind.into());
+        let agent_kind = agent
+            .request
+            .as_ref()
+            .map(|req| TerminalAgentKind::from(req.kind));
+        let launch_overrides =
+            agent_kind.and_then(|kind| self.agents_config.terminal_launch_overrides(kind));
         let id = self.pty.open_for_origin(
             workspace.clone(),
             service.clone(),
@@ -1208,6 +1216,7 @@ impl DaemonState {
             identity.clone(),
             agent,
             Some(origin),
+            launch_overrides,
         )?;
         if let Some(raw_id) = &identity
             && let Ok(term_id) = WorkspaceTerminalId::parse(raw_id)

@@ -1,4 +1,6 @@
 //! Daemon-owned backend composition, storage ownership and execution services.
+pub(crate) mod agents_config;
+pub(crate) mod agents_probe_cache;
 pub(crate) mod files;
 pub(crate) mod git;
 pub(crate) mod host;

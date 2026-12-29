@@ -49,19 +49,40 @@ impl AgentDirectory {
                 "session agent cannot be changed",
             ));
         }
-        let key = match requested.map(AgentKey::new).or(owner) {
-            Some(key) => key,
-            None => {
-                if let Some((registry, workspace)) = &self.scope {
-                    let (_, project) =
-                        registry.registered(&workspace.workspace).ok_or_else(|| {
-                            BackendError::new(ErrorCode::NotFound, "workspace is not registered")
-                        })?;
-                    AgentKey::new(registry.project_agent(&project.id, self.default_agent.as_str())?)
-                } else {
-                    self.default_agent.clone()
+        let key = match requested.map(AgentKey::new) {
+            Some(req) => {
+                if owner.is_none() && !self.is_enabled(req.as_str()) {
+                    return Err(BackendError::new(
+                        ErrorCode::Unsupported,
+                        "Agent is disabled",
+                    ));
                 }
+                req
             }
+            None => match owner {
+                Some(key) => key,
+                None => {
+                    let default = self.default_key();
+                    if let Some((registry, workspace)) = &self.scope {
+                        let (_, project) =
+                            registry.registered(&workspace.workspace).ok_or_else(|| {
+                                BackendError::new(
+                                    ErrorCode::NotFound,
+                                    "workspace is not registered",
+                                )
+                            })?;
+                        let stored =
+                            registry.project_agent(&project.id, default.as_str())?;
+                        if self.is_enabled(stored.as_str()) {
+                            AgentKey::new(stored)
+                        } else {
+                            default
+                        }
+                    } else {
+                        default
+                    }
+                }
+            },
         };
         self.registration(key.as_str())?;
         Ok(key)
@@ -86,7 +107,7 @@ impl AgentDirectory {
                 &workspace.workspace,
                 id.clone(),
                 Some(selected.as_str()),
-                self.default_agent.as_str(),
+                self.default_key().as_str(),
             )?)
         } else {
             selected
@@ -115,7 +136,7 @@ impl AgentDirectory {
             &workspace.workspace,
             id.clone(),
             selected.as_str(),
-            self.default_agent.as_str(),
+            self.default_key().as_str(),
         )?;
         // The scoped reader resolves committed ownership from the registry;
         // there is no second fallible publication after the durable commit.

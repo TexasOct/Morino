@@ -347,7 +347,18 @@ impl Routing {
                         | wire::host_update::OPERATION_HOST_UPDATE_STATUS
                         | wire::host_update::OPERATION_HOST_UPDATE_CHECK
                         | wire::host_update::OPERATION_HOST_UPDATE_APPLY
+                        | wire::host_update::OPERATION_HOST_UPDATE_SET_CHANNEL
                         | wire::host_update::OPERATION_HOST_UPDATE_OBSERVE
+                        | wire::host_agents::OPERATION_HOST_AGENTS_GET
+                        | wire::host_agents::OPERATION_HOST_SESSION_AGENT_UPSERT
+                        | wire::host_agents::OPERATION_HOST_SESSION_AGENT_REMOVE
+                        | wire::host_agents::OPERATION_HOST_SESSION_AGENT_PROBE
+                        | wire::host_agents::OPERATION_HOST_AGENT_PRESET_UPSERT
+                        | wire::host_agents::OPERATION_HOST_AGENT_PRESET_REMOVE
+                        | wire::host_agents::OPERATION_HOST_TERMINAL_AGENT_UPSERT
+                        | wire::host_agents::OPERATION_HOST_TERMINAL_AGENT_REMOVE
+                        | wire::host_agents::OPERATION_HOST_TERMINAL_AGENT_REORDER
+                        | wire::host_agents::OPERATION_HOST_TERMINAL_AGENT_PROBE
                 )
             {
                 immediate.send_failed(

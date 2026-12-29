@@ -21,6 +21,13 @@ use morino_wire::{
     error::{WireBackendError, WireErrorCode},
     files::{OPERATION_FILE_ACCESS, create::OPERATION_FILE_CREATE},
     git::{OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN, OPERATION_GIT_SUMMARIES},
+    host_agents::{
+        OPERATION_HOST_AGENT_PRESET_REMOVE, OPERATION_HOST_AGENT_PRESET_UPSERT,
+        OPERATION_HOST_AGENTS_GET, OPERATION_HOST_SESSION_AGENT_PROBE,
+        OPERATION_HOST_SESSION_AGENT_REMOVE, OPERATION_HOST_SESSION_AGENT_UPSERT,
+        OPERATION_HOST_TERMINAL_AGENT_PROBE, OPERATION_HOST_TERMINAL_AGENT_REMOVE,
+        OPERATION_HOST_TERMINAL_AGENT_REORDER, OPERATION_HOST_TERMINAL_AGENT_UPSERT,
+    },
     host_paths::{
         OPERATION_HOST_BROWSE_DIRECTORIES, OPERATION_HOST_CLONE_REPOSITORY,
         OPERATION_HOST_CREATE_DIRECTORY,
@@ -141,6 +148,37 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         }
         morino_wire::host_update::OPERATION_HOST_UPDATE_APPLY => {
             crate::updater::apply(state, request)
+        }
+        morino_wire::host_update::OPERATION_HOST_UPDATE_SET_CHANNEL => {
+            crate::updater::set_channel(state, request)
+        }
+        OPERATION_HOST_AGENTS_GET => crate::backend::agents_config::agents_get(state, request),
+        OPERATION_HOST_SESSION_AGENT_UPSERT => {
+            crate::backend::agents_config::session_agent_upsert(state, request)
+        }
+        OPERATION_HOST_SESSION_AGENT_REMOVE => {
+            crate::backend::agents_config::session_agent_remove(state, request)
+        }
+        OPERATION_HOST_SESSION_AGENT_PROBE => {
+            crate::backend::agents_config::session_agent_probe(state, request)
+        }
+        OPERATION_HOST_AGENT_PRESET_UPSERT => {
+            crate::backend::agents_config::agent_preset_upsert(state, request)
+        }
+        OPERATION_HOST_AGENT_PRESET_REMOVE => {
+            crate::backend::agents_config::agent_preset_remove(state, request)
+        }
+        OPERATION_HOST_TERMINAL_AGENT_UPSERT => {
+            crate::backend::agents_config::terminal_agent_upsert(state, request)
+        }
+        OPERATION_HOST_TERMINAL_AGENT_REMOVE => {
+            crate::backend::agents_config::terminal_agent_remove(state, request)
+        }
+        OPERATION_HOST_TERMINAL_AGENT_REORDER => {
+            crate::backend::agents_config::terminal_agent_reorder(state, request)
+        }
+        OPERATION_HOST_TERMINAL_AGENT_PROBE => {
+            crate::backend::agents_config::terminal_agent_probe(state, request)
         }
         OPERATION_HOST_BROWSE_DIRECTORIES => {
             crate::backend::host_paths::browse_directories(state, request)

@@ -62,6 +62,20 @@ impl AgentDir {
     }
 }
 
+/// Configured daemon-owned overrides injected into a built-in terminal launch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TerminalAgentOverrides {
+    pub executable: Option<PathBuf>,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+impl TerminalAgentOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.executable.is_none() && self.args.is_empty() && self.env.is_empty()
+    }
+}
+
 /// Native program names, observation injection, event vocabularies and resume
 /// flags stay behind this launch facade.
 pub struct PreparedAgent {
@@ -108,7 +122,23 @@ impl PreparedAgent {
         root: &Path,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
-        let mut prepared = Self::prepare_with(kind, helper, None, cancelled)?;
+        Self::prepare_in_cancellable_with_overrides(
+            kind,
+            helper,
+            root,
+            &TerminalAgentOverrides::default(),
+            cancelled,
+        )
+    }
+
+    pub fn prepare_in_cancellable_with_overrides(
+        kind: TerminalAgentKind,
+        helper: &Path,
+        root: &Path,
+        overrides: &TerminalAgentOverrides,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
+        let mut prepared = Self::prepare_with_overrides(kind, helper, None, overrides, cancelled)?;
         if prepared.supported && adapter(kind).can_restore() {
             let context = restore::Context::capture(kind, prepared.executable(), root)?;
             if let Some(receiver) = &mut prepared.receiver {
@@ -136,6 +166,23 @@ impl PreparedAgent {
         root: &Path,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
+        Self::restore_cancellable_with_overrides(
+            saved,
+            helper,
+            root,
+            &TerminalAgentOverrides::default(),
+            cancelled,
+        )
+    }
+
+    /// Exact restoration with configured daemon-owned launch overrides.
+    pub fn restore_cancellable_with_overrides(
+        saved: &TerminalAgentRestore,
+        helper: &Path,
+        root: &Path,
+        overrides: &TerminalAgentOverrides,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
         check_cancelled(cancelled)?;
         let kind = saved
             .kind()
@@ -144,7 +191,7 @@ impl PreparedAgent {
             return Err(adapter::NO_RESUME.into());
         }
         let (context, session) = restore::decode(saved, root)?;
-        let executable = resolve(&adapter(kind).program())?;
+        let executable = resolve_with_overrides(kind, overrides)?;
         if fs::canonicalize(&executable).map_err(|e| e.to_string())? != context.executable() {
             return Err("terminal agent executable changed since the saved session".into());
         }
@@ -169,6 +216,11 @@ impl PreparedAgent {
             .environment
             .push(("MORINO_RESUME_SESSION_ID".into(), session.id.clone().into()));
         prepared.environment.extend(context.environment());
+        apply_overrides(
+            &mut prepared.arguments,
+            &mut prepared.environment,
+            overrides,
+        );
         prepared.restore_context = Some(context);
         if let Some(receiver) = &mut prepared.receiver {
             receiver.expect_resume(session.id);
@@ -183,9 +235,32 @@ impl PreparedAgent {
         resume: Option<TerminalAgentResume>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
+        Self::prepare_with_overrides(
+            kind,
+            helper,
+            resume,
+            &TerminalAgentOverrides::default(),
+            cancelled,
+        )
+    }
+
+    fn prepare_with_overrides(
+        kind: TerminalAgentKind,
+        helper: &Path,
+        resume: Option<TerminalAgentResume>,
+        overrides: &TerminalAgentOverrides,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
         check_cancelled(cancelled)?;
-        let executable = resolve(&adapter(kind).program())?;
-        Self::prepare_program_with(kind, executable, helper, resume.as_ref(), cancelled)
+        let executable = resolve_with_overrides(kind, overrides)?;
+        Self::prepare_program_with_overrides(
+            kind,
+            executable,
+            helper,
+            resume.as_ref(),
+            cancelled,
+            overrides,
+        )
     }
 
     #[cfg(test)]
@@ -204,17 +279,37 @@ impl PreparedAgent {
         resume: Option<&TerminalAgentResume>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
+        Self::prepare_program_with_overrides(
+            kind,
+            executable,
+            helper,
+            resume,
+            cancelled,
+            &TerminalAgentOverrides::default(),
+        )
+    }
+
+    fn prepare_program_with_overrides(
+        kind: TerminalAgentKind,
+        executable: PathBuf,
+        helper: &Path,
+        resume: Option<&TerminalAgentResume>,
+        cancelled: &dyn Fn() -> bool,
+        overrides: &TerminalAgentOverrides,
+    ) -> Result<Self, String> {
         check_cancelled(cancelled)?;
         let behavior = adapter(kind);
         if !behavior.can_observe() {
-            let arguments = resume
+            let mut arguments = resume
                 .map(|target| behavior.resume_arguments(target))
                 .transpose()?
                 .unwrap_or_default();
+            let mut environment = Vec::new();
+            apply_overrides(&mut arguments, &mut environment, overrides);
             return Ok(Self {
                 executable,
                 arguments,
-                environment: Vec::new(),
+                environment,
                 receiver: None,
                 directory: None,
                 supported: false,
@@ -252,6 +347,7 @@ impl PreparedAgent {
         if let Some(resume) = resume {
             arguments.extend(behavior.resume_arguments(resume)?);
         }
+        apply_overrides(&mut arguments, &mut environment, overrides);
         check_cancelled(cancelled)?;
         Ok(Self {
             executable,
@@ -399,12 +495,43 @@ fn random_hex() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+fn apply_overrides(
+    arguments: &mut Vec<OsString>,
+    environment: &mut Vec<(OsString, OsString)>,
+    overrides: &TerminalAgentOverrides,
+) {
+    for argument in &overrides.args {
+        arguments.push(OsString::from(argument));
+    }
+    for (key, value) in &overrides.env {
+        environment.retain(|(existing, _)| existing != OsStr::new(key));
+        environment.push((OsString::from(key), OsString::from(value)));
+    }
+}
+
 fn resolve(spec: &ProgramSpec) -> Result<PathBuf, String> {
     resolve_program(
         spec,
         std::env::var_os(spec.env_override).as_deref(),
         std::env::var_os("PATH").as_deref(),
     )
+}
+
+fn resolve_with_overrides(
+    kind: TerminalAgentKind,
+    overrides: &TerminalAgentOverrides,
+) -> Result<PathBuf, String> {
+    if let Some(executable) = &overrides.executable {
+        return if executable.is_absolute() && executable_file(executable) {
+            Ok(executable.clone())
+        } else {
+            Err(format!(
+                "configured terminal agent executable must be an absolute executable path: {}",
+                executable.display()
+            ))
+        };
+    }
+    resolve(&adapter(kind).program())
 }
 
 fn resolve_program(

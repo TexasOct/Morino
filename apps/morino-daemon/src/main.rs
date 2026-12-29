@@ -52,6 +52,7 @@ mod updater;
 
 use anyhow::{Context, Result, anyhow};
 use backend::{
+    agents_config::AgentsConfigStore,
     host::{Host, lock::StoreLock},
     state::DaemonState,
 };
@@ -180,8 +181,16 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let host_trait: Option<Arc<dyn ProcessHost>> = process_host
         .as_ref()
         .map(|h| Arc::clone(h) as Arc<dyn ProcessHost>);
+    let agents_config = Arc::new(AgentsConfigStore::new(Some(
+        config.data_dir.join("agents-config.json"),
+    )));
+    agents_config.warm_probes_async();
     let mut dependencies: RuntimeDependencies =
         agents::dependencies_on_with_host(runtime.handle().clone(), host_trait.clone());
+    let filter_agents = Arc::clone(&agents_config);
+    dependencies = dependencies.with_agent_enabled_filter(Arc::new(move |key| {
+        filter_agents.is_session_agent_enabled(key)
+    }));
     if let Some(logger) = logging::logger() {
         dependencies = dependencies.with_logger(logger.clone());
     }
@@ -200,9 +209,12 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
             .with_store_lock(store_lock)
             .with_process_host(host_trait)
             .with_worktrees_root(worktrees_dir);
+    let data_dir = state.data_root();
+    state.agents_config = agents_config;
     state.updater = Some(updater::HostUpdater::new(
         supervisor_state_dir,
         listen.unix.clone(),
+        Some(data_dir),
     ));
     if state.pty.is_supervised() {
         let adopted = runtime.block_on(state.pty.adopt_from_supervisor(service));

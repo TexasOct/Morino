@@ -12,7 +12,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -28,7 +28,8 @@ use morino_wire::{
     error::{WireBackendError, WireErrorCode},
     host_update::{
         WireHostAppInfo, WireHostInstallMode, WireHostUpdateApplyRequest,
-        WireHostUpdateServiceRequest, WireHostUpdateSnapshot, WireHostUpdateState,
+        WireHostUpdateServiceRequest, WireHostUpdateSetChannelRequest, WireHostUpdateSnapshot,
+        WireHostUpdateState,
     },
 };
 use serde::Deserialize;
@@ -77,22 +78,24 @@ struct CheckedRelease {
     version: String,
     url: String,
     sha256: Option<String>,
+    channel: WireUpdateChannel,
 }
 
 /// Process-wide updater state shared by IPC handlers and `host.update_observe`.
 pub(crate) struct HostUpdater {
     current_version: String,
-    channel: WireUpdateChannel,
+    channel: Mutex<WireUpdateChannel>,
     target: String,
     install_mode: WireHostInstallMode,
     can_upgrade: bool,
-    manifest_url: String,
+    manifest_url_override: Option<String>,
     public_keys_b64: Vec<String>,
     allow_loopback_http: bool,
     supervisor_state_dir: Option<PathBuf>,
     listen_socket: Option<PathBuf>,
+    channel_file: Option<PathBuf>,
     busy: AtomicBool,
-    checked: std::sync::Mutex<Option<CheckedRelease>>,
+    checked: Mutex<Option<CheckedRelease>>,
     snapshot_tx: watch::Sender<WireHostUpdateSnapshot>,
 }
 
@@ -100,9 +103,14 @@ impl HostUpdater {
     pub(crate) fn new(
         supervisor_state_dir: Option<PathBuf>,
         listen_socket: Option<PathBuf>,
+        data_dir: Option<PathBuf>,
     ) -> Arc<Self> {
         let current_version = env!("CARGO_PKG_VERSION").to_owned();
-        let channel = detect_channel(&current_version);
+        let channel_file = data_dir.map(|dir| dir.join("update-channel"));
+        let channel = channel_file
+            .as_deref()
+            .and_then(read_persisted_channel)
+            .unwrap_or_else(|| detect_channel(&current_version));
         let target = current_target_label().to_owned();
         let is_supervised = supervisor_state_dir
             .as_ref()
@@ -112,14 +120,10 @@ impl HostUpdater {
             && supervisor_state_dir.is_some()
             && listen_socket.is_some();
 
-        let manifest_url = std::env::var("MORINO_UPDATE_MANIFEST_URL")
+        let manifest_url_override = std::env::var("MORINO_UPDATE_MANIFEST_URL")
             .ok()
             .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| match channel {
-                WireUpdateChannel::Stable => DEFAULT_STABLE_MANIFEST_URL.to_owned(),
-                WireUpdateChannel::Nightly => DEFAULT_NIGHTLY_MANIFEST_URL.to_owned(),
-            });
+            .filter(|value| !value.is_empty());
         let public_keys_b64: Vec<String> = std::env::var("MORINO_UPDATE_PUBLIC_KEYS")
             .ok()
             .or_else(|| std::env::var("MORINO_UPDATE_PUBLIC_KEY").ok())
@@ -146,25 +150,40 @@ impl HostUpdater {
         let (snapshot_tx, _) = watch::channel(initial);
         Arc::new(Self {
             current_version,
-            channel,
+            channel: Mutex::new(channel),
             target,
             install_mode,
             can_upgrade,
-            manifest_url,
+            manifest_url_override,
             public_keys_b64,
             allow_loopback_http,
             supervisor_state_dir,
             listen_socket,
+            channel_file,
             busy: AtomicBool::new(false),
-            checked: std::sync::Mutex::new(None),
+            checked: Mutex::new(None),
             snapshot_tx,
+        })
+    }
+
+    fn channel(&self) -> WireUpdateChannel {
+        *self
+            .channel
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn manifest_url_for(&self, channel: WireUpdateChannel) -> String {
+        self.manifest_url_override.clone().unwrap_or_else(|| match channel {
+            WireUpdateChannel::Stable => DEFAULT_STABLE_MANIFEST_URL.to_owned(),
+            WireUpdateChannel::Nightly => DEFAULT_NIGHTLY_MANIFEST_URL.to_owned(),
         })
     }
 
     pub(crate) fn host_app_info(&self) -> WireHostAppInfo {
         WireHostAppInfo {
             app_version: self.current_version.clone(),
-            channel: self.channel,
+            channel: self.channel(),
             target: self.target.clone(),
             install_mode: self.install_mode,
             can_upgrade: self.can_upgrade,
@@ -177,6 +196,38 @@ impl HostUpdater {
 
     pub(crate) fn subscribe(&self) -> watch::Receiver<WireHostUpdateSnapshot> {
         self.snapshot_tx.subscribe()
+    }
+
+    pub(crate) fn set_channel(
+        self: &Arc<Self>,
+        channel: WireUpdateChannel,
+    ) -> Result<WireHostUpdateSnapshot, WireBackendError> {
+        if self.busy.load(Ordering::Acquire) || is_busy_update_state(&self.snapshot().state) {
+            return Err(WireBackendError::new(
+                WireErrorCode::Busy,
+                "cannot switch update channel while an update is in progress",
+            ));
+        }
+        if let Some(path) = &self.channel_file {
+            persist_channel(path, channel).map_err(|error| {
+                WireBackendError::new(
+                    WireErrorCode::WriteFailed,
+                    format!("could not persist update channel: {error}"),
+                )
+            })?;
+        }
+        *self
+            .channel
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = channel;
+        if let Ok(mut slot) = self.checked.lock() {
+            *slot = None;
+        }
+        self.snapshot_tx.send_modify(|snap| {
+            snap.channel = channel;
+            snap.state = WireHostUpdateState::Idle;
+        });
+        self.start_check()
     }
 
     fn set_state(&self, state: WireHostUpdateState, checked_at: Option<u64>) {
@@ -221,17 +272,25 @@ impl HostUpdater {
 
     fn run_check(&self) {
         let now = now_unix();
-        match self.fetch_and_verify_manifest() {
+        let channel = self.channel();
+        let manifest_url = self.manifest_url_for(channel);
+        match self.fetch_and_verify_manifest(&manifest_url) {
             Ok(Some((manifest, entry))) => {
                 let latest = manifest.version.trim().trim_start_matches('v').to_owned();
-                let current = self.current_version.trim().trim_start_matches('v');
-                let newer = is_newer_version(current, &latest);
-                if newer {
+                let current_channel = detect_channel(&self.current_version);
+                let eligible = is_eligible_update(
+                    &self.current_version,
+                    current_channel,
+                    &latest,
+                    channel,
+                );
+                if eligible {
                     if let Ok(mut slot) = self.checked.lock() {
                         *slot = Some(CheckedRelease {
                             version: latest.clone(),
                             url: entry.url,
                             sha256: entry.sha256,
+                            channel,
                         });
                     }
                     self.set_state(
@@ -259,12 +318,13 @@ impl HostUpdater {
 
     fn fetch_and_verify_manifest(
         &self,
+        manifest_url: &str,
     ) -> Result<Option<(SignedManifest, ManifestPlatformEntry)>, String> {
-        validate_update_url(&self.manifest_url, self.allow_loopback_http)?;
-        let sig_url = format!("{}.sig", self.manifest_url);
+        validate_update_url(manifest_url, self.allow_loopback_http)?;
+        let sig_url = format!("{manifest_url}.sig");
         validate_update_url(&sig_url, self.allow_loopback_http)?;
 
-        let raw_json = fetch_bounded_bytes(&self.manifest_url, MAX_MANIFEST_BYTES)?;
+        let raw_json = fetch_bounded_bytes(manifest_url, MAX_MANIFEST_BYTES)?;
         let sig_bytes = fetch_bounded_bytes(&sig_url, 4096)?;
         let sig_text = String::from_utf8(sig_bytes)
             .map_err(|_| "manifest signature is not valid UTF-8".to_owned())?;
@@ -301,19 +361,28 @@ impl HostUpdater {
                     "run host.update_check before applying an upgrade",
                 )
             })?;
+        if checked.channel != self.channel() {
+            return Err(WireBackendError::new(
+                WireErrorCode::Conflict,
+                "checked release was fetched for another update channel; run host.update_check again",
+            ));
+        }
         if checked.version != cleaned_target {
             return Err(WireBackendError::new(
                 WireErrorCode::Conflict,
                 "requested target_version does not match the checked release",
             ));
         }
-        if !is_newer_version(
-            self.current_version.trim().trim_start_matches('v'),
+        let current_channel = detect_channel(&self.current_version);
+        if !is_eligible_update(
+            &self.current_version,
+            current_channel,
             &checked.version,
+            checked.channel,
         ) {
             return Err(WireBackendError::new(
                 WireErrorCode::Rejected,
-                "refusing downgrade or same-version install",
+                "refusing downgrade, same-version, or ineligible channel install",
             ));
         }
         if self
@@ -809,6 +878,78 @@ fn is_newer_version(current: &str, candidate: &str) -> bool {
     }
 }
 
+fn is_eligible_update(
+    current_version: &str,
+    current_channel: WireUpdateChannel,
+    candidate_version: &str,
+    candidate_channel: WireUpdateChannel,
+) -> bool {
+    let current = current_version.trim().trim_start_matches('v');
+    let candidate = candidate_version.trim().trim_start_matches('v');
+    if current_channel == candidate_channel {
+        is_newer_version(current, candidate)
+    } else {
+        match (semver::Version::parse(current), semver::Version::parse(candidate)) {
+            (Ok(c), Ok(n)) => n != c,
+            _ => candidate != current,
+        }
+    }
+}
+
+fn is_busy_update_state(state: &WireHostUpdateState) -> bool {
+    matches!(
+        state,
+        WireHostUpdateState::Checking
+            | WireHostUpdateState::Downloading { .. }
+            | WireHostUpdateState::Installing { .. }
+            | WireHostUpdateState::Restarting { .. }
+    )
+}
+
+fn read_persisted_channel(path: &Path) -> Option<WireUpdateChannel> {
+    let raw = fs::read_to_string(path).ok()?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "stable" => Some(WireUpdateChannel::Stable),
+        "nightly" => Some(WireUpdateChannel::Nightly),
+        _ => None,
+    }
+}
+
+fn persist_channel(path: &Path, channel: WireUpdateChannel) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "update channel path has no parent",
+            )
+        })?;
+    fs::create_dir_all(directory)?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let temp_path = directory.join(format!(
+        ".update-channel.{}.{}.tmp",
+        std::process::id(),
+        stamp
+    ));
+    let body = match channel {
+        WireUpdateChannel::Stable => b"stable\n".as_slice(),
+        WireUpdateChannel::Nightly => b"nightly\n".as_slice(),
+    };
+    let written = (|| {
+        let mut file = File::create(&temp_path)?;
+        file.write_all(body)?;
+        file.sync_all()?;
+        fs::rename(&temp_path, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    written
+}
+
 fn current_target_label() -> &'static str {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     return "macos-arm64";
@@ -918,11 +1059,65 @@ pub(crate) fn apply(state: &DaemonState, request: &OperationRequest) -> Outcome 
     }
 }
 
+pub(crate) fn set_channel(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let Ok(req) =
+        serde_json::from_value::<WireHostUpdateSetChannelRequest>(request.arguments.clone())
+    else {
+        return failed(WireBackendError::invalid(
+            "invalid host update set channel request",
+        ));
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| ensure_updater(state))
+        .and_then(|updater| updater.set_channel(req.channel))
+    {
+        Ok(snapshot) => completed(&snapshot),
+        Err(error) => failed(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     use super::*;
+
+    fn test_updater(data_dir: Option<PathBuf>, busy: bool) -> Arc<HostUpdater> {
+        let current_version = "0.1.0".to_owned();
+        let channel_file = data_dir.map(|dir| dir.join("update-channel"));
+        let channel = channel_file
+            .as_deref()
+            .and_then(read_persisted_channel)
+            .unwrap_or(WireUpdateChannel::Stable);
+        let initial = WireHostUpdateSnapshot {
+            schema: WIRE_SCHEMA_VERSION,
+            current_version: current_version.clone(),
+            channel,
+            target: current_target_label().to_owned(),
+            install_mode: WireHostInstallMode::StandaloneUnsupervised,
+            can_upgrade: false,
+            state: WireHostUpdateState::Idle,
+            last_checked_at_unix: None,
+        };
+        let (snapshot_tx, _) = watch::channel(initial);
+        Arc::new(HostUpdater {
+            current_version,
+            channel: Mutex::new(channel),
+            target: current_target_label().to_owned(),
+            install_mode: WireHostInstallMode::StandaloneUnsupervised,
+            can_upgrade: false,
+            manifest_url_override: None,
+            public_keys_b64: Vec::new(),
+            allow_loopback_http: false,
+            supervisor_state_dir: None,
+            listen_socket: None,
+            channel_file,
+            busy: AtomicBool::new(busy),
+            checked: Mutex::new(None),
+            snapshot_tx,
+        })
+    }
 
     #[test]
     fn manifest_signature_uses_nsh_updater_domain_prefix() {
@@ -951,5 +1146,79 @@ mod tests {
         assert!(validate_update_url("http://127.0.0.1:18888/latest.json", false).is_err());
         assert!(validate_update_url("http://127.0.0.1:18888/latest.json", true).is_ok());
         assert!(validate_update_url("http://evil.example.com/latest.json", true).is_err());
+    }
+
+    #[test]
+    fn channel_persistence_is_atomic_and_reloads_on_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("update-channel");
+        persist_channel(&path, WireUpdateChannel::Nightly).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "nightly\n");
+        assert_eq!(
+            read_persisted_channel(&path),
+            Some(WireUpdateChannel::Nightly)
+        );
+
+        let updater = test_updater(Some(dir.path().to_path_buf()), false);
+        let snapshot = updater.set_channel(WireUpdateChannel::Stable).unwrap();
+        assert_eq!(snapshot.channel, WireUpdateChannel::Stable);
+        assert!(matches!(snapshot.state, WireHostUpdateState::Failed { .. }));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "stable\n");
+        let entries: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(entries.len(), 1, "atomic temp file should not remain");
+
+        let reloaded = HostUpdater::new(None, None, Some(dir.path().to_path_buf()));
+        assert_eq!(reloaded.snapshot().channel, WireUpdateChannel::Stable);
+        assert_eq!(reloaded.host_app_info().channel, WireUpdateChannel::Stable);
+    }
+
+    #[test]
+    fn set_channel_rejects_switching_while_update_is_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("update-channel");
+        let updater = test_updater(Some(dir.path().to_path_buf()), true);
+        let error = updater.set_channel(WireUpdateChannel::Nightly).unwrap_err();
+        assert_eq!(error.code, WireErrorCode::Busy);
+        assert_eq!(updater.snapshot().channel, WireUpdateChannel::Stable);
+        assert!(!path.exists());
+
+        let updater = test_updater(Some(dir.path().to_path_buf()), false);
+        updater.set_state(WireHostUpdateState::Checking, None);
+        let error = updater.set_channel(WireUpdateChannel::Nightly).unwrap_err();
+        assert_eq!(error.code, WireErrorCode::Busy);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn channel_eligibility_uses_semver_same_channel_and_difference_cross_channel() {
+        use WireUpdateChannel::{Nightly, Stable};
+        assert!(is_eligible_update("0.1.0", Stable, "0.2.0", Stable));
+        assert!(!is_eligible_update("0.2.0", Stable, "0.2.0", Stable));
+        assert!(!is_eligible_update("0.2.0", Stable, "0.1.9", Stable));
+        assert!(!is_eligible_update(
+            "0.1.0-nightly.100",
+            Nightly,
+            "0.1.0-nightly.99",
+            Nightly
+        ));
+        assert!(is_eligible_update(
+            "0.1.0-nightly.99",
+            Nightly,
+            "0.1.0-nightly.100",
+            Nightly
+        ));
+        assert!(is_eligible_update(
+            "0.1.0",
+            Stable,
+            "0.1.0-nightly.202612181200",
+            Nightly
+        ));
+        assert!(is_eligible_update(
+            "0.1.0-nightly.202612181200",
+            Nightly,
+            "0.1.0",
+            Stable
+        ));
+        assert!(!is_eligible_update("0.2.0", Stable, "0.2.0", Nightly));
     }
 }

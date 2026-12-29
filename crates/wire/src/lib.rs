@@ -31,6 +31,7 @@ pub mod conversation;
 pub mod error;
 pub mod files;
 pub mod git;
+pub mod host_agents;
 pub mod host_paths;
 pub mod host_update;
 pub mod ids;

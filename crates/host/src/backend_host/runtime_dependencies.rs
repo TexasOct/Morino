@@ -54,6 +54,21 @@ impl RuntimeDependencies {
     pub fn agent_directory(&self) -> Option<AgentDirectory> {
         self.agents.clone()
     }
+    /// Attach a dynamic predicate controlling which registered session agents
+    /// are exposed to clients and admitted for newly created sessions.
+    pub fn with_agent_enabled_filter(
+        mut self,
+        filter: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    ) -> Self {
+        if let Some(directory) = self.agents.take() {
+            let directory = directory.with_enabled_filter(Some(filter));
+            let factory = directory.clone();
+            self.runtime_factory = Arc::new(move || factory.host());
+            self = self.with_catalog(directory.composite_catalog());
+            self.agents = Some(directory);
+        }
+        self
+    }
     pub(super) fn scope_agents(
         mut self,
         registry: WorkspaceRegistryAdapter,

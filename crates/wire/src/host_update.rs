@@ -6,6 +6,7 @@ use crate::{catalog::WireUpdateChannel, ids::WireServiceId};
 pub const OPERATION_HOST_UPDATE_STATUS: &str = "host.update_status";
 pub const OPERATION_HOST_UPDATE_CHECK: &str = "host.update_check";
 pub const OPERATION_HOST_UPDATE_APPLY: &str = "host.update_apply";
+pub const OPERATION_HOST_UPDATE_SET_CHANNEL: &str = "host.update_set_channel";
 pub const OPERATION_HOST_UPDATE_OBSERVE: &str = "host.update_observe";
 
 /// Honest installation topology reported by a host so clients only offer
@@ -107,6 +108,15 @@ pub struct WireHostUpdateApplyRequest {
     pub schema: u32,
     pub service: WireServiceId,
     pub target_version: String,
+}
+
+/// Request payload for `host.update_set_channel`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireHostUpdateSetChannelRequest {
+    pub schema: u32,
+    pub service: WireServiceId,
+    pub channel: WireUpdateChannel,
 }
 
 /// Request payload for `host.update_observe`.

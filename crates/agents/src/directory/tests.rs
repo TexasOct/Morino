@@ -126,3 +126,44 @@ fn bound_catalog_reads_committed_epoch_for_scoped_session() {
         .scoped(f.registry.clone(), f.workspace.clone());
     assert!(directory.bound_catalog(&session).is_ok());
 }
+
+#[test]
+fn enabled_filter_hides_disabled_agents_and_preserves_existing_owners() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let directory = AgentDirectory::new(registry(&trace, [&[], &[]]), AgentKey::new("first"))
+        .unwrap()
+        .scoped(f.registry.clone(), f.workspace.clone())
+        .with_enabled_filter(Some(Arc::new(|key| key != "first")));
+
+    let descriptors = directory.descriptors();
+    assert_eq!(descriptors.len(), 1);
+    assert_eq!(descriptors[0].key, "second");
+    assert_eq!(directory.default_key().as_str(), "second");
+
+    // New unrequested session falls back to the first enabled agent.
+    let fresh = SessionId::new("fresh-session");
+    assert_eq!(
+        directory.candidate_key(&fresh, None).unwrap().as_str(),
+        "second"
+    );
+    // Explicitly requesting a disabled agent for a new session is rejected.
+    assert!(directory.candidate_key(&fresh, Some("first")).is_err());
+
+    // Already-owned existing session remains accessible even if its agent is disabled.
+    let existing = SessionId::new("existing-first");
+    f.registry
+        .bind_session_agent(&f.workspace.workspace, existing.clone(), Some("first"), "first")
+        .unwrap();
+    assert_eq!(
+        directory.candidate_key(&existing, None).unwrap().as_str(),
+        "first"
+    );
+    assert_eq!(
+        directory
+            .candidate_key(&existing, Some("first"))
+            .unwrap()
+            .as_str(),
+        "first"
+    );
+}

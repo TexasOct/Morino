@@ -28,7 +28,7 @@ use morino_domain::workspace::{
 };
 use morino_host::{TerminalAgentAdmission, TerminalAgentReporter};
 use morino_protocol::OperationRequest;
-use morino_terminal_agents::{PreparedAgent, ShellIntegration};
+use morino_terminal_agents::{PreparedAgent, ShellIntegration, TerminalAgentOverrides};
 use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
@@ -112,6 +112,7 @@ struct Terminal {
     service_unbound: AtomicBool,
     identity: Option<String>,
     launch: Option<WirePtyAgent>,
+    launch_overrides: Option<TerminalAgentOverrides>,
     resume_record: Option<resume_osc::Record>,
     preserve_resume: AtomicBool,
     handoff: AtomicBool,
@@ -172,9 +173,10 @@ impl PtyService {
         identity: Option<String>,
         agent: AgentLaunch,
     ) -> Result<u64, WireBackendError> {
-        self.open_for_origin(workspace, service, root, size, identity, agent, None)
+        self.open_for_origin(workspace, service, root, size, identity, agent, None, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_for_origin(
         &self,
         workspace: WorkspaceKey,
@@ -184,6 +186,7 @@ impl PtyService {
         identity: Option<String>,
         agent: AgentLaunch,
         origin: Option<u64>,
+        launch_overrides: Option<TerminalAgentOverrides>,
     ) -> Result<u64, WireBackendError> {
         validate_size(size)?;
         if let Some(identity) = &identity {
@@ -272,6 +275,7 @@ impl PtyService {
             service_unbound: AtomicBool::new(false),
             identity,
             launch,
+            launch_overrides,
             resume_record,
             preserve_resume: AtomicBool::new(false),
             handoff: AtomicBool::new(false),
@@ -886,6 +890,7 @@ impl PtyService {
                 service_unbound: AtomicBool::new(true),
                 identity: cp.identity.clone(),
                 launch: cp.launch.clone(),
+                launch_overrides: None,
                 resume_record,
                 preserve_resume: AtomicBool::new(false),
                 handoff: AtomicBool::new(false),
@@ -1442,8 +1447,13 @@ fn prepare_launch(
     }
     let helper = std::env::current_exe()?;
     let integration = ShellIntegration::prepare(&helper).ok();
+    let launch_overrides = terminal
+        .launch_overrides
+        .as_ref()
+        .filter(|overrides| !overrides.is_empty());
     let mut shell = default_shell_command(None);
     if let Some(request) = &agent.request
+        && launch_overrides.is_none()
         && !agent.resume_only
         && request.restore.is_none()
         && terminal.resume_record.is_none()
@@ -1511,14 +1521,28 @@ fn prepare_launch(
         let kind = request.kind.into();
         let reporter = agent.admission.admit(id, kind)?;
         *terminal.agent.lock_or_recover() = Some(reporter);
-        let prepared = match locator {
-            Some(locator) => PreparedAgent::restore_cancellable(
+        let prepared = match (locator, launch_overrides) {
+            (Some(locator), Some(overrides)) => PreparedAgent::restore_cancellable_with_overrides(
+                &TerminalAgentRestore::new(kind).with_locator(Some(locator)),
+                &helper,
+                &root,
+                overrides,
+                &|| terminal.closing.load(Ordering::Acquire),
+            ),
+            (Some(locator), None) => PreparedAgent::restore_cancellable(
                 &TerminalAgentRestore::new(kind).with_locator(Some(locator)),
                 &helper,
                 &root,
                 &|| terminal.closing.load(Ordering::Acquire),
             ),
-            None => PreparedAgent::prepare_in_cancellable(kind, &helper, &root, &|| {
+            (None, Some(overrides)) => PreparedAgent::prepare_in_cancellable_with_overrides(
+                kind,
+                &helper,
+                &root,
+                overrides,
+                &|| terminal.closing.load(Ordering::Acquire),
+            ),
+            (None, None) => PreparedAgent::prepare_in_cancellable(kind, &helper, &root, &|| {
                 terminal.closing.load(Ordering::Acquire)
             }),
         }

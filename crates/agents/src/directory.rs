@@ -45,6 +45,7 @@ pub struct AgentDirectory {
     storage_override: Option<PathBuf>,
     native_bindings: Arc<Mutex<HashMap<SessionId, (AgentKey, NativeSessionIdentity)>>>,
     settings_cache: Arc<Mutex<provisioning::SettingsCache>>,
+    enabled_filter: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
 }
 
 impl AgentDirectory {
@@ -61,6 +62,7 @@ impl AgentDirectory {
             storage_override: None,
             native_bindings: Default::default(),
             settings_cache: Default::default(),
+            enabled_filter: None,
         })
     }
     pub fn scoped(&self, registry: WorkspaceRegistryAdapter, workspace: WorkspaceKey) -> Self {
@@ -72,7 +74,20 @@ impl AgentDirectory {
             storage_override: self.storage_override.clone(),
             native_bindings: Default::default(),
             settings_cache: self.settings_cache.clone(),
+            enabled_filter: self.enabled_filter.clone(),
         }
+    }
+    pub fn with_enabled_filter(
+        mut self,
+        filter: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
+    ) -> Self {
+        self.enabled_filter = filter;
+        self
+    }
+    pub(crate) fn is_enabled(&self, key: &str) -> bool {
+        self.enabled_filter
+            .as_ref()
+            .is_none_or(|filter| filter(key))
     }
     pub fn with_storage_override(mut self, root: Option<PathBuf>) -> Self {
         self.storage_override = root;
@@ -87,6 +102,7 @@ impl AgentDirectory {
         let mut options = self
             .registry
             .keys()
+            .filter(|key| self.is_enabled(key.as_str()))
             .filter_map(|key| self.registry.profile(key).ok())
             .map(|profile| {
                 let identity = profile.identity();
@@ -117,7 +133,15 @@ impl AgentDirectory {
             .map_err(|_| BackendError::new(ErrorCode::Unsupported, "Agent is not registered"))
     }
     pub fn default_key(&self) -> AgentKey {
-        self.default_agent.clone()
+        if self.is_enabled(self.default_agent.as_str()) {
+            return self.default_agent.clone();
+        }
+        let mut keys = self.registry.keys().collect::<Vec<_>>();
+        keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        keys.into_iter()
+            .find(|key| self.is_enabled(key.as_str()))
+            .cloned()
+            .unwrap_or_else(|| self.default_agent.clone())
     }
 
     pub fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
@@ -197,9 +221,15 @@ impl AgentDirectory {
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
     ) -> Result<ModelCatalog, String> {
-        let key = registry
-            .project_agent(project, self.default_agent.as_str())
+        let default = self.default_key();
+        let selected = registry
+            .project_agent(project, default.as_str())
             .map_err(|error| error.to_string())?;
+        let key = if self.is_enabled(&selected) {
+            selected
+        } else {
+            default.as_str().to_owned()
+        };
         self.read_project_catalog(project, &key)
     }
     pub fn project_settings(
@@ -208,9 +238,20 @@ impl AgentDirectory {
         project: &ProjectId,
         agent: Option<&str>,
     ) -> Result<ProjectAgentSettings, String> {
-        let selected = registry
-            .project_agent(project, self.default_agent.as_str())
+        let default = self.default_key();
+        let stored = registry
+            .project_agent(project, default.as_str())
             .map_err(|e| e.to_string())?;
+        let selected = if self.is_enabled(&stored) {
+            stored
+        } else {
+            default.as_str().to_owned()
+        };
+        if let Some(requested) = agent
+            && !self.is_enabled(requested)
+        {
+            return Err("Agent is disabled".to_owned());
+        }
         let key = agent.unwrap_or(&selected);
         let registration = self.registration(key).map_err(|e| e.to_string())?;
         let session_settings_required =
@@ -242,7 +283,13 @@ impl AgentDirectory {
         key: &str,
     ) -> Result<(), BackendError> {
         self.registration(key)?;
-        registry.set_project_agent(project, key.to_owned(), self.default_agent.as_str())?;
+        if !self.is_enabled(key) {
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "Agent is disabled",
+            ));
+        }
+        registry.set_project_agent(project, key.to_owned(), self.default_key().as_str())?;
         Ok(())
     }
 }

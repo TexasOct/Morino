@@ -12,15 +12,22 @@ import {
 } from "@/shell/dialogs";
 import { isCompactLayout, t, workspace } from "@/state";
 import {
+  agentPresetToWire,
   findHostForTarget,
   isSubdialogPage,
   parseClientPairingSnapshot,
+  parseHostAgentsEnvelope,
   parseHostUpdateEnvelope,
   parsePairingEnvelope,
   parseProfileCatalog,
   parseTransportsEnvelope,
   parseTransportUpsertEnvelope,
+  sessionAgentToWire,
+  terminalAgentToWire,
+  type AgentPreset,
+  type AgentsTab,
   type ClientPairingSnapshot,
+  type HostAgentsSnapshot,
   type HostPage,
   type HostTarget,
   type HostTransportEntryStatus,
@@ -31,9 +38,17 @@ import {
   type PairReturn,
   type PendingPair,
   type ProfileEntry,
+  type SessionAgentConfig,
+  type TerminalAgentConfig,
 } from "@/hosts/model";
 import { HostRail } from "@/hosts/HostRail";
 import { HostDetails } from "@/hosts/HostDetails";
+import {
+  AgentsHubSubpage,
+  AgentPresetDetailSubpage,
+  SessionAgentDetailSubpage,
+  TerminalAgentDetailSubpage,
+} from "@/hosts/HostAgentsSubpage";
 import {
   DevicesSubpage,
   DirectConfigSubpage,
@@ -65,6 +80,10 @@ const error = signal<string | null>(null);
 const transportsByHost = signal<Record<string, HostTransportsSnapshot>>({});
 const devicesByHost = signal<Record<string, PairedDevice[]>>({});
 const updateByHost = signal<Record<string, HostUpdateSnapshot>>({});
+const agentsByHost = signal<Record<string, HostAgentsSnapshot>>({});
+const agentsError = signal<string | null>(null);
+const agentSaving = signal(false);
+const agentsTab = signal<AgentsTab>("session");
 const reqSeq = new Map<string, number>();
 
 const pairingSession = signal<PairingSession | null>(null);
@@ -92,8 +111,10 @@ let countdownTimer: ReturnType<typeof setInterval> | null = null;
 let clientPollTimer: ReturnType<typeof setInterval> | null = null;
 let updatePollTimer: ReturnType<typeof setInterval> | null = null;
 let latencySpinTimer: ReturnType<typeof setTimeout> | null = null;
+let agentProbeRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let pairPollInFlight = false;
 let updatePollInFlight = false;
+let agentProbeRetryCount = 0;
 let lastRouteSyncSeq = -1;
 
 function nextSeq(slot: string): number {
@@ -123,8 +144,51 @@ function stopTimers() {
     clearTimeout(latencySpinTimer);
     latencySpinTimer = null;
   }
+  if (agentProbeRetryTimer !== null) {
+    clearTimeout(agentProbeRetryTimer);
+    agentProbeRetryTimer = null;
+  }
   pairPollInFlight = false;
   updatePollInFlight = false;
+  agentProbeRetryCount = 0;
+}
+
+function clearAgentProbeRetry() {
+  if (agentProbeRetryTimer !== null) {
+    clearTimeout(agentProbeRetryTimer);
+    agentProbeRetryTimer = null;
+  }
+}
+
+function hasUnknownAgentProbe(snapshot: HostAgentsSnapshot): boolean {
+  return (
+    snapshot.sessionAgents.some((agent) => agent.probe.status === "unknown") ||
+    snapshot.terminalAgents.some((agent) => agent.probe.status === "unknown")
+  );
+}
+
+function isOnAgentsPage(current: HostPage): boolean {
+  return (
+    current.kind === "agents" ||
+    current.kind === "sessionAgentDetail" ||
+    current.kind === "terminalAgentDetail"
+  );
+}
+
+function scheduleAgentProbeFollowUp(target: HostTarget, snapshot: HostAgentsSnapshot) {
+  if (!hasUnknownAgentProbe(snapshot)) {
+    clearAgentProbeRetry();
+    agentProbeRetryCount = 0;
+    return;
+  }
+  if (!isOnAgentsPage(page()) || agentProbeRetryCount >= 4) return;
+  clearAgentProbeRetry();
+  agentProbeRetryCount += 1;
+  agentProbeRetryTimer = setTimeout(() => {
+    agentProbeRetryTimer = null;
+    if (!isOnAgentsPage(page())) return;
+    void refreshAgents(target, true);
+  }, 600);
 }
 
 function probeLatency() {
@@ -173,6 +237,10 @@ function setHostDevices(key: string, devices: PairedDevice[]) {
 
 function setHostUpdate(key: string, snap: HostUpdateSnapshot) {
   updateByHost.set({ ...updateByHost(), [key]: snap });
+}
+
+function setHostAgents(key: string, snap: HostAgentsSnapshot) {
+  agentsByHost.set({ ...agentsByHost(), [key]: snap });
 }
 
 async function loadProfiles() {
@@ -238,6 +306,57 @@ async function refreshPairingStatus(target: HostTarget) {
   }
 }
 
+async function refreshAgents(target: HostTarget, isFollowUp = false) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  const host = findHostForTarget(workspace(), target);
+  if (!host?.connected) return;
+  if (!isFollowUp) {
+    clearAgentProbeRetry();
+    agentProbeRetryCount = 0;
+  }
+  const seq = nextSeq(`agents:${key}`);
+  try {
+    const parsed = parseHostAgentsEnvelope(await MorinoHosts.hostAgentsGet(key));
+    if (reqSeq.get(`agents:${key}`) !== seq) return;
+    if (parsed.ok && parsed.agents) {
+      setHostAgents(key, parsed.agents);
+      agentsError.set(null);
+      scheduleAgentProbeFollowUp(target, parsed.agents);
+    } else if (parsed.error) {
+      agentsError.set(parsed.error);
+    }
+  } catch {
+    // Keep cached snapshot.
+  }
+}
+
+async function mutateHostAgents(
+  target: HostTarget,
+  invoke: (key: string) => Promise<string>,
+): Promise<boolean> {
+  const key = hostKeyFor(target);
+  if (!key) return false;
+  agentSaving.set(true);
+  agentsError.set(null);
+  try {
+    const parsed = parseHostAgentsEnvelope(await invoke(key));
+    if (parsed.ok && parsed.agents) {
+      setHostAgents(key, parsed.agents);
+      agentProbeRetryCount = 0;
+      scheduleAgentProbeFollowUp(target, parsed.agents);
+      return true;
+    }
+    agentsError.set(parsed.error ?? t("navigator-agents-unavailable"));
+    return false;
+  } catch {
+    agentsError.set(t("navigator-agents-unavailable"));
+    return false;
+  } finally {
+    agentSaving.set(false);
+  }
+}
+
 async function refreshUpdateStatus(target: HostTarget) {
   const key = hostKeyFor(target);
   if (!key) return;
@@ -273,6 +392,29 @@ async function handleCheckUpdate(target: HostTarget) {
       void dispatch({ type: "ShowToast", message: parsed.error, level: "error" });
     }
   } catch {
+    void dispatch({ type: "ShowToast", message: t("navigator-host-update-failed"), level: "error" });
+  }
+}
+
+async function handleSetUpdateChannel(target: HostTarget, channel: string) {
+  const key = hostKeyFor(target);
+  if (!key) return;
+  const prev = updateByHost()[key];
+  if (prev) {
+    setHostUpdate(key, { ...prev, channel, state: { state: "checking" } });
+  }
+  try {
+    const parsed = parseHostUpdateEnvelope(await MorinoHosts.hostUpdateSetChannel(key, channel));
+    if (parsed.ok && parsed.update) {
+      setHostUpdate(key, parsed.update);
+    } else {
+      if (prev) setHostUpdate(key, prev);
+      if (parsed.error) {
+        void dispatch({ type: "ShowToast", message: parsed.error, level: "error" });
+      }
+    }
+  } catch {
+    if (prev) setHostUpdate(key, prev);
     void dispatch({ type: "ShowToast", message: t("navigator-host-update-failed"), level: "error" });
   }
 }
@@ -584,6 +726,10 @@ function isDetailSubpage(p: HostPage): boolean {
   return (
     p.kind === "devices" ||
     p.kind === "projects" ||
+    p.kind === "agents" ||
+    p.kind === "sessionAgentDetail" ||
+    p.kind === "presetDetail" ||
+    p.kind === "terminalAgentDetail" ||
     p.kind === "host_transports" ||
     p.kind === "direct_config" ||
     p.kind === "transport_entry"
@@ -617,11 +763,13 @@ export function HostManager() {
       showArchived.set(false);
       error.set(null);
       transportError.set(null);
+      agentsError.set(null);
       lastRouteSyncSeq = workspace().routeSyncSeq ?? 0;
       page.set(compact ? { kind: "list" } : { kind: "details", target: { kind: "local" } });
       void loadProfiles();
       probeLatency();
       void refreshUpdateStatus({ kind: "local" });
+      void refreshAgents({ kind: "local" });
     });
 
     stopTimers();
@@ -698,6 +846,7 @@ export function HostManager() {
     const tgt = selectedTarget();
     void refreshTransports(tgt);
     void refreshPairingStatus(tgt);
+    void refreshAgents(tgt);
   });
 
   const selectTarget = (target: HostTarget) => {
@@ -705,9 +854,12 @@ export function HostManager() {
     showArchived.set(false);
     error.set(null);
     transportError.set(null);
+    agentsError.set(null);
+    agentsTab.set("session");
     page.set({ kind: "details", target });
     probeLatency();
     void refreshUpdateStatus(target);
+    void refreshAgents(target);
   };
 
   const handleConnect = (hostKeyOrProfileId: string) => {
@@ -840,6 +992,92 @@ export function HostManager() {
     return key ? (updateByHost()[key] ?? null) : null;
   };
 
+  const currentAgents = (): HostAgentsSnapshot | null => {
+    const key = hostKeyFor(subpageTarget());
+    return key ? (agentsByHost()[key] ?? null) : null;
+  };
+
+  const handleSaveSessionAgent = async (target: HostTarget, agent: SessionAgentConfig) => {
+    const ok = await mutateHostAgents(target, (key) =>
+      MorinoHosts.hostSessionAgentUpsert(key, JSON.stringify(sessionAgentToWire(agent))),
+    );
+    if (ok) page.set({ kind: "agents", target });
+  };
+
+  const handleDeleteSessionAgent = async (target: HostTarget, id: string) => {
+    const ok = await mutateHostAgents(target, (key) => MorinoHosts.hostSessionAgentRemove(key, id));
+    if (ok) page.set({ kind: "agents", target });
+  };
+
+  const handleProbeSessionAgent = async (target: HostTarget, id: string) => {
+    await mutateHostAgents(target, (key) => MorinoHosts.hostSessionAgentProbe(key, id));
+  };
+
+  const handleSavePreset = async (target: HostTarget, preset: AgentPreset) => {
+    const ok = await mutateHostAgents(target, (key) =>
+      MorinoHosts.hostAgentPresetUpsert(key, JSON.stringify(agentPresetToWire(preset))),
+    );
+    if (ok) page.set({ kind: "agents", target });
+  };
+
+  const handleDeletePreset = async (target: HostTarget, id: string) => {
+    const ok = await mutateHostAgents(target, (key) => MorinoHosts.hostAgentPresetRemove(key, id));
+    if (ok) page.set({ kind: "agents", target });
+  };
+
+  const handleSaveTerminalAgent = async (target: HostTarget, agent: TerminalAgentConfig) => {
+    const ok = await mutateHostAgents(target, (key) =>
+      MorinoHosts.hostTerminalAgentUpsert(key, JSON.stringify(terminalAgentToWire(agent))),
+    );
+    if (ok) page.set({ kind: "agents", target });
+  };
+
+  const handleDeleteTerminalAgent = async (target: HostTarget, id: string) => {
+    const ok = await mutateHostAgents(target, (key) => MorinoHosts.hostTerminalAgentRemove(key, id));
+    if (ok) page.set({ kind: "agents", target });
+  };
+
+  const handleToggleTerminalAgent = async (
+    target: HostTarget,
+    agent: TerminalAgentConfig,
+    enabled: boolean,
+  ) => {
+    await mutateHostAgents(target, (key) =>
+      MorinoHosts.hostTerminalAgentUpsert(
+        key,
+        JSON.stringify(terminalAgentToWire({ ...agent, enabled })),
+      ),
+    );
+  };
+
+  const handleReorderTerminalAgent = async (
+    target: HostTarget,
+    agent: TerminalAgentConfig,
+    direction: -1 | 1,
+  ) => {
+    const key = hostKeyFor(target);
+    if (!key) return;
+    const snap = agentsByHost()[key];
+    if (!snap) return;
+    const sorted = snap.terminalAgents
+      .slice()
+      .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    const index = sorted.findIndex((item) => item.id === agent.id);
+    const swap = index + direction;
+    if (index < 0 || swap < 0 || swap >= sorted.length) return;
+    const ids = sorted.map((item) => item.id);
+    const moved = ids[index]!;
+    ids[index] = ids[swap]!;
+    ids[swap] = moved;
+    await mutateHostAgents(target, (nextKey) =>
+      MorinoHosts.hostTerminalAgentReorder(nextKey, JSON.stringify(ids)),
+    );
+  };
+
+  const handleProbeTerminalAgent = async (target: HostTarget, id: string) => {
+    await mutateHostAgents(target, (key) => MorinoHosts.hostTerminalAgentProbe(key, id));
+  };
+
   const currentHostSummary = () => findHostForTarget(workspace(), subpageTarget());
 
   const handleBackNavigation = () => {
@@ -848,7 +1086,19 @@ export function HostManager() {
       dismissSubdialog();
     } else if (p.kind === "direct_config" || p.kind === "transport_entry") {
       page.set({ kind: "host_transports", target: p.target });
-    } else if (p.kind === "devices" || p.kind === "projects" || p.kind === "host_transports") {
+    } else if (
+      p.kind === "sessionAgentDetail" ||
+      p.kind === "presetDetail" ||
+      p.kind === "terminalAgentDetail"
+    ) {
+      agentsError.set(null);
+      page.set({ kind: "agents", target: p.target });
+    } else if (
+      p.kind === "devices" ||
+      p.kind === "projects" ||
+      p.kind === "agents" ||
+      p.kind === "host_transports"
+    ) {
       page.set({ kind: "details", target: p.target });
     } else {
       page.set({ kind: "list" });
@@ -859,6 +1109,13 @@ export function HostManager() {
     const p = page();
     if (p.kind === "direct_config" || p.kind === "transport_entry") {
       return t("navigator-transport-channels-title");
+    }
+    if (
+      p.kind === "sessionAgentDetail" ||
+      p.kind === "presetDetail" ||
+      p.kind === "terminalAgentDetail"
+    ) {
+      return t("navigator-agents-title");
     }
     return hostDisplayName(subpageTarget());
   };
@@ -883,6 +1140,92 @@ export function HostManager() {
               }
             });
           }}
+        />
+      );
+    }
+    if (p.kind === "agents") {
+      return (
+        <AgentsHubSubpage
+          snapshot={currentAgents}
+          host={currentHostSummary}
+          tab={agentsTab}
+          setTab={(next) => agentsTab.set(next)}
+          blocked={() => busy() || agentSaving()}
+          error={agentsError}
+          onAddSessionAgent={() => {
+            agentsError.set(null);
+            agentsTab.set("session");
+            page.set({ kind: "sessionAgentDetail", target: p.target, agentId: null });
+          }}
+          onOpenSessionAgent={(id) => {
+            agentsError.set(null);
+            agentsTab.set("session");
+            page.set({ kind: "sessionAgentDetail", target: p.target, agentId: id });
+          }}
+          onAddPreset={() => {
+            agentsError.set(null);
+            agentsTab.set("presets");
+            page.set({ kind: "presetDetail", target: p.target, presetId: null });
+          }}
+          onOpenPreset={(id) => {
+            agentsError.set(null);
+            agentsTab.set("presets");
+            page.set({ kind: "presetDetail", target: p.target, presetId: id });
+          }}
+          onAddTerminalAgent={() => {
+            agentsError.set(null);
+            agentsTab.set("terminal");
+            page.set({ kind: "terminalAgentDetail", target: p.target, agentId: null });
+          }}
+          onOpenTerminalAgent={(id) => {
+            agentsError.set(null);
+            agentsTab.set("terminal");
+            page.set({ kind: "terminalAgentDetail", target: p.target, agentId: id });
+          }}
+          onToggleTerminalAgent={(agent, enabled) =>
+            void handleToggleTerminalAgent(p.target, agent, enabled)
+          }
+          onReorderTerminalAgent={(agent, direction) =>
+            void handleReorderTerminalAgent(p.target, agent, direction)
+          }
+        />
+      );
+    }
+    if (p.kind === "sessionAgentDetail") {
+      return (
+        <SessionAgentDetailSubpage
+          snapshot={currentAgents}
+          agentId={() => p.agentId}
+          saving={agentSaving}
+          error={agentsError}
+          onSave={(agent) => void handleSaveSessionAgent(p.target, agent)}
+          onDelete={(id) => void handleDeleteSessionAgent(p.target, id)}
+          onProbe={(id) => void handleProbeSessionAgent(p.target, id)}
+        />
+      );
+    }
+    if (p.kind === "presetDetail") {
+      return (
+        <AgentPresetDetailSubpage
+          snapshot={currentAgents}
+          presetId={() => p.presetId}
+          saving={agentSaving}
+          error={agentsError}
+          onSave={(preset) => void handleSavePreset(p.target, preset)}
+          onDelete={(id) => void handleDeletePreset(p.target, id)}
+        />
+      );
+    }
+    if (p.kind === "terminalAgentDetail") {
+      return (
+        <TerminalAgentDetailSubpage
+          snapshot={currentAgents}
+          agentId={() => p.agentId}
+          saving={agentSaving}
+          error={agentsError}
+          onSave={(agent) => void handleSaveTerminalAgent(p.target, agent)}
+          onDelete={(id) => void handleDeleteTerminalAgent(p.target, id)}
+          onProbe={(id) => void handleProbeTerminalAgent(p.target, id)}
         />
       );
     }
@@ -985,7 +1328,14 @@ export function HostManager() {
           showArchived.set(false);
           page.set({ kind: "projects", target: tgt });
         }}
+        onOpenAgents={(tgt) => {
+          agentsError.set(null);
+          agentsTab.set("session");
+          void refreshAgents(tgt);
+          page.set({ kind: "agents", target: tgt });
+        }}
         onCheckUpdate={(tgt) => void handleCheckUpdate(tgt)}
+        onSetUpdateChannel={(tgt, channel) => void handleSetUpdateChannel(tgt, channel)}
         onOpenUpgrade={(tgt, targetVersion) => {
           error.set(null);
           page.set({ kind: "upgradeHost", target: tgt, targetVersion });
@@ -1130,6 +1480,7 @@ export function HostManager() {
           hostName={hostDisplayName(p.target)}
           currentVersion={upd?.currentVersion || host?.appVersion || ""}
           targetVersion={p.targetVersion}
+          channel={upd?.channel || host?.updateChannel || "stable"}
           installMode={upd?.installMode || host?.installMode || "external"}
           canUpgrade={upd?.canUpgrade ?? host?.canUpgrade === true}
           isRemote={p.target.kind === "remote"}

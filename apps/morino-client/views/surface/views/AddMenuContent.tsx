@@ -38,11 +38,7 @@ export function AddMenuContent(props: {
   disabled?: () => boolean;
 }) {
   const primary = computed(() => props.entries().filter((item) => item.section === "primary"));
-  const profiles = computed(() =>
-    props.entries().filter(
-      (item) => item.section === "profile" && !(item.id === "terminal-profiles" && item.disabled),
-    ),
-  );
+  const profiles = computed(() => props.entries().filter((item) => item.section === "profile"));
   const agents = computed(() => props.entries().filter((item) => item.section === "agent"));
 
   const renderItem = (item: () => AddMenuItem) => (
@@ -72,7 +68,7 @@ export function AddMenuContent(props: {
       <Each of={primary()} key={(item) => item.id}>{(item) => renderItem(item)}</Each>
       <If when={profiles().length > 0}>
         <MenuSeparator class={MENU_SEPARATOR_CLASS} />
-        <MenuSectionHeader label={t("shell-terminal-profiles")} />
+        <MenuSectionHeader label={t("shell-session-presets")} />
         <Each of={profiles()} key={(item) => item.id}>{(item) => renderItem(item)}</Each>
       </If>
       <If when={agents().length > 0}>
@@ -93,11 +89,7 @@ export function AddMenuSheetContent(props: {
   onSelect?: () => void;
 }) {
   const primary = computed(() => props.entries().filter((item) => item.section === "primary"));
-  const profiles = computed(() =>
-    props.entries().filter(
-      (item) => item.section === "profile" && !(item.id === "terminal-profiles" && item.disabled),
-    ),
-  );
+  const profiles = computed(() => props.entries().filter((item) => item.section === "profile"));
   const agents = computed(() => props.entries().filter((item) => item.section === "agent"));
 
   const renderItem = (item: () => AddMenuItem) => (
@@ -130,7 +122,7 @@ export function AddMenuSheetContent(props: {
       <Each of={primary()} key={(item) => item.id}>{(item) => renderItem(item)}</Each>
       <If when={profiles().length > 0}>
         <View class="my-1.5 mx-2 h-px bg-border/45" />
-        <MenuSectionHeader label={t("shell-terminal-profiles")} />
+        <MenuSectionHeader label={t("shell-session-presets")} />
         <Each of={profiles()} key={(item) => item.id}>{(item) => renderItem(item)}</Each>
       </If>
       <If when={agents().length > 0}>

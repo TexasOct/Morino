@@ -6,7 +6,6 @@ import filesPlugin from "@morino/plugin-files";
 import gitPlugin from "@morino/plugin-git";
 import sessionsPlugin from "@morino/plugin-sessions";
 import terminalPlugin from "@morino/plugin-terminal";
-import samplePureTsxPlugin from "@morino/plugin-pure-tsx";
 
 export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
   {
@@ -173,63 +172,5 @@ export const BUILTIN_CLIENT_PLUGINS: readonly ClientPluginManifestEntry[] = [
     ],
     drawers: [],
     ui: terminalPlugin,
-  },
-  {
-    id: "rust-demo",
-    name: "Rust Demo Plugin",
-    kind: "rust",
-    devOnly: true,
-    capabilities: ["rust-only-plugin", "status-command"],
-    panels: [
-      {
-        kind: "rust-demo",
-        surfaceKind: "rust-demo",
-        slot: "tiling",
-        mountMode: "inline",
-        persisted: true,
-        requiresBackend: true,
-        occludesNative: false,
-        primaryCandidate: false,
-        singleton: true,
-        listedInSidebar: false,
-        closeOrderWeight: 50,
-        headerDivider: "hairline",
-        dragPolicy: "movable",
-        minWidth: 320,
-        minHeight: 180,
-        icon: "terminal",
-      },
-    ],
-    drawers: [],
-    ui: null,
-  },
-  {
-    id: "sample-pure-tsx",
-    name: "Pure TSX Notes",
-    kind: "tsx",
-    devOnly: true,
-    capabilities: [],
-    panels: [
-      {
-        kind: "sample-notes",
-        surfaceKind: "sample-notes",
-        slot: "tiling",
-        mountMode: "inline",
-        persisted: true,
-        requiresBackend: false,
-        occludesNative: false,
-        primaryCandidate: false,
-        singleton: false,
-        listedInSidebar: false,
-        closeOrderWeight: 50,
-        headerDivider: "hairline",
-        dragPolicy: "movable",
-        minWidth: 320,
-        minHeight: 180,
-        icon: "info-circle",
-      },
-    ],
-    drawers: [],
-    ui: samplePureTsxPlugin,
   },
 ];

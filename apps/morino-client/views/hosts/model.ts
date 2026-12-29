@@ -262,6 +262,81 @@ export interface HostUpdateEnvelope {
   update: HostUpdateSnapshot | null;
 }
 
+export type AgentProbeStatus = "unknown" | "ready" | "unavailable";
+
+export interface AgentProbe {
+  status: AgentProbeStatus;
+  version: string | null;
+  resolvedPath: string | null;
+  error: string | null;
+}
+
+export interface AgentEnvEntry {
+  key: string;
+  value: string;
+}
+
+export type SessionAgentKind = "builtin" | "custom_acp";
+
+export interface SessionAgentConfig {
+  id: string;
+  label: string;
+  kind: SessionAgentKind;
+  protocol: string;
+  enabled: boolean;
+  executable: string;
+  args: string[];
+  env: AgentEnvEntry[];
+  supportsSystemPrompt: boolean;
+  defaultBin: string;
+  envVar: string | null;
+  probe: AgentProbe;
+}
+
+export interface AgentPreset {
+  id: string;
+  name: string;
+  agent: string;
+  model: string;
+  thinking: string;
+  mode: string;
+  systemPrompt: string;
+  whenToUse: string;
+  isDefault: boolean;
+}
+
+export type TerminalAgentKind = "builtin" | "custom";
+
+export interface TerminalAgentConfig {
+  id: string;
+  label: string;
+  kind: TerminalAgentKind;
+  enabled: boolean;
+  executable: string;
+  args: string[];
+  env: AgentEnvEntry[];
+  defaultBin: string;
+  envVar: string | null;
+  exactResume: boolean;
+  order: number;
+  probe: AgentProbe;
+}
+
+export interface HostAgentsSnapshot {
+  schema: number;
+  sessionAgents: SessionAgentConfig[];
+  presets: AgentPreset[];
+  terminalAgents: TerminalAgentConfig[];
+}
+
+export interface HostAgentsEnvelope {
+  ok: boolean;
+  error: string | null;
+  agents: HostAgentsSnapshot | null;
+}
+
+export type AgentsTab = "session" | "presets" | "terminal";
+
 export interface PairingStatus {
   active: PairingSession | null;
   pending: PendingPair | null;
@@ -360,6 +435,18 @@ export function installModeLabel(mode: string | null | undefined): string {
     default:
       return "External";
   }
+}
+
+export function normalizeVersionLabel(raw: string | null | undefined): string {
+  if (!raw) return "—";
+  return raw.startsWith("v") ? raw : `v${raw}`;
+}
+
+/** Keeps compact upgrade pills readable by collapsing `-nightly.<digits>` to `-nightly`. */
+export function shortenUpdateVersion(version: string, compact: boolean): string {
+  const raw = version.trim().replace(/^v/, "");
+  if (!compact) return raw;
+  return raw.replace(/-nightly\.\d+(?:\.\d+)*$/, "-nightly");
 }
 
 export function hostMenuEntries(snapshot: WorkspaceBridgeSnapshot): HostMenuEntry[] {
@@ -660,6 +747,325 @@ export function parseHostUpdateEnvelope(raw: string): HostUpdateEnvelope {
   }
 }
 
+function emptyProbe(): AgentProbe {
+  return { status: "unknown", version: null, resolvedPath: null, error: null };
+}
+
+function parseAgentProbe(raw: unknown): AgentProbe {
+  if (typeof raw !== "object" || raw === null) return emptyProbe();
+  const data = raw as Record<string, unknown>;
+  const statusRaw = asString(data.status);
+  const status: AgentProbeStatus =
+    statusRaw === "ready" || statusRaw === "unavailable" ? statusRaw : "unknown";
+  return {
+    status,
+    version: asString(data.version),
+    resolvedPath: asString(data.resolved_path ?? data.resolvedPath),
+    error: asString(data.error),
+  };
+}
+
+function parseEnvEntries(raw: unknown): AgentEnvEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const entry = item as Record<string, unknown>;
+    const key = asString(entry.key);
+    if (key === null) return [];
+    return [{ key, value: asString(entry.value) ?? "" }];
+  });
+}
+
+function parseStringList(raw: unknown): string[] {
+  return Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function parseSessionAgentConfig(raw: unknown): SessionAgentConfig | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const id = asString(data.id);
+  if (!id) return null;
+  const kindRaw = asString(data.kind);
+  const kind: SessionAgentKind = kindRaw === "custom_acp" ? "custom_acp" : "builtin";
+  return {
+    id,
+    label: asString(data.label) ?? id,
+    kind,
+    protocol: asString(data.protocol) ?? (kind === "custom_acp" ? "acp" : "custom"),
+    enabled: data.enabled !== false,
+    executable: asString(data.executable) ?? "",
+    args: parseStringList(data.args),
+    env: parseEnvEntries(data.env),
+    supportsSystemPrompt: data.supports_system_prompt === true || data.supportsSystemPrompt === true,
+    defaultBin: asString(data.default_bin ?? data.defaultBin) ?? "",
+    envVar: asString(data.env_var ?? data.envVar),
+    probe: parseAgentProbe(data.probe),
+  };
+}
+
+function parseAgentPreset(raw: unknown): AgentPreset | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const id = asString(data.id);
+  if (!id) return null;
+  return {
+    id,
+    name: asString(data.name) ?? id,
+    agent: asString(data.agent) ?? "",
+    model: asString(data.model) ?? "",
+    thinking: asString(data.thinking) ?? "",
+    mode: asString(data.mode) ?? "",
+    systemPrompt: asString(data.system_prompt ?? data.systemPrompt) ?? "",
+    whenToUse: asString(data.when_to_use ?? data.whenToUse) ?? "",
+    isDefault: data.is_default === true || data.isDefault === true,
+  };
+}
+
+function parseTerminalAgentConfig(raw: unknown): TerminalAgentConfig | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const id = asString(data.id);
+  if (!id) return null;
+  const kind: TerminalAgentKind = asString(data.kind) === "custom" ? "custom" : "builtin";
+  return {
+    id,
+    label: asString(data.label) ?? id,
+    kind,
+    enabled: data.enabled !== false,
+    executable: asString(data.executable) ?? "",
+    args: parseStringList(data.args),
+    env: parseEnvEntries(data.env),
+    defaultBin: asString(data.default_bin ?? data.defaultBin) ?? "",
+    envVar: asString(data.env_var ?? data.envVar),
+    exactResume: data.exact_resume === true || data.exactResume === true,
+    order: typeof data.order === "number" ? data.order : 0,
+    probe: parseAgentProbe(data.probe),
+  };
+}
+
+export function parseHostAgentsSnapshot(raw: unknown): HostAgentsSnapshot | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const sessionAgents = Array.isArray(data.session_agents ?? data.sessionAgents)
+    ? ((data.session_agents ?? data.sessionAgents) as unknown[]).flatMap((item) => {
+        const parsed = parseSessionAgentConfig(item);
+        return parsed ? [parsed] : [];
+      })
+    : [];
+  const presets = Array.isArray(data.presets)
+    ? data.presets.flatMap((item) => {
+        const parsed = parseAgentPreset(item);
+        return parsed ? [parsed] : [];
+      })
+    : [];
+  const terminalAgents = Array.isArray(data.terminal_agents ?? data.terminalAgents)
+    ? ((data.terminal_agents ?? data.terminalAgents) as unknown[]).flatMap((item) => {
+        const parsed = parseTerminalAgentConfig(item);
+        return parsed ? [parsed] : [];
+      })
+    : [];
+  return {
+    schema: typeof data.schema === "number" ? data.schema : 0,
+    sessionAgents,
+    presets,
+    terminalAgents,
+  };
+}
+
+export function parseHostAgentsEnvelope(raw: string): HostAgentsEnvelope {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") {
+      return { ok: false, error: "Invalid agents response", agents: null };
+    }
+    return {
+      ok: parsed.ok === true,
+      error: asString(parsed.error),
+      agents: parseHostAgentsSnapshot(parsed.agents),
+    };
+  } catch {
+    return { ok: false, error: "Invalid agents response", agents: null };
+  }
+}
+
+function envToWire(entries: AgentEnvEntry[]): Array<{ key: string; value: string }> {
+  return entries
+    .filter((entry) => entry.key.trim().length > 0)
+    .map((entry) => ({ key: entry.key.trim(), value: entry.value }));
+}
+
+export function sessionAgentToWire(agent: SessionAgentConfig): Record<string, unknown> {
+  return {
+    id: agent.id.trim(),
+    label: agent.label.trim(),
+    kind: agent.kind,
+    protocol: agent.protocol,
+    enabled: agent.enabled,
+    executable: agent.executable.trim(),
+    args: agent.args,
+    env: envToWire(agent.env),
+    supports_system_prompt: agent.supportsSystemPrompt,
+    default_bin: agent.defaultBin,
+    env_var: agent.envVar && agent.envVar.trim().length > 0 ? agent.envVar.trim() : null,
+    probe: { status: agent.probe.status },
+  };
+}
+
+export function agentPresetToWire(preset: AgentPreset): Record<string, unknown> {
+  return {
+    id: preset.id.trim(),
+    name: preset.name.trim(),
+    agent: preset.agent.trim(),
+    model: preset.model.trim(),
+    thinking: preset.thinking.trim(),
+    mode: preset.mode.trim(),
+    system_prompt: preset.systemPrompt,
+    when_to_use: preset.whenToUse.trim(),
+    is_default: preset.isDefault,
+  };
+}
+
+export function terminalAgentToWire(agent: TerminalAgentConfig): Record<string, unknown> {
+  return {
+    id: agent.id.trim(),
+    label: agent.label.trim(),
+    kind: agent.kind,
+    enabled: agent.enabled,
+    executable: agent.executable.trim(),
+    args: agent.args,
+    env: envToWire(agent.env),
+    default_bin: agent.defaultBin,
+    env_var: agent.envVar && agent.envVar.trim().length > 0 ? agent.envVar.trim() : null,
+    exact_resume: agent.exactResume,
+    order: agent.order,
+    probe: { status: agent.probe.status },
+  };
+}
+
+export function newSessionAgentDraft(): SessionAgentConfig {
+  return {
+    id: "",
+    label: "",
+    kind: "custom_acp",
+    protocol: "acp",
+    enabled: true,
+    executable: "",
+    args: [],
+    env: [],
+    supportsSystemPrompt: false,
+    defaultBin: "",
+    envVar: null,
+    probe: emptyProbe(),
+  };
+}
+
+export function newAgentPresetDraft(agent = ""): AgentPreset {
+  return {
+    id: "",
+    name: "",
+    agent,
+    model: "",
+    thinking: "",
+    mode: "",
+    systemPrompt: "",
+    whenToUse: "",
+    isDefault: false,
+  };
+}
+
+export function newTerminalAgentDraft(): TerminalAgentConfig {
+  return {
+    id: "",
+    label: "",
+    kind: "custom",
+    enabled: true,
+    executable: "",
+    args: [],
+    env: [],
+    defaultBin: "",
+    envVar: null,
+    exactResume: false,
+    order: 0,
+    probe: emptyProbe(),
+  };
+}
+
+export function formatArgsText(args: string[]): string {
+  return args.join("\n");
+}
+
+export function parseArgsText(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+export function formatArgsLine(args: string[]): string {
+  return args
+    .map((arg) =>
+      /[\s"'\\]/.test(arg) || arg.length === 0
+        ? `"${arg.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+        : arg,
+    )
+    .join(" ");
+}
+
+export function parseArgsLine(text: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      } else if (quote === '"' && ch === "\\" && i + 1 < text.length) {
+        i += 1;
+        current += text[i]!;
+      } else {
+        current += ch;
+      }
+      inToken = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 1;
+      current += text[i]!;
+      inToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (inToken) {
+        args.push(current);
+        current = "";
+        inToken = false;
+      }
+      continue;
+    }
+    current += ch;
+    inToken = true;
+  }
+  if (inToken) {
+    args.push(current);
+  }
+  return args;
+}
+
+export function compactProbeVersion(version: string | null | undefined): string | null {
+  const trimmed = version?.trim();
+  if (!trimmed) return null;
+  return trimmed.length > 36 ? `${trimmed.slice(0, 35)}…` : trimmed;
+}
+
 export function parsePairingStatus(raw: unknown): PairingStatus | null {
   if (typeof raw !== "object" || raw === null) return null;
   const data = raw as Record<string, unknown>;
@@ -817,6 +1223,10 @@ export interface ClientPairingSnapshot {
 export type HostPage =
   | { kind: "list" }
   | { kind: "details"; target: HostTarget }
+  | { kind: "agents"; target: HostTarget }
+  | { kind: "sessionAgentDetail"; target: HostTarget; agentId: string | null }
+  | { kind: "presetDetail"; target: HostTarget; presetId: string | null }
+  | { kind: "terminalAgentDetail"; target: HostTarget; agentId: string | null }
   | { kind: "host_transports"; target: HostTarget }
   | { kind: "direct_config"; target: HostTarget }
   | { kind: "transport_entry"; target: HostTarget; endpointId: string }

@@ -13,9 +13,20 @@ use morino_api::{BackendError, BackendId, ErrorCode, ServiceId};
 use morino_transport::remote_tls::{ClientKeyPair, connect_pairing_with_relays, parse_pin_hex};
 use morino_ui_core::ipc::request::{RequestError, Requests};
 use morino_wire::{
+    host_agents::{
+        OPERATION_HOST_AGENT_PRESET_REMOVE, OPERATION_HOST_AGENT_PRESET_UPSERT,
+        OPERATION_HOST_AGENTS_GET, OPERATION_HOST_SESSION_AGENT_PROBE,
+        OPERATION_HOST_SESSION_AGENT_REMOVE, OPERATION_HOST_SESSION_AGENT_UPSERT,
+        OPERATION_HOST_TERMINAL_AGENT_PROBE, OPERATION_HOST_TERMINAL_AGENT_REMOVE,
+        OPERATION_HOST_TERMINAL_AGENT_REORDER, OPERATION_HOST_TERMINAL_AGENT_UPSERT,
+        WireHostAgentIdRequest, WireHostAgentPresetUpsertRequest, WireHostAgentsServiceRequest,
+        WireHostAgentsSnapshot, WireHostSessionAgentUpsertRequest,
+        WireHostTerminalAgentReorderRequest, WireHostTerminalAgentUpsertRequest,
+    },
     host_update::{
-        OPERATION_HOST_UPDATE_APPLY, OPERATION_HOST_UPDATE_CHECK, OPERATION_HOST_UPDATE_STATUS,
-        WireHostUpdateApplyRequest, WireHostUpdateSnapshot,
+        OPERATION_HOST_UPDATE_APPLY, OPERATION_HOST_UPDATE_CHECK,
+        OPERATION_HOST_UPDATE_SET_CHANNEL, OPERATION_HOST_UPDATE_STATUS,
+        WireHostUpdateApplyRequest, WireHostUpdateSetChannelRequest, WireHostUpdateSnapshot,
     },
     pairing::{
         OPERATION_DEVICE_ROUTES_GET, OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL,
@@ -68,6 +79,13 @@ fn service_request(
             service: service.into(),
         })?,
     )
+}
+
+fn parse_agents_snapshot(raw: Value) -> Result<WireHostAgentsSnapshot, RemoteError> {
+    let snapshot: WireHostAgentsSnapshot = serde_json::from_value(raw)
+        .map_err(|error| RemoteError::from(RequestError::from(error)))?;
+    require_schema(snapshot.schema).map_err(RemoteError::from)?;
+    Ok(snapshot)
 }
 
 impl ClientControl {
@@ -302,6 +320,157 @@ impl ClientControl {
         )?;
         require_schema(snapshot.schema)?;
         Ok(snapshot)
+    }
+
+    pub fn host_update_set_channel(
+        &self,
+        service: &ServiceId,
+        mut req: WireHostUpdateSetChannelRequest,
+    ) -> Result<WireHostUpdateSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let snapshot: WireHostUpdateSnapshot = lane.requests.call(
+            OPERATION_HOST_UPDATE_SET_CHANNEL,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        require_schema(snapshot.schema)?;
+        Ok(snapshot)
+    }
+
+    pub fn host_agents_get(
+        &self,
+        service: &ServiceId,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        let request = WireHostAgentsServiceRequest {
+            schema: lane.schema(),
+            service: service.into(),
+        };
+        let raw = lane.requests.call(
+            OPERATION_HOST_AGENTS_GET,
+            serde_json::to_value(request).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        parse_agents_snapshot(raw)
+    }
+
+    pub fn host_session_agent_upsert(
+        &self,
+        service: &ServiceId,
+        mut req: WireHostSessionAgentUpsertRequest,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let raw = lane.requests.call(
+            OPERATION_HOST_SESSION_AGENT_UPSERT,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        parse_agents_snapshot(raw)
+    }
+
+    pub fn host_session_agent_remove(
+        &self,
+        service: &ServiceId,
+        id: String,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        self.agents_id_request(service, OPERATION_HOST_SESSION_AGENT_REMOVE, id)
+    }
+
+    pub fn host_session_agent_probe(
+        &self,
+        service: &ServiceId,
+        id: String,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        self.agents_id_request(service, OPERATION_HOST_SESSION_AGENT_PROBE, id)
+    }
+
+    pub fn host_agent_preset_upsert(
+        &self,
+        service: &ServiceId,
+        mut req: WireHostAgentPresetUpsertRequest,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let raw = lane.requests.call(
+            OPERATION_HOST_AGENT_PRESET_UPSERT,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        parse_agents_snapshot(raw)
+    }
+
+    pub fn host_agent_preset_remove(
+        &self,
+        service: &ServiceId,
+        id: String,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        self.agents_id_request(service, OPERATION_HOST_AGENT_PRESET_REMOVE, id)
+    }
+
+    pub fn host_terminal_agent_upsert(
+        &self,
+        service: &ServiceId,
+        mut req: WireHostTerminalAgentUpsertRequest,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let raw = lane.requests.call(
+            OPERATION_HOST_TERMINAL_AGENT_UPSERT,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        parse_agents_snapshot(raw)
+    }
+
+    pub fn host_terminal_agent_remove(
+        &self,
+        service: &ServiceId,
+        id: String,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        self.agents_id_request(service, OPERATION_HOST_TERMINAL_AGENT_REMOVE, id)
+    }
+
+    pub fn host_terminal_agent_reorder(
+        &self,
+        service: &ServiceId,
+        mut req: WireHostTerminalAgentReorderRequest,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let raw = lane.requests.call(
+            OPERATION_HOST_TERMINAL_AGENT_REORDER,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        parse_agents_snapshot(raw)
+    }
+
+    pub fn host_terminal_agent_probe(
+        &self,
+        service: &ServiceId,
+        id: String,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        self.agents_id_request(service, OPERATION_HOST_TERMINAL_AGENT_PROBE, id)
+    }
+
+    fn agents_id_request(
+        &self,
+        service: &ServiceId,
+        operation: &str,
+        id: String,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        let request = WireHostAgentIdRequest {
+            schema: lane.schema(),
+            service: service.into(),
+            id,
+        };
+        let raw = lane.requests.call(
+            operation,
+            serde_json::to_value(request).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        parse_agents_snapshot(raw)
     }
 
     pub(crate) fn observe_device_routes(

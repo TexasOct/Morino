@@ -1,4 +1,4 @@
-import { Badge, GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { Badge, GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, SegmentedControl, Spinner, TYPE } from "@morino/kit";
 import { Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -11,6 +11,8 @@ import {
   latencyTone,
   latencyToneTextClass,
   latencyToneToken,
+  normalizeVersionLabel,
+  shortenUpdateVersion,
   type HostTarget,
   type HostUpdateSnapshot,
   type PairReturn,
@@ -18,7 +20,7 @@ import {
 } from "@/hosts/model";
 
 function NavRow(props: {
-  icon: "settings-2" | "link" | "folder";
+  icon: "settings-2" | "link" | "folder" | "layers";
   testID: string;
   label: string;
   showAuthBadge?: boolean;
@@ -108,13 +110,14 @@ function VersionControl(props: {
   onCheckUpdate: () => void;
   onOpenUpgrade: (targetVersion: string) => void;
 }) {
-  const versionText = () => {
-    const raw = props.update()?.currentVersion || props.host()?.appVersion || "";
-    if (!raw) return "—";
-    return raw.startsWith("v") ? raw : `v${raw}`;
-  };
   const state = () => props.update()?.state ?? { state: "idle" as const };
   const canUpgrade = () => props.update()?.canUpgrade ?? props.host()?.canUpgrade === true;
+  const pillVersion = () => {
+    const s = state();
+    return s.state === "available"
+      ? shortenUpdateVersion(s.latestVersion, isCompactLayout())
+      : "";
+  };
   const downloadPct = () => {
     const s = state();
     if (s.state !== "downloading") return 0;
@@ -124,18 +127,6 @@ function VersionControl(props: {
 
   return (
     <View class="flex-row flex-none items-center gap-2">
-      <If when={state().state !== "downloading"}>
-        <Text
-          class={`${TYPE.small} font-mono text-muted-foreground`}
-          style={{
-            fontVariant: ["tabular-nums"],
-            fontFamily: "var(--font-terminal, var(--font-mono, monospace))",
-          }}
-        >
-          {versionText()}
-        </Text>
-      </If>
-
       <If when={props.connected()}>
         <If when={state().state === "checking"}>
           <View class="flex-row items-center gap-1.5">
@@ -194,7 +185,7 @@ function VersionControl(props: {
               >
                 <Icon name="arrow-up" size={10} tintColor={token("muted-foreground")} />
                 <Text class={`${TYPE.caption} font-mono text-muted-foreground`}>
-                  {`v${state().state === "available" ? (state() as { latestVersion: string }).latestVersion : ""}`}
+                  {`v${pillVersion()}`}
                 </Text>
               </BaseButton>
             }
@@ -210,12 +201,19 @@ function VersionControl(props: {
             >
               <Icon name="arrow-up" size={11} tintColor={token("primary-foreground")} />
               <Text class={`${TYPE.secondary} font-medium text-primary-foreground`}>
-                {t("navigator-host-update-available", {
-                  version: state().state === "available" ? (state() as { latestVersion: string }).latestVersion : "",
-                })}
+                {t("navigator-host-update-available", { version: pillVersion() })}
               </Text>
             </BaseButton>
           </If>
+        </If>
+
+        <If when={state().state === "up_to_date"}>
+          <Text
+            class={`${TYPE.secondary} text-muted-foreground`}
+            style={{ numberOfLines: 1 }}
+          >
+            {t("navigator-host-update-up-to-date")}
+          </Text>
         </If>
 
         <If
@@ -256,7 +254,9 @@ export function HostDetails(props: {
   onOpenTransports: (target: HostTarget) => void;
   onOpenDevices: (target: HostTarget) => void;
   onOpenProjects: (target: HostTarget) => void;
+  onOpenAgents: (target: HostTarget) => void;
   onCheckUpdate: (target: HostTarget) => void;
+  onSetUpdateChannel: (target: HostTarget, channel: string) => void;
   onOpenUpgrade: (target: HostTarget, targetVersion: string) => void;
   onConnect: (hostKeyOrProfileId: string) => void;
   onEditHost: (target: HostTarget, profile: ProfileEntry | null) => void;
@@ -283,6 +283,22 @@ export function HostDetails(props: {
   const status = () => hostStatusPill(host());
   const latTone = () => latencyTone(host()?.latencyMs);
   const upstreamBlocked = () => Boolean(host()?.upstreamAuthEndpointId);
+  const versionText = () =>
+    normalizeVersionLabel(props.update()?.currentVersion || host()?.appVersion || "");
+  const updateBusy = () => {
+    const state = props.update()?.state.state;
+    return (
+      state === "checking" ||
+      state === "downloading" ||
+      state === "installing" ||
+      state === "restarting"
+    );
+  };
+  const updateChannel = () =>
+    (props.update()?.channel || host()?.updateChannel || "stable").toLowerCase() === "nightly"
+      ? "nightly"
+      : "stable";
+  const channelDisabled = () => !connected() || props.blocked() || updateBusy();
 
   return (
     <View class="flex-col w-full gap-4">
@@ -433,14 +449,39 @@ export function HostDetails(props: {
           onPress={() => props.onOpenProjects(props.target())}
         />
         <View class="h-px w-full bg-border/35" />
+        <NavRow
+          icon="layers"
+          testID="host-detail-agents"
+          label={t("navigator-agents-title")}
+          disabled={props.blocked() || !connected()}
+          onPress={() => props.onOpenAgents(props.target())}
+        />
+        <View class="h-px w-full bg-border/35" />
         <View
           testID="host-detail-version"
           class={`flex-row w-full items-center gap-2.5 px-4 py-2.5 ${isCompactLayout() ? "min-h-[48px]" : "min-h-[44px]"}`}
         >
           <Icon name="tag" size={14} tintColor={token("icon")} />
-          <Text class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground`} style={{ numberOfLines: 1 }}>
-            {t("navigator-host-version")}
-          </Text>
+          <View class="flex-col flex-1 min-w-0 gap-0.5">
+            <Text
+              class={`${TYPE.workspace} font-medium text-foreground whitespace-nowrap`}
+              style={{ numberOfLines: 1 }}
+            >
+              {t("navigator-host-version")}
+            </Text>
+            <Text
+              testID="host-detail-version-value"
+              accessibilityLabel={versionText()}
+              class={`${TYPE.caption} font-mono text-muted-foreground`}
+              style={{
+                fontVariant: ["tabular-nums"],
+                fontFamily: "var(--font-terminal, var(--font-mono, monospace))",
+                numberOfLines: 1,
+              }}
+            >
+              {versionText()}
+            </Text>
+          </View>
           <VersionControl
             host={host}
             update={props.update}
@@ -448,6 +489,41 @@ export function HostDetails(props: {
             blocked={props.blocked}
             onCheckUpdate={() => props.onCheckUpdate(props.target())}
             onOpenUpgrade={(ver) => props.onOpenUpgrade(props.target(), ver)}
+          />
+        </View>
+        <View class="h-px w-full bg-border/35" />
+        <View
+          testID="host-detail-update-channel"
+          class={`flex-row w-full items-center gap-2.5 px-4 py-2.5 ${isCompactLayout() ? "min-h-[48px]" : "min-h-[44px]"}`}
+        >
+          <Icon name="replace" size={14} tintColor={token("icon")} />
+          <Text
+            class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground whitespace-nowrap`}
+            style={{ numberOfLines: 1 }}
+          >
+            {t("navigator-host-update-channel")}
+          </Text>
+          <SegmentedControl
+            class={isCompactLayout() ? "w-[176px]" : "w-[164px]"}
+            items={[
+              {
+                value: "stable",
+                label: t("navigator-host-update-channel-stable"),
+                icon: "circle-check",
+                testID: "host-update-channel-stable",
+              },
+              {
+                value: "nightly",
+                label: t("navigator-host-update-channel-nightly"),
+                icon: "moon",
+                testID: "host-update-channel-nightly",
+              },
+            ]}
+            value={updateChannel}
+            onChange={(next) => {
+              if (!channelDisabled()) props.onSetUpdateChannel(props.target(), next);
+            }}
+            disabled={channelDisabled}
           />
         </View>
       </View>

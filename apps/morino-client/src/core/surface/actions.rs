@@ -35,7 +35,7 @@ impl SurfaceCore {
                 state
                     .add_menu_entries()
                     .into_iter()
-                    .find(|(entry_kind, entry)| *entry_kind == kind && entry.id == id)
+                    .find(|(entry_kind, entry)| *entry_kind == kind && entry.id.as_ref() == id)
                     .filter(|(_, entry)| !entry.disabled)
                     .and_then(|(entry_kind, entry)| {
                         let provider = state.registry().provider(entry_kind)?;
@@ -43,9 +43,9 @@ impl SurfaceCore {
                     })
             })
         });
-        if let Some((provider, static_id, host)) = target {
+        if let Some((provider, entry_id, host)) = target {
             untracked(|| {
-                provider.invoke_add_menu(static_id, placement, host);
+                provider.invoke_add_menu(entry_id.as_ref(), placement, host);
             });
         }
         owner.dispose();

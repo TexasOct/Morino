@@ -395,7 +395,7 @@ mod tests {
         ) -> Vec<morino_ui_surface::plugin::AddMenuEntry> {
             vec![
                 morino_ui_surface::plugin::AddMenuEntry {
-                    id: "new-item",
+                    id: "new-item".into(),
                     section: morino_ui_surface::plugin::AddMenuSection::Primary,
                     order: 1,
                     icon: morino_ui_surface::plugin::AddMenuIcon::Named("plus"),
@@ -403,7 +403,7 @@ mod tests {
                     disabled: false,
                 },
                 morino_ui_surface::plugin::AddMenuEntry {
-                    id: "brand-item",
+                    id: "brand-item".into(),
                     section: morino_ui_surface::plugin::AddMenuSection::Agent,
                     order: 2,
                     icon: morino_ui_surface::plugin::AddMenuIcon::Element(Box::new(
@@ -417,7 +417,7 @@ mod tests {
 
         fn invoke_add_menu(
             &self,
-            id: &'static str,
+            id: &str,
             _placement: morino_ui_surface::plugin::PlacementHint,
             _host: HostBridge,
         ) {

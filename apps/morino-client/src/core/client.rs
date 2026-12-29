@@ -26,7 +26,7 @@ use morino_ui_kit::{
 use morino_ui_settings::{surface::SettingsPlugin, view::panel::SettingsPanel};
 use morino_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
-    plugin::{HostSnapshot, LinkPhase, PluginRegistry, start_workers},
+    plugin::{HostAgentsCache, HostSnapshot, LinkPhase, PluginRegistry, start_workers},
 };
 use morino_ui_workspace::{
     hosts::{HostConnectionPhase, selected_link_phase},
@@ -407,6 +407,7 @@ impl ClientCore {
         let activity_mode = signal(activity_tag(ClientActivityMode::ForegroundActive).to_owned());
         let core_settings = settings.clone();
         let (mut host, rust_plugins) = AppHost::new(settings);
+        host.register_service(Rc::new(HostAgentsCache::new()));
         let occlusion = use_context::<Occlusion>();
         let wake = host_ui.wake;
         host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
@@ -789,10 +790,14 @@ impl ClientCore {
             snapshot.single_pane = host_ui.single_pane;
             snapshot.keyboard_visible = host_ui.keyboard_visible;
             snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
+            let services = FrameServices::default();
+            services
+                .services
+                .register(Rc::new(HostAgentsCache::new()));
             let frame = Rc::new(RefCell::new(frame_from_parts(
                 registry,
                 snapshot,
-                FrameServices::default(),
+                services,
                 [0.0; 4],
             )));
             let core = Rc::new(Self {
@@ -826,6 +831,21 @@ impl ClientCore {
     /// The process-local shared core, when a host has initialized it.
     pub(crate) fn current() -> Option<Rc<Self>> {
         CURRENT_CORE.with(|slot| slot.borrow().clone())
+    }
+
+    /// Updates the shared reactive agent-config cache for one daemon backend.
+    pub(crate) fn update_host_agents(&self, backend: &str, snapshot: serde_json::Value) {
+        let Ok(frame) = self.surface.frame.try_borrow() else {
+            return;
+        };
+        if let Some(cache) = frame
+            .state()
+            .services()
+            .services
+            .service::<HostAgentsCache>()
+        {
+            cache.set(backend, snapshot);
+        }
     }
 
     /// Returns or installs the single shared window-level `Occlusion` owner.

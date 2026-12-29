@@ -2,7 +2,11 @@ import { open, test } from "nsh/test";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
 import {
   activeConnectionBanner,
+  agentPresetToWire,
+  compactProbeVersion,
   computePreviewDedupKey,
+  formatArgsLine,
+  formatArgsText,
   formatLatencyMs,
   hasLatency,
   hostMenuEntries,
@@ -13,7 +17,15 @@ import {
   installModeLabel,
   latencyTone,
   latencyToneTextClass,
+  newAgentPresetDraft,
+  newSessionAgentDraft,
+  newTerminalAgentDraft,
   normalizePairingCode,
+  normalizeVersionLabel,
+  parseArgsLine,
+  parseArgsText,
+  parseHostAgentsEnvelope,
+  parseHostAgentsSnapshot,
   parseHostUpdateEnvelope,
   parsePairingEnvelope,
   parsePairingLinkPreview,
@@ -21,6 +33,9 @@ import {
   pairingCodeMatches,
   resolveHostDotColor,
   selectedHostPhase,
+  sessionAgentToWire,
+  shortenUpdateVersion,
+  terminalAgentToWire,
   verifyPairingPin,
 } from "@/hosts/model";
 
@@ -233,9 +248,25 @@ test("multi-transport and host update envelopes parse cleanly", () => {
     },
   }));
   check(update.ok && update.update?.canUpgrade === true, "update snapshot parsed");
+  check(update.update?.channel === "stable", "update channel parsed");
   check(update.update?.state.state === "available" && update.update.state.latestVersion === "0.2.4", "available version parsed");
   check(installModeLabel("standalone_supervised") === "Hot reload", "install mode badge");
   check(installModeLabel("container") === "Container", "container mode badge");
+});
+
+test("host version labels and compact nightly upgrade pills stay readable", () => {
+  check(normalizeVersionLabel(null) === "—", "missing version dash");
+  check(normalizeVersionLabel("0.2.3") === "v0.2.3", "bare version prefixed");
+  check(normalizeVersionLabel("v0.2.3") === "v0.2.3", "prefixed version preserved");
+  check(
+    shortenUpdateVersion("0.1.0-nightly.202612181200", true) === "0.1.0-nightly",
+    "compact nightly collapsed",
+  );
+  check(
+    shortenUpdateVersion("0.1.0-nightly.202612181200", false) === "0.1.0-nightly.202612181200",
+    "wide nightly preserved",
+  );
+  check(shortenUpdateVersion("0.2.4", true) === "0.2.4", "stable version preserved");
 });
 
 test("latency formatting and tone helpers handle sub-ms, thresholds and missing values", () => {
@@ -248,6 +279,116 @@ test("latency formatting and tone helpers handle sub-ms, thresholds and missing 
   check(latencyTone(0) === "done" && latencyTone(79) === "done" && latencyToneTextClass("done") === "text-status-done", "done tone");
   check(latencyTone(80) === "warning" && latencyTone(250) === "warning" && latencyToneTextClass("warning") === "text-status-warning", "warning tone");
   check(latencyTone(251) === "error" && latencyToneTextClass("error") === "text-status-error", "error tone");
+});
+
+test("host agents snapshot parser accepts wire payloads and serializers emit snake_case", () => {
+  const raw = {
+    schema: 1,
+    session_agents: [
+      {
+        id: "claude",
+        label: "Claude Code",
+        kind: "builtin",
+        protocol: "custom",
+        enabled: true,
+        executable: "/usr/local/bin/claude",
+        args: ["--flag"],
+        env: [{ key: "KEY", value: "VALUE" }],
+        supports_system_prompt: true,
+        default_bin: "claude",
+        env_var: "MORINO_CLAUDE_PATH",
+        probe: {
+          status: "ready",
+          version: "1.2.3",
+          resolved_path: "/usr/local/bin/claude",
+        },
+      },
+    ],
+    presets: [
+      {
+        id: "ap_1",
+        name: "Default",
+        agent: "claude",
+        model: "sonnet",
+        thinking: "high",
+        mode: "auto",
+        system_prompt: "Be concise",
+        when_to_use: "Coding",
+        is_default: true,
+      },
+    ],
+    terminal_agents: [
+      {
+        id: "Claude Code",
+        label: "Claude Code",
+        kind: "builtin",
+        enabled: true,
+        executable: "",
+        args: [],
+        env: [],
+        default_bin: "claude",
+        env_var: "MORINO_CLAUDE_BIN",
+        exact_resume: true,
+        order: 0,
+        probe: { status: "unknown" },
+      },
+    ],
+  };
+  const envelope = parseHostAgentsEnvelope(JSON.stringify({ ok: true, agents: raw }));
+  check(envelope.ok && envelope.agents !== null, "envelope parses agents");
+  const snap = envelope.agents!;
+  check(snap.sessionAgents.length === 1, "session agents count");
+  check(
+    snap.sessionAgents[0]!.supportsSystemPrompt &&
+      snap.sessionAgents[0]!.defaultBin === "claude" &&
+      snap.sessionAgents[0]!.probe.status === "ready" &&
+      snap.sessionAgents[0]!.probe.resolvedPath === "/usr/local/bin/claude",
+    "session agent snake_case fields",
+  );
+  check(snap.presets.length === 1 && snap.presets[0]!.isDefault, "preset fields");
+  check(
+    snap.terminalAgents.length === 1 &&
+      snap.terminalAgents[0]!.exactResume &&
+      snap.terminalAgents[0]!.order === 0,
+    "terminal agent fields",
+  );
+  check(snap.presets[0]!.systemPrompt === "Be concise" && snap.presets[0]!.whenToUse === "Coding", "preset copy");
+
+  const invalid = parseHostAgentsEnvelope("not json");
+  check(!invalid.ok && invalid.agents === null, "invalid envelope rejected");
+  check(parseHostAgentsSnapshot(null) === null, "null snapshot rejected");
+
+  const session = {
+    ...newSessionAgentDraft(),
+    id: " my-agent ",
+    label: " My Agent ",
+    executable: " /bin/agent ",
+    args: ["--a"],
+    env: [{ key: "A", value: "1" }, { key: " ", value: "ignored" }],
+  };
+  const sessionWire = sessionAgentToWire(session);
+  check(sessionWire.id === "my-agent" && sessionWire.kind === "custom_acp", "session wire id/kind");
+  check(sessionWire.supports_system_prompt === false && sessionWire.default_bin === "", "session wire prompt flag");
+  check((sessionWire.env as Array<{ key: string }>).length === 1, "empty env key filtered");
+
+  const preset = { ...newAgentPresetDraft("claude"), id: "ap_1", name: "Default", isDefault: true };
+  const presetWire = agentPresetToWire(preset);
+  check(presetWire.system_prompt === "" && presetWire.when_to_use === "" && presetWire.is_default === true, "preset wire snake_case");
+
+  const terminal = { ...newTerminalAgentDraft(), id: "my-cli", label: "My CLI", executable: "/bin/cli", exactResume: true, order: 3 };
+  const terminalWire = terminalAgentToWire(terminal);
+  check(terminalWire.kind === "custom" && terminalWire.exact_resume === true && terminalWire.order === 3, "terminal wire snake_case");
+
+  check(formatArgsText(["--a", "--b"]) === "--a\n--b", "args format");
+  check(parseArgsText("--a\n  --b  \n").join(",") === "--a,--b", "args parse");
+  check(formatArgsLine(["--flag", "two words", "simple"]) === '--flag "two words" simple', "inline args format");
+  check(
+    parseArgsLine(`--flag "two words" 'three more'\n--last`).join("|") === "--flag|two words|three more|--last",
+    "inline args parse",
+  );
+  check(parseArgsLine("   ").length === 0, "inline args empty");
+  check(compactProbeVersion("  2.1.358 (Claude Code)  ") === "2.1.358 (Claude Code)", "compact version");
+  check(compactProbeVersion("") === null, "compact empty version");
 });
 
 test("host manager opens from the host selector menu and closes cleanly", async () => {
@@ -271,6 +412,10 @@ test("host manager workbench navigates host details, channels, projects, edit co
   await app.waitFor("id:host-manager-local");
   await app.waitFor("id:host-detail-latency");
   await app.waitFor("id:host-detail-version");
+  await app.waitFor("id:host-detail-version-value");
+  await app.waitFor("id:host-detail-update-channel");
+  await app.waitFor("id:host-update-channel-stable");
+  await app.waitFor("id:host-update-channel-nightly");
   await app.waitFor("id:host-pair-device-button");
   await app.press("id:host-edit-button");
   await app.waitFor("id:host-edit-dialog");

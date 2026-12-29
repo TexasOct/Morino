@@ -22,8 +22,8 @@ use morino_ui_workspace::{
     },
     runtime::{
         ArchiveAction, CreateWorkspaceAction, DraftSettingsResult, DraftWorktreeJob, HostAction,
-        HostPathsAction, HostPathsRequest, LocalTlsAction, PairingAction, PairingRequest,
-        RegistryCapture, WorkspaceRuntimeHost,
+        HostAgentsAction, HostAgentsRequest, HostPathsAction, HostPathsRequest, LocalTlsAction,
+        PairingAction, PairingRequest, RegistryCapture, WorkspaceRuntimeHost,
     },
     snapshot::{HostArchive, HostChange, RemoveProject, Snapshot, Status},
     workers::WorkspaceWorkers,
@@ -276,6 +276,101 @@ impl Worker {
             Status::NoWorkspaces
         };
     }
+    fn run_host_agents(&self, action: HostAgentsAction) {
+        let control = match self
+            .daemons
+            .pairing_control_at(&self.backend, &action.service)
+        {
+            Ok(control) => control.clone(),
+            Err(error) => {
+                let msg = error.to_owned();
+                match action.request {
+                    HostAgentsRequest::Get { reply }
+                    | HostAgentsRequest::SessionAgentUpsert { reply, .. }
+                    | HostAgentsRequest::SessionAgentRemove { reply, .. }
+                    | HostAgentsRequest::SessionAgentProbe { reply, .. }
+                    | HostAgentsRequest::AgentPresetUpsert { reply, .. }
+                    | HostAgentsRequest::AgentPresetRemove { reply, .. }
+                    | HostAgentsRequest::TerminalAgentUpsert { reply, .. }
+                    | HostAgentsRequest::TerminalAgentRemove { reply, .. }
+                    | HostAgentsRequest::TerminalAgentReorder { reply, .. }
+                    | HostAgentsRequest::TerminalAgentProbe { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
+                }
+                return;
+            }
+        };
+        let service = action.service;
+        async_runtime::spawn_blocking(move || match action.request {
+            HostAgentsRequest::Get { reply } => {
+                let _ = reply.try_send(control.host_agents_get(&service).map_err(detail));
+            }
+            HostAgentsRequest::SessionAgentUpsert { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_session_agent_upsert(&service, request)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::SessionAgentRemove { id, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_session_agent_remove(&service, id)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::SessionAgentProbe { id, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_session_agent_probe(&service, id)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::AgentPresetUpsert { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_agent_preset_upsert(&service, request)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::AgentPresetRemove { id, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_agent_preset_remove(&service, id)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::TerminalAgentUpsert { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_terminal_agent_upsert(&service, request)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::TerminalAgentRemove { id, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_terminal_agent_remove(&service, id)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::TerminalAgentReorder { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_terminal_agent_reorder(&service, request)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::TerminalAgentProbe { id, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_terminal_agent_probe(&service, id)
+                        .map_err(detail),
+                );
+            }
+        });
+    }
 }
 
 impl archive::ArchiveLease for RemoteWorkspace {
@@ -315,6 +410,10 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
 
     fn refresh_registry(&mut self, request: u64, service: &ServiceId) {
         Worker::refresh_registry(self, request, service)
+    }
+
+    fn host_agents(&self, action: HostAgentsAction) {
+        Worker::run_host_agents(self, action);
     }
 
     fn remove_project(&mut self, action: RemoveProject, workers: &mut WorkspaceWorkers) {
@@ -496,6 +595,9 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                     PairingRequest::HostUpdateApply { reply, .. } => {
                         let _ = reply.try_send(Err(msg));
                     }
+                    PairingRequest::HostUpdateSetChannel { reply, .. } => {
+                        let _ = reply.try_send(Err(msg));
+                    }
                 }
                 return;
             }
@@ -573,8 +675,16 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                         .map_err(detail),
                 );
             }
+            PairingRequest::HostUpdateSetChannel { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_update_set_channel(&service, request)
+                        .map_err(detail),
+                );
+            }
         });
     }
+
 
     fn host_paths(&self, action: HostPathsAction) {
         let control = match self

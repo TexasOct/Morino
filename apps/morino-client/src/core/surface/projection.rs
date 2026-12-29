@@ -160,13 +160,14 @@ impl SurfaceCore {
                                     ("element", "bot")
                                 }
                             };
+                            let id = entry.id.into_owned();
                             let label = locale
                                 .with_untracked(|i| {
                                     i.try_borrow_mut().ok().map(|mut i| i.render(&entry.label))
                                 })
-                                .unwrap_or_else(|| entry.id.to_owned());
+                                .unwrap_or_else(|| id.clone());
                             CoreAddMenuEntry {
-                                id: entry.id.to_owned(),
+                                id,
                                 panel_kind: panel_kind.to_owned(),
                                 section: section.to_owned(),
                                 order: u32::from(entry.order),

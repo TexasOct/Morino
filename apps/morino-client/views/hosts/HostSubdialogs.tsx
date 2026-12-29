@@ -1003,6 +1003,7 @@ export function UpgradeHostDialogBody(props: {
   hostName: string;
   currentVersion: string;
   targetVersion: string;
+  channel?: string;
   installMode: string;
   canUpgrade: boolean;
   isRemote: boolean;
@@ -1012,6 +1013,11 @@ export function UpgradeHostDialogBody(props: {
   onCancel: () => void;
 }) {
   const fmtVer = (v: string) => (v.startsWith("v") ? v : `v${v}`);
+  const isNightlyChannel = () => (props.channel ?? "stable").toLowerCase() === "nightly";
+  const channelLabel = () =>
+    t(isNightlyChannel()
+      ? "navigator-host-update-channel-nightly"
+      : "navigator-host-update-channel-stable");
   const guidance = () => {
     if (props.installMode === "container") {
       return t("navigator-host-upgrade-guide-container", { version: props.targetVersion });
@@ -1035,17 +1041,25 @@ export function UpgradeHostDialogBody(props: {
         </View>
       </If>
 
-      <View class="flex-row items-center gap-2.5 rounded-[13px] bg-inset/70 border border-border/50 px-3.5 py-2.5">
-        <Icon name="server" size={15} tintColor={token("icon-active")} />
-        <View class="flex-col flex-1 min-w-0 gap-0.5">
-          <Text class={`${TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
+      <View class="flex-col gap-2 rounded-[13px] bg-inset/70 border border-border/50 px-3.5 py-2.5">
+        <View class="flex-row items-center gap-2 min-w-0">
+          <Icon name="server" size={15} tintColor={token("icon-active")} />
+          <Text
+            class={`flex-1 min-w-0 ${TYPE.workspace} font-semibold text-foreground`}
+            style={{ numberOfLines: 1 }}
+          >
             {props.hostName}
           </Text>
-          <Text class={`${TYPE.caption} font-mono text-muted-foreground`} style={MONO_STYLE}>
-            {`${fmtVer(props.currentVersion)} → ${fmtVer(props.targetVersion)}`}
-          </Text>
+          <Badge label={channelLabel()} tone={isNightlyChannel() ? "running" : "muted"} />
+          <Badge label={installModeLabel(props.installMode)} tone="muted" />
         </View>
-        <Badge label={installModeLabel(props.installMode)} tone="muted" />
+        <Text
+          testID="host-upgrade-version-range"
+          class={`${TYPE.caption} font-mono text-muted-foreground`}
+          style={{ ...MONO_STYLE, numberOfLines: 2 }}
+        >
+          {`${fmtVer(props.currentVersion)} → ${fmtVer(props.targetVersion)}`}
+        </Text>
       </View>
 
       <If

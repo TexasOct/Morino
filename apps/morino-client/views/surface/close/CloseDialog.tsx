@@ -9,10 +9,11 @@ export function CloseDialog() {
   const pending = () => getPendingClose();
   const items = () => pending()?.items ?? [];
   const description = () => pending()?.detail ?? pending()?.prompt ?? t("workspace-close-explanation");
-  const singleItemPrompt = () => {
-    const prompt = items()[0]?.prompt || pending()?.prompt;
-    return prompt && prompt !== description() ? prompt : null;
+  const visiblePrompt = (prompt: string | undefined, title?: string) => {
+    const text = prompt || "";
+    return text && text !== description() && text !== title ? text : null;
   };
+  const singleItemPrompt = () => visiblePrompt(items()[0]?.prompt || pending()?.prompt);
 
   return (
     <Dialog
@@ -56,7 +57,11 @@ export function CloseDialog() {
                 >
                   {item().title}
                 </Text>
-                <Text class={`${TYPE.small} text-muted-foreground`}>{item().prompt}</Text>
+                <If when={visiblePrompt(item().prompt, item().title) !== null}>
+                  <Text class={`${TYPE.small} text-muted-foreground`}>
+                    {visiblePrompt(item().prompt, item().title)}
+                  </Text>
+                </If>
               </View>
             )}
           </Each>

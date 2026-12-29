@@ -159,11 +159,6 @@ export function AttachmentsTray(props: {
                 {previewItem()?.failedMessage ?? ""}
               </Text>
             </If>
-            <If when={!previewItem()?.failedMessage && Boolean(previewItem())}>
-              <Text class={`${TYPE.bodySmall} text-muted-foreground`} style={scaleUiRole("bodySmall")}>
-                {`${previewItem()!.mime} · ${previewItem()!.sizeText}`}
-              </Text>
-            </If>
           </View>
         </Dialog>
       </View>

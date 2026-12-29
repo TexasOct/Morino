@@ -352,6 +352,47 @@ def configure_macos_plist(app, *, bundle_id=None, app_version=None):
         plistlib.dump(info, stream)
 
 
+def configure_macos_nsh_app_json(app, *, bundle_id=None, app_version=None):
+    """Keep `Contents/Resources/nsh/app.json` aligned with the assembled bundle id."""
+    app_json = app / "Contents/Resources/nsh/app.json"
+    if not app_json.is_file():
+        return
+    payload = json.loads(app_json.read_text(encoding="utf-8"))
+    if bundle_id:
+        payload["id"] = bundle_id
+    if app_version:
+        payload["version"] = app_version
+    js(app_json, payload)
+
+
+def verify_macos_ota_identity(app, expected_bundle_id):
+    """Fail closed when Info.plist, nsh/app.json, and nsh-updater.json disagree on id."""
+    plist_path = app / "Contents/Info.plist"
+    with plist_path.open("rb") as stream:
+        plist = plistlib.load(stream)
+    plist_id = plist.get("CFBundleIdentifier")
+    if plist_id != expected_bundle_id:
+        raise RuntimeError(
+            f"macOS Info.plist CFBundleIdentifier mismatch: {plist_id!r} != {expected_bundle_id!r}"
+        )
+    updater_path = app / "Contents/Resources/nsh/assets/nsh-updater.json"
+    if not updater_path.is_file():
+        return
+    updater_id = json.loads(updater_path.read_text(encoding="utf-8")).get("id")
+    if updater_id != expected_bundle_id:
+        raise RuntimeError(
+            f"macOS nsh-updater.json id mismatch: {updater_id!r} != {expected_bundle_id!r}"
+        )
+    app_json_path = app / "Contents/Resources/nsh/app.json"
+    if app_json_path.is_file():
+        app_json_id = json.loads(app_json_path.read_text(encoding="utf-8")).get("id")
+        if app_json_id != expected_bundle_id:
+            raise RuntimeError(
+                f"macOS nsh/app.json id mismatch: {app_json_id!r} != {expected_bundle_id!r} "
+                "(nsh-updater requires matching app.json and nsh-updater.json ids for OTA)"
+            )
+
+
 def macos(stage, daemon, supervisor, release=None, *,
           client_only_from=None, identity=None,
           prebuilt_app=None, prebuilt_entitlements=None):
@@ -417,6 +458,8 @@ def macos(stage, daemon, supervisor, release=None, *,
             shutil.move(str(entitlements), str(entitlements_path))
         shutil.rmtree(nsh_stage)
 
+    configure_macos_nsh_app_json(app, bundle_id=bundle_id, app_version=VERSION)
+
     c = app / "Contents"
     licenses_dest = c / "Resources/licenses"
     if not licenses_dest.exists():
@@ -428,6 +471,7 @@ def macos(stage, daemon, supervisor, release=None, *,
         if executable.exists():
             executable.chmod(0o755)
     write_updater_config(app, bundle_id, updater_version)
+    verify_macos_ota_identity(app, bundle_id)
 
     verify_layout(app)
 

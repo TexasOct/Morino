@@ -21,8 +21,9 @@ def _make_fake_macos_app(root: Path, *, bundle_id: str = "app.morino.client") ->
     app = root / "Morino.app"
     macos_dir = app / "Contents/MacOS"
     res_dir = app / "Contents/Resources"
+    nsh_dir = res_dir / "nsh"
     macos_dir.mkdir(parents=True)
-    res_dir.mkdir(parents=True)
+    nsh_dir.mkdir(parents=True)
     exe = macos_dir / "Morino"
     exe.write_bytes(b"fake-morino-client")
     exe.chmod(0o755)
@@ -35,6 +36,10 @@ def _make_fake_macos_app(root: Path, *, bundle_id: str = "app.morino.client") ->
             },
             stream,
         )
+    (nsh_dir / "app.json").write_text(
+        json.dumps({"name": "Morino", "id": bundle_id, "version": "0.1.0"}) + "\n",
+        encoding="utf-8",
+    )
     return app
 
 
@@ -264,6 +269,11 @@ class PrebuiltAssemblyTests(unittest.TestCase):
             self.assertEqual(updater["version"], "0.1.0-nightly.202612280102")
             self.assertEqual(updater["publicKey"], "keyA")
             self.assertEqual(updater["extraPublicKeys"], ["keyB", "keyC"])
+            app_json = json.loads(
+                (stage / "Morino.app/Contents/Resources/nsh/app.json").read_text()
+            )
+            self.assertEqual(app_json["id"], "app.morino.nightly")
+            self.assertEqual(app_json["id"], updater["id"])
             prov = json.loads((stage / "build-provenance.json").read_text())
             self.assertTrue(prov["assembled_from_prebuilt"])
             self.assertEqual(prov["source_commit"], "a" * 40)
@@ -354,6 +364,22 @@ class PrebuiltAssemblyTests(unittest.TestCase):
                 build_json = json.loads(tar.extractfile(member).read())
             self.assertTrue(build_json["assembled_from_prebuilt"])
             self.assertEqual(build_json["commit"], "a" * 40)
+
+    def test_verify_macos_ota_identity_rejects_app_json_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _make_fake_macos_app(Path(tmp), bundle_id="app.morino.ui")
+            (app / "Contents/Resources/nsh/app.json").write_text(
+                json.dumps({"name": "Morino", "id": "app.morino.client", "version": "0.1.0"}) + "\n",
+                encoding="utf-8",
+            )
+            updater_path = app / "Contents/Resources/nsh/assets/nsh-updater.json"
+            updater_path.parent.mkdir(parents=True, exist_ok=True)
+            updater_path.write_text(
+                json.dumps({"id": "app.morino.ui", "version": "0.1.0"}) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "nsh/app.json id mismatch"):
+                distribute.verify_macos_ota_identity(app, "app.morino.ui")
 
 
 if __name__ == "__main__":

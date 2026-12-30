@@ -663,8 +663,8 @@ pub struct SessionMetaSnapshotDto {
 impl SessionMetaSnapshotDto {
     pub fn unavailable(session_key_json: &str) -> Self {
         Self {
-            status: "disconnected".to_owned(),
-            status_message: Some("Sessions worker unavailable".to_owned()),
+            status: "loading".to_owned(),
+            status_message: None,
             session_key_json: session_key_json.to_owned(),
             title: String::new(),
             runtime_state: "dormant".to_owned(),
@@ -718,8 +718,8 @@ pub struct SessionConversationSnapshotDto {
 impl SessionConversationSnapshotDto {
     pub fn unavailable(session_key_json: &str) -> Self {
         Self {
-            status: "disconnected".to_owned(),
-            status_message: Some("Sessions worker unavailable".to_owned()),
+            status: "loading".to_owned(),
+            status_message: None,
             session_key_json: session_key_json.to_owned(),
             title: String::new(),
             runtime_state: "dormant".to_owned(),

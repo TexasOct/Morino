@@ -368,7 +368,7 @@ test("bootstrap failure mounts fallback error window and quit action", async () 
     platform: "macos",
     modules: {
       "morino-client/native": {
-        "MorinoHost.bootstrap": () => false,
+        "MorinoHost.bootstrap": false,
       },
     },
   });

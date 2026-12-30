@@ -8,7 +8,7 @@ import {
   setOcclusionObserver,
 } from "@/surface/views/RetainedLayer";
 import { setDialogModalOpen } from "@/surface/guards/occlusion";
-import { openAddProjectDialog, openArchivesDialog } from "@/shell/dialogs";
+import { openAddProjectDialog, openArchivesDialog } from "@/state/dialogs";
 import { installBuiltinPlugins } from "@/plugins/catalog";
 import { resetFrameForTest } from "@/surface/store";
 

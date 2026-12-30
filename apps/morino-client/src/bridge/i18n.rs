@@ -10,8 +10,8 @@ use morino_i18n::{
 use nsh_core::prelude::*;
 
 use crate::{
-    core::client::ClientCore,
-    persistence::preferences::{client_directory, load_local_preferences},
+    core::{client::ClientCore, process::client_directory},
+    persistence::preferences::load_local_preferences,
 };
 
 thread_local! {

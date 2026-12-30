@@ -42,13 +42,13 @@
     "alias": {
       "@/*": "./views/*",
       "@morino/kit": "../../ui/kit/tsx/index.ts",
-      "@morino/plugin-browser": "../../plugins/browser/tsx/index.tsx",
-      "@morino/plugin-files": "../../plugins/files/tsx/index.tsx",
+      "@morino/plugin-browser": "../../plugins/browser/views/index.tsx",
+      "@morino/plugin-files": "../../plugins/files/views/index.tsx",
       "@morino/plugin-git": "../../plugins/git/views/index.tsx",
       "@morino/plugin-sessions": "../../plugins/sessions/views/index.tsx",
-      "@morino/plugin-terminal": "../../plugins/terminal/tsx/index.tsx",
+      "@morino/plugin-terminal": "../../plugins/terminal/views/index.tsx",
       "@morino/sdk": "../../plugins/plugin-sdk/tsx/index.ts",
-      "@morino/plugin-pure-tsx": "../../plugins/pure-tsx/tsx/index.tsx"
+      "@morino/plugin-pure-tsx": "../../plugins/pure-tsx/views/index.tsx"
     }
   }
 }

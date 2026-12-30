@@ -6,6 +6,8 @@ import { FocusBoundary } from "@/surface/views/FocusBoundary";
 import { isOcclusionActive } from "@/surface/guards/occlusion";
 import { finishTabDragSettle, getActivePreview, getTabDragSettleState, getTabDragState } from "@/surface/drag/coordinator";
 import { LiftedCardHeader, isPanelLiftedInRetainedLayer } from "@/surface/drag/DragLayer";
+import { ConnectionRefreshPill } from "@/surface/views/ConnectionRefreshPill";
+import { panelRequiresBackend } from "@/surface/connectionPillModel";
 import {
   isCompactLayout,
   isSinglePaneLayout,
@@ -329,10 +331,10 @@ export function RetainedLayer() {
               <View
                 testID={`retained-panel-${panel().id}`}
                 class={dragStateForSelf()
-                  ? "flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[13px] bg-pane"
+                  ? "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[13px] bg-pane"
                   : settleStateForSelf()
-                    ? "flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px] bg-pane"
-                    : "flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px]"}
+                    ? "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px] bg-pane"
+                    : "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px]"}
                 style={{
                   marginLeft: 1,
                   marginRight: 1,
@@ -343,6 +345,9 @@ export function RetainedLayer() {
                 <FocusBoundary resource={panelId} class="flex-1 flex-col min-w-0 min-h-0">
                   {panelContent}
                 </FocusBoundary>
+                <If when={!lifted() && panelRequiresBackend(panel().kind)}>
+                  <ConnectionRefreshPill scope={{ kind: "panel", panel }} />
+                </If>
               </View>
             </View>
           );

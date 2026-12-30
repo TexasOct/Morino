@@ -828,3 +828,203 @@ fn switching_workspace_layout_bumps_drawer_version_and_restores_active_drawer() 
     let _app =
         crate::harness::Harness::new(&nsh_core::element::Root::new::<Probe>(|| ()), 400.0, 300.0);
 }
+
+#[test]
+fn startup_restores_saved_layout_scope_offline_without_recreating_panels() {
+    use morino_ui_sessions::window::identity;
+
+    with_headless_runtime(|| {
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("backend").unwrap(),
+            workspace: WorkspaceId::parse("project").unwrap(),
+        };
+        let workspace_scope = serde_json::to_string(&workspace).unwrap();
+        let session_key = SessionKey {
+            workspace: workspace.clone(),
+            session: SessionId::new("restored-session"),
+        };
+        let resource = identity::resource(&session_key);
+
+        let plugin = SessionsPlugin::new();
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+
+        let locale_cell = Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs)));
+        let locale = signal_with(locale_cell.clone(), SignalEquals::Never).read_only();
+        let display_workspace_scope = signal::<Option<String>>(None);
+        let display_scope_signal = display_workspace_scope;
+        let mut snapshot = HostSnapshot::new(locale);
+        snapshot.connected = computed(|| false);
+        snapshot.workspace_id = computed(move || display_scope_signal.get());
+
+        let frame = Rc::new(RefCell::new(WorkspaceFrame::new(FrameState::new(
+            registry,
+            snapshot,
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        ))));
+        let surface = SurfaceCore::with_display_workspace_scope(
+            frame.clone(),
+            locale_cell.clone(),
+            display_workspace_scope,
+        );
+
+        let item = serde_json::json!({
+            "kind": "session",
+            "key": resource.key,
+            "label": "Saved Session",
+        });
+        let pane = serde_json::json!({
+            "leaf_id": 0,
+            "items": [item],
+            "selected": item,
+        });
+        let document: FrameLayoutDocument = serde_json::from_value(serde_json::json!({
+            "schema_version": morino_ui_surface::frame::SCHEMA_VERSION,
+            "workspace_scope": workspace_scope,
+            "tiling": { "Leaf": { "leaf_id": 0 } },
+            "panes": [pane],
+            "active_leaf": 0,
+            "drawer": { "active_id": null, "visible": false, "width": null },
+            "maximized_leaf": null,
+            "stages": [{
+                "stage_id": 0,
+                "tiling": { "Leaf": { "leaf_id": 0 } },
+                "panes": [pane],
+                "active_leaf": 0,
+                "maximized_leaf": null
+            }],
+            "active_stage": 0
+        }))
+        .expect("startup layout document");
+
+        surface
+            .layouts_handle()
+            .borrow_mut()
+            .insert(workspace_scope.clone(), document);
+        *surface.saved_active_workspace.borrow_mut() = Some(workspace_scope.clone());
+        surface.layout_loaded.set(true);
+
+        assert!(surface.restore_startup_layout());
+        let restored = surface.snapshot();
+        assert_eq!(
+            restored.active_workspace_key.as_deref(),
+            Some(workspace_scope.as_str())
+        );
+        assert_eq!(restored.panels.len(), 1);
+        let restored_panel_id = restored.panels[0].id.clone();
+        let display_scope = frame
+            .borrow()
+            .state()
+            .snapshot()
+            .workspace_id
+            .get_untracked();
+        assert_eq!(display_scope.as_deref(), Some(workspace_scope.as_str()));
+        let instance_scope = frame
+            .borrow()
+            .state()
+            .instances()
+            .next()
+            .and_then(|instance| instance.key.workspace_scope.clone());
+        assert_eq!(instance_scope.as_deref(), Some(workspace_scope.as_str()));
+
+        // The authoritative selection arrives later for the same workspace and
+        // must keep the already-mounted panel instance.
+        let reselected = surface.switch_workspace_layout(Some(workspace_scope.clone()));
+        assert_eq!(reselected.panels.len(), 1);
+        assert_eq!(reselected.panels[0].id, restored_panel_id);
+        assert!(!surface.provisional_startup.get());
+
+        // Calling clear after promotion is a no-op so authoritative panels stay intact.
+        surface.clear_provisional_startup_layout();
+        assert_eq!(surface.snapshot().panels.len(), 1);
+    });
+}
+
+#[test]
+fn clear_provisional_startup_layout_clears_restored_panels_on_no_workspaces() {
+    use morino_ui_sessions::window::identity;
+
+    with_headless_runtime(|| {
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("backend").unwrap(),
+            workspace: WorkspaceId::parse("project").unwrap(),
+        };
+        let workspace_scope = serde_json::to_string(&workspace).unwrap();
+        let session_key = SessionKey {
+            workspace,
+            session: SessionId::new("provisional-session"),
+        };
+        let resource = identity::resource(&session_key);
+
+        let plugin = SessionsPlugin::new();
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+
+        let locale_cell = Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs)));
+        let locale = signal_with(locale_cell.clone(), SignalEquals::Never).read_only();
+        let display_workspace_scope = signal::<Option<String>>(None);
+        let display_scope_signal = display_workspace_scope;
+        let mut snapshot = HostSnapshot::new(locale);
+        snapshot.connected = computed(|| false);
+        snapshot.workspace_id = computed(move || display_scope_signal.get());
+
+        let frame = Rc::new(RefCell::new(WorkspaceFrame::new(FrameState::new(
+            registry,
+            snapshot,
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        ))));
+        let surface = SurfaceCore::with_display_workspace_scope(
+            frame,
+            locale_cell,
+            display_workspace_scope,
+        );
+
+        let item = serde_json::json!({
+            "kind": "session",
+            "key": resource.key,
+            "label": "Saved Session",
+        });
+        let pane = serde_json::json!({
+            "leaf_id": 0,
+            "items": [item],
+            "selected": item,
+        });
+        let document: FrameLayoutDocument = serde_json::from_value(serde_json::json!({
+            "schema_version": morino_ui_surface::frame::SCHEMA_VERSION,
+            "workspace_scope": workspace_scope,
+            "tiling": { "Leaf": { "leaf_id": 0 } },
+            "panes": [pane],
+            "active_leaf": 0,
+            "drawer": { "active_id": null, "visible": false, "width": null },
+            "maximized_leaf": null,
+            "stages": [{
+                "stage_id": 0,
+                "tiling": { "Leaf": { "leaf_id": 0 } },
+                "panes": [pane],
+                "active_leaf": 0,
+                "maximized_leaf": null
+            }],
+            "active_stage": 0
+        }))
+        .expect("startup layout document");
+
+        surface
+            .layouts_handle()
+            .borrow_mut()
+            .insert(workspace_scope.clone(), document);
+        *surface.saved_active_workspace.borrow_mut() = Some(workspace_scope);
+        surface.layout_loaded.set(true);
+
+        assert!(surface.restore_startup_layout());
+        assert!(surface.provisional_startup.get());
+        assert_eq!(surface.snapshot().panels.len(), 1);
+
+        surface.clear_provisional_startup_layout();
+        assert!(!surface.provisional_startup.get());
+        assert!(surface.snapshot().active_workspace_key.is_none());
+        assert!(surface.snapshot().panels.is_empty());
+        assert!(display_workspace_scope.get_untracked().is_none());
+    });
+}

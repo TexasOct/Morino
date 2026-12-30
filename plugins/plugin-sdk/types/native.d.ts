@@ -90,6 +90,8 @@ declare module "morino-plugin-sdk/native" {
     upstreamAuthLabel?: string | null;
     /** Enrollment/auth URL for the pending upstream overlay network. */
     upstreamAuthUrl?: string | null;
+    /** Verified or live backend id used to match persisted workspace keys while offline. */
+    backendId?: string | null;
   }
 
   /** Lifecycle events delivered to a mounted plugin panel instance. */

@@ -3,7 +3,7 @@
 //! PTY custody, terminal observation and the retained native terminal grid
 //! belong to the shared Rust `ClientCore`/`SurfaceCore`. The TSX host mounts
 //! each projected terminal panel through `CorePanelHost`; its UI manifest
-//! lives in `plugins/terminal/tsx/index.tsx`.
+//! lives in `plugins/terminal/views/index.tsx`.
 
 use std::{cell::RefCell, collections::HashMap};
 

@@ -61,7 +61,7 @@ export function BranchRail(props: BranchRailProps) {
   return (
     <View
       testID="git-branch-rail"
-      class="flex-1 flex-col min-w-0 min-h-0 bg-pane border-r border-border/45"
+      class="flex-1 flex-col min-w-0 min-h-0 border-r border-border/45"
     >
       <View class="h-[44px] flex-none flex-row items-center justify-between gap-1 px-2.5 border-b border-border/45">
         <Text class={`${TYPE.secondary} font-semibold text-foreground`}>

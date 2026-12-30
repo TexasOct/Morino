@@ -572,3 +572,122 @@ fn switch_updates_track_and_thumb_colors_when_checked_changes() {
         );
     }
 }
+
+#[test]
+fn card_pane_tracks_surface_mode_and_canvas_opacity() {
+    use nsh_core::{
+        ApproxTextEngine, Color, Core, EventKind, EventPayload, MountItem, NodeId, ViewStyle,
+        element::{Root, computed, signal},
+        platform::Appearance,
+        prelude::*,
+    };
+    use std::collections::HashMap;
+
+    use super::{
+        CardSurface,
+        components::{Card, CardProps},
+    };
+    use crate::{
+        design::material,
+        style::{self, SurfaceMode},
+    };
+
+    #[component]
+    fn CardHarness() -> impl IntoElement {
+        let mode = signal(SurfaceMode::Vibrancy);
+        let intensity = computed(|| morino_domain::settings::material::MaterialIntensity::default());
+        style::install_surface_mode(computed(move || mode.get()), intensity);
+        view()
+            .flex_1()
+            .child(
+                view()
+                    .label("Card under test")
+                    .child(Card::element(CardProps {
+                        surface: Prop::from(CardSurface::Pane),
+                        children: Prop::new(Children::default()),
+                    })),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Toggle mode")
+                    .on_press(move || {
+                        mode.update(|m| {
+                            *m = match *m {
+                                SurfaceMode::Vibrancy => SurfaceMode::Solid,
+                                SurfaceMode::Solid => SurfaceMode::Vibrancy,
+                            };
+                        });
+                    }),
+            )
+    }
+
+    let apply_batch = |batch: Option<nsh_core::MountBatch>,
+                       styles: &mut HashMap<NodeId, ViewStyle>,
+                       labels: &mut HashMap<String, NodeId>| {
+        if let Some(batch) = batch {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, *style);
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(label) = props.accessibility.label {
+                            labels.insert(label.to_string(), id);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    let alpha_byte = |alpha: f32| {
+        Color::from(nsh_core::color::rgb(0).to_hsla().alpha(alpha)).0 & 0xff
+    };
+
+    for (dark, expected_vib) in [
+        (false, alpha_byte(material::CANVAS_OPACITY_LIGHT)),
+        (true, alpha_byte(material::CANVAS_OPACITY_DARK)),
+    ] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(400.0), Points(300.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.set_appearance(if dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        });
+        core.mount_root(&Root::new::<CardHarness>(|| ()));
+
+        let mut styles = HashMap::new();
+        let mut labels = HashMap::new();
+        apply_batch(core.commit(), &mut styles, &mut labels);
+        let toggle_id = labels["Toggle mode"];
+
+        let find_pane_alpha = |styles: &HashMap<NodeId, ViewStyle>, expected: u32| {
+            styles
+                .values()
+                .any(|s| s.background_color.0 != 0 && (s.background_color.0 & 0xff) == expected)
+        };
+
+        assert!(
+            find_pane_alpha(&styles, expected_vib),
+            "Vibrancy Card(pane) should have alpha byte {expected_vib} (dark={dark})"
+        );
+
+        assert!(core.component_event(toggle_id, EventKind::Press, &EventPayload::None));
+        core.run_component_tasks();
+        apply_batch(core.commit(), &mut styles, &mut labels);
+
+        assert!(
+            find_pane_alpha(&styles, 255),
+            "Solid Card(pane) should update to opaque alpha byte 255 without remounting (dark={dark})"
+        );
+        assert!(
+            !find_pane_alpha(&styles, expected_vib),
+            "Solid Card(pane) must no longer carry vibrancy alpha {expected_vib} (dark={dark})"
+        );
+    }
+}

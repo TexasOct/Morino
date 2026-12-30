@@ -43,7 +43,7 @@ export function DiffPreview(props: DiffPreviewProps) {
   };
 
   return (
-    <View testID="git-diff-preview" class="flex-1 flex-col min-w-0 min-h-0 bg-pane">
+    <View testID="git-diff-preview" class="flex-1 flex-col min-w-0 min-h-0">
       {/* Toolbar */}
       <View
         testID="git-patch-toolbar"

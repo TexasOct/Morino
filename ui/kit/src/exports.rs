@@ -886,6 +886,10 @@ pub struct MaterialConstants {
     pub shell_tint: f32,
     /// Minimum shell opacity floor over compositor blur.
     pub shell_opacity_floor: f32,
+    /// Unified content canvas opacity in light vibrancy mode.
+    pub canvas_opacity_light: f32,
+    /// Unified content canvas opacity in dark vibrancy mode.
+    pub canvas_opacity_dark: f32,
     /// AppKit HUDWindow light backdrop opacity.
     pub appkit_backdrop_light_alpha: f32,
     /// AppKit HUDWindow dark backdrop opacity.
@@ -1229,6 +1233,8 @@ impl KitMaterial {
         MaterialConstants {
             shell_tint: material::SHELL_TINT,
             shell_opacity_floor: material::SHELL_OPACITY_FLOOR,
+            canvas_opacity_light: material::CANVAS_OPACITY_LIGHT,
+            canvas_opacity_dark: material::CANVAS_OPACITY_DARK,
             appkit_backdrop_light_alpha: material::APPKIT_BACKDROP_LIGHT_ALPHA,
             appkit_backdrop_dark_alpha: material::APPKIT_BACKDROP_DARK_ALPHA,
             appkit_floor_light: material::APPKIT_SHELL_OPACITY_FLOOR_LIGHT,
@@ -1272,6 +1278,11 @@ impl KitMaterial {
     pub fn sky_opacity(intensity_percent: f32) -> f32 {
         let tint = intensity_percent.clamp(0.0, 100.0) / 100.0;
         material::shell_opacity(tint)
+    }
+
+    /// Computes unified content canvas opacity for the given vibrancy state and appearance.
+    pub fn canvas_opacity(enabled: bool, dark: bool) -> f32 {
+        material::canvas_opacity(enabled, dark)
     }
 }
 

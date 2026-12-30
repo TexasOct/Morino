@@ -14,6 +14,68 @@ use morino_ui_settings::preferences::{LocalStateHandle, PreferenceShutdown};
 
 use crate::management::LocalProfile;
 
+/// Whether this process runs under NSH's headless test runner.
+pub(crate) fn is_test_runner() -> bool {
+    std::env::var_os("NSH_TEST_MODE").is_some()
+        || std::env::current_exe()
+            .ok()
+            .and_then(|path| {
+                path.file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+            })
+            .is_some_and(|stem| stem.contains("nsh-app-") && stem.ends_with("-test"))
+}
+
+/// Initializes `MORINO_HOME` from NSH's platform app data directory on mobile
+/// hosts before any state, storage, or credential path is resolved.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn ensure_mobile_morino_home() {
+    #[cfg(not(target_os = "macos"))]
+    {
+        if is_test_runner() {
+            return;
+        }
+        if std::env::var_os("MORINO_HOME").is_none_or(|value| value.is_empty())
+            && let Some(data_dir) = nsh_core::data_dir()
+            && !data_dir.as_os_str().is_empty()
+        {
+            let morino_home = data_dir.join("morino");
+            let _ = std::fs::create_dir_all(&morino_home);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ =
+                    std::fs::set_permissions(&morino_home, std::fs::Permissions::from_mode(0o700));
+            }
+            // SAFETY: Called synchronously before background worker threads start reading paths.
+            unsafe {
+                std::env::set_var("MORINO_HOME", &morino_home);
+            }
+        }
+    }
+}
+
+/// Client data directory for runtime preferences and state.
+///
+/// Headless NSH view tests use an isolated per-process temp directory so
+/// running tests never reads or mutates the host user's `~/.morino` state.
+pub(crate) fn client_directory() -> std::path::PathBuf {
+    if is_test_runner() {
+        static TEST_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+        return TEST_DIR
+            .get_or_init(|| {
+                let dir =
+                    std::env::temp_dir().join(format!("morino-nsh-test-{}", std::process::id()));
+                let _ = std::fs::create_dir_all(&dir);
+                dir
+            })
+            .clone();
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    ensure_mobile_morino_home();
+    crate::persistence::preferences::client_directory()
+}
+
 static PROFILE: OnceLock<LocalProfile> = OnceLock::new();
 
 #[cfg(target_os = "macos")]

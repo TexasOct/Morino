@@ -18,6 +18,7 @@ mod runtime;
 mod storage;
 mod surface;
 
+pub(crate) use hosts::notify_host_agents_revision;
 pub(crate) mod i18n;
 pub(crate) mod occlusion;
 pub(crate) mod plugins;

@@ -403,11 +403,36 @@ test("host manager opens from the host selector menu and closes cleanly", async 
 });
 
 test("host manager workbench navigates host details, channels, projects, edit color and layered pairing", async () => {
-  const app = await open("../../App.tsx", { width: 1180, height: 780, platform: "macos" });
-  await app.waitFor("id:session-mounts-1");
-  await app.press("id:host-pill");
-  await app.waitFor("id:host-manage-open");
-  await app.press("id:host-manage-open");
+  const emptyPairingState = JSON.stringify({
+    discovering: false,
+    permission_state: "granted",
+    hosts: [],
+    waiting_host: null,
+    completed_host: null,
+    error: null,
+  });
+  const app = await open("./fixtures/HostManagerHarness.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoHosts.loadProfiles": () =>
+          JSON.stringify({ ok: true, revision: 1, local_color: "preset:green", profiles: [] }),
+        "MorinoHosts.transportsGet": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.pairingStatus": () =>
+          JSON.stringify({ ok: true, status: { devices: [], pending: null, active: null } }),
+        "MorinoHosts.pairingBegin": () => JSON.stringify({ ok: false, error: "offline" }),
+        "MorinoHosts.pairingCancel": () => true,
+        "MorinoHosts.hostAgentsGet": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.hostUpdateStatus": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.defaultDeviceName": "Test Mac",
+        "MorinoHosts.clientPairingReset": true,
+        "MorinoHosts.clientPairingDiscover": emptyPairingState,
+        "MorinoHosts.clientPairingPoll": emptyPairingState,
+      },
+    },
+  });
   await app.waitFor("id:host-manager-dialog");
   await app.waitFor("id:host-manager-local");
   await app.waitFor("id:host-detail-latency");

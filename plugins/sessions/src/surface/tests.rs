@@ -691,3 +691,144 @@ fn newly_synced_live_tab_waits_for_worker_snapshot_before_retiring() {
     });
     assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
 }
+
+#[test]
+fn add_menu_entries_react_to_host_agents_cache_presets_and_disable_when_offline() {
+    use morino_ui_surface::plugin::{AddMenuSection, HostAgentsCache};
+    use nsh_core::prelude::signal;
+    use morino_wire::{
+        WIRE_SCHEMA_VERSION,
+        host_agents::{
+            WireAgentPreset, WireAgentProbe, WireAgentProbeStatus, WireHostAgentsSnapshot,
+            WireSessionAgentConfig, WireSessionAgentKind,
+        },
+    };
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let session_key = key();
+    let service = ServiceId {
+        backend: session_key.workspace.backend.clone(),
+        epoch: 1,
+    };
+    state.scope.set(ScopeStamp {
+        request: 1,
+        service: Some(service),
+        workspace: Some(session_key.workspace.clone()),
+    });
+
+    let cache = Rc::new(HostAgentsCache::new());
+    let connected = signal(true);
+    let ws_json = serde_json::to_string(&session_key.workspace).unwrap();
+    let mut snap = snapshot();
+    snap.connected = computed(move || connected.get());
+    snap.workspace_id = computed(move || Some(ws_json.clone()));
+    let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+    host.services().register(cache.clone());
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let provider = registry.provider(SESSION_KIND).unwrap();
+
+    // No cached host agents snapshot -> only primary "create-session".
+    let initial = provider.add_menu_entries(&host);
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].id.as_ref(), "create-session");
+
+    // Cached snapshot with presets exposes them in AddMenuSection::Profile
+    // and marks presets for disabled agents as disabled.
+    let agents_snapshot = WireHostAgentsSnapshot {
+        schema: WIRE_SCHEMA_VERSION,
+        session_agents: vec![
+            WireSessionAgentConfig {
+                id: "claude".into(),
+                label: "Claude Code".into(),
+                kind: WireSessionAgentKind::Builtin,
+                protocol: "custom".into(),
+                enabled: true,
+                executable: String::new(),
+                args: Vec::new(),
+                env: Vec::new(),
+                supports_system_prompt: true,
+                default_bin: "claude".into(),
+                env_var: None,
+                probe: WireAgentProbe {
+                    status: WireAgentProbeStatus::Ready,
+                    ..WireAgentProbe::default()
+                },
+            },
+            WireSessionAgentConfig {
+                id: "codex".into(),
+                label: "Codex".into(),
+                kind: WireSessionAgentKind::Builtin,
+                protocol: "custom".into(),
+                enabled: false,
+                executable: String::new(),
+                args: Vec::new(),
+                env: Vec::new(),
+                supports_system_prompt: true,
+                default_bin: "codex".into(),
+                env_var: None,
+                probe: WireAgentProbe {
+                    status: WireAgentProbeStatus::Ready,
+                    ..WireAgentProbe::default()
+                },
+            },
+        ],
+        presets: vec![
+            WireAgentPreset {
+                id: "p1".into(),
+                name: "Fast Claude".into(),
+                agent: "claude".into(),
+                model: String::new(),
+                thinking: String::new(),
+                mode: String::new(),
+                system_prompt: String::new(),
+                when_to_use: String::new(),
+                is_default: false,
+            },
+            WireAgentPreset {
+                id: "p2".into(),
+                name: "Disabled Codex".into(),
+                agent: "codex".into(),
+                model: String::new(),
+                thinking: String::new(),
+                mode: String::new(),
+                system_prompt: String::new(),
+                when_to_use: String::new(),
+                is_default: false,
+            },
+        ],
+        terminal_agents: Vec::new(),
+    };
+    assert!(super::session_agent_usable(&agents_snapshot, "claude"));
+    assert!(!super::session_agent_usable(&agents_snapshot, "codex"));
+    cache.set(
+        session_key.workspace.backend.as_str(),
+        serde_json::to_value(agents_snapshot).unwrap(),
+    );
+
+    let entries = provider.add_menu_entries(&host);
+    let profiles: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.section == AddMenuSection::Profile)
+        .collect();
+    assert_eq!(profiles.len(), 2);
+    assert_eq!(profiles[0].id.as_ref(), "preset:p1");
+    assert_eq!(profiles[1].id.as_ref(), "preset:p2");
+    // Without a live SessionsHandle, presets inherit the disabled flag.
+    assert!(entries[0].disabled);
+    assert!(profiles[0].disabled);
+    assert!(profiles[1].disabled);
+
+    // When disconnected, presets remain disabled.
+    connected.set(false);
+    let offline = provider.add_menu_entries(&host);
+    let offline_p1 = offline
+        .iter()
+        .find(|entry| entry.id.as_ref() == "preset:p1")
+        .unwrap();
+    assert!(offline_p1.disabled);
+}

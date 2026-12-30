@@ -716,10 +716,9 @@ pub fn terminal_body(
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .modern_pane()
-        // The retained Dock ancestor owns the outline and lower-corner clip.
-        // An independent body radius would introduce a second top seam.
-        .rounded_none()
+        // The outer Card(surface="pane") owns the pane fill and corner clip;
+        // the terminal grid reveals it in vibrancy mode via backgroundOpacity
+        // / reveal_workspace and paints solid in solid mode.
         .when(!external_confirmation, |s| s.child(confirm))
         .child(recovery_action)
         .child(

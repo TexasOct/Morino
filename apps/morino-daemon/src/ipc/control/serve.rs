@@ -350,6 +350,7 @@ impl Routing {
                         | wire::host_update::OPERATION_HOST_UPDATE_SET_CHANNEL
                         | wire::host_update::OPERATION_HOST_UPDATE_OBSERVE
                         | wire::host_agents::OPERATION_HOST_AGENTS_GET
+                        | wire::host_agents::OPERATION_HOST_AGENTS_OBSERVE
                         | wire::host_agents::OPERATION_HOST_SESSION_AGENT_UPSERT
                         | wire::host_agents::OPERATION_HOST_SESSION_AGENT_REMOVE
                         | wire::host_agents::OPERATION_HOST_SESSION_AGENT_PROBE
@@ -397,6 +398,7 @@ impl Routing {
                     | wire::files::OPERATION_FILES_TREE
                     | wire::pairing::OPERATION_DEVICE_ROUTES_OBSERVE
                     | wire::host_update::OPERATION_HOST_UPDATE_OBSERVE
+                    | wire::host_agents::OPERATION_HOST_AGENTS_OBSERVE
             ) {
                 return Ok(Some(request));
             }

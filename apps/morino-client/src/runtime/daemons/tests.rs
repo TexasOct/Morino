@@ -783,3 +783,79 @@ fn visible_unfocused_tracks_away_and_mobile_park_resumes_secondary_without_obser
         ClientActivityMode::ForegroundActive
     );
 }
+
+#[test]
+fn reconnect_with_active_secondary_advances_model_request_and_keeps_publishing() {
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let primary_service = WireServiceId {
+        backend: WireBackendId {
+            value: "primary-backend".into(),
+        },
+        epoch: 1,
+    };
+    let secondary_service = WireServiceId {
+        backend: WireBackendId {
+            value: "secondary-backend".into(),
+        },
+        epoch: 2,
+    };
+    let (_primary_dir, primary_socket, primary_server) =
+        crate::ipc::fixtures::scripted_registry_daemon(primary_service, || {});
+    let (_secondary_dir, secondary_socket, secondary_server) =
+        crate::ipc::fixtures::scripted_registry_daemon(secondary_service, || {});
+    let connection = Connection::start_isolated(primary_socket, client_directory).unwrap();
+    let timeout = Duration::from_secs(10);
+    wait_snapshot(&connection, |model| model.connected);
+
+    let catalog = connection
+        .load_daemon_profiles()
+        .unwrap()
+        .recv_timeout(timeout)
+        .unwrap()
+        .unwrap();
+    let draft = ProfileDraft::from_url(
+        "Secondary",
+        &format!("unix://{}", secondary_socket.display()),
+    )
+    .unwrap();
+    let added = connection
+        .edit_daemon_profiles(catalog.revision, ProfileChange::Add(draft))
+        .unwrap()
+        .recv_timeout(timeout)
+        .unwrap()
+        .unwrap();
+    let id = added.profiles[0].id.clone();
+    connection
+        .connect_daemon(id.clone())
+        .unwrap()
+        .recv_timeout(timeout)
+        .unwrap()
+        .unwrap();
+    wait_snapshot(&connection, |model| {
+        model
+            .daemons
+            .iter()
+            .any(|row| row.id.as_ref() == Some(&id) && row.connected)
+    });
+
+    // Select a workspace owned by the secondary daemon so `selected_is_secondary()` is true.
+    let sec_key = WorkspaceKey {
+        backend: BackendId::parse("secondary-backend").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let select_req = connection.select_with_hints(sec_key.clone(), Vec::new()).unwrap();
+    wait_snapshot(&connection, |model| {
+        model.request == select_req && model.selected.as_ref() == Some(&sec_key)
+    });
+
+    // Triggering reconnect must advance `model.request` instead of leaving `Worker::publish()` frozen.
+    let reconnect_req = connection.reconnect().unwrap();
+    assert!(reconnect_req > select_req);
+    assert!(connection.revalidate_now());
+    let published = wait_snapshot(&connection, |model| model.request == reconnect_req);
+    assert_eq!(published.selected.as_ref(), Some(&sec_key));
+    connection.stop();
+    let _ = primary_server.join();
+    let _ = secondary_server.join();
+}

@@ -42,6 +42,13 @@ impl SurfaceCore {
                 let _ = provider.initial_workspace_resources();
             }
         }
+        if let Some(cache) = state
+            .services()
+            .services
+            .service::<morino_ui_surface::plugin::HostAgentsCache>()
+        {
+            cache.track();
+        }
         let _ = state.add_menu_entries();
         for instance in state
             .instances()
@@ -450,6 +457,7 @@ impl SurfaceCore {
             panels,
             focused_leaf_id: leaf_text(state.active_leaf()),
             active_drawer_id: view.active_drawer_id.clone(),
+            active_workspace_key: view.active_workspace.clone(),
             main_page_id: view.main_page_id.clone(),
             maximized_leaf_id: maximized,
             last_panel_id: view.last_panel_id.clone(),

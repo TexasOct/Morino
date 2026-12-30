@@ -112,3 +112,62 @@ test("add-project tabs expose Existing, Clone and New folder flows", async () =>
   await app.press("id:add-project-cancel");
   await app.waitFor("id:add-project-dialog", { state: "gone" });
 });
+
+test("closing add-project dialog during git clone keeps UI unblocked and ignores stale failure", async () => {
+  const resolvers: Array<(value: string | null) => void> = [];
+  const app = await open("./fixtures/SidebarHarness.tsx", {
+    width: 900,
+    height: 700,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoRuntime.browseHostDirectories": async () =>
+          JSON.stringify({ ok: false, error: "Not connected", entries: [] }),
+        "MorinoRuntime.cloneProjectRepository": () =>
+          new Promise<string | null>((resolve) => {
+            resolvers.push(resolve);
+          }),
+      },
+    },
+  });
+
+  await app.waitFor("id:sidebar-add-project");
+  await app.press("id:sidebar-add-project");
+  await app.waitFor("id:add-project-dialog");
+  await app.press("id:add-project-tab-clone");
+  await app.type("id:add-project-clone-url", "https://github.com/example/repo.git");
+  await app.type("id:add-project-parent", "/tmp/work");
+  await app.press("id:add-project-submit");
+  await app.waitUntil(() => resolvers.length === 1);
+  check(
+    app.accessibility("id:add-project-submit")?.disabled === true,
+    "submit should be disabled while clone is in flight",
+  );
+
+  // Closing while cloning must dismiss cleanly and release occlusion.
+  await app.press("id:add-project-cancel");
+  await app.waitFor("id:add-project-dialog", { state: "gone" });
+
+  // Main UI stays responsive: reopening works immediately and submit is not stuck busy.
+  await app.press("id:sidebar-add-project");
+  await app.waitFor("id:add-project-dialog");
+  check(
+    app.accessibility("id:add-project-submit")?.disabled !== true,
+    "reopened dialog must not stay stuck busy",
+  );
+
+  // Stale failure from the backgrounded clone must not poison the reopened dialog.
+  resolvers[0]!(null);
+  await app.wait(60);
+  check(app.count("id:add-project-error") === 0, "stale clone failure leaked into reopened dialog");
+  check(app.count("id:add-project-dialog") === 1, "reopened dialog must remain open");
+
+  // Active clone completing successfully closes the dialog with no error.
+  await app.press("id:add-project-tab-clone");
+  await app.type("id:add-project-clone-url", "https://github.com/example/repo.git");
+  await app.type("id:add-project-parent", "/tmp/work");
+  await app.press("id:add-project-submit");
+  await app.waitUntil(() => resolvers.length === 2);
+  resolvers[1]!("~/work/repo");
+  await app.waitFor("id:add-project-dialog", { state: "gone" });
+});

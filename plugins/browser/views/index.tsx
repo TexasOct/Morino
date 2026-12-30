@@ -343,7 +343,7 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
         <If
           when={!ctrl.webviewUnavailable()}
           else={
-            <View class="flex-1 items-center justify-center p-6 gap-2.5 bg-pane">
+            <View class="flex-1 items-center justify-center p-6 gap-2.5">
               <View class="h-10 w-10 items-center justify-center rounded-[12px] bg-inset border border-border/45">
                 <Icon name="browser" size={20} tintColor={token("icon")} />
               </View>
@@ -358,7 +358,7 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
             else={
               <View
                 testID="browser-empty-state"
-                class="flex-1 items-center justify-center p-6 gap-3 bg-pane"
+                class="flex-1 items-center justify-center p-6 gap-3"
               >
                 <View class="h-10 w-10 items-center justify-center rounded-[12px] bg-inset border border-border/45">
                   <Icon name="browser" size={20} tintColor={token("icon")} />

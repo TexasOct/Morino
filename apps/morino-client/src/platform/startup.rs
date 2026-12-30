@@ -142,14 +142,7 @@ pub(crate) fn prepare_session(
 
 /// Whether this process runs under NSH's headless test runner.
 pub(crate) fn test_mode() -> bool {
-    std::env::var_os("NSH_TEST_MODE").is_some()
-        || std::env::current_exe()
-            .ok()
-            .and_then(|path| {
-                path.file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-            })
-            .is_some_and(|stem| stem.contains("nsh-app-") && stem.ends_with("-test"))
+    crate::core::process::is_test_runner()
 }
 
 fn allow_parallel_dev(debug_build: bool, flag: Option<&OsStr>) -> bool {

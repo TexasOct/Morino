@@ -1,3 +1,4 @@
+session-composer-placeholder = 输入指令，或输入 @ 引用文件…
 session-empty-open-menu = 打开菜单
 session-empty-menu-hint = 从菜单选择新建 Session 或会话预设
 session-composer-queue-placeholder = 输入消息加入队列…
@@ -178,6 +179,8 @@ session-queue-unknown = 队列结果未知：{ $reason }。不会重发，原始
 session-queue-malformed = 队列回执无效。不会重发或导入草稿。
 session-queue-refused = 队列操作被拒绝：{ $reason }。不会自动重发。
 session-reading-loading = 正在加载消息…
+session-user-message-expand = 展开全部
+session-user-message-collapse = 收起
 session-history-loading = 正在加载更早消息…
 session-history-failed = 更早消息加载失败，点击重试
 workspace-draft-thinking = 思考级别

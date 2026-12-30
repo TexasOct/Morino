@@ -9,20 +9,6 @@ use nsh_core::prelude::*;
 
 use crate::persistence::{layout::SurfaceLayoutStore, preferences::client_directory};
 
-fn test_runner() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
-        .is_some_and(|stem| stem.contains("nsh-app-") && stem.ends_with("-test"))
-}
-
-fn debug_test_mode() -> bool {
-    std::env::var_os("NSH_TEST_MODE").is_some() || test_runner()
-}
-
 fn memory_store() -> &'static Mutex<Option<(Option<String>, String)>> {
     static MEMORY: OnceLock<Mutex<Option<(Option<String>, String)>>> = OnceLock::new();
     MEMORY.get_or_init(|| Mutex::new(None))
@@ -45,7 +31,7 @@ pub struct MorinoLayout;
 impl MorinoLayout {
     /// Loads the Rust-compatible V2 layout envelope.
     pub fn load_all() -> LayoutStoreSnapshot {
-        if debug_test_mode() {
+        if crate::core::process::is_test_runner() {
             if let Ok(guard) = memory_store().lock()
                 && let Some((active, json)) = guard.as_ref()
             {
@@ -89,7 +75,7 @@ impl MorinoLayout {
             return false;
         }
         let active = active_workspace.filter(|key| layouts.contains_key(key));
-        if debug_test_mode() {
+        if crate::core::process::is_test_runner() {
             let json = serde_json::to_string(&layouts).unwrap_or_else(|_| "{}".to_owned());
             if let Ok(mut guard) = memory_store().lock() {
                 *guard = Some((active, json));

@@ -542,6 +542,8 @@ pub struct HostSummary {
     pub upstream_auth_label: Option<String>,
     /// Enrollment/auth URL for the pending upstream overlay network.
     pub upstream_auth_url: Option<String>,
+    /// Verified or live backend id used to match persisted workspace keys while offline.
+    pub backend_id: Option<String>,
 }
 
 /// One project group projected for the TSX sidebar.

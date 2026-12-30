@@ -7,6 +7,7 @@ pub mod backend;
 mod connect;
 mod control;
 mod dial;
+pub(crate) mod host_agents;
 pub mod remote;
 pub(crate) mod surface;
 

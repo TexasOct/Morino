@@ -1,9 +1,14 @@
 import { Icon, isTouchCompact, MOTION_CLASS, scaleUiFont, Spinner, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { cleanup, effect, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import { cleanup, effect, reduceMotion, Scroll, signal, Text, token, untracked, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { trSession } from "../state/i18n";
-import { dispatchSessionCommand, markLocalRowAnimated } from "../state/store";
+import {
+  dispatchSessionCommand,
+  isRowExpanded,
+  markLocalRowAnimated,
+  toggleRowExpanded,
+} from "../state/store";
 import type { TranscriptRowDto } from "../state/types";
 import { CopyIconButton, ReplyFooter } from "./CopyButton";
 import { DisclosureRow, WorkFooterRow } from "./DisclosureRow";
@@ -12,6 +17,7 @@ import {
   MESSAGE_ENTER_SCALE,
   MESSAGE_ENTER_TRANSLATE_Y,
   SENDING_INDICATOR_DELAY_MS,
+  TranscriptScrollContext,
 } from "./motion";
 import { SectionView, UserAttachmentStrip } from "./SectionView";
 import { MESSAGE_STYLE, MOBILE_STREAM_TYPO } from "./styles";
@@ -22,6 +28,7 @@ export function UserMessageRow(props: {
   row: () => TranscriptRowDto;
   host?: HostContext;
 }) {
+  const scrollAnchor = TranscriptScrollContext();
   const attachments = () => props.row().sections.filter((s) => s.hasImage || s.file !== null);
   const textSections = () => props.row().sections.filter((s) => !s.hasImage && s.file === null);
   const copyText = () =>
@@ -29,6 +36,30 @@ export function UserMessageRow(props: {
       .map((s) => s.text)
       .filter((t) => t.length > 0)
       .join("\n\n");
+
+  const bubbleMaxWidth = (): `${number}%` =>
+    `${isTouchCompact() ? MESSAGE_STYLE.userMaxWidthMobile : MESSAGE_STYLE.userMaxWidthDesktop}%`;
+  const bodyMaxHeight = () =>
+    isTouchCompact() ? MESSAGE_STYLE.userMaxHeightMobile : MESSAGE_STYLE.userMaxHeightDesktop;
+  const textSignature = () => textSections().map((s) => `${s.key}:${s.text.length}`).join("|");
+  const measured = signal<{ id: string; sig: string; height: number }>({
+    id: "",
+    sig: "",
+    height: 0,
+  });
+  const contentHeight = () => {
+    const m = measured();
+    return m.id === props.row().id && m.sig === textSignature() ? m.height : 0;
+  };
+  const overlong = () => contentHeight() > bodyMaxHeight() + 1;
+  const expanded = () => isRowExpanded(props.sessionKeyJson(), props.row().id);
+  const collapsed = () => overlong() && !expanded();
+  const toggleLabel = () =>
+    trSession(
+      expanded() ? "session-user-message-collapse" : "session-user-message-expand",
+      undefined,
+      props.host,
+    );
 
   const deliveryState = () => props.row().deliveryState ?? "confirmed";
   const clientMessageId = () => props.row().clientMessageId ?? null;
@@ -135,10 +166,46 @@ export function UserMessageRow(props: {
     );
   };
 
+  const renderTextBody = () => (
+    <View
+      testID={`session-user-content-${props.row().id}`}
+      class={`min-w-0 max-w-full flex-col gap-2 ${
+        isTouchCompact() ? "px-[13px] py-[8px]" : "px-[20px] py-[12px]"
+      }`}
+      onLayout={(e) => {
+        const id = props.row().id;
+        const sig = textSignature();
+        const height = e.bounds.size.height;
+        const cur = measured();
+        if (cur.id === id && cur.sig === sig && Math.abs(cur.height - height) < 0.5) return;
+        measured.set({ id, sig, height });
+      }}
+    >
+      <Each of={textSections()} key={(s) => s.key}>
+        {(s) => (
+          <Text
+            class={
+              isTouchCompact()
+                ? "min-w-0 max-w-full text-[14px] leading-[20px] text-foreground"
+                : "min-w-0 max-w-full text-[13.5px] leading-[21.6px] text-foreground"
+            }
+            style={scaleUiFont(
+              isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.size : 13.5,
+              isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.lineHeight : 21.6,
+              { fontWeight: 480 },
+            )}
+          >
+            {s().text}
+          </Text>
+        )}
+      </Each>
+    </View>
+  );
+
   return (
     <View
       testID={`session-row-user-${props.row().id}`}
-      class={`group/user-message w-full flex-col items-end ${isTouchCompact() ? "gap-[2px]" : "gap-[4px]"}`}
+      class={`group/user-message w-full min-w-0 flex-col items-end ${isTouchCompact() ? "gap-[2px]" : "gap-[4px]"}`}
       style={
         reduceMotion()
           ? undefined
@@ -154,22 +221,21 @@ export function UserMessageRow(props: {
             }
       }
     >
-      <View
-        class="flex-col items-end gap-1.5"
-        style={{
-          maxWidth: `${isTouchCompact() ? MESSAGE_STYLE.userMaxWidthMobile : MESSAGE_STYLE.userMaxWidthDesktop}%`,
-        }}
-      >
+      <View class="w-full min-w-0 flex-col items-end gap-1.5">
         <If when={attachments().length > 0}>
-          <UserAttachmentStrip
-            sessionKeyJson={props.sessionKeyJson}
-            items={attachments}
-            host={props.host}
-          />
+          <View class="min-w-0" style={{ maxWidth: bubbleMaxWidth() }}>
+            <UserAttachmentStrip
+              sessionKeyJson={props.sessionKeyJson}
+              items={attachments}
+              host={props.host}
+            />
+          </View>
         </If>
         <If when={textSections().length > 0}>
           <View
-            class={`bg-user-message border ${
+            testID={`session-user-bubble-${props.row().id}`}
+            style={{ maxWidth: bubbleMaxWidth() }}
+            class={`min-w-0 flex-col overflow-hidden bg-user-message border ${
               isFailed()
                 ? "border-status-error/50"
                 : isUnknown()
@@ -177,28 +243,49 @@ export function UserMessageRow(props: {
                   : "border-border/20"
             } ${
               isTouchCompact()
-                ? "rounded-tl-[18px] rounded-tr-[18px] rounded-bl-[18px] rounded-br-[6px] px-[13px] py-[8px]"
-                : "rounded-tl-[24px] rounded-tr-[24px] rounded-bl-[24px] rounded-br-[6px] px-[20px] py-[12px]"
+                ? "rounded-tl-[18px] rounded-tr-[18px] rounded-bl-[18px] rounded-br-[6px]"
+                : "rounded-tl-[24px] rounded-tr-[24px] rounded-bl-[24px] rounded-br-[6px]"
             }`}
           >
-            <Each of={textSections()} key={(s) => s.key}>
-              {(s) => (
+            <If when={collapsed()} else={renderTextBody()}>
+              <Scroll
+                testID={`session-user-scroll-${props.row().id}`}
+                scrollable={false}
+                scrollbar={false}
+                fadingEdgeLength={{ start: 0, end: isTouchCompact() ? 22 : 28 }}
+                class="min-w-0 max-w-full flex-none"
+                style={{ maxHeight: bodyMaxHeight() }}
+              >
+                {renderTextBody()}
+              </Scroll>
+            </If>
+            <If when={overlong()}>
+              <BaseButton
+                testID={`session-user-toggle-${props.row().id}`}
+                accessibilityLabel={toggleLabel()}
+                accessibilityState={{ expanded: expanded() }}
+                onPress={() => {
+                  scrollAnchor?.onDisclosureToggle?.();
+                  toggleRowExpanded(props.sessionKeyJson(), props.row().id);
+                }}
+                class={`w-full flex-row items-center justify-center gap-1.5 border-t border-border/25 text-muted-foreground hover:bg-foreground/5 hover:text-foreground active:bg-foreground/10 focus-visible:bg-foreground/8 transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
+                  isTouchCompact() ? "min-h-[44px] px-3" : "h-[30px] px-3"
+                } ${MOTION_CLASS.button}`}
+              >
+                <Icon
+                  name={expanded() ? "chevron-up" : "chevron-down"}
+                  size={isTouchCompact() ? 16 : 13}
+                  tintColor={token("icon")}
+                />
                 <Text
-                  class={
-                    isTouchCompact()
-                      ? "text-[14px] leading-[20px] text-foreground"
-                      : "text-[13.5px] leading-[21.6px] text-foreground"
-                  }
-                  style={scaleUiFont(
-                    isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.size : 13.5,
-                    isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.lineHeight : 21.6,
-                    { fontWeight: 480 },
-                  )}
+                  class={`${
+                    isTouchCompact() ? "text-[13px] leading-[18px]" : TYPE.secondary
+                  } font-medium`}
                 >
-                  {s().text}
+                  {toggleLabel()}
                 </Text>
-              )}
-            </Each>
+              </BaseButton>
+            </If>
           </View>
         </If>
       </View>

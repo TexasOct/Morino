@@ -283,25 +283,4 @@ export function workspaceHostLabel(snapshot: WorkspaceBridgeSnapshot, ws: Worksp
   return host?.hostname?.trim() || ws.hostLabel?.trim() || host?.label?.trim() || "";
 }
 
-export function isHostConnected(snapshot: WorkspaceBridgeSnapshot, hostKey: string): boolean {
-  const hosts = snapshot.hosts ?? [];
-  if (hosts.length === 0) return snapshot.connected;
-  return hosts.find((host) => host.key === hostKey)?.connected ?? false;
-}
-
-export function isLocalHost(snapshot: WorkspaceBridgeSnapshot, hostKey: string): boolean {
-  const hosts = snapshot.hosts ?? [];
-  if (hosts.length === 0) return true;
-  const host = hosts.find((entry) => entry.key === hostKey);
-  if (!host) return false;
-  return host.isLocal || host.endpointKind === "local";
-}
-
-export function reorderKeys(keys: readonly string[], moving: string, target: string, after: boolean): string[] {
-  if (moving === target || !keys.includes(moving) || !keys.includes(target)) return [...keys];
-  const rest = keys.filter((key) => key !== moving);
-  const targetIndex = rest.indexOf(target);
-  if (targetIndex < 0) return [...keys];
-  const insert = targetIndex + (after ? 1 : 0);
-  return [...rest.slice(0, insert), moving, ...rest.slice(insert)];
-}
+export { isHostConnected, isLocalHost, reorderKeys } from "@/state";

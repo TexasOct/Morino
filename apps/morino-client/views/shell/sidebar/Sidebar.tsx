@@ -5,7 +5,7 @@ import { CoreMainPageNavigation, type ProjectSummary } from "morino-client/nativ
 import { dispatch } from "@/host/actions";
 import { runCommand } from "@/host/commands";
 import { getHostContext } from "@/host/context";
-import { archivesDialogOpen } from "@/shell/dialogs";
+import { archivesDialogOpen } from "@/state/dialogs";
 import { HostPill } from "@/shell/Titlebar";
 import {
   getHostFilter,
@@ -80,19 +80,6 @@ function SidebarFooterDock() {
       class={`flex-col flex-none ${isSidebarFullscreen() ? "gap-2 px-4 pt-1" : "gap-1.5 px-[10px] pt-1"}`}
       style={{ paddingBottom: isSidebarFullscreen() ? Math.max(10, safeArea().bottom + 4) : 10 }}
     >
-      <If when={!workspace().connected && workspace().linkPhase !== "connecting" && workspace().linkPhase !== "syncing"}>
-        <BaseButton
-          testID="sidebar-reconnect"
-          accessibilityLabel={t("shell-reconnect")}
-          onPress={() => void dispatch({ type: "RequestReconnect" })}
-          class={`w-full flex-row items-center justify-center ${isSidebarFullscreen() ? "h-10" : "h-[30px]"} ${GLASS_CLASS.pill} ${MOTION_CLASS.button}`}
-          style={{ boxShadow: glassShadow() }}
-        >
-          <Text class={`${TYPE.sidebarFooter} text-muted-foreground`} style={uiTypeStyle("sidebarFooter")}>
-            {t("shell-reconnect")}
-          </Text>
-        </BaseButton>
-      </If>
       <View
         testID="sidebar-footer-dock"
         class={`w-full flex-row items-center justify-start ${GLASS_CLASS.track} ${
@@ -226,16 +213,19 @@ export function Sidebar() {
       return { icon: "folder" as const, heading: t("navigator-no-projects"), hint: "", spinning: false };
     }
     if (snap.linkPhase === "reconnecting") {
-      return { icon: "refresh-cw" as const, heading: t("shell-reconnecting"), hint: "", spinning: true };
+      return { icon: "refresh-cw" as const, heading: t("shell-reconnecting"), hint: t("navigator-not-connected-hint"), spinning: true };
+    }
+    if (snap.linkPhase === "syncing") {
+      return { icon: "refresh-cw" as const, heading: t("shell-syncing"), hint: t("navigator-not-connected-hint"), spinning: true };
     }
     if (snap.linkPhase === "connecting") {
-      return { icon: "loader-circle" as const, heading: t("navigator-host-connecting"), hint: "", spinning: true };
+      return { icon: "loader-circle" as const, heading: t("navigator-host-connecting"), hint: t("navigator-not-connected-hint"), spinning: true };
     }
     return {
-      icon: "triangle-alert" as const,
-      heading: t("shell-not-connected"),
+      icon: "loader-circle" as const,
+      heading: t("workspace-loading"),
       hint: t("navigator-not-connected-hint"),
-      spinning: false,
+      spinning: true,
     };
   };
   const searchWorkspaceSubtitle = (ws: ReturnType<typeof searchSidebarResults>["workspaces"][number]) => {

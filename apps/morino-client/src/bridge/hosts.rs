@@ -8,19 +8,7 @@
 use std::time::Duration;
 
 use morino_ui_workspace::snapshot::{ATTACHED_DAEMON_ROW, HostChange, LOCAL_DAEMON_ROW};
-use morino_wire::{
-    catalog::WireUpdateChannel,
-    host_agents::{
-        WireAgentPreset, WireHostAgentPresetUpsertRequest, WireHostSessionAgentUpsertRequest,
-        WireHostTerminalAgentReorderRequest, WireHostTerminalAgentUpsertRequest,
-        WireSessionAgentConfig, WireTerminalAgentConfig,
-    },
-    host_update::{WireHostUpdateApplyRequest, WireHostUpdateSetChannelRequest},
-    pairing::{
-        PairingPayload, WireRelayProviderConfig, WireStandbyPolicy, WireTransportDirectSet,
-        WireTransportUpdate, WireTransportUpsert,
-    },
-};
+use morino_wire::pairing::PairingPayload;
 use nsh_core::prelude::*;
 
 use self::pairing::CLIENT_PAIRING;
@@ -29,30 +17,50 @@ use super::runtime::{
     with_latest_snapshot,
 };
 use crate::{
-    daemon::{
-        DirectEndpointOverride, HostColor, ProfileCatalog, ProfileDraft, ProfileEndpoint,
-        ProfileId, ProfileRecord,
-    },
+    daemon::{DirectEndpointOverride, ProfileId},
     ipc::{
         PairInput, default_device_name, pair_with_host, pair_with_host_with_relays,
         parse_host_port_override,
     },
-    runtime::{ProfileChange, WorkspaceHandle},
+    runtime::WorkspaceHandle,
 };
 
+mod agents;
 mod pairing;
+mod profiles;
 #[cfg(test)]
 mod tests;
+mod transports;
+mod updates;
+
+/// Monotonic revision bumped whenever any daemon's host-agent snapshot updates.
+#[derive(Clone, Debug, Default, PartialEq, Eq, JsObject)]
+pub struct HostAgentsSyncState {
+    /// Revision counter incremented after each `HostAgentsCache` update.
+    pub revision: u64,
+}
+
+/// Notifies TSX subscribers (for example an open Host Manager) that at least
+/// one daemon's cached host-agent snapshot changed.
+pub(crate) fn notify_host_agents_revision() {
+    untracked(|| {
+        let sig = global::<HostAgentsSyncState>();
+        let next = sig.with_untracked(|s| HostAgentsSyncState {
+            revision: s.revision.wrapping_add(1),
+        });
+        let _ = sig.try_set(next);
+    });
+}
 
 /// Multi-host management and pairing bridge delegating all transport/crypto to Rust.
 #[module]
 pub struct MorinoHosts;
 
-fn err_json(message: &str) -> String {
+pub(self) fn err_json(message: &str) -> String {
     serde_json::json!({ "ok": false, "error": message }).to_string()
 }
 
-fn lookup_service(host_key: &str) -> Result<morino_api::ServiceId, String> {
+pub(self) fn lookup_service(host_key: &str) -> Result<morino_api::ServiceId, String> {
     let snapshot = latest_snapshot().ok_or_else(|| "Host snapshot unavailable".to_owned())?;
     snapshot
         .daemons
@@ -62,7 +70,7 @@ fn lookup_service(host_key: &str) -> Result<morino_api::ServiceId, String> {
         .ok_or_else(|| "Host service unavailable".to_owned())
 }
 
-fn empty_service() -> morino_wire::ids::WireServiceId {
+pub(self) fn empty_service() -> morino_wire::ids::WireServiceId {
     morino_wire::ids::WireServiceId {
         backend: morino_wire::ids::WireBackendId {
             value: String::new(),
@@ -135,10 +143,13 @@ impl MorinoHosts {
                                 .as_ref()
                                 .is_some_and(|id| id.as_str() == host_key.as_str())
                     })
-                    .map(|daemon| (daemon.primary, daemon.id.clone()))
+                    .map(|daemon| (daemon.primary, daemon.id.clone(), daemon.connected))
             })
         });
-        if let Some((primary, profile_id)) = target {
+        if let Some((primary, profile_id, connected)) = target {
+            if connected {
+                return connection.revalidate_now();
+            }
             if primary || host_key == LOCAL_DAEMON_ROW || host_key == ATTACHED_DAEMON_ROW {
                 let ok = connection.reconnect().is_ok();
                 connection.probe_offline_daemons();
@@ -296,588 +307,122 @@ impl MorinoHosts {
 
     /// Reads the sanitized multi-transport catalog for a host (`host.transports_get`).
     pub async fn transports_get(host_key: String) -> String {
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let receiver = match handle.transports_get(service) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(5)) {
-                Ok(Ok(transports)) => {
-                    serde_json::json!({ "ok": true, "transports": transports }).to_string()
-                }
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Loading host transports timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Transport query interrupted"))
+        transports::transports_get(host_key).await
     }
 
     /// Updates host direct listener enablement or advertised hosts (`host.transport_direct_set`).
     pub async fn transport_direct_set(host_key: String, payload_json: String) -> String {
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct DirectSetPayload {
-            #[serde(default)]
-            enabled: Option<bool>,
-            #[serde(default)]
-            advertise_hosts: Option<Vec<String>>,
-        }
-
-        let payload: DirectSetPayload = match serde_json::from_str(&payload_json) {
-            Ok(parsed) => parsed,
-            Err(error) => return err_json(&format!("Invalid direct transport payload: {error}")),
-        };
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let req = WireTransportDirectSet {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            enabled: payload.enabled,
-            advertise_hosts: payload.advertise_hosts,
-        };
-        let receiver = match handle.transport_direct_set(service, req) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(8)) {
-                Ok(Ok(transports)) => {
-                    serde_json::json!({ "ok": true, "transports": transports }).to_string()
-                }
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Direct transport update timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Direct transport update interrupted"))
+        transports::transport_direct_set(host_key, payload_json).await
     }
 
     /// Upserts one relay/overlay transport entry on a host (`host.transport_upsert`).
     pub async fn transport_upsert(host_key: String, payload_json: String) -> String {
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct UpsertPayload {
-            label: String,
-            #[serde(default = "default_true")]
-            enabled: bool,
-            #[serde(default)]
-            priority: Option<u16>,
-            #[serde(default)]
-            standby_policy: WireStandbyPolicy,
-            config: WireRelayProviderConfig,
-        }
-        fn default_true() -> bool {
-            true
-        }
-
-        let payload: UpsertPayload = match serde_json::from_str(&payload_json) {
-            Ok(parsed) => parsed,
-            Err(error) => return err_json(&format!("Invalid transport payload: {error}")),
-        };
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let req = WireTransportUpsert {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            label: payload.label,
-            enabled: payload.enabled,
-            priority: payload.priority,
-            standby_policy: payload.standby_policy,
-            config: payload.config,
-        };
-        let receiver = match handle.transport_upsert(service, req) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(15)) {
-                Ok(Ok(result)) => serde_json::json!({
-                    "ok": true,
-                    "endpointId": result.endpoint_id,
-                    "reused": result.reused,
-                    "transports": result.transports,
-                })
-                .to_string(),
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Adding transport timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Add transport interrupted"))
+        transports::transport_upsert(host_key, payload_json).await
     }
 
     /// Updates one existing host transport entry (`host.transport_update`).
     pub async fn transport_update(host_key: String, payload_json: String) -> String {
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct UpdatePayload {
-            endpoint_id: String,
-            #[serde(default)]
-            label: Option<String>,
-            #[serde(default)]
-            enabled: Option<bool>,
-            #[serde(default)]
-            priority: Option<u16>,
-            #[serde(default)]
-            allow_p2p: Option<bool>,
-            #[serde(default)]
-            standby_policy: Option<WireStandbyPolicy>,
-            #[serde(default)]
-            url: Option<String>,
-            #[serde(default)]
-            public_url: Option<String>,
-        }
-
-        let payload: UpdatePayload = match serde_json::from_str(&payload_json) {
-            Ok(parsed) => parsed,
-            Err(error) => return err_json(&format!("Invalid transport update payload: {error}")),
-        };
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let req = WireTransportUpdate {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            endpoint_id: payload.endpoint_id,
-            label: payload.label,
-            enabled: payload.enabled,
-            priority: payload.priority,
-            allow_p2p: payload.allow_p2p,
-            standby_policy: payload.standby_policy,
-            url: payload.url,
-            public_url: payload.public_url,
-        };
-        let receiver = match handle.transport_update(service, req) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(8)) {
-                Ok(Ok(transports)) => {
-                    serde_json::json!({ "ok": true, "transports": transports }).to_string()
-                }
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Transport update timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Transport update interrupted"))
+        transports::transport_update(host_key, payload_json).await
     }
 
     /// Removes a non-env-managed host transport entry (`host.transport_remove`).
     pub async fn transport_remove(host_key: String, endpoint_id: String) -> String {
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let receiver = match handle.transport_remove(service, endpoint_id) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(8)) {
-                Ok(Ok(transports)) => {
-                    serde_json::json!({ "ok": true, "transports": transports }).to_string()
-                }
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Removing transport timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Remove transport interrupted"))
+        transports::transport_remove(host_key, endpoint_id).await
     }
 
     /// Reads the host upgrade status (`host.update_status`).
     pub async fn host_update_status(host_key: String) -> String {
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let receiver = match handle.host_update_status(service) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(5)) {
-                Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Host update status timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Host update status interrupted"))
+        updates::host_update_status(host_key).await
     }
 
     /// Triggers a signed release manifest check on the host (`host.update_check`).
     pub async fn host_update_check(host_key: String) -> String {
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let receiver = match handle.host_update_check(service) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(20)) {
-                Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Checking for host updates timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Host update check interrupted"))
+        updates::host_update_check(host_key).await
     }
 
     /// Switches the target daemon's release channel (`host.update_set_channel`).
     pub async fn host_update_set_channel(host_key: String, channel: String) -> String {
-        let channel = match channel.trim().to_ascii_lowercase().as_str() {
-            "stable" => WireUpdateChannel::Stable,
-            "nightly" => WireUpdateChannel::Nightly,
-            _ => return err_json("Invalid update channel"),
-        };
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let req = WireHostUpdateSetChannelRequest {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            channel,
-        };
-        let receiver = match handle.host_update_set_channel(service, req) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(20)) {
-                Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Switching host update channel timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Host update channel switch interrupted"))
+        updates::host_update_set_channel(host_key, channel).await
     }
 
     /// Starts a supervised in-place host upgrade (`host.update_apply`).
     pub async fn host_update_apply(host_key: String, target_version: String) -> String {
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let service = match lookup_service(&host_key) {
-            Ok(service) => service,
-            Err(err) => return err_json(&err),
-        };
-        let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-            return err_json("Workspace runtime unavailable");
-        };
-        let req = WireHostUpdateApplyRequest {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            target_version,
-        };
-        let receiver = match handle.host_update_apply(service, req) {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(10)) {
-                Ok(Ok(update)) => serde_json::json!({ "ok": true, "update": update }).to_string(),
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Starting host upgrade timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Host upgrade request interrupted"))
+        updates::host_update_apply(host_key, target_version).await
+    }
+
+    /// Subscribes to monotonic host-agent cache revisions pushed by connected daemons.
+    pub fn subscribe_host_agents(_cx: &mut ModuleCx) -> Signal<HostAgentsSyncState> {
+        global::<HostAgentsSyncState>()
+    }
+
+    /// Reads the connection-synced host-agent snapshot from the in-process cache.
+    pub fn host_agents_cached(host_key: String) -> String {
+        agents::host_agents_cached(host_key)
     }
 
     /// Reads the host's session Agent, preset, and terminal Agent snapshot.
     pub async fn host_agents_get(host_key: String) -> String {
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(5),
-            "Host agents query timed out",
-            "Host agents query interrupted",
-            |handle, service| handle.host_agents_get(service),
-        )
-        .await
+        agents::host_agents_get(host_key).await
     }
 
     /// Creates or updates a session Agent on the host.
     pub async fn host_session_agent_upsert(host_key: String, agent_json: String) -> String {
-        let agent: WireSessionAgentConfig = match serde_json::from_str(&agent_json) {
-            Ok(agent) => agent,
-            Err(_) => return err_json("Invalid session agent payload"),
-        };
-        let request = WireHostSessionAgentUpsertRequest {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            agent,
-        };
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(8),
-            "Saving session agent timed out",
-            "Saving session agent interrupted",
-            move |handle, service| handle.host_session_agent_upsert(service, request),
-        )
-        .await
+        agents::host_session_agent_upsert(host_key, agent_json).await
     }
 
     /// Removes a custom session Agent from the host.
     pub async fn host_session_agent_remove(host_key: String, id: String) -> String {
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(8),
-            "Removing session agent timed out",
-            "Removing session agent interrupted",
-            move |handle, service| handle.host_session_agent_remove(service, id),
-        )
-        .await
+        agents::host_session_agent_remove(host_key, id).await
     }
 
     /// Probes a session Agent executable on the host.
     pub async fn host_session_agent_probe(host_key: String, id: String) -> String {
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(12),
-            "Probing session agent timed out",
-            "Probing session agent interrupted",
-            move |handle, service| handle.host_session_agent_probe(service, id),
-        )
-        .await
+        agents::host_session_agent_probe(host_key, id).await
     }
 
     /// Creates or updates an optional session preset on the host.
     pub async fn host_agent_preset_upsert(host_key: String, preset_json: String) -> String {
-        let preset: WireAgentPreset = match serde_json::from_str(&preset_json) {
-            Ok(preset) => preset,
-            Err(_) => return err_json("Invalid agent preset payload"),
-        };
-        let request = WireHostAgentPresetUpsertRequest {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            preset,
-        };
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(8),
-            "Saving agent preset timed out",
-            "Saving agent preset interrupted",
-            move |handle, service| handle.host_agent_preset_upsert(service, request),
-        )
-        .await
+        agents::host_agent_preset_upsert(host_key, preset_json).await
     }
 
     /// Removes a saved session preset from the host.
     pub async fn host_agent_preset_remove(host_key: String, id: String) -> String {
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(8),
-            "Removing agent preset timed out",
-            "Removing agent preset interrupted",
-            move |handle, service| handle.host_agent_preset_remove(service, id),
-        )
-        .await
+        agents::host_agent_preset_remove(host_key, id).await
     }
 
     /// Creates or updates a terminal Agent on the host.
     pub async fn host_terminal_agent_upsert(host_key: String, agent_json: String) -> String {
-        let agent: WireTerminalAgentConfig = match serde_json::from_str(&agent_json) {
-            Ok(agent) => agent,
-            Err(_) => return err_json("Invalid terminal agent payload"),
-        };
-        let request = WireHostTerminalAgentUpsertRequest {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            agent,
-        };
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(8),
-            "Saving terminal agent timed out",
-            "Saving terminal agent interrupted",
-            move |handle, service| handle.host_terminal_agent_upsert(service, request),
-        )
-        .await
+        agents::host_terminal_agent_upsert(host_key, agent_json).await
     }
 
     /// Removes a custom terminal Agent from the host.
     pub async fn host_terminal_agent_remove(host_key: String, id: String) -> String {
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(8),
-            "Removing terminal agent timed out",
-            "Removing terminal agent interrupted",
-            move |handle, service| handle.host_terminal_agent_remove(service, id),
-        )
-        .await
+        agents::host_terminal_agent_remove(host_key, id).await
     }
 
     /// Reorders the host's terminal Agents according to the given id list.
     pub async fn host_terminal_agent_reorder(host_key: String, ids_json: String) -> String {
-        let ids: Vec<String> = match serde_json::from_str(&ids_json) {
-            Ok(ids) => ids,
-            Err(_) => return err_json("Invalid terminal agent order"),
-        };
-        let request = WireHostTerminalAgentReorderRequest {
-            schema: morino_wire::WIRE_SCHEMA_VERSION,
-            service: empty_service(),
-            ids,
-        };
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(8),
-            "Reordering terminal agents timed out",
-            "Reordering terminal agents interrupted",
-            move |handle, service| handle.host_terminal_agent_reorder(service, request),
-        )
-        .await
+        agents::host_terminal_agent_reorder(host_key, ids_json).await
     }
 
     /// Probes a terminal Agent executable on the host.
     pub async fn host_terminal_agent_probe(host_key: String, id: String) -> String {
-        call_host_agents(
-            &host_key,
-            Duration::from_secs(12),
-            "Probing terminal agent timed out",
-            "Probing terminal agent interrupted",
-            move |handle, service| handle.host_terminal_agent_probe(service, id),
-        )
-        .await
+        agents::host_terminal_agent_probe(host_key, id).await
     }
 
     /// Loads saved remote daemon profiles and local color from the catalog.
     pub async fn load_profiles() -> String {
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let receiver = match connection.load_daemon_profiles() {
-            Ok(rx) => rx,
-            Err(error) => return err_json(&error),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(3)) {
-                Ok(Ok(catalog)) => serialize_profile_catalog(&catalog),
-                Ok(Err(error)) => err_json(&error),
-                Err(_) => err_json("Loading profiles timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Loading profiles interrupted"))
+        profiles::load_profiles().await
     }
 
     /// Connects a saved remote daemon profile (or reconnects local/primary host).
     pub fn connect_host(host_key_or_profile_id: String) -> bool {
-        let Some(connection) = active_connection() else {
-            return false;
-        };
-        let is_primary = with_latest_snapshot(|slot| {
-            slot.is_some_and(|snapshot| {
-                snapshot.daemons.iter().any(|daemon| {
-                    daemon.primary
-                        && (daemon.key == host_key_or_profile_id
-                            || daemon
-                                .id
-                                .as_ref()
-                                .is_some_and(|id| id.as_str() == host_key_or_profile_id.as_str()))
-                })
-            })
-        });
-        if is_primary
-            || host_key_or_profile_id == LOCAL_DAEMON_ROW
-            || host_key_or_profile_id == ATTACHED_DAEMON_ROW
-        {
-            let ok = connection.reconnect().is_ok();
-            connection.probe_offline_daemons();
-            return ok;
-        }
-        let Ok(profile_id) = ProfileId::parse(host_key_or_profile_id) else {
-            let ok = connection.reconnect().is_ok();
-            connection.probe_offline_daemons();
-            return ok;
-        };
-        connection.connect_daemon(profile_id).is_ok()
+        profiles::connect_host(host_key_or_profile_id)
     }
 
     /// Disconnects a saved remote daemon profile.
     pub fn disconnect_host(profile_id: String) -> bool {
-        let Some(connection) = active_connection() else {
-            return false;
-        };
-        let Ok(id) = ProfileId::parse(profile_id) else {
-            return false;
-        };
-        connection.disconnect_daemon(id).is_ok()
+        profiles::disconnect_host(profile_id)
     }
 
     /// Updates a saved remote daemon profile label/address asynchronously.
@@ -887,188 +432,28 @@ impl MorinoHosts {
         label: String,
         address: String,
     ) -> String {
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let Ok(id) = ProfileId::parse(profile_id) else {
-            return err_json("Invalid profile id");
-        };
-        let load_rx = match connection.load_daemon_profiles() {
-            Ok(rx) => rx,
-            Err(err) => return err_json(&err),
-        };
-        connection.wake_worker();
-        let draft_result = nsh_core::element::blocking(move || {
-            let catalog = load_rx
-                .recv_timeout(Duration::from_secs(3))
-                .map_err(|_| "Loading profiles timed out".to_owned())??;
-            let record = catalog
-                .get(&id)
-                .ok_or_else(|| "Profile not found".to_owned())?;
-            let endpoint = &record.configuration.endpoint;
-            let credentials_dir = crate::persistence::preferences::paired_credentials_directory();
-            let draft = if profile_address_locked(record)
-                || address.trim() == profile_endpoint_text(endpoint, &credentials_dir)
-            {
-                Ok(ProfileDraft {
-                    label: label.trim().to_owned(),
-                    endpoint: endpoint.clone(),
-                })
-            } else {
-                ProfileDraft::from_url(label.trim(), address.trim())
-            }
-            .map_err(|err| err.to_string())?;
-            Ok::<(ProfileId, ProfileDraft), String>((id, draft))
-        })
-        .await;
-        let (id, draft) = match draft_result {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(err)) => return err_json(&err),
-            Err(_) => return err_json("Profile update interrupted"),
-        };
-        let save_rx =
-            match connection.edit_daemon_profiles(revision, ProfileChange::Update(id, draft)) {
-                Ok(rx) => rx,
-                Err(err) => return err_json(&err),
-            };
-        connection.wake_worker();
-        nsh_core::element::blocking(move || match save_rx.recv_timeout(Duration::from_secs(4)) {
-            Ok(Ok(updated)) => serialize_profile_catalog(&updated),
-            Ok(Err(err)) => err_json(&err),
-            Err(_) => err_json("Saving profile timed out"),
-        })
-        .await
-        .unwrap_or_else(|_| err_json("Saving profile interrupted"))
+        profiles::edit_profile(revision, profile_id, label, address).await
     }
 
     /// Saves the client-local accent color for the primary local host.
     pub async fn edit_local_color(color: String) -> String {
-        let parsed = if color.trim().is_empty() {
-            None
-        } else {
-            match HostColor::parse(&color) {
-                Ok(c) => Some(c),
-                Err(err) => return err_json(&err.to_string()),
-            }
-        };
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let load_rx = match connection.load_daemon_profiles() {
-            Ok(rx) => rx,
-            Err(err) => return err_json(&err),
-        };
-        connection.wake_worker();
-        let revision = match nsh_core::element::blocking(move || {
-            load_rx
-                .recv_timeout(Duration::from_secs(3))
-                .map_err(|_| "Loading profiles timed out".to_owned())?
-                .map(|catalog| catalog.revision)
-        })
-        .await
-        {
-            Ok(Ok(rev)) => rev,
-            Ok(Err(err)) => return err_json(&err),
-            Err(_) => return err_json("Saving local color interrupted"),
-        };
-        let save_rx =
-            match connection.edit_daemon_profiles(revision, ProfileChange::SetLocalColor(parsed)) {
-                Ok(rx) => rx,
-                Err(err) => return err_json(&err),
-            };
-        connection.wake_worker();
-        nsh_core::element::blocking(move || match save_rx.recv_timeout(Duration::from_secs(4)) {
-            Ok(Ok(updated)) => serialize_profile_catalog(&updated),
-            Ok(Err(err)) => err_json(&err),
-            Err(_) => err_json("Saving local color timed out"),
-        })
-        .await
-        .unwrap_or_else(|_| err_json("Saving local color interrupted"))
+        profiles::edit_local_color(color).await
     }
 
     /// Saves a remote profile's display label and client-local identification color
     /// without touching its endpoint or address override.
     pub async fn edit_host_appearance(profile_id: String, label: String, color: String) -> String {
-        let Ok(id) = ProfileId::parse(profile_id) else {
-            return err_json("Invalid profile id");
-        };
-        let parsed_color = if color.trim().is_empty() {
-            Some(None)
-        } else {
-            match HostColor::parse(&color) {
-                Ok(c) => Some(Some(c)),
-                Err(err) => return err_json(&err.to_string()),
-            }
-        };
-        let next_label = (!label.trim().is_empty()).then(|| label.trim().to_owned());
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let load_rx = match connection.load_daemon_profiles() {
-            Ok(rx) => rx,
-            Err(err) => return err_json(&err),
-        };
-        connection.wake_worker();
-        let revision = match nsh_core::element::blocking(move || {
-            load_rx
-                .recv_timeout(Duration::from_secs(3))
-                .map_err(|_| "Loading profiles timed out".to_owned())?
-                .map(|catalog| catalog.revision)
-        })
-        .await
-        {
-            Ok(Ok(rev)) => rev,
-            Ok(Err(err)) => return err_json(&err),
-            Err(_) => return err_json("Saving host appearance interrupted"),
-        };
-        let save_rx = match connection.edit_daemon_profiles(
-            revision,
-            ProfileChange::UpdateAppearance {
-                id,
-                label: next_label,
-                color: parsed_color,
-            },
-        ) {
-            Ok(rx) => rx,
-            Err(err) => return err_json(&err),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(move || match save_rx.recv_timeout(Duration::from_secs(4)) {
-            Ok(Ok(updated)) => serialize_profile_catalog(&updated),
-            Ok(Err(err)) => err_json(&err),
-            Err(_) => err_json("Saving host appearance timed out"),
-        })
-        .await
-        .unwrap_or_else(|_| err_json("Saving host appearance interrupted"))
+        profiles::edit_host_appearance(profile_id, label, color).await
     }
 
     /// Removes a saved remote daemon profile asynchronously.
     pub async fn delete_profile(revision: u64, profile_id: String) -> String {
-        let Some(connection) = active_connection() else {
-            return err_json("Daemon connection not active");
-        };
-        let Ok(id) = ProfileId::parse(profile_id) else {
-            return err_json("Invalid profile id");
-        };
-        let receiver = match connection.edit_daemon_profiles(revision, ProfileChange::Remove(id)) {
-            Ok(rx) => rx,
-            Err(err) => return err_json(&err),
-        };
-        connection.wake_worker();
-        nsh_core::element::blocking(
-            move || match receiver.recv_timeout(Duration::from_secs(4)) {
-                Ok(Ok(updated)) => serialize_profile_catalog(&updated),
-                Ok(Err(err)) => err_json(&err),
-                Err(_) => err_json("Removing profile timed out"),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| err_json("Removing profile interrupted"))
+        profiles::delete_profile(revision, profile_id).await
     }
 
     /// Renames a host through `WorkspaceHandle::change_host`.
     pub async fn rename_host(host_key: String, name: String) -> String {
-        send_host_change(&host_key, HostChange::Name(name.trim().to_owned())).await
+        profiles::send_host_change(&host_key, HostChange::Name(name.trim().to_owned())).await
     }
 
     /// Renames a project scoped to one host through `WorkspaceHandle::change_host`.
@@ -1076,7 +461,7 @@ impl MorinoHosts {
         let Some(project) = project_path_from_id(&project_id) else {
             return err_json("Invalid project id");
         };
-        send_host_change(
+        profiles::send_host_change(
             &host_key,
             HostChange::ProjectName {
                 project,
@@ -1095,7 +480,8 @@ impl MorinoHosts {
         let Some(project) = project_path_from_id(&project_id) else {
             return err_json("Invalid project id");
         };
-        send_host_change(&host_key, HostChange::ProjectArchived { project, archived }).await
+        profiles::send_host_change(&host_key, HostChange::ProjectArchived { project, archived })
+            .await
     }
 
     /// Returns the default client device name used when pairing with a remote host.
@@ -1254,148 +640,4 @@ impl MorinoHosts {
             bridge.to_json()
         })
     }
-}
-
-fn profile_address_locked(record: &ProfileRecord) -> bool {
-    record.expected_backend.is_some() || record.configuration.endpoint.is_unsupported()
-}
-
-fn profile_endpoint_text(endpoint: &ProfileEndpoint, credentials_dir: &std::path::Path) -> String {
-    match endpoint {
-        ProfileEndpoint::Unix { socket } => format!("unix://{}", socket.display()),
-        ProfileEndpoint::Url { url } => url.clone(),
-        ProfileEndpoint::Remote { host, port, .. }
-            if host.contains(':') && !host.starts_with('[') =>
-        {
-            format!("tcp://[{host}]:{port}")
-        }
-        ProfileEndpoint::Remote { host, port, .. } => format!("tcp://{host}:{port}"),
-        ProfileEndpoint::PairedTls {
-            host,
-            port,
-            device_id,
-            user_override,
-            ..
-        } => {
-            if let Some(ov) = user_override {
-                return format!("tls://{}:{}", ov.host, ov.port);
-            }
-            if *port != 0 && !host.trim().is_empty() && host != "relay" {
-                if host.contains(':') && !host.starts_with('[') {
-                    return format!("tls://[{host}]:{port}");
-                }
-                return format!("tls://{host}:{port}");
-            }
-            crate::daemon::credentials::relay_address_for_device(credentials_dir, device_id)
-                .unwrap_or_default()
-        }
-    }
-}
-
-fn serialize_profile_catalog(catalog: &ProfileCatalog) -> String {
-    let credentials_dir = crate::persistence::preferences::paired_credentials_directory();
-    let profiles: Vec<_> = catalog
-        .profiles
-        .iter()
-        .map(|record| {
-            let is_paired = matches!(
-                record.configuration.endpoint,
-                ProfileEndpoint::PairedTls { .. }
-            );
-            serde_json::json!({
-                "id": record.id.as_str(),
-                "label": record.configuration.label,
-                "color": record.color.as_ref().map(|c| c.as_str()),
-                "endpointText": profile_endpoint_text(&record.configuration.endpoint, &credentials_dir),
-                "addressLocked": profile_address_locked(record),
-                "isPaired": is_paired,
-            })
-        })
-        .collect();
-    serde_json::json!({
-        "ok": true,
-        "revision": catalog.revision,
-        "localColor": catalog.local_color.as_ref().map(|c| c.as_str()),
-        "profiles": profiles,
-    })
-    .to_string()
-}
-
-async fn call_host_agents(
-    host_key: &str,
-    timeout: Duration,
-    timeout_message: &'static str,
-    interrupted_message: &'static str,
-    invoke: impl FnOnce(
-        &WorkspaceHandle,
-        morino_api::ServiceId,
-    ) -> Result<morino_ui_workspace::runtime::HostAgentsReply, String>,
-) -> String {
-    let Some(connection) = active_connection() else {
-        return err_json("Daemon connection not active");
-    };
-    let service = match lookup_service(host_key) {
-        Ok(service) => service,
-        Err(err) => return err_json(&err),
-    };
-    let backend = service.backend.as_str().to_owned();
-    let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-        return err_json("Workspace runtime unavailable");
-    };
-    let receiver = match invoke(&handle, service) {
-        Ok(rx) => rx,
-        Err(error) => return err_json(&error),
-    };
-    connection.wake_worker();
-    let result = nsh_core::element::blocking(move || match receiver.recv_timeout(timeout) {
-        Ok(Ok(snapshot)) => Ok(snapshot),
-        Ok(Err(error)) => Err(error),
-        Err(_) => Err(timeout_message.to_owned()),
-    })
-    .await
-    .unwrap_or_else(|_| Err(interrupted_message.to_owned()));
-    match result {
-        Ok(snapshot) => {
-            if let Ok(value) = serde_json::to_value(&snapshot)
-                && let Some(core) = crate::core::client::ClientCore::current()
-            {
-                core.update_host_agents(&backend, value);
-            }
-            serde_json::json!({ "ok": true, "agents": snapshot }).to_string()
-        }
-        Err(error) => err_json(&error),
-    }
-}
-
-async fn send_host_change(host_key: &str, change: HostChange) -> String {
-    let Some(connection) = active_connection() else {
-        return err_json("Daemon connection unavailable");
-    };
-    let Some(snapshot) = latest_snapshot() else {
-        return err_json("Host snapshot unavailable");
-    };
-    let Some(row) = snapshot.daemons.iter().find(|d| d.key == host_key) else {
-        return err_json("Host not found");
-    };
-    if !row.connected || !row.can_manage_host {
-        return err_json("Host cannot be edited while disconnected");
-    }
-    let (Some(service), Some(version)) = (row.service.clone(), row.registry_version.clone()) else {
-        return err_json("Host registry version unavailable");
-    };
-    let Some(handle) = connection.feature::<WorkspaceHandle>() else {
-        return err_json("Workspace runtime unavailable");
-    };
-    let rx = match handle.change_host(service, version, change) {
-        Ok(rx) => rx,
-        Err(err) => return err_json(&err),
-    };
-    connection.wake_worker();
-    nsh_core::element::blocking(move || match rx.recv_timeout(Duration::from_secs(5)) {
-        Ok(Ok(())) => serde_json::json!({ "ok": true }).to_string(),
-        Ok(Err(err)) => err_json(&err),
-        Err(_) => err_json("Host update timed out"),
-    })
-    .await
-    .unwrap_or_else(|_| err_json("Host update interrupted"))
 }

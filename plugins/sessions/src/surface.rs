@@ -402,7 +402,7 @@ impl PanelProvider for SessionProvider {
                     order: order.min(u16::MAX as usize) as u16,
                     icon,
                     label: UiText::verbatim(label),
-                    disabled: !session_agent_usable(&snapshot, &preset.agent),
+                    disabled: disabled || !session_agent_usable(&snapshot, &preset.agent),
                 });
             }
         }

@@ -2,7 +2,7 @@ import { Button, Dialog, TYPE } from "@morino/kit";
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { dispatch } from "@/host/actions";
-import { closeProjectActionDialog, projectActionDialog, type ProjectActionDialog } from "@/shell/dialogs";
+import { closeProjectActionDialog, projectActionDialog, type ProjectActionDialog } from "@/state/dialogs";
 import { t, uiInputStyle, uiTypeStyle, workspace } from "@/state";
 import { validateRegistryName, validateWorkspaceName } from "./lifecycle";
 

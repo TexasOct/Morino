@@ -2,15 +2,14 @@ import { Button, Dialog, GLASS_CLASS, glassShadow, Icon, isTouchCompact, MOTION_
 import { cleanup, colorScheme, computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { MorinoRuntime, type HostSummary } from "morino-client/native";
-import { resolveHostDotColor } from "@/hosts/model";
-import { isLocalHost } from "@/shell/sidebar/model";
 import {
   addProjectDialogOpen,
   addProjectHostKey,
   closeAddProjectDialog,
   closeArchivesDialog,
-} from "@/shell/dialogs";
-import { getHostFilter, t, uiInputStyle, uiTypeStyle, workspace } from "@/state";
+} from "@/state/dialogs";
+import { resolveHostDotColor } from "@/hosts/model";
+import { getHostFilter, isLocalHost, t, uiInputStyle, uiTypeStyle, workspace } from "@/state";
 import { animateDisclosure } from "@/surface/motion";
 import { deriveRepoFolder, expandPreviewPath, resolveTypedPath } from "./lifecycle";
 
@@ -51,6 +50,7 @@ const pathComposing = signal(false);
 
 let browseTimer: ReturnType<typeof setTimeout> | null = null;
 let browseSeq = 0;
+let submitSeq = 0;
 
 function clearBrowseTimer() {
   if (browseTimer !== null) {
@@ -257,8 +257,10 @@ function submitAddProject() {
     }
     addBusy.set(true);
     addError.set("");
+    const seq = ++submitSeq;
     void MorinoRuntime.cloneProjectRepository(url, parent, folder, hostKey)
       .then((added) => {
+        if (seq !== submitSeq || !addProjectDialogOpen()) return;
         if (!added) {
           addError.set(workspace().connected ? t("navigator-status-error") : t("shell-not-connected"));
           return;
@@ -266,7 +268,9 @@ function submitAddProject() {
         closeAddProjectDialog();
         resetAddProjectDialog();
       })
-      .finally(() => addBusy.set(false));
+      .finally(() => {
+        if (seq === submitSeq) addBusy.set(false);
+      });
     return;
   }
   const parent = resolveTypedPath(addParent(), homeDir()) ?? addParent().trim();
@@ -277,8 +281,10 @@ function submitAddProject() {
   }
   addBusy.set(true);
   addError.set("");
+  const seq = ++submitSeq;
   void MorinoRuntime.createProjectFolder(parent, name, hostKey)
     .then((added) => {
+      if (seq !== submitSeq || !addProjectDialogOpen()) return;
       if (!added) {
         addError.set(workspace().connected ? t("navigator-status-error") : t("shell-not-connected"));
         return;
@@ -286,7 +292,9 @@ function submitAddProject() {
       closeAddProjectDialog();
       resetAddProjectDialog();
     })
-    .finally(() => addBusy.set(false));
+    .finally(() => {
+      if (seq === submitSeq) addBusy.set(false);
+    });
 }
 
 function AddProjectHostPicker() {
@@ -761,10 +769,25 @@ function AddProjectModalBody() {
 
 export function AddProjectModal() {
   cleanup(() => clearBrowseTimer());
+  let wasOpen = false;
   effect(() => {
-    if (!addProjectDialogOpen()) return;
+    const open = addProjectDialogOpen();
+    if (!open) {
+      if (wasOpen) {
+        wasOpen = false;
+        queueMicrotask(() => {
+          if (addProjectDialogOpen()) return;
+          submitSeq += 1;
+          addBusy.set(false);
+          resetAddProjectDialog();
+        });
+      }
+      return;
+    }
+    wasOpen = true;
     const next = resolveInitialHostKey();
     queueMicrotask(() => {
+      if (!addProjectDialogOpen()) return;
       selectedHostKey.set(next);
       requestBrowse(addPath(), 0);
     });
@@ -775,6 +798,8 @@ export function AddProjectModal() {
     return t("add-project-open");
   };
   const close = () => {
+    submitSeq += 1;
+    addBusy.set(false);
     closeArchivesDialog();
     closeAddProjectDialog();
     resetAddProjectDialog();
@@ -785,7 +810,8 @@ export function AddProjectModal() {
       occlusionReason="add-project"
       class="w-[500px]"
       open={addProjectDialogOpen()}
-      onOpenChange={(next) => { if (!next && !addBusy() && !pathComposing()) close(); }}
+      closeOnEscape={!pathComposing()}
+      onOpenChange={(next) => { if (!next) close(); }}
       title={t("navigator-add-project")}
       headerExtra={<AddProjectHostPicker />}
       footer={
@@ -794,7 +820,6 @@ export function AddProjectModal() {
             testID="add-project-cancel"
             variant="secondary"
             size="sm"
-            disabled={addBusy()}
             label={t("common-cancel")}
             onPress={close}
           />

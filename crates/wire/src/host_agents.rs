@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::WireServiceId;
 
+pub const FEATURE_HOST_AGENTS_SYNC: &str = "host.agents_sync.v1";
+pub const OPERATION_HOST_AGENTS_OBSERVE: &str = "host.agents_observe";
 pub const OPERATION_HOST_AGENTS_GET: &str = "host.agents_get";
 pub const OPERATION_HOST_SESSION_AGENT_UPSERT: &str = "host.session_agent_upsert";
 pub const OPERATION_HOST_SESSION_AGENT_REMOVE: &str = "host.session_agent_remove";
@@ -119,6 +121,15 @@ pub struct WireHostAgentsSnapshot {
 pub struct WireHostAgentsServiceRequest {
     pub schema: u32,
     pub service: WireServiceId,
+}
+
+/// Request payload for `host.agents_observe`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireHostAgentsObserveRequest {
+    pub schema: u32,
+    pub service: WireServiceId,
+    pub subscription: u64,
 }
 
 /// Request payload for removing or probing an Agent by id.
@@ -317,5 +328,32 @@ mod tests {
         let mut unknown = serde_json::to_value(&id_request).unwrap();
         unknown["extra"] = serde_json::json!(true);
         assert!(serde_json::from_value::<WireHostAgentIdRequest>(unknown).is_err());
+
+        let observe = WireHostAgentsObserveRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            service: service(),
+            subscription: 42,
+        };
+        let encoded = serde_json::to_value(&observe).unwrap();
+        assert_eq!(
+            serde_json::from_value::<WireHostAgentsObserveRequest>(encoded).unwrap(),
+            observe
+        );
+        let mut unknown_observe = serde_json::to_value(&observe).unwrap();
+        unknown_observe["extra"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<WireHostAgentsObserveRequest>(unknown_observe).is_err());
+
+        let event = crate::lifecycle::WireSubscriptionEvent {
+            subscription: 42,
+            revision: 3,
+            event: crate::lifecycle::WireSubscriptionEventBody::HostAgentsChanged {
+                agents: Box::new(snapshot()),
+            },
+        };
+        let encoded = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            serde_json::from_value::<crate::lifecycle::WireSubscriptionEvent>(encoded).unwrap(),
+            event
+        );
     }
 }

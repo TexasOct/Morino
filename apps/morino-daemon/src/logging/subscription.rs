@@ -194,7 +194,8 @@ impl UpdateKind {
             | WireSubscriptionEventBody::FileDirectoryChanged { .. }
             | WireSubscriptionEventBody::FileDirectoryPatched { .. }
             | WireSubscriptionEventBody::DeviceRoutesChanged { .. }
-            | WireSubscriptionEventBody::HostUpdateChanged { .. } => Self::Other,
+            | WireSubscriptionEventBody::HostUpdateChanged { .. }
+            | WireSubscriptionEventBody::HostAgentsChanged { .. } => Self::Other,
             WireSubscriptionEventBody::SessionChanged { .. } => Self::SessionChanged,
             WireSubscriptionEventBody::SessionUpdated { .. } => Self::SessionUpdated,
             WireSubscriptionEventBody::SessionReleased { .. } => Self::SessionReleased,

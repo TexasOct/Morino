@@ -106,6 +106,7 @@ fn test_core(provider: Rc<dyn PanelProvider>) -> Rc<ClientCore> {
         modal_lease: RefCell::new(None),
         startup_effects_installed: std::cell::Cell::new(false),
         _power_guard: RefCell::new(None),
+        bridge: crate::core::client::BridgeState::default(),
         headless: true,
     })
 }

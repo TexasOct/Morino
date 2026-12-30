@@ -36,6 +36,7 @@ pub(in crate::runtime) enum Command {
     },
     ProbeOffline,
     ProbeLatency,
+    RevalidateNow,
     PlatformSignal(morino_ui_core::runtime::activity::PlatformSignal),
     #[cfg(any(test, feature = "service-tests"))]
     Reload,
@@ -88,6 +89,13 @@ impl Worker {
     fn dispatch_daemon_command(&mut self, command: Command) {
         if let Command::PlatformSignal(signal) = command {
             self.handle_platform_signal(signal);
+            return;
+        }
+        if matches!(&command, Command::RevalidateNow) {
+            let now = Instant::now();
+            self.observation_retry.reset_and_retry_now(now);
+            self.last_revalidate = None;
+            self.maybe_emit_revalidate(morino_ui_core::runtime::activity::RevalidateReason::LinkVerified);
             return;
         }
         if matches!(&command, Command::ProbeOffline) {
@@ -239,6 +247,19 @@ impl Connection {
         if self
             .panes
             .try_send(mailbox_command(Command::ProbeLatency))
+            .is_ok()
+        {
+            self.wake_worker();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn revalidate_now(&self) -> bool {
+        if self
+            .panes
+            .try_send(mailbox_command(Command::RevalidateNow))
             .is_ok()
         {
             self.wake_worker();

@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 import { HostManager } from "@/hosts/HostManager";
 import { FrameworkFeedback } from "@/surface/close/feedback";
 import { bindCommands } from "@/host/commands";
-import { openHostManagerDialog } from "@/shell/dialogs";
+import { openHostManagerDialog } from "@/state/dialogs";
 import { setWorkspaceSnapshotForTest } from "@/state";
 
 setWorkspaceSnapshotForTest({
@@ -33,6 +33,9 @@ setWorkspaceSnapshotForTest({
       isLocal: true,
       isAttached: false,
       canEditHostName: true,
+      latencyMs: 1.4,
+      appVersion: "0.2.0",
+      updateChannel: "stable",
     },
   ],
   projects: [

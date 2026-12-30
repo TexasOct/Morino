@@ -759,9 +759,8 @@ pub(crate) fn project_session_meta(
     });
 
     let Some(row) = row else {
-        let connected = scope.service.is_some();
         return SessionMetaSnapshotDto {
-            status: if connected { "loading" } else { "disconnected" }.to_owned(),
+            status: "loading".to_owned(),
             status_message: None,
             session_key_json,
             title: String::new(),

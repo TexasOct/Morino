@@ -215,10 +215,16 @@ pub(super) fn host_phase_label(
     daemon: &morino_ui_workspace::snapshot::DaemonRow,
     snapshot: &Snapshot,
 ) -> String {
-    let phase = morino_ui_workspace::hosts::host_connection_phase(
-        daemon,
-        matches!(snapshot.status, Status::ObservationUnavailable),
-    );
+    let observation_unavailable = daemon.connected
+        && matches!(snapshot.status, Status::ObservationUnavailable)
+        && snapshot.selected.as_ref().is_some_and(|key| {
+            daemon
+                .service
+                .as_ref()
+                .is_some_and(|service| service.backend == key.backend)
+                || daemon.verified_backend.as_ref() == Some(&key.backend)
+        });
+    let phase = morino_ui_workspace::hosts::host_connection_phase(daemon, observation_unavailable);
     match phase {
         morino_ui_workspace::hosts::HostConnectionPhase::Connected => "connected",
         morino_ui_workspace::hosts::HostConnectionPhase::Syncing => "syncing",
@@ -312,6 +318,16 @@ pub(in crate::bridge) fn host_summary(
         upstream_auth_endpoint_id: daemon.upstream_auth_endpoint_id.clone(),
         upstream_auth_label: daemon.upstream_auth_label.clone(),
         upstream_auth_url: daemon.upstream_auth_url.clone(),
+        backend_id: daemon
+            .service
+            .as_ref()
+            .map(|service| service.backend.as_str().to_owned())
+            .or_else(|| {
+                daemon
+                    .verified_backend
+                    .as_ref()
+                    .map(|backend| backend.as_str().to_owned())
+            }),
     }
 }
 

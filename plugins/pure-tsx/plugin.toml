@@ -7,7 +7,7 @@ schema_version = 1
 
 [tsx]
 alias = "@morino/plugin-pure-tsx"
-entry = "tsx/index.tsx"
+entry = "views/index.tsx"
 
 [[panels]]
 close_order_weight = 50

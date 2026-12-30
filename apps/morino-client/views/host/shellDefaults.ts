@@ -10,7 +10,7 @@ import {
 import * as app from "@/state";
 import { dispatch } from "@/host/actions";
 import { isWindowOpen } from "@/host/window";
-import { closeArchivesDialog, closeAddProjectDialog, openAddProjectDialog, openArchivesDialog, openHostManagerDialog } from "@/shell/dialogs";
+import { closeArchivesDialog, closeAddProjectDialog, openAddProjectDialog, openArchivesDialog, openHostManagerDialog } from "@/state/dialogs";
 import { projectAll } from "@/shell/sidebar/model";
 
 let windowCloseInFlight = false;

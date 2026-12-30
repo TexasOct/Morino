@@ -820,3 +820,154 @@ fn direct_objc2_calls_stay_in_framework_seams() {
         }
     }
 }
+
+#[test]
+fn test_runner_detection_lives_in_core_process_only() {
+    let src = client_root().join("src");
+    for path in rust_files(&src) {
+        if is_test_module_file(&path) {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(&src)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if relative == "core/process.rs" {
+            continue;
+        }
+        let code = code_only(&mask_test_items(&source(&path)));
+        for forbidden in ["\"NSH_TEST_MODE\"", "\"nsh-app-\""] {
+            assert!(
+                !code.contains(forbidden),
+                "{} duplicates test-runner detection ({forbidden}); use crate::core::process::is_test_runner()",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn tsx_views_preserve_unidirectional_layering() {
+    let views = client_root().join("views");
+    for path in production_files_with_suffix(&views.join("state"), &[".ts", ".tsx"]) {
+        let text = source(&path);
+        for forbidden in [
+            "@/shell/",
+            "@/surface/views/",
+            "@/surface/guards/",
+            "@/surface/drag/",
+            "@/surface/close/",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{} must not depend upward on `{forbidden}`",
+                path.display()
+            );
+        }
+    }
+    for path in production_files_with_suffix(&views.join("surface"), &[".ts", ".tsx"]) {
+        let text = source(&path);
+        assert!(
+            !text.contains("@/shell/"),
+            "{} must not depend upward on `@/shell/`",
+            path.display()
+        );
+    }
+    assert!(
+        !views.join("shell/dialogs.ts").exists(),
+        "views/shell/dialogs.ts compatibility barrel must stay retired; import from @/state/dialogs"
+    );
+}
+
+#[test]
+fn bridge_keeps_no_core_shadow_thread_locals() {
+    let bridge = client_root().join("src/bridge");
+    for path in rust_files(&bridge) {
+        if is_test_module_file(&path) {
+            continue;
+        }
+        let code = code_only(&mask_test_items(&source(&path)));
+        let words = tokens(&code);
+        for forbidden in [
+            "ACTIVE_CONNECTION",
+            "LATEST_SNAPSHOT",
+            "WORKSPACE_LOOP_STARTED",
+            "LAST_WORKSPACE_STATUSES",
+            "LAST_VCS_SUMMARIES",
+            "PREFERENCES_STATE_STARTED",
+            "SETTINGS_NAV_STARTED",
+            "ATTACHED_SETTINGS",
+            "LAST_PUBLISHED_REV",
+            "CLOSE_POLL_ACTIVE",
+        ] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} reintroduces core shadow thread_local `{forbidden}`; keep state on ClientCore::bridge",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn ui_plugins_use_views_directory_convention() {
+    let plugins_dir = client_root().join("../../plugins");
+    let mut checked = 0usize;
+    for entry in fs::read_dir(&plugins_dir).expect("read plugins directory") {
+        let dir = entry.expect("plugin dir entry").path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let manifest_path = dir.join("plugin.toml");
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let manifest = source(&manifest_path);
+        let Some((_, after_tsx)) = manifest.split_once("\n[tsx]\n") else {
+            continue;
+        };
+        let tsx_section = after_tsx
+            .split_once("\n[")
+            .map_or(after_tsx, |(section, _)| section);
+        let field = |name: &str| {
+            tsx_section.lines().find_map(|line| {
+                let (key, val) = line.split_once('=')?;
+                (key.trim() == name).then(|| val.trim().trim_matches('"'))
+            })
+        };
+        checked += 1;
+        let alias = field("alias")
+            .unwrap_or_else(|| panic!("{} missing [tsx].alias", manifest_path.display()));
+        let entry_path = field("entry")
+            .unwrap_or_else(|| panic!("{} missing [tsx].entry", manifest_path.display()));
+        assert_eq!(
+            entry_path,
+            "views/index.tsx",
+            "{} must use views/index.tsx",
+            manifest_path.display()
+        );
+        assert!(
+            dir.join("views/index.tsx").is_file(),
+            "{} is missing views/index.tsx",
+            dir.display()
+        );
+        assert!(
+            !dir.join("tsx").exists(),
+            "{} must not retain legacy tsx/ directory",
+            dir.display()
+        );
+        let nsh_json: serde_json::Value = serde_json::from_str(&source(&dir.join("nsh.json")))
+            .unwrap_or_else(|err| panic!("parse {}/nsh.json: {err}", dir.display()));
+        assert_eq!(
+            nsh_json["exports"][alias].as_str(),
+            Some("views/index.tsx"),
+            "{}/nsh.json must export {alias} as views/index.tsx",
+            dir.display()
+        );
+    }
+    assert!(
+        checked >= 6,
+        "expected at least 6 UI plugins, checked {checked}"
+    );
+}

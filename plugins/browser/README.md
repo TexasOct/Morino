@@ -20,7 +20,7 @@ tabs, private navigation, toolbar/page views, the standalone
 | `src/tab.rs` | `KIND`, resource identity, tab title fallback and icon |
 | `src/ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `morino-ui-core::ipc` |
 | `src/view/` | Rust surface adapter (`surface.rs`), dock browser toolbar (`browser.rs`), and workspace links modal (`links.rs`) |
-| `tsx/` | self-contained TSX browser UI (`index.tsx`) and `nativeComponent` binding (`native.ts`) |
+| `views/` | self-contained TSX browser UI (`index.tsx`) and `nativeComponent` binding (`native.ts`) |
 
 ## Cross-platform WebView design
 

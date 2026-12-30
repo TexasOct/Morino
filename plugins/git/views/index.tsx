@@ -10,6 +10,7 @@ import { definePlugin, type MorinoPlugin } from "@morino/sdk";
 import { GitDrawer } from "./drawer/GitDrawer";
 import { GitHeaderBadge, GitHeaderLeading } from "./header/GitPaneHeader";
 import { gitI18n } from "./locales";
+import { submitGitAction } from "./state/store";
 import { GitTiledPane } from "./tiled/GitTiledPane";
 
 export { gitI18n } from "./locales";
@@ -46,6 +47,15 @@ export const gitPlugin: MorinoPlugin = definePlugin({
       },
       renderHeaderActions(ctx) {
         return <GitHeaderBadge ctx={ctx} />;
+      },
+      handleAction(ctx, action) {
+        if (action !== "refresh") return false;
+        const rk = ctx.instance().resourceKey;
+        const wsKey = rk.startsWith("git:") && rk.length > 4
+          ? rk.slice(4)
+          : (ctx.workspace()?.key ?? null);
+        submitGitAction(wsKey, { type: "observe" }, ctx.host);
+        return true;
       },
     },
   ],

@@ -10,6 +10,8 @@ morino_plugin_sdk::i18n::plugin_messages! {
     register = register;
     pub enum SessionsMessage {
         SessionComposerPlaceholder,
+        SessionEmptyOpenMenu,
+        SessionEmptyMenuHint,
         SessionComposerQueuePlaceholder,
         SessionExtensionResponsePlaceholder,
         SessionExtensionDisconnected,
@@ -76,6 +78,8 @@ morino_plugin_sdk::i18n::plugin_messages! {
         SessionExtensionExpires,
         SessionExtensionRequest,
         SessionReadingLoading,
+        SessionUserMessageExpand,
+        SessionUserMessageCollapse,
         SessionJumpLatest,
         SessionHistoryLoading,
         SessionHistoryFailed,

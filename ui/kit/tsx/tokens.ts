@@ -74,6 +74,11 @@ export function skyOpacity(intensityPercent: number): number {
   return KitMaterial.skyOpacity(intensityPercent);
 }
 
+/** Rust `material::canvas_opacity(enabled, dark)` for unified content canvas translucency. */
+export function canvasOpacity(enabled: boolean, dark: boolean): number {
+  return KitMaterial.canvasOpacity(enabled, dark);
+}
+
 /** Normalizes an arbitrary string key to a valid Rust-registered `IconName`. */
 export function asIconName(name: string | undefined): IconName {
   if (!name) return "stack";

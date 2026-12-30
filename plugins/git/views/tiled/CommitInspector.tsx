@@ -81,7 +81,7 @@ export function CommitInspector(props: CommitInspectorProps) {
           measuredHeight.set(e.bounds.size.height);
         }
       }}
-      class="flex-1 flex-col min-w-0 min-h-0 bg-pane"
+      class="flex-1 flex-col min-w-0 min-h-0"
     >
       {/* Top: Changed Files */}
       <View testID="git-detail-files" class="flex-1 flex-col min-w-0 min-h-0">
@@ -237,7 +237,7 @@ export function CommitInspector(props: CommitInspectorProps) {
         />
         <View
           testID="git-commit-details"
-          class="flex-col min-w-0 flex-none bg-pane"
+          class="flex-col min-w-0 flex-none"
           style={{ height: detailsHeight() }}
         >
           <View class="h-[38px] flex-none flex-row items-center justify-between gap-2 px-3 border-b border-border/45">

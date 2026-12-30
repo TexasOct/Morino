@@ -45,6 +45,7 @@ use crate::{
 
 use super::surface::{HostViewUpdate, SurfaceCore};
 
+mod host_agents_sync;
 mod layout_lifecycle;
 pub(crate) mod notifications;
 
@@ -243,6 +244,29 @@ pub struct WorkspaceResourceView {
     pub attention: bool,
 }
 
+/// Per-`ClientCore` bridge subscription flags and projection deduplication
+/// caches. Scoped to the core instance so replacing or dropping `ClientCore`
+/// never leaves stale `thread_local!` shadow state behind.
+#[derive(Default)]
+pub(crate) struct BridgeState {
+    pub(crate) workspace_loop_started: std::cell::Cell<bool>,
+    pub(crate) preferences_state_started: std::cell::Cell<bool>,
+    pub(crate) settings_nav_started: std::cell::Cell<bool>,
+    pub(crate) updates_attached: std::cell::Cell<bool>,
+    pub(crate) last_surface_rev: std::cell::Cell<Option<u64>>,
+    pub(crate) close_poll_active: std::cell::Cell<bool>,
+    pub(crate) last_workspace_statuses:
+        RefCell<Option<morino_ui_surface::frame::WorkspaceStatusRollup>>,
+    pub(crate) last_vcs_summaries: RefCell<
+        Option<
+            std::collections::HashMap<
+                morino_api::WorkspaceKey,
+                morino_ui_surface::plugin::WorkspaceVcsSummary,
+            >,
+        >,
+    >,
+}
+
 /// The single process-local business core.
 pub(crate) struct ClientCore {
     pub(crate) link: ClientLink,
@@ -262,6 +286,7 @@ pub(crate) struct ClientCore {
     pub(crate) modal_lease: RefCell<Option<morino_ui_kit::occlusion::Lease>>,
     pub(crate) startup_effects_installed: std::cell::Cell<bool>,
     pub(crate) _power_guard: RefCell<Option<crate::platform::power::PowerGuard>>,
+    pub(crate) bridge: BridgeState,
     pub(crate) headless: bool,
 }
 
@@ -420,6 +445,7 @@ impl ClientCore {
         snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
 
         let model = signal(Snapshot::connecting(1));
+        let display_workspace_scope = signal::<Option<String>>(None);
         snapshot.connected = computed(move || model.with(|m| m.connected));
         snapshot.link_phase = computed(move || {
             model.with(|m| match selected_link_phase(m) {
@@ -434,15 +460,16 @@ impl ClientCore {
         });
         snapshot.connection_epoch = computed(move || model.with(|m| m.request));
         snapshot.workspace_id = computed(move || {
-            model.with(|m| {
-                m.selected
-                    .as_ref()
-                    .and_then(|key| serde_json::to_string(key).ok())
-            })
+            model
+                .with(|m| {
+                    m.selected
+                        .as_ref()
+                        .and_then(|key| serde_json::to_string(key).ok())
+                })
+                .or_else(|| display_workspace_scope.get())
         });
 
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        if super::process::offline_preview() {
+        if super::process::is_test_runner() {
             model.update(|m| m.status = morino_ui_workspace::snapshot::Status::NoWorkspaces);
             let frame = Rc::new(RefCell::new(host.into_frame(snapshot, [0.0; 4])));
             let core = Rc::new(Self {
@@ -450,7 +477,11 @@ impl ClientCore {
                     model,
                     connection: None,
                 },
-                surface: Rc::new(SurfaceCore::new(frame, locale_cell.clone())),
+                surface: Rc::new(SurfaceCore::with_display_workspace_scope(
+                    frame,
+                    locale_cell.clone(),
+                    display_workspace_scope,
+                )),
                 updates: Rc::new(SurfaceUpdates::default()),
                 locale_cell,
                 settings: Some(core_settings),
@@ -465,6 +496,41 @@ impl ClientCore {
                 modal_lease: RefCell::new(None),
                 startup_effects_installed: std::cell::Cell::new(false),
                 _power_guard: RefCell::new(None),
+                bridge: BridgeState::default(),
+                headless: false,
+            });
+            return Self::publish(core);
+        }
+
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        if super::process::offline_preview() {
+            model.update(|m| m.status = morino_ui_workspace::snapshot::Status::NoWorkspaces);
+            let frame = Rc::new(RefCell::new(host.into_frame(snapshot, [0.0; 4])));
+            let core = Rc::new(Self {
+                link: ClientLink {
+                    model,
+                    connection: None,
+                },
+                surface: Rc::new(SurfaceCore::with_display_workspace_scope(
+                    frame,
+                    locale_cell.clone(),
+                    display_workspace_scope,
+                )),
+                updates: Rc::new(SurfaceUpdates::default()),
+                locale_cell,
+                settings: Some(core_settings),
+                updates_service: None,
+                presentation: None,
+                syntax: syntax.clone(),
+                rust_plugins,
+                host_ui,
+                drag: drag.clone(),
+                activity_mode,
+                occlusion: RefCell::new(occlusion),
+                modal_lease: RefCell::new(None),
+                startup_effects_installed: std::cell::Cell::new(false),
+                _power_guard: RefCell::new(None),
+                bridge: BridgeState::default(),
                 headless: false,
             });
             return Self::publish(core);
@@ -510,7 +576,11 @@ impl ClientCore {
                         model,
                         connection: None,
                     },
-                    surface: Rc::new(SurfaceCore::new(frame, locale_cell.clone())),
+                    surface: Rc::new(SurfaceCore::with_display_workspace_scope(
+                        frame,
+                        locale_cell.clone(),
+                        display_workspace_scope,
+                    )),
                     updates,
                     locale_cell,
                     settings: Some(core_settings),
@@ -525,6 +595,7 @@ impl ClientCore {
                     modal_lease: RefCell::new(None),
                     startup_effects_installed: std::cell::Cell::new(false),
                     _power_guard: RefCell::new(None),
+                    bridge: BridgeState::default(),
                     headless: false,
                 });
                 return Self::publish(core);
@@ -586,7 +657,11 @@ impl ClientCore {
         });
 
         let frame = Rc::new(RefCell::new(host.into_frame(snapshot, [0.0; 4])));
-        let surface = Rc::new(SurfaceCore::new(frame, locale_cell.clone()));
+        let surface = Rc::new(SurfaceCore::with_display_workspace_scope(
+            frame,
+            locale_cell.clone(),
+            display_workspace_scope,
+        ));
         install_activity_policy(&host_ui, activity_mode, surface.clone(), connection.clone());
         let power_guard = crate::platform::power::install({
             let connection = connection.clone();
@@ -621,6 +696,7 @@ impl ClientCore {
             modal_lease: RefCell::new(None),
             startup_effects_installed: std::cell::Cell::new(false),
             _power_guard: RefCell::new(Some(power_guard)),
+            bridge: BridgeState::default(),
             headless: false,
         });
         Self::publish(core)
@@ -654,11 +730,15 @@ impl ClientCore {
             notifications::WindowNotifications::with_observer(Rc::new(crate::logging::ui_feedback));
         let installed = super::preferences::install(ready.clone(), notifications);
         let copy = installed.copy;
-        let presentation = match super::process::presentation_store() {
-            Ok(store) => Some(store),
-            Err(error) => {
-                eprintln!("Presentation store unavailable: {error}");
-                None
+        let presentation = if super::process::is_test_runner() {
+            None
+        } else {
+            match super::process::presentation_store() {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    eprintln!("Presentation store unavailable: {error}");
+                    None
+                }
             }
         };
         let mut core = Self::start(
@@ -696,14 +776,24 @@ impl ClientCore {
             return;
         }
         let (initial_active_workspace, _initial_layouts) = self.surface.load_layout_documents();
+        self.surface.restore_startup_layout();
         if let Some(connection) = &self.link.connection {
             connection.prewarm_after_window_layout();
         }
+        let display_workspace_scope = self.surface.display_workspace_scope_signal();
+        let startup_model = self.link.model;
+        effect(move || {
+            if startup_model.with(|m| m.selected.is_some()) {
+                untracked(|| display_workspace_scope.set(None));
+            }
+        });
         layout_lifecycle::install_core_layout_pruning(&self.link, &self.surface);
         crate::core::surface::install_surface_sync(&self.link, &self.surface);
+        host_agents_sync::install_host_agents_sync(&self.link, &self.surface);
         if auto_select_workspace {
             layout_lifecycle::install_core_startup_navigation(
                 &self.link,
+                &self.surface,
                 self.presentation.clone(),
                 initial_active_workspace,
             );
@@ -741,16 +831,7 @@ impl ClientCore {
         {
             return core;
         }
-        let is_test = {
-            #[cfg(target_os = "macos")]
-            {
-                crate::platform::startup::test_mode()
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                cfg!(test)
-            }
-        };
+        let is_test = super::process::is_test_runner() || cfg!(test);
         let core = with_live_core_owner(|| Self::boot_desktop_with_startup_navigation(!is_test));
         if is_test {
             core.surface.reset_surface(None);
@@ -767,15 +848,7 @@ impl ClientCore {
         if let Some(core) = Self::current() {
             return core;
         }
-        let test_runner = std::env::var_os("NSH_TEST_MODE").is_some()
-            || std::env::current_exe()
-                .ok()
-                .and_then(|path| {
-                    path.file_stem()
-                        .map(|stem| stem.to_string_lossy().into_owned())
-                })
-                .is_some_and(|stem| stem.contains("nsh-app-") && stem.ends_with("-test"));
-        if !test_runner {
+        if !super::process::is_test_runner() {
             return Self::ensure_for_tsx();
         }
         with_headless_runtime(|| {
@@ -790,6 +863,17 @@ impl ClientCore {
             snapshot.single_pane = host_ui.single_pane;
             snapshot.keyboard_visible = host_ui.keyboard_visible;
             snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
+            let headless_model = signal(Snapshot::connecting(1));
+            let display_workspace_scope = signal::<Option<String>>(None);
+            snapshot.workspace_id = computed(move || {
+                headless_model
+                    .with(|m| {
+                        m.selected
+                            .as_ref()
+                            .and_then(|key| serde_json::to_string(key).ok())
+                    })
+                    .or_else(|| display_workspace_scope.get())
+            });
             let services = FrameServices::default();
             services.services.register(Rc::new(HostAgentsCache::new()));
             let frame = Rc::new(RefCell::new(frame_from_parts(
@@ -797,10 +881,14 @@ impl ClientCore {
             )));
             let core = Rc::new(Self {
                 link: ClientLink {
-                    model: signal(Snapshot::connecting(1)),
+                    model: headless_model,
                     connection: None,
                 },
-                surface: Rc::new(SurfaceCore::new(frame, locale_cell.clone())),
+                surface: Rc::new(SurfaceCore::with_display_workspace_scope(
+                    frame,
+                    locale_cell.clone(),
+                    display_workspace_scope,
+                )),
                 updates: Rc::new(SurfaceUpdates::default()),
                 locale_cell,
                 settings: None,
@@ -817,6 +905,7 @@ impl ClientCore {
                 modal_lease: RefCell::new(None),
                 startup_effects_installed: std::cell::Cell::new(false),
                 _power_guard: RefCell::new(None),
+                bridge: BridgeState::default(),
                 headless: true,
             });
             Self::publish(core)
@@ -828,18 +917,48 @@ impl ClientCore {
         CURRENT_CORE.with(|slot| slot.borrow().clone())
     }
 
+    pub(crate) fn active_connection() -> Option<Rc<Connection>> {
+        Self::current().and_then(|core| core.link.connection.clone())
+    }
+
+    pub(crate) fn latest_snapshot() -> Option<Snapshot> {
+        Self::current()
+            .filter(|core| {
+                !core.headless
+                    && (core.link.connection.is_some()
+                        || core.bridge.workspace_loop_started.get())
+            })
+            .map(|core| core.link.model.with_untracked(|m| m.clone()))
+    }
+
+    pub(crate) fn with_latest_snapshot<R>(f: impl FnOnce(Option<&Snapshot>) -> R) -> R {
+        match Self::current().filter(|core| {
+            !core.headless
+                && (core.link.connection.is_some() || core.bridge.workspace_loop_started.get())
+        }) {
+            Some(core) => core.link.model.with_untracked(|m| f(Some(m))),
+            None => f(None),
+        }
+    }
+
     /// Updates the shared reactive agent-config cache for one daemon backend.
     pub(crate) fn update_host_agents(&self, backend: &str, snapshot: serde_json::Value) {
-        let Ok(frame) = self.surface.frame.try_borrow() else {
-            return;
+        let cache = {
+            let Ok(frame) = self.surface.frame.try_borrow() else {
+                return;
+            };
+            frame
+                .state()
+                .services()
+                .services
+                .service::<HostAgentsCache>()
         };
-        if let Some(cache) = frame
-            .state()
-            .services()
-            .services
-            .service::<HostAgentsCache>()
-        {
-            cache.set(backend, snapshot);
+        if let Some(cache) = cache {
+            batch(|| {
+                cache.set(backend, snapshot);
+                self.surface.notify_mutation();
+                crate::bridge::notify_host_agents_revision();
+            });
         }
     }
 

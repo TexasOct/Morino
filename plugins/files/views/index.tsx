@@ -58,11 +58,8 @@ export const filesPlugin: MorinoPlugin = definePlugin({
       headerDivider: "hairline",
       render(ctx) {
         const id = ctx.instance().id;
-        let count = mountCounts.get(id);
-        if (count === undefined) {
-          count = 1;
-          mountCounts.set(id, count);
-        }
+        const count = (mountCounts.get(id) ?? 0) + 1;
+        mountCounts.set(id, count);
         return (
           <FilesRustHost
             resourceKey={ctx.instance().resourceKey}

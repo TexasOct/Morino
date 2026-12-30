@@ -258,7 +258,7 @@ export function CodeSectionCard(props: { section: () => SectionDto; host?: HostC
           </If>
         </View>
       </If>
-      <Scroll horizontal scrollbar={false} contentClass={isTouchCompact() ? "p-2.5" : "p-3"}>
+      <Scroll horizontal scrollbar={false} class="w-full min-w-0" contentClass={isTouchCompact() ? "p-2.5" : "p-3"}>
         <Text
           class={`${isTouchCompact() ? "text-[12px] leading-[18px]" : "text-[12.5px] leading-[19px]"} text-foreground font-mono`}
           style={scaleMonoFont(

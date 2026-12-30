@@ -12,6 +12,7 @@ use morino_sync::PoisonExt;
 use morino_wire::{
     error::{WireBackendError, WireErrorCode},
     files::OPERATION_FILES_TREE,
+    host_agents::OPERATION_HOST_AGENTS_OBSERVE,
     host_update::OPERATION_HOST_UPDATE_OBSERVE,
     lifecycle::{OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE},
     observe::{
@@ -27,6 +28,7 @@ use crate::{backend::state::DaemonState, ipc::control::writer::Writer};
 mod device_routes;
 mod files_tree;
 mod git_overview;
+mod host_agents;
 mod host_update;
 mod members;
 mod session_detail;
@@ -142,6 +144,10 @@ impl StreamRegistry {
             }
             OPERATION_HOST_UPDATE_OBSERVE => {
                 host_update::open(state, request, writer, self);
+                None
+            }
+            OPERATION_HOST_AGENTS_OBSERVE => {
+                host_agents::open(state, request, writer, self);
                 None
             }
             _ => Some(request),

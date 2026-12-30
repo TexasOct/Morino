@@ -834,6 +834,22 @@ impl PanelInstance for FileInstance {
     fn handle_action(&self, action: &str, _payload: &Value) {
         if action == "save" {
             self.header.request_save();
+        } else if action == "refresh"
+            && let (Some(workspace), Some(file)) = (&self.workspace, &self.file)
+            && let Some(editor) = self.state.editor(workspace)
+        {
+            let view = editor.view();
+            if let (Some(scope), Some(doc)) = (
+                view.scope,
+                view.documents.into_iter().find(|d| &d.file == file),
+            ) {
+                let _ = editor.submit(crate::editor::EditorIntent {
+                    scope,
+                    file: file.clone(),
+                    incarnation: doc.incarnation,
+                    action: crate::editor::EditorAction::CheckDisk,
+                });
+            }
         }
     }
 }

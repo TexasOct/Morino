@@ -15,6 +15,7 @@ test("Settings keeps its mounted state, syncs category, search and material tran
   await app.waitFor("id:main-page-settings");
   const mountedBefore = app.count("id:main-page-settings");
   await app.press("id:settings-cat-fonts");
+  await app.press("id:toggle-sidebar-search");
   await app.waitFor("id:settings-search");
   check(selected(app, "id:settings-cat-fonts"), "fonts category did not become selected");
   await app.type("id:settings-search", "fonts");

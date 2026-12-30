@@ -70,7 +70,7 @@ const NOISE_DIRS: &[&str] = &[
 const BFS_MAX_DEPTH: usize = 3;
 const BFS_MAX_VISITED: usize = 4_000;
 const BFS_MAX_DURATION: Duration = Duration::from_millis(150);
-const CLONE_TIMEOUT: Duration = Duration::from_secs(60);
+const CLONE_TIMEOUT: Duration = Duration::from_secs(110);
 
 pub(crate) fn browse_directories(state: &DaemonState, request: &OperationRequest) -> Outcome {
     let Ok(req) =
@@ -764,6 +764,36 @@ fn derive_clone_folder_name(url: &str, explicit: Option<&str>) -> Result<String,
     validate_folder_name(segment)
 }
 
+const MAX_CLONE_STDERR_BYTES: usize = 64 * 1024;
+
+fn drain_pipe_tail(mut reader: impl Read, max_bytes: usize) -> Vec<u8> {
+    let mut tail = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if max_bytes == 0 {
+                    continue;
+                }
+                if n >= max_bytes {
+                    tail.clear();
+                    tail.extend_from_slice(&buf[n - max_bytes..n]);
+                } else {
+                    let overflow = (tail.len() + n).saturating_sub(max_bytes);
+                    if overflow > 0 {
+                        tail.drain(..overflow);
+                    }
+                    tail.extend_from_slice(&buf[..n]);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    tail
+}
+
 fn clone_repository_in(
     home: &Path,
     raw_url: &str,
@@ -808,6 +838,10 @@ fn clone_repository_in(
             )
         })?;
 
+    let stderr_handle = child.stderr.take().map(|pipe| {
+        std::thread::spawn(move || drain_pipe_tail(pipe, MAX_CLONE_STDERR_BYTES))
+    });
+
     let deadline = Instant::now() + CLONE_TIMEOUT;
     let status = loop {
         match child.try_wait() {
@@ -818,6 +852,9 @@ fn clone_repository_in(
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                if let Some(handle) = stderr_handle {
+                    let _ = handle.join();
+                }
                 return Err(WireBackendError::new(
                     WireErrorCode::DeadlineExceeded,
                     "git clone timed out",
@@ -826,6 +863,9 @@ fn clone_repository_in(
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                if let Some(handle) = stderr_handle {
+                    let _ = handle.join();
+                }
                 return Err(WireBackendError::new(
                     WireErrorCode::WriteFailed,
                     format!("git clone failed: {error}"),
@@ -833,14 +873,11 @@ fn clone_repository_in(
             }
         }
     };
+    let stderr_bytes = stderr_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
     if !status.success() {
-        let mut stderr = String::new();
-        if let Some(mut pipe) = child.stderr.take() {
-            let mut buf = [0u8; 2048];
-            if let Ok(n) = pipe.read(&mut buf) {
-                stderr = String::from_utf8_lossy(&buf[..n]).trim().to_owned();
-            }
-        }
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_owned();
         let message = if stderr.is_empty() {
             format!("git clone exited with {status}")
         } else {
@@ -961,5 +998,15 @@ mod tests {
                 "expected {bad:?} rejected"
             );
         }
+    }
+
+    #[test]
+    fn drain_pipe_tail_reads_past_pipe_buffer_and_keeps_tail_line() {
+        let mut payload = vec![b'x'; 128 * 1024];
+        payload.extend_from_slice(b"\nfatal: final clone error\n");
+        let drained = drain_pipe_tail(std::io::Cursor::new(payload), 64 * 1024);
+        assert_eq!(drained.len(), 64 * 1024);
+        let text = String::from_utf8_lossy(&drained);
+        assert_eq!(text.lines().last(), Some("fatal: final clone error"));
     }
 }

@@ -4,7 +4,7 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { MorinoRuntime } from "morino-client/native";
 import { dispatch } from "@/host/actions";
 import { resolveHostDotColor } from "@/hosts/model";
-import { archiveHostFilter, archiveQuery, archivesDialogOpen, closeAddProjectDialog, closeArchivesDialog } from "@/shell/dialogs";
+import { archiveHostFilter, archiveQuery, archivesDialogOpen, closeAddProjectDialog, closeArchivesDialog } from "@/state/dialogs";
 import { t, uiInputStyle, uiTypeStyle, workspace } from "@/state";
 import { archiveProjection } from "./lifecycle";
 

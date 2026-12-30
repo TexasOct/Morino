@@ -622,6 +622,11 @@ impl Worker {
         if self.stop.load(Ordering::Acquire) {
             return false;
         }
+        if cfg!(any(target_os = "ios", target_os = "android")) {
+            self.reconnect.clear();
+            self.model.reconnect = self.reconnect.snapshot();
+            return false;
+        }
         if !self.reconnect.take_due(Instant::now()) {
             return false;
         }
@@ -925,7 +930,9 @@ impl Worker {
             }
             PlatformSignal::ProtectedDataAvailable => {
                 let now = Instant::now();
-                self.reconnect.reset_and_retry_now(now);
+                if !cfg!(any(target_os = "ios", target_os = "android")) {
+                    self.reconnect.reset_and_retry_now(now);
+                }
                 self.observation_retry.reset_and_retry_now(now);
                 self.daemons.set_suspended(false);
                 self.handle_power_woke(RevalidateReason::NetworkChanged);
@@ -1028,6 +1035,10 @@ impl Worker {
                                     || (self.selected_is_secondary()
                                         && self.backend.control().is_ok())
                                 {
+                                    self.model.request = request;
+                                    if self.model.registry_request.is_some() {
+                                        self.model.registry_request = Some(request);
+                                    }
                                     ("connect", Ok(()))
                                 } else {
                                     ("connect", self.connect(request))

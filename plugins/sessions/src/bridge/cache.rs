@@ -265,17 +265,8 @@ pub(super) fn fallback_meta(
     session_key_json: &str,
 ) -> types::SessionMetaSnapshotDto {
     types::SessionMetaSnapshotDto {
-        status: if cache.connected {
-            "loading"
-        } else {
-            "disconnected"
-        }
-        .to_owned(),
-        status_message: if cache.connected {
-            None
-        } else {
-            Some("Sessions worker unavailable".to_owned())
-        },
+        status: "loading".to_owned(),
+        status_message: None,
         session_key_json: session_key_json.to_owned(),
         title: String::new(),
         runtime_state: "dormant".to_owned(),

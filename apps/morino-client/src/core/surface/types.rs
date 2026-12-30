@@ -113,6 +113,7 @@ pub(crate) struct CoreSurfaceSnapshot {
     pub panels: Vec<CoreSurfacePanel>,
     pub focused_leaf_id: String,
     pub active_drawer_id: String,
+    pub active_workspace_key: Option<String>,
     pub main_page_id: Option<String>,
     pub maximized_leaf_id: Option<String>,
     pub last_panel_id: Option<String>,

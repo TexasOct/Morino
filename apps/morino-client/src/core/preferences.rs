@@ -99,7 +99,7 @@ pub(crate) fn install(
     })));
     // Settings owns selection and scheduling; the client only says how the one
     // preference store is reached.
-    let directory = crate::persistence::preferences::client_directory();
+    let directory = crate::core::process::client_directory();
     let local_directory = directory.clone();
     let syntax_directory = directory.join("syntax");
     let open_preferences =
@@ -124,7 +124,7 @@ pub(crate) fn install(
     let preference = settings.locale_preference();
     let initial_pref = preference.get_untracked().or_else(|| {
         crate::persistence::preferences::load_local_preferences(
-            &crate::persistence::preferences::client_directory(),
+            &crate::core::process::client_directory(),
         )
         .ok()
         .map(|prefs| LocalePreference::from_persisted(prefs.locale_override.as_deref()))

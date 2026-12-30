@@ -193,14 +193,10 @@ export function GitHeaderBadge(props: { ctx: PanelRenderContext }) {
   };
   const connected = () => props.ctx.host.daemon.connected();
   const branchLabel = () => {
-    if (!connected()) {
-      const phase = props.ctx.host.daemon.linkPhase();
-      if (phase === "connecting") return tr(props.ctx.host, "navigator-host-connecting");
-      if (phase === "reconnecting") return tr(props.ctx.host, "navigator-host-reconnecting");
-      return tr(props.ctx.host, "shell-not-connected");
-    }
     const head = snapshot().head;
-    if (!head) return snapshot().summary?.branch ?? tr(props.ctx.host, "git-detached");
+    if (!head) {
+      return snapshot().summary?.branch ?? (connected() ? tr(props.ctx.host, "git-detached") : "—");
+    }
     const name = head.branch ?? tr(props.ctx.host, "git-detached");
     return head.oid ? name : `${name} · ${tr(props.ctx.host, "git-unborn")}`;
   };

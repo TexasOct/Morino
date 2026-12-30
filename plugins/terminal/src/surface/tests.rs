@@ -1357,3 +1357,130 @@ fn poll_skips_binding_version_bump_when_scope_and_revision_are_unchanged() {
     binding.poll(&scope);
     assert_eq!(binding.binding_version.get_untracked(), after_scope + 1);
 }
+
+#[test]
+fn add_menu_entries_respect_host_agents_enabled_order_and_empty_list() {
+    use morino_ui_surface::plugin::{AddMenuSection, HostAgentsCache};
+    use morino_wire::{
+        WIRE_SCHEMA_VERSION,
+        host_agents::{
+            WireAgentEntryKind, WireAgentProbe, WireHostAgentsSnapshot, WireTerminalAgentConfig,
+        },
+    };
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let backend_id = BackendId::parse("local").unwrap();
+    let workspace = WorkspaceKey {
+        backend: backend_id.clone(),
+        workspace: WorkspaceId::parse("ws-term-agents").unwrap(),
+    };
+    let ws_json = serde_json::to_string(&workspace).unwrap();
+    let plugin = TerminalPlugin::new();
+    let binding = TerminalBinding::new(None);
+    binding.scope.set(ScopeStamp {
+        request: 1,
+        service: Some(ServiceId {
+            backend: backend_id.clone(),
+            epoch: 1,
+        }),
+        workspace: Some(workspace),
+    });
+    assert!(plugin.state.set(binding).is_ok());
+
+    let cache = Rc::new(HostAgentsCache::new());
+    let mut host_snap = snapshot();
+    host_snap.connected = nsh_core::prelude::computed(|| true);
+    host_snap.workspace_id = nsh_core::prelude::computed(move || Some(ws_json.clone()));
+    let host = HostBridge::new(host_snap, HostDependencies::new(Rc::new(|_| {})));
+    host.services().register(cache.clone());
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let provider = registry.provider(TERMINAL_KIND).unwrap();
+
+    // Without cached daemon config, built-in terminal agents appear as fallback.
+    let fallback: Vec<_> = provider
+        .add_menu_entries(&host)
+        .into_iter()
+        .filter(|entry| entry.section == AddMenuSection::Agent)
+        .collect();
+    assert_eq!(fallback.len(), TerminalAgentKind::ALL.len());
+
+    // Authoritative snapshot hides disabled agents and honors custom order.
+    let configured = WireHostAgentsSnapshot {
+        schema: WIRE_SCHEMA_VERSION,
+        session_agents: Vec::new(),
+        presets: Vec::new(),
+        terminal_agents: vec![
+            WireTerminalAgentConfig {
+                id: "codex".into(),
+                label: "Codex".into(),
+                kind: WireAgentEntryKind::Builtin,
+                enabled: true,
+                executable: String::new(),
+                args: Vec::new(),
+                env: Vec::new(),
+                default_bin: "codex".into(),
+                env_var: None,
+                exact_resume: true,
+                order: 2,
+                probe: WireAgentProbe::default(),
+            },
+            WireTerminalAgentConfig {
+                id: "claude".into(),
+                label: "Claude Code".into(),
+                kind: WireAgentEntryKind::Builtin,
+                enabled: false,
+                executable: String::new(),
+                args: Vec::new(),
+                env: Vec::new(),
+                default_bin: "claude".into(),
+                env_var: None,
+                exact_resume: true,
+                order: 0,
+                probe: WireAgentProbe::default(),
+            },
+            WireTerminalAgentConfig {
+                id: "custom-cli".into(),
+                label: "Custom CLI".into(),
+                kind: WireAgentEntryKind::Custom,
+                enabled: true,
+                executable: "/usr/local/bin/custom-cli".into(),
+                args: Vec::new(),
+                env: Vec::new(),
+                default_bin: String::new(),
+                env_var: None,
+                exact_resume: false,
+                order: 1,
+                probe: WireAgentProbe::default(),
+            },
+        ],
+    };
+    cache.set(
+        backend_id.as_str(),
+        serde_json::to_value(configured).unwrap(),
+    );
+    let ordered: Vec<_> = provider
+        .add_menu_entries(&host)
+        .into_iter()
+        .filter(|entry| entry.section == AddMenuSection::Agent)
+        .map(|entry| entry.id.into_owned())
+        .collect();
+    assert_eq!(ordered, vec!["custom-cli".to_owned(), "codex".to_owned()]);
+
+    // Authoritative snapshot with empty terminal_agents shows zero agents.
+    let empty = WireHostAgentsSnapshot {
+        schema: WIRE_SCHEMA_VERSION,
+        session_agents: Vec::new(),
+        presets: Vec::new(),
+        terminal_agents: Vec::new(),
+    };
+    cache.set(backend_id.as_str(), serde_json::to_value(empty).unwrap());
+    let none: Vec<_> = provider
+        .add_menu_entries(&host)
+        .into_iter()
+        .filter(|entry| entry.section == AddMenuSection::Agent)
+        .collect();
+    assert!(none.is_empty());
+}

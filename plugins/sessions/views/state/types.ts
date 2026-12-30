@@ -498,7 +498,7 @@ export function emptySessionSnapshot(
   sessionKeyJson: string,
 ): SessionConversationSnapshotDto {
   return {
-    status: "disconnected",
+    status: "loading",
     statusMessage: null,
     sessionKeyJson,
     title: "",

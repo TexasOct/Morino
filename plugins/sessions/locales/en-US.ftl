@@ -1,3 +1,4 @@
+session-composer-placeholder = Enter instructions, or @ to reference a file…
 session-empty-open-menu = Open menu
 session-empty-menu-hint = Create a session or pick a preset from the menu
 session-composer-queue-placeholder = Enter a message to queue…
@@ -184,6 +185,8 @@ session-queue-unknown = Queue outcome unknown: { $reason }. No replay; the origi
 session-queue-malformed = Invalid queue receipt. No replay or draft import.
 session-queue-refused = Queue action refused: { $reason }. No automatic replay.
 session-reading-loading = Loading messages…
+session-user-message-expand = Show more
+session-user-message-collapse = Show less
 session-history-loading = Loading earlier messages…
 session-history-failed = Could not load earlier messages. Retry
 workspace-draft-thinking = Thinking

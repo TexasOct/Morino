@@ -17,12 +17,14 @@ use morino_api::{
 };
 use morino_domain::workspace::ClientFormFactor;
 use morino_ui_workspace::{snapshot::DaemonEndpointSummary, workspace::Members};
-use morino_wire::surface::WireSurfaceSnapshot;
+use morino_wire::{
+    host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
+};
 
 use crate::{
     LinkHealthSnapshot,
     daemon::{DaemonLink, DaemonTarget},
-    ipc::{ClientControl, surface::SurfaceStream},
+    ipc::{ClientControl, host_agents::HostAgentsStream, surface::SurfaceStream},
     management::LocalProfile,
     runtime::failure::Failure,
 };
@@ -39,6 +41,12 @@ pub(in crate::runtime) enum SurfaceUpdate {
     Snapshot(WireSurfaceSnapshot),
 }
 
+pub(in crate::runtime) enum HostAgentsUpdate {
+    Unchanged,
+    Unavailable,
+    Snapshot(WireHostAgentsSnapshot),
+}
+
 pub(crate) struct BackendOwner {
     link: DaemonLink,
     client_directory: PathBuf,
@@ -49,6 +57,9 @@ pub(crate) struct BackendOwner {
     surface: Option<SurfaceStream>,
     next_surface: Option<Instant>,
     surface_supported: bool,
+    host_agents: Option<HostAgentsStream>,
+    next_host_agents: Option<Instant>,
+    host_agents_supported: bool,
     form_factor: ClientFormFactor,
 }
 
@@ -106,6 +117,9 @@ impl BackendOwner {
             surface: None,
             next_surface: None,
             surface_supported: false,
+            host_agents: None,
+            next_host_agents: None,
+            host_agents_supported: false,
             form_factor: crate::ipc::surface::client_form_factor(),
         }
     }
@@ -121,6 +135,9 @@ impl BackendOwner {
         self.surface = None;
         self.next_surface = None;
         self.surface_supported = false;
+        self.host_agents = None;
+        self.next_host_agents = None;
+        self.host_agents_supported = false;
         self.link.disconnect();
     }
 
@@ -147,6 +164,13 @@ impl BackendOwner {
         });
         if self.surface_supported {
             self.next_surface = Some(Instant::now());
+        }
+        self.host_agents_supported = self.supports_host_pairing()
+            && self.link.control().ok().is_some_and(|control| {
+                crate::ipc::host_agents::daemon_supports_host_agents_sync(control.bootstrap())
+            });
+        if self.host_agents_supported {
+            self.next_host_agents = Some(Instant::now());
         }
         Ok(registry)
     }
@@ -235,6 +259,49 @@ impl BackendOwner {
             }
         }
         SurfaceUpdate::Unchanged
+    }
+
+    pub(in crate::runtime) fn supports_host_agents_sync(&self) -> bool {
+        self.host_agents_supported
+    }
+
+    /// Poll this owner's `host.agents_observe` stream on its original control lane.
+    pub(in crate::runtime) fn poll_host_agents(
+        &mut self,
+        service: Option<&ServiceId>,
+    ) -> HostAgentsUpdate {
+        if !self.host_agents_supported {
+            self.host_agents = None;
+            self.next_host_agents = None;
+            return HostAgentsUpdate::Unavailable;
+        }
+        let lane = self.link.control().ok().map(ClientControl::client);
+        let Some((service, lane)) = service
+            .zip(lane)
+            .filter(|(_, lane)| lane.closed_reason().is_none())
+        else {
+            self.host_agents = None;
+            return HostAgentsUpdate::Unavailable;
+        };
+        if let Some(stream) = &mut self.host_agents {
+            return match stream.poll() {
+                Ok(None) => HostAgentsUpdate::Unchanged,
+                Ok(Some(snapshot)) => HostAgentsUpdate::Snapshot(snapshot),
+                Err(()) => {
+                    self.host_agents = None;
+                    self.next_host_agents = Some(Instant::now() + Duration::from_secs(1));
+                    HostAgentsUpdate::Unavailable
+                }
+            };
+        }
+        if self.next_host_agents.is_some_and(|next| next <= Instant::now()) {
+            self.next_host_agents = None;
+            self.host_agents = lane.register_host_agents(service).ok();
+            if self.host_agents.is_none() {
+                self.next_host_agents = Some(Instant::now() + Duration::from_secs(2));
+            }
+        }
+        HostAgentsUpdate::Unchanged
     }
 
     pub(crate) fn control(&self) -> Result<&ClientControl, &'static str> {

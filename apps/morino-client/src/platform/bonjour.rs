@@ -80,6 +80,10 @@ impl BonjourBrowser {
             }
             Err(error) => {
                 eprintln!("morino-client fallback mDNS browser failed: {error}");
+                #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+                {
+                    let _ = tx.send(BonjourEvent::Permission(DiscoveryPermissionState::Granted));
+                }
                 None
             }
         };

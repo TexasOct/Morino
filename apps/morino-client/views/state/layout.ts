@@ -577,3 +577,17 @@ export function setSidebarSearchOpen(open: boolean) {
 export function toggleSidebarSearchOpen() {
   sidebarSearchOpen.update((v) => !v);
 }
+
+export function reorderKeys(
+  keys: readonly string[],
+  moving: string,
+  target: string,
+  after: boolean,
+): string[] {
+  if (moving === target || !keys.includes(moving) || !keys.includes(target)) return [...keys];
+  const rest = keys.filter((key) => key !== moving);
+  const targetIndex = rest.indexOf(target);
+  if (targetIndex < 0) return [...keys];
+  const insert = targetIndex + (after ? 1 : 0);
+  return [...rest.slice(0, insert), moving, ...rest.slice(insert)];
+}

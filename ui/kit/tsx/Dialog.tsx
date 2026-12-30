@@ -23,6 +23,9 @@ export function Dialog(props: {
   class?: string;
   testID?: string;
   occlusionReason?: string;
+  closeOnEscape?: boolean;
+  closeOnBackdropPress?: boolean;
+  closeOnSwipe?: boolean;
   children: JSX.Element;
   footer?: JSX.Element;
 }) {
@@ -43,6 +46,9 @@ export function Dialog(props: {
       testID={props.testID}
       open={props.open}
       onOpenChange={(e) => props.onOpenChange(e.open)}
+      closeOnEscape={props.closeOnEscape}
+      closeOnBackdropPress={props.closeOnBackdropPress}
+      closeOnSwipe={props.closeOnSwipe}
       accessibilityLabel={props.title}
       accessibilityDescription={props.description}
       animation="fade"

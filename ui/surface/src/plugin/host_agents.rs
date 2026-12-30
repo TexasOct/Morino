@@ -60,6 +60,11 @@ impl HostAgentsCache {
         self.snapshots.borrow().get(backend).cloned()
     }
 
+    /// Subscribes the current reactive owner to any agent-config cache change.
+    pub fn track(&self) {
+        let _ = self.revision.get();
+    }
+
     /// Forget one backend snapshot (used when a host is removed).
     pub fn remove(&self, backend: &str) {
         let removed = self.snapshots.borrow_mut().remove(backend).is_some();

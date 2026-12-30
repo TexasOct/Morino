@@ -16,7 +16,9 @@ use morino_api::{
 use morino_domain::workspace::{ProjectId, WorkspaceDefinition};
 pub(crate) use morino_ui_core::runtime::reconnect::ReconnectSnapshot;
 use morino_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::profile::ProfileId};
-use morino_wire::surface::WireSurfaceSnapshot;
+use morino_wire::{
+    host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
+};
 use tokio::sync::Notify;
 
 pub use crate::registry::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
@@ -176,6 +178,8 @@ pub struct Snapshot {
     pub populated_workspaces: Arc<HashSet<WorkspaceKey>>,
     pub surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
     pub surface_sync_backends: Arc<HashSet<BackendId>>,
+    pub host_agents_snapshots: Arc<HashMap<BackendId, Arc<WireHostAgentsSnapshot>>>,
+    pub host_agents_sync_backends: Arc<HashSet<BackendId>>,
     pub revalidate_seq: u64,
     pub route_sync_seq: u64,
     pub archive: ArchiveView,
@@ -252,6 +256,8 @@ impl Snapshot {
             populated_workspaces: Default::default(),
             surface_snapshots: Default::default(),
             surface_sync_backends: Default::default(),
+            host_agents_snapshots: Default::default(),
+            host_agents_sync_backends: Default::default(),
             revalidate_seq: 0,
             route_sync_seq: 0,
             registry_request: None,

@@ -561,6 +561,18 @@ impl RemoteClient {
         SurfaceStream::open(self.requests.clone(), service, form_factor, self.clone())
     }
 
+    pub(crate) fn register_host_agents(
+        self: &Arc<Self>,
+        service: &ServiceId,
+    ) -> Result<crate::ipc::host_agents::HostAgentsStream, RequestError> {
+        crate::ipc::host_agents::HostAgentsStream::open(
+            self.requests.clone(),
+            service,
+            self.schema(),
+            self.clone(),
+        )
+    }
+
     /// Diagnostic liveness of this physical lane.
     pub fn link_health(&self) -> LinkHealthSnapshot {
         self.outbound.link_health()

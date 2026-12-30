@@ -179,7 +179,7 @@ export function LogView(props: LogViewProps) {
       testID="git-log-view"
       focusable={true}
       onKeyDown={handleKeyDown}
-      class="flex-1 flex-col min-w-0 min-h-0 bg-pane"
+      class="flex-1 flex-col min-w-0 min-h-0"
     >
       {/* Single-row filter toolbar */}
       <View class="h-[44px] flex-none flex-row items-center gap-1.5 px-2.5 border-b border-border/45">

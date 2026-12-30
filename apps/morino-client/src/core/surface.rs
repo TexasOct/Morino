@@ -56,6 +56,8 @@ pub(crate) struct SurfaceCore {
     saved_active_workspace: RefCell<Option<String>>,
     layout_loaded: Cell<bool>,
     layout_store_allowed: Cell<bool>,
+    provisional_startup: Cell<bool>,
+    display_workspace_scope: nsh_core::prelude::Signal<Option<String>>,
     window_close_pending: Cell<bool>,
     window_close_cancelled: Cell<bool>,
     window_close_result: Cell<i32>,
@@ -108,6 +110,18 @@ impl SurfaceCore {
     }
 
     pub(crate) fn new(frame: Rc<RefCell<WorkspaceFrame>>, locale_cell: Rc<RefCell<I18n>>) -> Self {
+        Self::with_display_workspace_scope(
+            frame,
+            locale_cell,
+            nsh_core::prelude::signal(None::<String>),
+        )
+    }
+
+    pub(crate) fn with_display_workspace_scope(
+        frame: Rc<RefCell<WorkspaceFrame>>,
+        locale_cell: Rc<RefCell<I18n>>,
+        display_workspace_scope: nsh_core::prelude::Signal<Option<String>>,
+    ) -> Self {
         Self {
             frame,
             resource_cache: RefCell::new(HashMap::new()),
@@ -121,6 +135,8 @@ impl SurfaceCore {
             saved_active_workspace: RefCell::new(None),
             layout_loaded: Cell::new(false),
             layout_store_allowed: Cell::new(true),
+            provisional_startup: Cell::new(false),
+            display_workspace_scope,
             window_close_pending: Cell::new(false),
             window_close_cancelled: Cell::new(false),
             window_close_result: Cell::new(0),
@@ -169,6 +185,12 @@ impl SurfaceCore {
 
     pub(crate) fn active_layout_scope(&self) -> Option<String> {
         self.active_layout_scope.borrow().clone()
+    }
+
+    pub(crate) fn display_workspace_scope_signal(
+        &self,
+    ) -> nsh_core::prelude::Signal<Option<String>> {
+        self.display_workspace_scope
     }
 
     pub(crate) fn apply_remote_sync(&self, mutate: impl FnOnce(&mut WorkspaceFrame)) -> u64 {

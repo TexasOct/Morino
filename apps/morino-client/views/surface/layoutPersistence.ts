@@ -7,7 +7,7 @@
  */
 import { effect, untracked } from "nsh";
 import { workspace } from "@/state";
-import { switchWorkspaceLayoutInCore } from "@/surface/store";
+import { getActiveWorkspaceKey, switchWorkspaceLayoutInCore } from "@/surface/store";
 
 /**
  * Forwards a workspace selection change to the shared SurfaceCore. Outgoing
@@ -15,11 +15,21 @@ import { switchWorkspaceLayoutInCore } from "@/surface/store";
  * Rust; TSX keeps no second layout store.
  */
 export function bindWorkspaceLayout() {
-  let activeKey: string | null = null;
+  let lastRequested: string | null = null;
+  let lastCoreKey: string | null = null;
   effect(() => {
     const key = workspace().selectedWorkspaceKey ?? null;
-    if (!key || key === activeKey) return;
-    activeKey = key;
+    const coreKey = getActiveWorkspaceKey();
+    if (!key) {
+      lastCoreKey = coreKey;
+      return;
+    }
+    if (key === lastRequested && (coreKey === key || coreKey === lastCoreKey)) {
+      lastCoreKey = coreKey;
+      return;
+    }
+    lastRequested = key;
+    lastCoreKey = coreKey;
     untracked(() => {
       queueMicrotask(() => switchWorkspaceLayoutInCore(key));
     });

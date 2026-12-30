@@ -114,7 +114,7 @@ export function WorktreeContent(props: WorktreeViewProps) {
       testID="git-worktree-view"
       focusable={true}
       onKeyDown={handleKeyDown}
-      class="flex-1 flex-col min-w-0 min-h-0 bg-pane"
+      class="flex-1 flex-col min-w-0 min-h-0"
     >
       <If
         when={props.snapshot().displayedRepository}
@@ -408,7 +408,7 @@ export function WorktreeFilesRail(props: WorktreeViewProps) {
   return (
     <View
       testID="git-worktree-files"
-      class="flex-1 flex-col min-w-0 min-h-0 bg-pane border-r border-border/45"
+      class="flex-1 flex-col min-w-0 min-h-0 border-r border-border/45"
     >
       {/* Header */}
       <View class="h-[44px] flex-none flex-row items-center justify-between gap-2 px-3 border-b border-border/45">

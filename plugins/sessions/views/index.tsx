@@ -9,6 +9,7 @@
  * empty-workspace draft) are rendered in TSX under `views/`.
  */
 import { definePlugin, type MorinoPlugin } from "@morino/sdk";
+import { View } from "nsh";
 import { SessionDraftEmpty } from "./draft/SessionDraftEmpty";
 import { SessionHeaderBadges } from "./header/SessionPaneHeader";
 import { SessionRenameOverlay } from "./overlays/SessionRenameOverlay";
@@ -18,6 +19,7 @@ import {
   dispatchSessionCommand,
   openSessionRename,
   resourceKeyToSessionJson,
+  useSessionSnapshot,
   useWorkspaceSessionsSnapshot,
 } from "./state/store";
 
@@ -36,6 +38,8 @@ export type {
   WorkspaceSessionsSnapshotDto,
   DraftEmptySnapshotDto,
 } from "./state/types";
+
+const mountCounts = new Map<string, number>();
 
 export const sessionsPlugin: MorinoPlugin = definePlugin({
   id: "sessions",
@@ -60,10 +64,39 @@ export const sessionsPlugin: MorinoPlugin = definePlugin({
       requiresBackend: true,
       headerDivider: "none",
       render(ctx) {
-        return <SessionPane ctx={ctx} />;
+        const id = ctx.instance().id;
+        const count = (mountCounts.get(id) ?? 0) + 1;
+        mountCounts.set(id, count);
+        return (
+          <View
+            testID={`session-mounts-${count}`}
+            class="flex-1 w-full h-full flex-col min-w-0 min-h-0"
+          >
+            <SessionPane ctx={ctx} />
+          </View>
+        );
       },
       renderHeaderActions(ctx) {
         return <SessionHeaderBadges ctx={ctx} />;
+      },
+      handleAction(ctx, action) {
+        if (action !== "refresh") return false;
+        const key = resourceKeyToSessionJson(ctx.instance().resourceKey);
+        if (!key) return false;
+        const snap = useSessionSnapshot(() => key)();
+        if (snap.history.load === "failed" && snap.history.hasEarlier) {
+          dispatchSessionCommand(
+            {
+              type: "requestHistory",
+              sessionKeyJson: key,
+              direction: "older",
+              trigger: "reader",
+              generation: snap.history.requestGeneration,
+            },
+            ctx.host,
+          );
+        }
+        return true;
       },
       tabMenuEntries(ctx) {
         return [

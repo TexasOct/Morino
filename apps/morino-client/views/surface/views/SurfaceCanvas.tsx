@@ -1,5 +1,5 @@
-import { asIconName, BrandLogo, Card, glassLiftedShadow, Icon, LAYOUT, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
-import { computed, signal, Text, token, type PressEvent, View } from "nsh";
+import { asIconName, BrandLogo, Card, glassLiftedShadow, Icon, LAYOUT, MOTION_CLASS, Spinner, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { computed, platform, signal, Text, token, type PressEvent, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import {
   activeWorkspace,
@@ -13,12 +13,12 @@ import {
   isDrawerMounted,
   isDrawerOpen,
   isDrawerOverlay,
+  isHostConnected,
   isSidebarDocked,
   workspace,
 } from "@/state";
 import { dispatch } from "@/host/actions";
-import { openProjectActionDialog } from "@/shell/dialogs";
-import { isHostConnected } from "@/shell/sidebar/model";
+import { openProjectActionDialog } from "@/state/dialogs";
 import { CorePrimaryEmpty } from "morino-client/native";
 import { ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 import { CloseDialog } from "@/surface/close/CloseDialog";
@@ -34,6 +34,7 @@ import { DragGhostLayer, DropPreviewLayer } from "@/surface/drag/DragLayer";
 import { MainPage } from "@/surface/views/MainPage";
 import { getActivePreview } from "@/surface/drag/coordinator";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { ConnectionRefreshPill } from "@/surface/views/ConnectionRefreshPill";
 
 function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
   const leafNodes = computed(() => {
@@ -253,9 +254,10 @@ function PreviewTilingLayer() {
     <View class="absolute inset-0" style={{ pointerEvents: "none", zIndex: 2 }}>
       <Each of={entries()} key={(entry) => entry.leafId}>
         {(entry) => (
-          <View
+          <Card
             testID={`pane-leaf-${entry().leafId}`}
-            class="absolute flex-col overflow-hidden bg-pane border border-border/45 shadow-sm"
+            surface="pane"
+            class="absolute flex-col overflow-hidden border border-border/45 shadow-sm"
             style={{
               left: entry().rect.x,
               top: entry().rect.y,
@@ -296,7 +298,7 @@ function PreviewTilingLayer() {
                 </View>
               </View>
             </View>
-          </View>
+          </Card>
         )}
       </Each>
     </View>
@@ -343,7 +345,18 @@ export function SurfaceCanvas() {
     const target = selectedProject();
     return target ? isProjectHostOnline(target) : false;
   };
-  const disconnectedEmpty = () => !workspace().connected && !activeWorkspace();
+  const noHostsEmpty = () =>
+    !platform.desktop &&
+    !workspace().connected &&
+    !activeWorkspace() &&
+    getOpenPanels().length === 0 &&
+    (workspace().hosts?.length ?? 0) === 0 &&
+    workspace().status !== "connecting";
+  const neutralWaitingEmpty = () =>
+    !noHostsEmpty() &&
+    !workspace().connected &&
+    !activeWorkspace() &&
+    getOpenPanels().length === 0;
   const noProjectsEmpty = () =>
     workspace().connected &&
     !activeWorkspace() &&
@@ -382,21 +395,120 @@ export function SurfaceCanvas() {
                     }`}
                   >
                     <If
-                      when={isCompactLayout() ? !workspace().connected : disconnectedEmpty()}
+                      when={noHostsEmpty()}
                       else={
                         <If
-                          when={noProjectsEmpty()}
+                          when={neutralWaitingEmpty()}
                           else={
                             <If
-                              when={noWorkspaceEmpty()}
+                              when={noProjectsEmpty()}
                               else={
-                                hasPluginEmptyRenderer()
-                                  ? renderPluginEmpty(getHostContext())
-                                  : <CorePrimaryEmpty />
+                                <If
+                                  when={noWorkspaceEmpty()}
+                                  else={
+                                    hasPluginEmptyRenderer()
+                                      ? renderPluginEmpty(getHostContext())
+                                      : <CorePrimaryEmpty />
+                                  }
+                                >
+                                  <View
+                                    testID="surface-no-workspaces-empty"
+                                    class="flex-1 w-full h-full flex-col items-center justify-center px-6"
+                                  >
+                                    <View class="w-full flex-col items-center gap-5" style={{ maxWidth: 420 }}>
+                                      <View class="flex-col items-center gap-2">
+                                        <BrandLogo size={isCompactLayout() ? 44 : 34} />
+                                        <Text
+                                          class={`${isCompactLayout() ? TYPE.display : TYPE.heading} font-semibold text-foreground text-center`}
+                                        >
+                                          {t("shell-no-workspace-title")}
+                                        </Text>
+                                        <Text
+                                          class={`${TYPE.bodySmall} text-muted-foreground text-center`}
+                                          style={{ maxWidth: 340 }}
+                                        >
+                                          {t("shell-no-workspace-detail")}
+                                        </Text>
+                                      </View>
+
+                                      <If when={candidateProjects().length > 1}>
+                                        <View
+                                          testID="empty-workspace-project-picker"
+                                          class="flex-row flex-wrap items-center justify-center gap-1.5"
+                                        >
+                                          <Each of={candidateProjects()} key={(project) => project.id}>
+                                            {(project) => {
+                                              const active = () => selectedProject()?.id === project().id;
+                                              return (
+                                                <BaseButton
+                                                  testID={`empty-workspace-project-${project().id}`}
+                                                  accessibilityLabel={project().title}
+                                                  onPress={() => selectedProjectId.set(project().id)}
+                                                  class={`flex-row items-center gap-1.5 rounded-full border px-3 ${
+                                                    isCompactLayout() ? "h-[36px]" : "h-[28px]"
+                                                  } ${
+                                                    active()
+                                                      ? "border-primary/40 bg-primary/10"
+                                                      : "border-border/60 bg-secondary/45 active:opacity-80"
+                                                  } ${MOTION_CLASS.button}`}
+                                                >
+                                                  <Icon
+                                                    name="folder"
+                                                    size={13}
+                                                    tintColor={token(active() ? "primary" : "icon")}
+                                                  />
+                                                  <Text
+                                                    class={`${TYPE.caption} font-medium ${
+                                                      active() ? "text-primary" : "text-foreground"
+                                                    }`}
+                                                  >
+                                                    {project().title}
+                                                  </Text>
+                                                </BaseButton>
+                                              );
+                                            }}
+                                          </Each>
+                                        </View>
+                                      </If>
+
+                                      <BaseButton
+                                        testID="empty-create-workspace"
+                                        accessibilityLabel={t("navigator-new-workspace")}
+                                        disabled={!selectedProjectOnline()}
+                                        onPress={() => {
+                                          const target = selectedProject();
+                                          if (!target || !selectedProjectOnline()) return;
+                                          openProjectActionDialog({
+                                            kind: "create-workspace",
+                                            projectId: target.id,
+                                            title: "",
+                                          });
+                                        }}
+                                        class={`flex-row items-center justify-center gap-2 rounded-full bg-primary active:opacity-85 ${
+                                          selectedProjectOnline() ? "" : "opacity-45"
+                                        } ${
+                                          isCompactLayout() ? "h-[44px] px-6" : "h-[34px] px-5"
+                                        } ${MOTION_CLASS.button}`}
+                                        style={{ boxShadow: glassLiftedShadow() }}
+                                      >
+                                        <Icon
+                                          name="plus"
+                                          size={isCompactLayout() ? 16 : 15}
+                                          tintColor={token("primary-foreground")}
+                                        />
+                                        <Text
+                                          class={`${isCompactLayout() ? TYPE.mobileUi : TYPE.workspace} font-medium text-primary-foreground`}
+                                        >
+                                          {t("navigator-new-workspace")}
+                                        </Text>
+                                      </BaseButton>
+                                    </View>
+                                  </View>
+                                </If>
                               }
                             >
                               <View
-                                testID="surface-no-workspaces-empty"
+                                testID="surface-no-projects-empty"
                                 class="flex-1 w-full h-full flex-col items-center justify-center px-6"
                               >
                                 <View class="w-full flex-col items-center gap-5" style={{ maxWidth: 420 }}>
@@ -405,85 +517,34 @@ export function SurfaceCanvas() {
                                     <Text
                                       class={`${isCompactLayout() ? TYPE.display : TYPE.heading} font-semibold text-foreground text-center`}
                                     >
-                                      {t("shell-no-workspace-title")}
+                                      {t("shell-no-projects-title")}
                                     </Text>
                                     <Text
                                       class={`${TYPE.bodySmall} text-muted-foreground text-center`}
                                       style={{ maxWidth: 340 }}
                                     >
-                                      {t("shell-no-workspace-detail")}
+                                      {t("shell-no-projects-detail")}
                                     </Text>
                                   </View>
 
-                                  <If when={candidateProjects().length > 1}>
-                                    <View
-                                      testID="empty-workspace-project-picker"
-                                      class="flex-row flex-wrap items-center justify-center gap-1.5"
-                                    >
-                                      <Each of={candidateProjects()} key={(project) => project.id}>
-                                        {(project) => {
-                                          const active = () => selectedProject()?.id === project().id;
-                                          return (
-                                            <BaseButton
-                                              testID={`empty-workspace-project-${project().id}`}
-                                              accessibilityLabel={project().title}
-                                              onPress={() => selectedProjectId.set(project().id)}
-                                              class={`flex-row items-center gap-1.5 rounded-full border px-3 ${
-                                                isCompactLayout() ? "h-[36px]" : "h-[28px]"
-                                              } ${
-                                                active()
-                                                  ? "border-primary/40 bg-primary/10"
-                                                  : "border-border/60 bg-secondary/45 active:opacity-80"
-                                              } ${MOTION_CLASS.button}`}
-                                            >
-                                              <Icon
-                                                name="folder"
-                                                size={13}
-                                                tintColor={token(active() ? "primary" : "icon")}
-                                              />
-                                              <Text
-                                                class={`${TYPE.caption} font-medium ${
-                                                  active() ? "text-primary" : "text-foreground"
-                                                }`}
-                                              >
-                                                {project().title}
-                                              </Text>
-                                            </BaseButton>
-                                          );
-                                        }}
-                                      </Each>
-                                    </View>
-                                  </If>
-
                                   <BaseButton
-                                    testID="empty-create-workspace"
-                                    accessibilityLabel={t("navigator-new-workspace")}
-                                    disabled={!selectedProjectOnline()}
-                                    onPress={() => {
-                                      const target = selectedProject();
-                                      if (!target || !selectedProjectOnline()) return;
-                                      openProjectActionDialog({
-                                        kind: "create-workspace",
-                                        projectId: target.id,
-                                        title: "",
-                                      });
-                                    }}
+                                    testID="empty-add-project"
+                                    accessibilityLabel={t("navigator-add-project")}
+                                    onPress={() => void dispatch({ type: "RequestAddProject" })}
                                     class={`flex-row items-center justify-center gap-2 rounded-full bg-primary active:opacity-85 ${
-                                      selectedProjectOnline() ? "" : "opacity-45"
-                                    } ${
                                       isCompactLayout() ? "h-[44px] px-6" : "h-[34px] px-5"
                                     } ${MOTION_CLASS.button}`}
                                     style={{ boxShadow: glassLiftedShadow() }}
                                   >
                                     <Icon
-                                      name="plus"
+                                      name="folder-plus"
                                       size={isCompactLayout() ? 16 : 15}
                                       tintColor={token("primary-foreground")}
                                     />
                                     <Text
                                       class={`${isCompactLayout() ? TYPE.mobileUi : TYPE.workspace} font-medium text-primary-foreground`}
                                     >
-                                      {t("navigator-new-workspace")}
+                                      {t("navigator-add-project")}
                                     </Text>
                                   </BaseButton>
                                 </View>
@@ -492,86 +553,60 @@ export function SurfaceCanvas() {
                           }
                         >
                           <View
-                            testID="surface-no-projects-empty"
-                            class="flex-1 w-full h-full flex-col items-center justify-center px-6"
+                            testID="surface-neutral-empty"
+                            class="flex-1 flex-col items-center justify-center gap-2 px-8"
                           >
-                            <View class="w-full flex-col items-center gap-5" style={{ maxWidth: 420 }}>
-                              <View class="flex-col items-center gap-2">
-                                <BrandLogo size={isCompactLayout() ? 44 : 34} />
-                                <Text
-                                  class={`${isCompactLayout() ? TYPE.display : TYPE.heading} font-semibold text-foreground text-center`}
-                                >
-                                  {t("shell-no-projects-title")}
-                                </Text>
-                                <Text
-                                  class={`${TYPE.bodySmall} text-muted-foreground text-center`}
-                                  style={{ maxWidth: 340 }}
-                                >
-                                  {t("shell-no-projects-detail")}
-                                </Text>
-                              </View>
-
-                              <BaseButton
-                                testID="empty-add-project"
-                                accessibilityLabel={t("navigator-add-project")}
-                                onPress={() => void dispatch({ type: "RequestAddProject" })}
-                                class={`flex-row items-center justify-center gap-2 rounded-full bg-primary active:opacity-85 ${
-                                  isCompactLayout() ? "h-[44px] px-6" : "h-[34px] px-5"
-                                } ${MOTION_CLASS.button}`}
-                                style={{ boxShadow: glassLiftedShadow() }}
-                              >
-                                <Icon
-                                  name="folder-plus"
-                                  size={isCompactLayout() ? 16 : 15}
-                                  tintColor={token("primary-foreground")}
-                                />
-                                <Text
-                                  class={`${isCompactLayout() ? TYPE.mobileUi : TYPE.workspace} font-medium text-primary-foreground`}
-                                >
-                                  {t("navigator-add-project")}
-                                </Text>
-                              </BaseButton>
-                            </View>
+                            <Spinner size={isCompactLayout() ? 20 : 16} tintColor={token("icon")} />
+                            <Text class={`${TYPE.bodySmall} text-muted-foreground text-center`}>
+                              {t("workspace-loading")}
+                            </Text>
                           </View>
                         </If>
                       }
                     >
                       <View
-                        testID={isCompactLayout() ? "mobile-disconnected-state" : "surface-disconnected-state"}
-                        class="flex-1 flex-col items-center justify-center gap-5 px-8"
+                        testID="surface-no-hosts-empty"
+                        class="flex-1 w-full h-full flex-col items-center justify-center px-6"
                       >
-                        <BrandLogo size={isCompactLayout() ? 52 : 34} />
-                        <View class="flex-col items-center gap-1.5">
-                          <Text
-                            class="text-foreground"
-                            style={{ fontSize: isCompactLayout() ? 20 : 18, lineHeight: isCompactLayout() ? 26 : 24, fontWeight: 600 }}
+                        <View class="w-full flex-col items-center gap-5" style={{ maxWidth: 420 }}>
+                          <View class="flex-col items-center gap-2">
+                            <BrandLogo size={44} />
+                            <Text
+                              class={`${TYPE.display} font-semibold text-foreground text-center`}
+                            >
+                              {t("navigator-pair-with-host")}
+                            </Text>
+                            <Text
+                              class={`${TYPE.bodySmall} text-muted-foreground text-center`}
+                              style={{ maxWidth: 340 }}
+                            >
+                              {t("shell-no-hosts-detail")}
+                            </Text>
+                          </View>
+
+                          <BaseButton
+                            testID="empty-manage-hosts"
+                            accessibilityLabel={t("navigator-host-manage")}
+                            onPress={() => void dispatch({ type: "RequestManageHosts" })}
+                            class={`flex-row items-center justify-center gap-2 rounded-full bg-primary active:opacity-85 h-[44px] px-6 ${MOTION_CLASS.button}`}
+                            style={{ boxShadow: glassLiftedShadow() }}
                           >
-                            Morino
-                          </Text>
-                          <Text
-                            class={`${isCompactLayout() ? TYPE.body : TYPE.bodySmall} text-muted-foreground text-center`}
-                            style={{ maxWidth: 260 }}
-                          >
-                            {workspace().linkPhase === "connecting" || workspace().linkPhase === "reconnecting"
-                              ? t("shell-reconnecting")
-                              : t("shell-not-connected")}
-                          </Text>
+                            <Icon
+                              name="server"
+                              size={16}
+                              tintColor={token("primary-foreground")}
+                            />
+                            <Text
+                              class={`${TYPE.mobileUi} font-medium text-primary-foreground`}
+                            >
+                              {t("navigator-host-manage")}
+                            </Text>
+                          </BaseButton>
                         </View>
-                        <BaseButton
-                          testID={isCompactLayout() ? "mobile-empty-manage-hosts" : "empty-manage-hosts"}
-                          accessibilityLabel={t("navigator-host-manage")}
-                          onPress={() => void dispatch({ type: "RequestManageHosts" })}
-                          class={`${isCompactLayout() ? "h-[44px] px-6" : "h-[34px] px-5"} flex-row items-center justify-center gap-2 rounded-full bg-foreground active:opacity-85 ${MOTION_CLASS.button}`}
-                        >
-                          <Icon name="server" size={isCompactLayout() ? 16 : 15} tintColor={token("background")} />
-                          <Text
-                            class="text-background"
-                            style={{ fontSize: isCompactLayout() ? 15 : 13, lineHeight: isCompactLayout() ? 20 : 18, fontWeight: 600 }}
-                          >
-                            {t("navigator-host-manage")}
-                          </Text>
-                        </BaseButton>
                       </View>
+                    </If>
+                    <If when={!noHostsEmpty()}>
+                      <ConnectionRefreshPill scope={{ kind: "empty-canvas" }} />
                     </If>
                   </Card>
                 }

@@ -561,7 +561,10 @@ pub mod surfaces {
                 let alpha = super::material::shell_opacity(tint);
                 (paint(p.shell.light, alpha), paint(p.shell.dark, alpha))
             }
-            (Vibrancy, Canvas) => (paint(p.pane_vib.light, 0.88), paint(p.pane_vib.dark, 0.84)),
+            (Vibrancy, Canvas) => (
+                paint(p.pane_vib.light, super::material::CANVAS_OPACITY_LIGHT),
+                paint(p.pane_vib.dark, super::material::CANVAS_OPACITY_DARK),
+            ),
             (Vibrancy, Card) => (paint(p.ink.light, 0.03), paint(p.ink.dark, 0.035)),
             (Vibrancy, Popover) => (paint(p.chrome.light, 0.95), paint(p.chrome.dark, 0.94)),
             (Vibrancy, Modal) => (paint(p.pane.light, 1.0), paint(p.chrome.dark, 1.0)),
@@ -589,6 +592,8 @@ pub mod material {
     use morino_domain::settings::material::MaterialIntensity;
     pub const SHELL_TINT: f32 = 0.72;
     pub const SHELL_OPACITY_FLOOR: f32 = 0.58;
+    pub const CANVAS_OPACITY_LIGHT: f32 = 0.66;
+    pub const CANVAS_OPACITY_DARK: f32 = 0.60;
     // AppKit's `HUDWindow` material keeps a native frosted tint under our fill
     // (0.48 light, 0.40 dark, at the same 30pt blur radius as GPUI's stripped
     // `BlurredView`). Solving `(1 - sys) * (1 - app) = 1 - gpui` aligns
@@ -609,6 +614,17 @@ pub mod material {
     /// Keep foreground chrome readable over the desktop at every tint level.
     pub const fn shell_opacity(tint: f32) -> f32 {
         opacity_from_floor(SHELL_OPACITY_FLOOR, tint)
+    }
+
+    /// Unified Dia-like content canvas fill opacity over the frosted shell.
+    pub const fn canvas_opacity(enabled: bool, dark: bool) -> f32 {
+        if !enabled {
+            1.0
+        } else if dark {
+            CANVAS_OPACITY_DARK
+        } else {
+            CANVAS_OPACITY_LIGHT
+        }
     }
 
     pub const fn appkit_shell_opacity(tint: f32, dark: bool) -> f32 {

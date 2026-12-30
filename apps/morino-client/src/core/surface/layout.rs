@@ -6,6 +6,7 @@ use morino_ui_surface::{
     frame::FrameLayoutDocument,
     plugin::{ResourceKey, SurfaceSlot},
 };
+use nsh_core::prelude::untracked;
 
 use super::{
     SurfaceCore,
@@ -100,6 +101,58 @@ impl SurfaceCore {
             .is_some_and(|store| store.save_all(active.as_deref(), &layouts).is_ok())
     }
 
+    /// Restores the last persisted workspace layout as the pre-connection
+    /// display page scope without selecting the workspace authoritatively.
+    pub(crate) fn restore_startup_layout(&self) -> bool {
+        self.ensure_layout_loaded();
+        let Some(saved) = self.saved_active_workspace.borrow().clone() else {
+            return false;
+        };
+        if !self.layouts.borrow().contains_key(&saved) {
+            return false;
+        }
+        if self.active_layout_scope.borrow().as_deref() == Some(saved.as_str()) {
+            return true;
+        }
+        let snapshot = self.switch_workspace_layout(Some(saved));
+        if snapshot.ok {
+            self.provisional_startup.set(true);
+        }
+        snapshot.ok
+    }
+
+    /// Clears a pre-connection provisional startup scope when the authoritative
+    /// daemon registry confirms there are no workspaces to display.
+    pub(crate) fn clear_provisional_startup_layout(&self) {
+        if !self.provisional_startup.replace(false) {
+            return;
+        }
+        untracked(|| {
+            self.display_workspace_scope.set(None);
+        });
+        *self.active_layout_scope.borrow_mut() = None;
+        *self.saved_active_workspace.borrow_mut() = None;
+        let placeholder = ResourceKey::new("session", "primary");
+        {
+            let mut frame = self.frame.borrow_mut();
+            let _ = frame.state_mut().reset_surface(placeholder.clone());
+            let _ = frame
+                .state_mut()
+                .retire_resources_without_primary(std::slice::from_ref(&placeholder));
+        }
+        {
+            let mut view = self.view_state.borrow_mut();
+            view.active_workspace = None;
+            view.panels.clear();
+            view.order.clear();
+            view.last_panel_id = None;
+            view.revision = view.revision.wrapping_add(1);
+        }
+        self.bump_scope_revision();
+        let _ = self.bump_frame_revision();
+        self.notify_mutation();
+    }
+
     /// Checkpoints the live frame into the shared per-workspace layout cache.
     pub(crate) fn persist_live_layout(&self) {
         let scope = self
@@ -117,6 +170,14 @@ impl SurfaceCore {
             doc.workspace_scope = Some(scope.clone());
             doc
         };
+        if self.provisional_startup.get() {
+            let empty_live = doc.stages.iter().all(|stage| {
+                stage.panes.iter().all(|pane| pane.items.is_empty())
+            });
+            if empty_live {
+                return;
+            }
+        }
         let changed = {
             let mut layouts = self.layouts.borrow_mut();
             if layouts.get(&scope) == Some(&doc) {
@@ -160,15 +221,7 @@ impl SurfaceCore {
         if !self.layout_store_allowed.get() {
             return None;
         }
-        let test_runner = std::env::var_os("NSH_TEST_MODE").is_some()
-            || std::env::current_exe()
-                .ok()
-                .and_then(|path| {
-                    path.file_stem()
-                        .map(|stem| stem.to_string_lossy().into_owned())
-                })
-                .is_some_and(|stem| stem.contains("nsh-app-") && stem.ends_with("-test"));
-        if test_runner {
+        if crate::core::process::is_test_runner() {
             return None;
         }
         let store =
@@ -184,8 +237,18 @@ impl SurfaceCore {
         &self,
         workspace_key: Option<String>,
     ) -> CoreSurfaceSnapshot {
-        self.persist_live_layout();
         self.ensure_layout_loaded();
+        if workspace_key.is_some()
+            && self.active_layout_scope.borrow().as_deref() == workspace_key.as_deref()
+        {
+            self.provisional_startup.set(false);
+            return self.snapshot();
+        }
+        self.provisional_startup.set(false);
+        self.persist_live_layout();
+        untracked(|| {
+            self.display_workspace_scope.set(workspace_key.clone());
+        });
         let saved = workspace_key
             .as_ref()
             .and_then(|key| self.layouts.borrow().get(key).cloned());
@@ -291,6 +354,10 @@ impl SurfaceCore {
     }
 
     pub(crate) fn reset_surface(&self, workspace_key: Option<String>) -> CoreSurfaceSnapshot {
+        self.provisional_startup.set(false);
+        untracked(|| {
+            self.display_workspace_scope.set(workspace_key.clone());
+        });
         let resource = ResourceKey::new("session", "primary");
         let had_drawers = self
             .frame

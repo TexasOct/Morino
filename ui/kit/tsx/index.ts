@@ -48,6 +48,7 @@ export { SegmentedControl, type SegmentedControlProps, type SegmentedItem } from
 export { Select } from "./Select";
 export {
   asIconName,
+  canvasOpacity,
   CONTROL_SIZE,
   DESKTOP_TYPE,
   deviceSize,

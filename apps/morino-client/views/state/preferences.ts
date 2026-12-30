@@ -47,7 +47,7 @@ export function settingsNavState(): SettingsNavSnapshot {
 
 export function toggleSettingsSearch() {
   try {
-    MorinoPreferences.toggleSettingsSearch();
+    void MorinoPreferences.toggleSettingsSearch();
   } catch {
     // Isolated previews without the native core ignore this safely.
   }

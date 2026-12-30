@@ -4,8 +4,6 @@
     "../../tsconfig.base.json"
   ],
   "include": [
-    "tsx/**/*.ts",
-    "tsx/**/*.tsx",
     "views/**/*.ts",
     "views/**/*.tsx",
     "tests/views/**/*.ts",

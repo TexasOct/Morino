@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "./tsx/index.tsx",
-  "types": "./tsx/index.tsx"
+  "main": "./views/index.tsx",
+  "types": "./views/index.tsx"
 }

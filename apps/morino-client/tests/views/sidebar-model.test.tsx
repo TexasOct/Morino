@@ -1,3 +1,4 @@
+import { platform } from "nsh";
 import { test } from "nsh/test";
 import { TYPO } from "@morino/kit";
 import type { WorkspaceBridgeSnapshot, WorkspaceSummary } from "morino-client/native";
@@ -12,7 +13,7 @@ import {
   searchSidebarResults,
 } from "@/shell/sidebar/model";
 import { applyPreferencesSnapshot, monoFontStack, setWorkspaceSnapshotForTest, uiFontScale, uiFontStack, uiTypeStyle } from "@/state";
-import { closeArchivesDialog, closeProjectActionDialog, openArchivesDialog, openProjectActionDialog } from "@/shell/dialogs";
+import { closeArchivesDialog, closeProjectActionDialog, openArchivesDialog, openProjectActionDialog } from "@/state/dialogs";
 import { confirmDialog, dismissConfirmation, resetFeedbackForTest } from "@/surface/close/feedback";
 import { executeDefaultAction } from "@/host/defaults";
 import { isModalActionBlocked, isSurfaceBlocked } from "@/surface/guards/gates";
@@ -212,10 +213,17 @@ test("ui font stack, mono stack, and uiTypeStyle scale reactively with preferenc
   check(uiFontStack() === "Inter, system-ui", "uiFontStack uses resolved stack");
   check(monoFontStack() === "Fira Code, monospace", "monoFontStack appends generic monospace");
   check(Math.abs(uiFontScale() - 16 / 14) < 1e-6, "uiFontScale reflects custom UI font size");
+  const platformScale = platform.desktop ? 1 : 1.15;
   const wsStyle = uiTypeStyle("workspace", { fontWeight: 520 });
   check(wsStyle.fontFamily === "Inter, system-ui", "uiTypeStyle carries uiFontStack");
-  check(Math.abs(Number(wsStyle.fontSize) - TYPO.workspace.size * (16 / 14)) < 1e-4, "uiTypeStyle scales fontSize");
-  check(Math.abs(Number(wsStyle.lineHeight) - TYPO.workspace.lineHeight * (16 / 14)) < 1e-4, "uiTypeStyle scales lineHeight");
+  check(
+    Math.abs(Number(wsStyle.fontSize) - TYPO.workspace.size * (16 / 14) * platformScale) < 1e-4,
+    "uiTypeStyle scales fontSize",
+  );
+  check(
+    Math.abs(Number(wsStyle.lineHeight) - TYPO.workspace.lineHeight * (16 / 14) * platformScale) < 1e-4,
+    "uiTypeStyle scales lineHeight",
+  );
   check(wsStyle.fontWeight === 520, "uiTypeStyle preserves extra style");
 
   applyPreferencesSnapshot({

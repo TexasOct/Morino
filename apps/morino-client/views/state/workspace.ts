@@ -1,6 +1,7 @@
 import { computed, signal } from "nsh";
 import {
   type Accessor,
+  MorinoHosts,
   MorinoRuntime,
   MorinoStorage,
   type RuntimeInfo,
@@ -135,10 +136,40 @@ export function selectWorkspace(workspaceKey: string) {
 }
 
 export function refreshWorkspaces() {
-  return MorinoRuntime.refreshWorkspaces();
+  try {
+    return MorinoRuntime.refreshWorkspaces();
+  } catch {
+    return false;
+  }
+}
+
+/** Reconnects one page's host immediately; falls back to the primary link. */
+export function reconnectPageHost(hostKey: string | null): boolean {
+  if (hostKey) {
+    try {
+      return MorinoHosts.reconnectHost(hostKey);
+    } catch {
+      return refreshWorkspaces();
+    }
+  }
+  return refreshWorkspaces();
 }
 
 export function openPluginTab(kind: string) {
   closeMainPage();
   void dispatch({ type: "OpenPanel", kind });
+}
+
+export function isHostConnected(snapshot: WorkspaceBridgeSnapshot, hostKey: string): boolean {
+  const hosts = snapshot.hosts ?? [];
+  if (hosts.length === 0) return snapshot.connected;
+  return hosts.find((host) => host.key === hostKey)?.connected ?? false;
+}
+
+export function isLocalHost(snapshot: WorkspaceBridgeSnapshot, hostKey: string): boolean {
+  const hosts = snapshot.hosts ?? [];
+  if (hosts.length === 0) return true;
+  const host = hosts.find((entry) => entry.key === hostKey);
+  if (!host) return false;
+  return host.isLocal || host.endpointKind === "local";
 }

@@ -351,12 +351,14 @@ pub struct CardProps {
 /// Dia surface container matching `ui/kit/src/surface.rs`.
 #[component]
 pub fn Card(props: CardProps) -> impl IntoElement {
+    let canvas_fill = style::surface_fill(SurfaceRole::Canvas);
+    let card_fill = style::surface_fill(SurfaceRole::Card);
     view()
         .rounded(px(shape::CARD))
         .bg(move || -> AdaptiveColor {
             match props.surface.get() {
-                CardSurface::Pane => style::surface_fill(SurfaceRole::Canvas)(),
-                CardSurface::Card => style::surface_fill(SurfaceRole::Card)(),
+                CardSurface::Pane => canvas_fill(),
+                CardSurface::Card => card_fill(),
                 CardSurface::Inset => style::color(ColorRole::Inset).into(),
             }
         })

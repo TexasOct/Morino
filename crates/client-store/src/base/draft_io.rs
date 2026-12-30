@@ -186,4 +186,45 @@ mod tests {
 
         fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
     }
+
+    #[test]
+    fn android_sandbox_root_stops_sync_at_morino_home_without_syncing_files_ancestor() {
+        let base = tempfile::tempdir().unwrap();
+        let files = base.path().join("files");
+        let morino_home = files.join("nsh/app.morino.client/morino");
+        fs::create_dir_all(&morino_home).unwrap();
+        fs::set_permissions(&files, fs::Permissions::from_mode(0o771)).unwrap();
+        fs::set_permissions(&morino_home, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let target = morino_home.join("data/client/layout");
+        let sandbox_root = morino_paths::private::android_sandbox_root_for(
+            &target,
+            Some(&morino_home),
+            Some(Path::new("/")),
+        );
+        assert_eq!(sandbox_root.as_deref(), Some(morino_home.as_path()));
+
+        let mut synced = Vec::new();
+        private_directory_with_sandbox_and_sync(&target, sandbox_root.as_deref(), &mut |path| {
+            synced.push(path.to_path_buf());
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(
+            synced.iter().all(|path| path.starts_with(&morino_home)),
+            "must never sync above MORINO_HOME: {synced:?}"
+        );
+        assert!(
+            !synced.contains(&files),
+            "must never sync group-writable files ancestor: {synced:?}"
+        );
+        assert!(
+            !synced.contains(&std::path::PathBuf::from("/")),
+            "must never sync filesystem root: {synced:?}"
+        );
+        verify_private_directory(&target).unwrap();
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
 }

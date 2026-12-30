@@ -11,7 +11,7 @@ surface_install = "install_browser_surface"
 
 [tsx]
 alias = "@morino/plugin-browser"
-entry = "tsx/index.tsx"
+entry = "views/index.tsx"
 
 [[panels]]
 close_order_weight = 50

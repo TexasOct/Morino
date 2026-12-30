@@ -72,6 +72,7 @@ const EMPTY_SURFACE_SNAPSHOT: CoreSurfaceSnapshot = {
   panels: [],
   focusedLeafId: "leaf-1",
   activeDrawerId: "files-drawer",
+  activeWorkspaceKey: null,
   mainPageId: null,
   maximizedLeafId: null,
   lastPanelId: null,
@@ -545,6 +546,7 @@ export const getOpenPanels = () => readPanels();
 export const getCloseSnapshot = () => readSnapshot().close;
 export const getFocusedLeafId = () => readSnapshot().focusedLeafId;
 export const getActiveDrawerId = () => readSnapshot().activeDrawerId;
+export const getActiveWorkspaceKey = () => readSnapshot().activeWorkspaceKey ?? null;
 export const getMainPageId = () => readSnapshot().mainPageId ?? null;
 export const getStages = () => readStages();
 export const getActiveStageId = () => readSnapshot().activeStageId;

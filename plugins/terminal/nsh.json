@@ -1,6 +1,6 @@
 {
   "name": "@morino/plugin-terminal",
   "exports": {
-    "@morino/plugin-terminal": "tsx/index.tsx"
+    "@morino/plugin-terminal": "views/index.tsx"
   }
 }

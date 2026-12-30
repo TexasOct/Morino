@@ -2,7 +2,7 @@ import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { ShellModals } from "@/shell/ShellModals";
 import { FrameworkFeedback } from "@/surface/close/feedback";
-import { openArchivesDialog } from "@/shell/dialogs";
+import { openArchivesDialog } from "@/state/dialogs";
 import { setWorkspaceSnapshotForTest } from "@/state";
 import { bindCommands } from "@/host/commands";
 

@@ -88,17 +88,6 @@ impl UpdateRestartOutcome {
     }
 }
 
-fn test_runner() -> bool {
-    std::env::var_os("NSH_TEST_MODE").is_some()
-        || std::env::current_exe()
-            .ok()
-            .and_then(|path| {
-                path.file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-            })
-            .is_some_and(|stem| stem.contains("nsh-app-") && stem.ends_with("-test"))
-}
-
 /// Live host environment values consumed by the TSX shell material policy.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct SystemEnvironmentSnapshot {
@@ -171,17 +160,7 @@ impl MorinoHost {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            if std::env::var_os("MORINO_HOME").is_none_or(|value| value.is_empty())
-                && let Some(data_dir) = nsh_core::data_dir()
-                && !data_dir.as_os_str().is_empty()
-            {
-                let morino_home = data_dir.join("morino");
-                let _ = std::fs::create_dir_all(&morino_home);
-                // SAFETY: Called synchronously once at TSX startup before worker threads spawn.
-                unsafe {
-                    std::env::set_var("MORINO_HOME", &morino_home);
-                }
-            }
+            crate::core::process::ensure_mobile_morino_home();
             true
         }
     }
@@ -280,7 +259,7 @@ impl MorinoHost {
     /// TSX calls `Application.quit()` on `ok` and offers the typed failure
     /// choices on `failed`.
     pub fn before_quit(kind: String, force: bool) -> QuitOutcome {
-        if test_runner() {
+        if crate::core::process::is_test_runner() {
             return QuitOutcome::ok();
         }
         #[cfg(target_os = "macos")]
@@ -303,7 +282,7 @@ impl MorinoHost {
 
     /// Switches the app's activation policy (`regular` or `accessory`).
     pub fn set_activation_policy(mode: String) -> bool {
-        if test_runner() {
+        if crate::core::process::is_test_runner() {
             return true;
         }
         #[cfg(target_os = "macos")]
@@ -331,7 +310,7 @@ impl MorinoHost {
 
     /// Activates the app and restores its Dock presence after a reopen.
     pub fn activate() -> bool {
-        if test_runner() {
+        if crate::core::process::is_test_runner() {
             return true;
         }
         #[cfg(target_os = "macos")]
@@ -350,7 +329,7 @@ impl MorinoHost {
     /// Runs shared teardown after an update swap and dispatches restart through
     /// the active host.
     pub fn finish_update() -> UpdateRestartOutcome {
-        if test_runner() {
+        if crate::core::process::is_test_runner() {
             return UpdateRestartOutcome::restarting();
         }
         #[cfg(target_os = "macos")]

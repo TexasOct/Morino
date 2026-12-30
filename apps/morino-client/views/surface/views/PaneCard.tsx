@@ -18,6 +18,8 @@ import { ADD_MENU_POPUP_CLASS, AddMenuContent } from "@/surface/views/AddMenuCon
 import { asIconName } from "@morino/kit";
 import { FocusBoundary } from "@/surface/views/FocusBoundary";
 import { PaneHeader } from "@/surface/views/PaneHeader";
+import { ConnectionRefreshPill } from "@/surface/views/ConnectionRefreshPill";
+import { panelRequiresBackend } from "@/surface/connectionPillModel";
 import { dispatch } from "@/host/actions";
 import { getActivePreview, getTabDragSettleState, getTabDragState } from "@/surface/drag/coordinator";
 import { collectLeaves, findLeaf } from "@/surface/model";
@@ -157,12 +159,17 @@ export function PaneCard(props: { leafId: string }) {
                 ctx={ctx}
                 multiLeaf={isMultiLeaf()}
               />
-              <FocusBoundary
-                resource={panelId}
-                class="flex-1 flex-col min-w-0 min-h-0"
-              >
-                {panelContent}
-              </FocusBoundary>
+              <View class="relative flex-1 flex-col min-w-0 min-h-0">
+                <FocusBoundary
+                  resource={panelId}
+                  class="flex-1 flex-col min-w-0 min-h-0"
+                >
+                  {panelContent}
+                </FocusBoundary>
+                <If when={panelRequiresBackend(panel().kind)}>
+                  <ConnectionRefreshPill scope={{ kind: "panel", panel }} />
+                </If>
+              </View>
             </View>
           );
         }}

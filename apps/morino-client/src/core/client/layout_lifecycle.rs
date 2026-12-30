@@ -152,6 +152,7 @@ pub(super) fn install_core_layout_pruning(link: &ClientLink, surface: &Rc<Surfac
 /// Shared startup workspace selection and navigation persistence owned by `ClientCore`.
 pub(super) fn install_core_startup_navigation(
     link: &ClientLink,
+    surface: &Rc<SurfaceCore>,
     store: Option<ClientStore>,
     initial_active_workspace: Option<String>,
 ) {
@@ -173,6 +174,7 @@ pub(super) fn install_core_startup_navigation(
     });
     let startup_store = store.clone();
     let startup_conn = connection.clone();
+    let startup_surface = surface.clone();
     effect(move || {
         if restored.get() {
             return;
@@ -208,12 +210,18 @@ pub(super) fn install_core_startup_navigation(
                     }));
                 }
             }
-            StartupNavigationDecision::AlreadySelected
-            | StartupNavigationDecision::NoWorkspaces => {
+            StartupNavigationDecision::AlreadySelected => {
                 restored.set(true);
                 if let Some(task) = wait_task.borrow_mut().take() {
                     task.cancel();
                 }
+            }
+            StartupNavigationDecision::NoWorkspaces => {
+                restored.set(true);
+                if let Some(task) = wait_task.borrow_mut().take() {
+                    task.cancel();
+                }
+                startup_surface.clear_provisional_startup_layout();
             }
             StartupNavigationDecision::Select(key) => {
                 restored.set(true);

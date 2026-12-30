@@ -217,7 +217,7 @@ export function TranscriptView(props: {
     history().hasNewer ||
     (!atLatest() && hasOverflow() && rows().length > 0);
 
-  const columnClass = () => "w-full mx-auto px-[16px]";
+  const columnClass = () => "w-full min-w-0 mx-auto px-[16px]";
 
   const hasHistoryHeader = () =>
     history().load !== "idle" || history().detached || history().stale;
@@ -258,37 +258,15 @@ export function TranscriptView(props: {
     </View>
   );
 
+  const emptyTranscript = () =>
+    rows().length === 0 &&
+    (props.snapshot().status === "loading" || props.snapshot().status === "disconnected");
+
   return (
     <View class="relative flex-1 min-w-0 min-h-0 flex-col">
-      <If when={props.snapshot().status === "disconnected"}>
+      <If when={emptyTranscript()}>
         <View
-          testID="session-disconnected-empty"
-          class="flex-1 flex-col items-center justify-center gap-3 px-6"
-        >
-          <Icon name="message-square" size={28} tintColor={token("icon")} />
-          <Text class={`${TYPE.heading} font-semibold text-foreground text-center`}>
-            {trSession("shell-not-connected", undefined, props.host)}
-          </Text>
-          <Text class={`${TYPE.bodySmall} text-muted-foreground text-center`} style={{ maxWidth: 340 }}>
-            {props.snapshot().statusMessage ||
-              trSession("navigator-host-connection-closed", undefined, props.host)}
-          </Text>
-          <If when={Boolean(props.host)}>
-            <Button
-              testID="session-connect-host"
-              variant="primary"
-              label={trSession("navigator-pair-connect-host", undefined, props.host)}
-              onPress={() => {
-                void props.host?.actions.dispatch({ type: "RequestManageHosts" });
-              }}
-            />
-          </If>
-        </View>
-      </If>
-
-      <If when={props.snapshot().status === "loading" && rows().length === 0}>
-        <View
-          testID="session-transcript-loading"
+          testID={props.snapshot().status === "loading" ? "session-transcript-loading" : "session-transcript-empty"}
           class="flex-1 flex-row items-center justify-center gap-2"
         >
           <Spinner size={16} />
@@ -298,7 +276,7 @@ export function TranscriptView(props: {
         </View>
       </If>
 
-      <If when={props.snapshot().status !== "disconnected" && !(props.snapshot().status === "loading" && rows().length === 0)}>
+      <If when={!emptyTranscript()}>
         <TranscriptScrollContext.Provider value={scrollAnchor}>
           <List<TranscriptRowDto>
             ref={(node) => {

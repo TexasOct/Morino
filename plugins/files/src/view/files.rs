@@ -10,7 +10,7 @@ use std::{cell::RefCell, path::Path, rc::Rc};
 use morino_domain::workspace::WorkspaceFileId;
 use morino_plugin_sdk::i18n::{
     I18n,
-    message::{MessageId, UiText, UiValue},
+    message::{UiText, UiValue},
 };
 use morino_ui_kit::{
     self as ui_kit,
@@ -22,9 +22,7 @@ use morino_ui_kit::{
         weight::SELECTED_ROW,
     },
 };
-use morino_ui_surface::plugin::LinkPhase;
-
-use super::{FilesFeedback, FilesLinkState, FilesModel};
+use super::{FilesFeedback, FilesModel};
 use crate::{
     DirectoryFailure, FilesTreePath, TreeProjectionKey,
     browser::{FilesAction, FilesIntent, FilesScope, FilesView},
@@ -201,32 +199,6 @@ fn contents(
             selected_target,
             refused,
             copy,
-        ))
-        .child(when(
-            move || model.with(|model| model.selected().is_some() && !model.connected()),
-            {
-                let link_state = use_context::<FilesLinkState>();
-                move || {
-                    dynamic(move || {
-                        let phase = link_state
-                            .map(|state| state.0.get())
-                            .unwrap_or(LinkPhase::Disconnected);
-                        let (tone, id) = if phase.is_recovering() {
-                            (
-                                ColorRole::Muted,
-                                phase
-                                    .panel_notice_message()
-                                    .unwrap_or(MessageId::ShellReconnecting),
-                            )
-                        } else {
-                            (ColorRole::Warning, MessageId::ShellNotConnected)
-                        };
-                        ui_kit::surface::pane_notice(tone, move || {
-                            copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
-                        })
-                    })
-                }
-            },
         ))
         .child(when(
             move || loading_root.get(),

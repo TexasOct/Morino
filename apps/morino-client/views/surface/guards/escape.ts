@@ -12,7 +12,7 @@ import {
   dismissHostManagerViaEscape,
   hostManagerOpen,
   projectActionDialog,
-} from "@/shell/dialogs";
+} from "@/state/dialogs";
 import {
   getSidebarSearch,
   isDrawerOpen,

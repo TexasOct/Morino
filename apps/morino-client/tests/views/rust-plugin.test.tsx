@@ -52,6 +52,6 @@ test("real Sessions plugin is registered from TSX and paired with its Rust backe
   );
 
   const app = await open("../../App.tsx", { width: 1180, height: 780, platform: "macos" });
-  await app.waitFor("Ask anything to start a session in this workspace.");
-  await app.waitFor("id:session-composer-send");
+  await app.waitFor("id:session-mounts-1");
+  await app.waitFor("id:session-pane");
 });

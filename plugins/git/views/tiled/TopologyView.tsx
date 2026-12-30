@@ -112,7 +112,7 @@ export function TopologyView(props: TopologyViewProps) {
         const nextH = Math.round(e.bounds.size.height);
         if (nextH > 0 && Math.abs(nextH - measuredH()) > 1) measuredH.set(nextH);
       }}
-      class="flex-1 flex-col min-w-0 min-h-0 bg-pane"
+      class="flex-1 flex-col min-w-0 min-h-0"
     >
       <If
         when={topo().available && nodes().length > 0}

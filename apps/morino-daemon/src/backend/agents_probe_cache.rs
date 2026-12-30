@@ -113,10 +113,18 @@ pub(crate) struct AgentProbeCache {
     cache_path: Option<PathBuf>,
     state: Mutex<ProbeCacheState>,
     concurrency: (Mutex<usize>, Condvar),
+    on_change: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl AgentProbeCache {
     pub(crate) fn new(cache_path: Option<PathBuf>) -> Arc<Self> {
+        Self::new_with_notifier(cache_path, None)
+    }
+
+    pub(crate) fn new_with_notifier(
+        cache_path: Option<PathBuf>,
+        on_change: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Arc<Self> {
         let entries = cache_path
             .as_deref()
             .map(load_persisted_entries)
@@ -128,6 +136,7 @@ impl AgentProbeCache {
                 in_flight: HashSet::new(),
             }),
             concurrency: (Mutex::new(0), Condvar::new()),
+            on_change,
         })
     }
 
@@ -272,11 +281,15 @@ impl AgentProbeCache {
         } else {
             Some(Instant::now() + FAILURE_RETRY_COOLDOWN)
         };
-        let persisted = {
+        let (changed, persisted) = {
             let mut state = self.state.lock_or_recover();
             if clear_in_flight {
                 state.in_flight.remove(path);
             }
+            let changed = state
+                .entries
+                .get(path)
+                .is_none_or(|existing| existing.probe != probe);
             state.entries.insert(
                 path.to_path_buf(),
                 CachedEntry {
@@ -285,14 +298,18 @@ impl AgentProbeCache {
                     retry_after,
                 },
             );
-            if is_ready && self.cache_path.is_some() {
+            let persisted = if is_ready && self.cache_path.is_some() {
                 Some(build_persisted_cache(&state.entries))
             } else {
                 None
-            }
+            };
+            (changed, persisted)
         };
         if let (Some(cache_path), Some(payload)) = (self.cache_path.as_deref(), persisted) {
             persist_cache(cache_path, &payload);
+        }
+        if changed && let Some(cb) = &self.on_change {
+            cb();
         }
     }
 }

@@ -712,20 +712,44 @@ fn validate_host(host: &str) -> Result<String, String> {
     Ok(host.to_owned())
 }
 
+#[cfg(any(test, target_os = "android"))]
+fn emulator_host_probe_for(interfaces: &[(Ipv4Addr, SocketAddr)]) -> Option<SocketAddr> {
+    interfaces
+        .iter()
+        .any(|(ip, _)| {
+            let octets = ip.octets();
+            octets[0] == 10 && octets[1] == 0 && octets[2] == 2 && octets[3] != 2
+        })
+        .then(|| {
+            SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2)),
+                PAIRING_DISCOVERY_PORT,
+            )
+        })
+}
+
 /// Broadcast UDP probes on loopback and per-physical-IPv4-interface sockets,
 /// collecting beacons until `timeout` elapses and deduplicating by SPKI pin.
 pub fn discover_nearby_hosts(timeout: Duration) -> Vec<DiscoveredHost> {
+    let interfaces = collect_interface_probes();
     let mut sockets: Vec<(UdpSocket, Vec<SocketAddr>)> = Vec::new();
     if let Ok(global) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)) {
         let _ = global.set_broadcast(true);
         let _ = global.set_read_timeout(Some(Duration::from_millis(80)));
-        let targets = vec![
+        #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+        let mut targets = vec![
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), PAIRING_DISCOVERY_PORT),
             SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), PAIRING_DISCOVERY_PORT),
         ];
+        #[cfg(target_os = "android")]
+        if let Some(host_probe) = emulator_host_probe_for(&interfaces)
+            && !targets.contains(&host_probe)
+        {
+            targets.push(host_probe);
+        }
         sockets.push((global, targets));
     }
-    for (ip, bcast) in collect_interface_probes() {
+    for (ip, bcast) in interfaces {
         match UdpSocket::bind(SocketAddr::new(IpAddr::V4(ip), 0)) {
             Ok(sock) => {
                 let _ = sock.set_broadcast(true);
@@ -1182,5 +1206,21 @@ mod tests {
         assert!(targets.contains(&broadcast));
         let unique: HashSet<_> = targets.iter().copied().collect();
         assert_eq!(unique.len(), targets.len());
+    }
+
+    #[test]
+    fn emulator_host_probe_detects_android_nat_subnet() {
+        let bcast = SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), PAIRING_DISCOVERY_PORT);
+        assert_eq!(
+            emulator_host_probe_for(&[(Ipv4Addr::new(10, 0, 2, 15), bcast)]),
+            Some(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(10, 0, 2, 2)),
+                PAIRING_DISCOVERY_PORT,
+            ))
+        );
+        assert_eq!(
+            emulator_host_probe_for(&[(Ipv4Addr::new(192, 168, 1, 5), bcast)]),
+            None
+        );
     }
 }

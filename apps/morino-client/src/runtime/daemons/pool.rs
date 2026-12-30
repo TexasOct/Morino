@@ -24,7 +24,9 @@ use morino_ui_core::{
     },
 };
 use morino_ui_workspace::snapshot::{self, Snapshot};
-use morino_wire::surface::WireSurfaceSnapshot;
+use morino_wire::{
+    host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
+};
 
 use super::{
     commands::{Command, DialReply, ProfileChange},
@@ -72,6 +74,8 @@ pub(in crate::runtime) struct DaemonPool {
     populated_workspaces: Arc<HashSet<WorkspaceKey>>,
     surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
     surface_sync_backends: Arc<HashSet<BackendId>>,
+    host_agents_snapshots: Arc<HashMap<BackendId, Arc<WireHostAgentsSnapshot>>>,
+    host_agents_sync_backends: Arc<HashSet<BackendId>>,
     stopping: bool,
     dirty: bool,
 }
@@ -488,6 +492,9 @@ impl DaemonPool {
                 }
             }
             Command::ProbeOffline => {
+                if self.secondary.is_empty() {
+                    self.sync_catalog(primary);
+                }
                 let now = Instant::now();
                 for sec in &mut self.secondary {
                     let in_flight = self
@@ -554,7 +561,7 @@ impl DaemonPool {
                     }
                 }
             }
-            Command::PlatformSignal(_) => {}
+            Command::RevalidateNow | Command::PlatformSignal(_) => {}
         }
         false
     }
@@ -1260,10 +1267,14 @@ impl DaemonPool {
         if !self.stopping {
             self.dirty |= self.primary_cached.poll_members(primary, primary_connected);
             self.dirty |= self.primary_cached.poll_surface(primary, primary_connected);
+            self.dirty |= self
+                .primary_cached
+                .poll_host_agents(primary, primary_connected);
             for sec in &mut self.secondary {
                 if let Some(owner) = &mut sec.owner {
                     self.dirty |= sec.cached.poll_members(owner, sec.connected);
                     self.dirty |= sec.cached.poll_surface(owner, sec.connected);
+                    self.dirty |= sec.cached.poll_host_agents(owner, sec.connected);
                 }
             }
             if self.primary_cached.poll_registry(
@@ -1385,6 +1396,34 @@ impl DaemonPool {
             if *self.surface_sync_backends != next_surface_backends {
                 self.surface_sync_backends = Arc::new(next_surface_backends);
             }
+            let mut next_host_agents_snapshots = HashMap::new();
+            let mut next_host_agents_backends = HashSet::new();
+            if primary_connected
+                && self.primary_cached.host_agents_supported
+                && let Some(service) = &self.primary_cached.service
+            {
+                next_host_agents_backends.insert(service.backend.clone());
+                if let Some(snapshot) = &self.primary_cached.host_agents_snapshot {
+                    next_host_agents_snapshots.insert(service.backend.clone(), snapshot.clone());
+                }
+            }
+            for sec in self.secondary.iter().filter(|sec| sec.connected) {
+                if sec.cached.host_agents_supported
+                    && let Some(service) = &sec.cached.service
+                {
+                    next_host_agents_backends.insert(service.backend.clone());
+                    if let Some(snapshot) = &sec.cached.host_agents_snapshot {
+                        next_host_agents_snapshots
+                            .insert(service.backend.clone(), snapshot.clone());
+                    }
+                }
+            }
+            if *self.host_agents_snapshots != next_host_agents_snapshots {
+                self.host_agents_snapshots = Arc::new(next_host_agents_snapshots);
+            }
+            if *self.host_agents_sync_backends != next_host_agents_backends {
+                self.host_agents_sync_backends = Arc::new(next_host_agents_backends);
+            }
             model.daemons = self.build_rows(primary, primary_connected);
             self.dirty = false;
             report.changed = true;
@@ -1403,6 +1442,17 @@ impl DaemonPool {
         }
         if !Arc::ptr_eq(&self.surface_sync_backends, &model.surface_sync_backends) {
             model.surface_sync_backends = self.surface_sync_backends.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(&self.host_agents_snapshots, &model.host_agents_snapshots) {
+            model.host_agents_snapshots = self.host_agents_snapshots.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(
+            &self.host_agents_sync_backends,
+            &model.host_agents_sync_backends,
+        ) {
+            model.host_agents_sync_backends = self.host_agents_sync_backends.clone();
             report.changed = true;
         }
         report

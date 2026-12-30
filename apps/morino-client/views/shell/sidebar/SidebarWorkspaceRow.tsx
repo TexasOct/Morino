@@ -3,7 +3,7 @@ import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type WorkspaceSummary } from "morino-client/native";
 import { dispatch } from "@/host/actions";
-import { openProjectActionDialog } from "@/shell/dialogs";
+import { openProjectActionDialog } from "@/state/dialogs";
 import { selectedWorkspaceKey } from "@/shell/workspaceContent";
 import {
   getSidebarSearch,

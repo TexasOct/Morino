@@ -86,7 +86,7 @@ pub fn validate_private_directory(path: &Path) -> io::Result<()> {
 }
 
 pub fn ios_sandbox_root_for(path: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    let home = home.filter(|h| !h.as_os_str().is_empty())?;
+    let home = home.filter(|h| !h.as_os_str().is_empty() && h.parent().is_some())?;
     let app_support = home.join("Library").join("Application Support");
     if path.starts_with(&app_support) {
         Some(app_support)
@@ -97,25 +97,35 @@ pub fn ios_sandbox_root_for(path: &Path, home: Option<&Path>) -> Option<PathBuf>
     }
 }
 
+pub fn android_sandbox_root_for(
+    path: &Path,
+    morino_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(root) = morino_home.filter(|root| {
+        !root.as_os_str().is_empty() && root.parent().is_some() && path.starts_with(root)
+    }) {
+        return Some(root.to_path_buf());
+    }
+    ios_sandbox_root_for(path, home)
+}
+
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn ios_sandbox_root(path: &Path) -> Option<PathBuf> {
     let home = std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    if let Some(root) = ios_sandbox_root_for(path, home.as_deref()) {
-        return Some(root);
-    }
     #[cfg(target_os = "android")]
     {
-        if let Some(morino_home) = std::env::var_os("MORINO_HOME")
+        let morino_home = std::env::var_os("MORINO_HOME")
             .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            && path.starts_with(&morino_home)
-        {
-            return Some(morino_home);
-        }
+            .map(PathBuf::from);
+        return android_sandbox_root_for(path, morino_home.as_deref(), home.as_deref());
     }
-    None
+    #[cfg(target_os = "ios")]
+    {
+        ios_sandbox_root_for(path, home.as_deref())
+    }
 }
 
 fn inspect_private_directory(path: &Path, create: bool) -> io::Result<()> {
@@ -206,7 +216,9 @@ mod tests {
         sync::atomic::{AtomicU64, Ordering},
     };
 
-    use super::{inspect_private_directory_with_sandbox, ios_sandbox_root_for};
+    use super::{
+        android_sandbox_root_for, inspect_private_directory_with_sandbox, ios_sandbox_root_for,
+    };
     use crate::UserPaths;
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
@@ -283,6 +295,54 @@ mod tests {
             ios_sandbox_root_for(&app_support.join("Morino"), None),
             None
         );
+    }
+
+    #[test]
+    fn android_sandbox_root_prefers_morino_home_and_ignores_root_home_and_group_writable_files() {
+        let base = std::env::temp_dir().join(format!(
+            "morino-paths-android-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let files = base.join("files");
+        let morino_home = files.join("nsh/app.morino.client/morino");
+        fs::create_dir_all(&morino_home).unwrap();
+        fs::set_permissions(&files, fs::Permissions::from_mode(0o771)).unwrap();
+        fs::set_permissions(files.join("nsh"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(
+            files.join("nsh/app.morino.client"),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        fs::set_permissions(&morino_home, fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert_eq!(
+            ios_sandbox_root_for(
+                Path::new("/data/user/0/app/files/morino/data"),
+                Some(Path::new("/")),
+            ),
+            None
+        );
+        let creds = morino_home.join("secrets/client/paired-credentials");
+        assert_eq!(
+            android_sandbox_root_for(&creds, Some(&morino_home), Some(Path::new("/"))).as_deref(),
+            Some(morino_home.as_path())
+        );
+
+        inspect_private_directory_with_sandbox(&creds, true, Some(&morino_home)).unwrap();
+        inspect_private_directory_with_sandbox(&creds, false, Some(&morino_home)).unwrap();
+
+        fs::set_permissions(
+            morino_home.join("secrets"),
+            fs::Permissions::from_mode(0o775),
+        )
+        .unwrap();
+        let err = inspect_private_directory_with_sandbox(&creds, false, Some(&morino_home))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

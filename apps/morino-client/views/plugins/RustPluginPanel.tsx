@@ -23,7 +23,7 @@ export function RustPluginPanel(props: {
     queueMicrotask(() => invoke("status"));
   });
   return (
-    <View class="flex-1 flex-col min-w-0 min-h-0 p-4 gap-3 bg-pane">
+    <View class="flex-1 flex-col min-w-0 min-h-0 p-4 gap-3">
       <View class="flex-row items-center justify-between gap-3">
         <View class="flex-col gap-1 min-w-0">
           <Text class={`${TYPE.ui} font-semibold text-foreground`}>{props.title}</Text>

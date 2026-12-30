@@ -16,7 +16,7 @@ impl MorinoSurface {
         let state = global::<CoreSurfaceSnapshot>();
         if let Some(core) = ClientCore::current() {
             let snap = core.surface.snapshot();
-            LAST_PUBLISHED_REV.with(|cell| cell.set(Some(snap.revision)));
+            core.bridge.last_surface_rev.set(Some(snap.revision));
             state.set(snap);
         }
         state
@@ -197,8 +197,6 @@ fn tab_menu_entries_for(
 thread_local! {
     static FALLBACK_TRIGGER: std::cell::RefCell<Option<nsh_core::element::ElementRef>> =
         const { std::cell::RefCell::new(None) };
-    static LAST_PUBLISHED_REV: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
-    static CLOSE_POLL_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PUMP_OWNER: std::cell::RefCell<Option<Owner>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -211,13 +209,13 @@ fn with_pump_owner<R>(f: impl FnOnce() -> R) -> R {
     }
 }
 
-fn publish_surface_snapshot(surface: &crate::core::surface::SurfaceCore) {
-    let rev = surface.revision();
-    if LAST_PUBLISHED_REV.with(|cell| cell.get()) == Some(rev) {
+fn publish_surface_snapshot(core: &ClientCore) {
+    let rev = core.surface.revision();
+    if core.bridge.last_surface_rev.get() == Some(rev) {
         return;
     }
-    LAST_PUBLISHED_REV.with(|cell| cell.set(Some(rev)));
-    let snap = surface.snapshot();
+    core.bridge.last_surface_rev.set(Some(rev));
+    let snap = core.surface.snapshot();
     untracked(|| {
         let _ = global::<CoreSurfaceSnapshot>().try_set(snap);
     });
@@ -227,7 +225,7 @@ fn ensure_close_job_poller(core: &std::rc::Rc<ClientCore>) {
     if !core.surface.has_pending_close_jobs() {
         return;
     }
-    if CLOSE_POLL_ACTIVE.with(|cell| cell.replace(true)) {
+    if core.bridge.close_poll_active.replace(true) {
         return;
     }
     let core = core.clone();
@@ -238,14 +236,14 @@ fn ensure_close_job_poller(core: &std::rc::Rc<ClientCore>) {
                 core.surface.poll_close_jobs();
                 core.surface.sync_panel_presentations();
                 core.surface.notify_mutation();
-                publish_surface_snapshot(&core.surface);
+                publish_surface_snapshot(&core);
                 super::core::flush_host_commands_for_core(Some(&core));
             });
             if !core.surface.has_pending_close_jobs() {
                 break;
             }
         }
-        CLOSE_POLL_ACTIVE.with(|cell| cell.set(false));
+        core.bridge.close_poll_active.set(false);
     });
 }
 
@@ -254,7 +252,7 @@ fn flush_surface_core(core: &std::rc::Rc<ClientCore>) {
         core.sync_modal_occlusion();
         core.surface.refresh(&core.host_ui);
         core.surface.notify_mutation();
-        publish_surface_snapshot(&core.surface);
+        publish_surface_snapshot(core);
         super::core::flush_host_commands_for_core(Some(core));
         ensure_close_job_poller(core);
     });
@@ -532,6 +530,177 @@ mod tests {
             drop(lease);
         });
     }
+
+    struct AgentsMenuTestProvider;
+
+    impl PanelProvider for AgentsMenuTestProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("agents-test", SurfaceSlot::Tiling, MountMode::Inline)
+        }
+
+        fn add_menu_entries(
+            &self,
+            host: &HostBridge,
+        ) -> Vec<morino_ui_surface::plugin::AddMenuEntry> {
+            let cache = host.service::<morino_ui_surface::plugin::HostAgentsCache>();
+            let cached = cache.and_then(|c| c.get("local"));
+            let names: Vec<String> = match cached {
+                Some(value) => value
+                    .get("terminal_agents")
+                    .and_then(|v| v.as_array())
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter(|item| {
+                                item.get("enabled")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false)
+                            })
+                            .filter_map(|item| {
+                                item.get("id").and_then(|v| v.as_str()).map(str::to_owned)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                None => vec!["default-a".to_owned(), "default-b".to_owned()],
+            };
+            names
+                .into_iter()
+                .enumerate()
+                .map(|(order, id)| morino_ui_surface::plugin::AddMenuEntry {
+                    id: id.clone().into(),
+                    section: morino_ui_surface::plugin::AddMenuSection::Agent,
+                    order: order as u16,
+                    icon: morino_ui_surface::plugin::AddMenuIcon::Named("terminal"),
+                    label: UiText::verbatim(id),
+                    disabled: false,
+                })
+                .collect()
+        }
+
+        fn instantiate(&self, _resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            struct Empty;
+            impl PanelInstance for Empty {
+                fn mount(&self) -> AnyElement {
+                    view().into_element()
+                }
+            }
+            Box::new(Empty)
+        }
+    }
+
+    #[test]
+    fn update_host_agents_updates_core_surface_pump_without_refcell_borrow_panic() {
+        struct CoreResetGuard;
+        impl Drop for CoreResetGuard {
+            fn drop(&mut self) {
+                ClientCore::set_current_for_test(None);
+            }
+        }
+
+        #[component]
+        fn PumpHost() -> impl IntoElement {
+            let locale_cell = Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs)));
+            let locale = signal_with(locale_cell.clone(), SignalEquals::Never).read_only();
+            let host_ui = crate::core::client::HostUiSignals::new_headless();
+            let mut registry = PluginRegistry::new();
+            registry
+                .register_provider(Rc::new(AgentsMenuTestProvider))
+                .expect("unique provider");
+            let mut snapshot = HostSnapshot::new(locale);
+            snapshot.compact = host_ui.compact;
+            snapshot.single_pane = host_ui.single_pane;
+            snapshot.keyboard_visible = host_ui.keyboard_visible;
+            snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
+            let services = FrameServices::default();
+            services
+                .services
+                .register(Rc::new(morino_ui_surface::plugin::HostAgentsCache::new()));
+            let frame = Rc::new(RefCell::new(WorkspaceFrame::new(FrameState::new(
+                registry,
+                snapshot,
+                services,
+                [0.0, 0.0, 800.0, 600.0],
+            ))));
+            let core = Rc::new(ClientCore {
+                link: crate::core::client::ClientLink {
+                    model: signal(morino_ui_workspace::snapshot::Snapshot::connecting(1)),
+                    connection: None,
+                },
+                surface: Rc::new(SurfaceCore::new(frame, locale_cell.clone())),
+                updates: Rc::new(morino_ui_core::runtime::scope::SurfaceUpdates::default()),
+                locale_cell,
+                settings: None,
+                updates_service: None,
+                presentation: None,
+                syntax: None,
+                rust_plugins: morino_plugin_sdk::RustPluginRegistry::default(),
+                host_ui,
+                drag: crate::platform::host::Drag::headless(),
+                activity_mode: signal("foregroundActive".to_owned()),
+                occlusion: RefCell::new(None),
+                modal_lease: RefCell::new(None),
+                startup_effects_installed: std::cell::Cell::new(false),
+                _power_guard: RefCell::new(None),
+                bridge: crate::core::client::BridgeState::default(),
+                headless: false,
+            });
+            ClientCore::set_current_for_test(Some(core));
+            let snap = global::<CoreSurfaceSnapshot>();
+            view()
+                .child(<CoreSurfacePump as nsh_core::element::Component>::element(
+                    (),
+                ))
+                .child(nsh_core::prelude::text(move || {
+                    let ids: Vec<String> = snap
+                        .with(|s| s.add_menu_entries.iter().map(|e| e.id.clone()).collect());
+                    format!("agents:{}", ids.join(","))
+                }))
+                .child(
+                    morino_ui_kit::style::action()
+                        .label("update-agents")
+                        .on_press(|| {
+                            if let Some(core) = ClientCore::current() {
+                                core.update_host_agents(
+                                    "local",
+                                    serde_json::json!({
+                                        "terminal_agents": [
+                                            { "id": "Pi", "enabled": true },
+                                            { "id": "Codex", "enabled": true },
+                                            { "id": "Kilo Code", "enabled": false }
+                                        ]
+                                    }),
+                                );
+                            }
+                        }),
+                )
+        }
+
+        let _reset = CoreResetGuard;
+        let mut app = crate::harness::Harness::new(
+            &nsh_core::element::Root::new::<PumpHost>(|| ()),
+            400.0,
+            300.0,
+        );
+        app.settle();
+        assert!(
+            app.texts
+                .values()
+                .any(|t| t == "agents:default-a,default-b"),
+            "initial projection should show default entries before cache hydration; got {:?}",
+            app.texts.values().collect::<Vec<_>>()
+        );
+
+        app.press("update-agents");
+        app.settle();
+        assert!(
+            app.texts.values().any(|t| t == "agents:Pi,Codex"),
+            "CoreSurfacePump must update add_menu_entries without RefCell borrow panic; got {:?}",
+            app.texts.values().collect::<Vec<_>>()
+        );
+        // Verify the global snapshot directly inside the live runtime as well
+        // by asserting the projected text matches (already confirmed above).
+    }
 }
 
 /// Hosts the Rust surface pump inside the TSX tree, reactively publishing
@@ -541,9 +710,11 @@ mod tests {
 pub fn CoreSurfacePump() -> impl IntoElement {
     let anchor = nsh_core::element::element_ref();
     FALLBACK_TRIGGER.with(|slot| *slot.borrow_mut() = Some(anchor));
-    LAST_PUBLISHED_REV.with(|cell| cell.set(None));
     PUMP_OWNER.with(|slot| *slot.borrow_mut() = Some(Owner::current()));
     let installed_core = ClientCore::current().filter(|core| !core.headless);
+    if let Some(core) = &installed_core {
+        core.bridge.last_surface_rev.set(None);
+    }
     let cleanup_core = installed_core.clone();
     nsh_core::prelude::cleanup(move || {
         FALLBACK_TRIGGER.with(|slot| {
@@ -552,9 +723,9 @@ pub fn CoreSurfacePump() -> impl IntoElement {
         PUMP_OWNER.with(|slot| {
             *slot.borrow_mut() = None;
         });
-        LAST_PUBLISHED_REV.with(|cell| cell.set(None));
-        CLOSE_POLL_ACTIVE.with(|cell| cell.set(false));
         if let Some(core) = &cleanup_core {
+            core.bridge.last_surface_rev.set(None);
+            core.bridge.close_poll_active.set(false);
             core.surface.install_mutation_signal(None);
         }
     });
@@ -570,7 +741,7 @@ pub fn CoreSurfacePump() -> impl IntoElement {
                 untracked(|| {
                     core_surface.sync_modal_occlusion();
                     core_surface.surface.refresh_reactive(&core_surface.host_ui);
-                    publish_surface_snapshot(&core_surface.surface);
+                    publish_surface_snapshot(&core_surface);
                     super::core::flush_host_commands_for_core(Some(&core_surface));
                     ensure_close_job_poller(&core_surface);
                 });

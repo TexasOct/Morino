@@ -1,3 +1,4 @@
+import { Card } from "@morino/kit";
 import type { PanelInstance } from "@morino/sdk";
 import { CorePanelHost } from "morino-client/native";
 import { View } from "nsh";
@@ -12,8 +13,8 @@ import { getMainPageId, createPanelRenderContext } from "@/surface/store";
 export function MainPage() {
   const activeKind = () => getMainPageId();
   const surfaceClass = () =>
-    `flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-pane ${
-      isCompactLayout() ? "rounded-t-[20px]" : "rounded-[12px] shadow-sm"
+    `flex-1 flex-col min-w-0 min-h-0 overflow-hidden ${
+      isCompactLayout() ? "rounded-t-[20px] rounded-b-none" : "shadow-sm border-border/45"
     }`;
   return (
     <>
@@ -22,12 +23,13 @@ export function MainPage() {
         class="flex-1 flex-row min-w-0 min-h-0"
         style={{ display: activeKind() === "settings" ? "flex" : "none", pointerEvents: "box-none" }}
       >
-        <View
+        <Card
           testID="main-page-surface-settings"
+          surface="pane"
           class={surfaceClass()}
         >
           <CorePanelHost kind="morino.settings" resourceKey="main" />
-        </View>
+        </Card>
       </View>
       <Each of={getMainPageKinds()} key={(kind) => kind}>
         {(kind) => {
@@ -51,12 +53,13 @@ export function MainPage() {
               class="flex-1 flex-row min-w-0 min-h-0"
               style={{ display: active() ? "flex" : "none", pointerEvents: "box-none" }}
             >
-              <View
+              <Card
                 testID={`main-page-surface-${panelKind}`}
+                surface="pane"
                 class={surfaceClass()}
               >
                 {panelContent}
-              </View>
+              </Card>
             </View>
           );
         }}

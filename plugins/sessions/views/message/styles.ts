@@ -17,6 +17,8 @@ import type { RowVisualStyleDto, TranscriptRowDto } from "../state/types";
 export interface MessageStyleTokens {
   userMaxWidthDesktop: number;
   userMaxWidthMobile: number;
+  userMaxHeightDesktop: number;
+  userMaxHeightMobile: number;
   bubbleRadiusDesktop: number;
   bubbleRadiusMobile: number;
   bubbleTailRadius: number;
@@ -39,6 +41,8 @@ export interface MessageStyleTokens {
 export const MESSAGE_STYLE: MessageStyleTokens = {
   userMaxWidthDesktop: 70,
   userMaxWidthMobile: 84,
+  userMaxHeightDesktop: 280,
+  userMaxHeightMobile: 220,
   bubbleRadiusDesktop: 24,
   bubbleRadiusMobile: 18,
   bubbleTailRadius: 6,

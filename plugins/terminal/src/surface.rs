@@ -150,8 +150,7 @@ fn active_terminal_agents(host: &HostBridge) -> Option<WireHostAgentsSnapshot> {
     let workspace: WorkspaceKey = serde_json::from_str(&raw).ok()?;
     let cache = host.service::<HostAgentsCache>()?;
     let value = cache.get(workspace.backend.as_str())?;
-    let snapshot: WireHostAgentsSnapshot = serde_json::from_value(value).ok()?;
-    (!snapshot.terminal_agents.is_empty()).then_some(snapshot)
+    serde_json::from_value(value).ok()
 }
 
 /// Resolve either a legacy numeric resource key or a canonical

@@ -624,3 +624,88 @@ fn set_reading_sessions_dispatches_mark_read_once_per_service_and_latest() {
     assert!(feature.settled());
     feature.finished();
 }
+
+#[test]
+fn link_lost_detach_retains_content_across_reattach() {
+    use morino_api::Backend;
+    use morino_ui_core::runtime::worker::DetachReason;
+
+    use crate::controller::sync::workspace::client::tests::CommandBackend;
+
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let backend = CommandBackend::new(16);
+    let session = backend.session("retained-after-link-lost");
+    let service = backend.identity();
+    backend.publish_session(
+        SessionSummary {
+            id: SessionId::new("retained-after-link-lost"),
+            session_file: None,
+            workspace_root: PathBuf::from("/workspace"),
+            name: Some("Kept".into()),
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: false,
+        },
+        false,
+        None,
+    );
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(3)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
+        client_directory: PathBuf::from(temp.path()),
+    };
+    let (_handle, mut feature) = build::<MockOwner>(&env, rt.handle().clone(), None);
+    let mut host = Host {
+        request: 3,
+        ..Default::default()
+    };
+    let requests = dummy_requests();
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(MockOwner {
+        key: backend.workspace.clone(),
+        service: service.clone(),
+        backend: backend.clone(),
+        requests: requests.clone(),
+    });
+    let root = PathBuf::from("/workspace");
+    let scope = ScopeAttachment {
+        request: 3,
+        incarnation: 1,
+        service: &service,
+        daemon_service: &service,
+        workspace: &backend.workspace,
+        root: &root,
+        requests: &requests,
+        owner: &owner,
+        store: None,
+        reconnecting: false,
+        hints: &(),
+        map_request_error: noop_error_map,
+    };
+    feature.event(WorkerEvent::Connected, &mut host);
+    feature.event(WorkerEvent::ScopeAttached { scope: &scope }, &mut host);
+    feature.poll(&mut host);
+
+    feature.event(
+        WorkerEvent::ScopeDetached {
+            scope: &scope,
+            reason: DetachReason::LinkLost,
+        },
+        &mut host,
+    );
+    assert!(feature.test_retain_content());
+
+    // Re-attach even with `reconnecting: false` must consume retain_content and keep session rows.
+    feature.event(WorkerEvent::Connected, &mut host);
+    feature.event(WorkerEvent::ScopeAttached { scope: &scope }, &mut host);
+    assert!(!feature.test_retain_content());
+    assert!(feature.test_has_session(&session));
+
+    feature.event(WorkerEvent::Shutdown, &mut host);
+    assert!(feature.settled());
+    feature.finished();
+}

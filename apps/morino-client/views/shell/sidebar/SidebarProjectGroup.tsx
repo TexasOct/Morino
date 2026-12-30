@@ -3,7 +3,7 @@ import { reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type ProjectSummary } from "morino-client/native";
 import { dispatch } from "@/host/actions";
-import { openProjectActionDialog } from "@/shell/dialogs";
+import { openProjectActionDialog } from "@/state/dialogs";
 import {
   getHostFilter,
   getSidebarSearch,

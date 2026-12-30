@@ -1,5 +1,8 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use morino_api::WorkspaceKey;
+use morino_domain::workspace::ProjectId;
+use morino_ui_surface::plugin::WorkspaceVcsSummary;
 use morino_ui_workspace::snapshot::LOCAL_DAEMON_ROW;
 
 use super::*;
@@ -423,4 +426,82 @@ fn project_snapshot_uses_daemon_vcs_summaries_for_remote_paths() {
     assert_eq!(ws.branch.as_deref(), Some("master"));
     assert_eq!(ws.worktree.as_deref(), Some("/nonexistent/remote/repo-wt"));
     assert!(ws.linked_worktree);
+}
+
+#[test]
+fn host_phase_label_isolates_observation_unavailable_and_exposes_backend_id() {
+    use morino_api::{BackendId, ServiceId};
+    use morino_domain::workspace::WorkspaceId;
+    use morino_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState, Status};
+
+    let local_backend = BackendId::parse("local-backend").unwrap();
+    let remote_backend = BackendId::parse("remote-backend").unwrap();
+    let offline_backend = BackendId::parse("offline-backend").unwrap();
+    let mut snap = Snapshot::connecting(9);
+    snap.connected = true;
+    snap.status = Status::ObservationUnavailable;
+    snap.selected = Some(WorkspaceKey {
+        backend: local_backend.clone(),
+        workspace: WorkspaceId::parse("ws-local").unwrap(),
+    });
+    let base = |key: &str, primary: bool, connected: bool| DaemonRow {
+        key: key.to_owned(),
+        id: None,
+        label: key.to_owned(),
+        primary,
+        connected,
+        connecting: false,
+        connect_supported: true,
+        service: None,
+        verified_backend: None,
+        registry_version: None,
+        hostname: None,
+        endpoint: DaemonEndpointSummary::Unix {
+            socket: "/tmp/d.sock".into(),
+        },
+        error: None,
+        color: None,
+        app_version: None,
+        install_mode: None,
+        can_upgrade: false,
+        update_channel: None,
+        upstream_auth_endpoint_id: None,
+        upstream_auth_label: None,
+        upstream_auth_url: None,
+        member_feed: MemberFeedState::Live,
+        link_health: None,
+        can_manage_host: true,
+        can_manage_pairing: false,
+        reconnect: Default::default(),
+        projects: Vec::new(),
+        workspaces: Vec::new(),
+    };
+    let mut local = base(LOCAL_DAEMON_ROW, true, true);
+    local.service = Some(ServiceId {
+        backend: local_backend.clone(),
+        epoch: 1,
+    });
+    let mut remote = base("remote-online", false, true);
+    remote.service = Some(ServiceId {
+        backend: remote_backend.clone(),
+        epoch: 1,
+    });
+    let mut offline = base("remote-offline", false, false);
+    offline.verified_backend = Some(offline_backend.clone());
+    snap.daemons = vec![local, remote, offline];
+
+    let projected = project_snapshot_with_statuses_and_vcs(
+        &snap,
+        WorkspaceStatusRollup::default(),
+        &HashMap::new(),
+    );
+    assert_eq!(projected.hosts[0].phase, "syncing");
+    assert_eq!(projected.hosts[0].backend_id.as_deref(), Some("local-backend"));
+    assert_eq!(projected.hosts[1].phase, "connected");
+    assert_eq!(projected.hosts[1].backend_id.as_deref(), Some("remote-backend"));
+    assert_eq!(projected.hosts[2].phase, "disconnected");
+    assert_eq!(
+        projected.hosts[2].backend_id.as_deref(),
+        Some("offline-backend")
+    );
 }

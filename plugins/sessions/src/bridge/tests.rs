@@ -74,7 +74,7 @@ fn unavailable_snapshots_return_typed_dtos() {
 
     let key = serde_json::to_string(&sample_key()).expect("session key json");
     let session = MorinoSessions::session_snapshot(key);
-    assert_eq!(session.status, "disconnected");
+    assert_eq!(session.status, "loading");
     assert!(session.rows.is_empty());
 
     let draft = MorinoSessions::draft_snapshot(None);

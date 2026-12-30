@@ -443,6 +443,9 @@ pub enum WireSubscriptionEventBody {
     HostUpdateChanged {
         update: Box<crate::host_update::WireHostUpdateSnapshot>,
     },
+    HostAgentsChanged {
+        agents: Box<crate::host_agents::WireHostAgentsSnapshot>,
+    },
     FileDirectoryPatched {
         directory: WireDirectoryInterest,
         change: WireDirectoryChange,

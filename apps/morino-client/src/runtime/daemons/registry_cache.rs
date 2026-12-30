@@ -16,10 +16,14 @@ use morino_api::{
 };
 use morino_ui_core::runtime::activity::{ClientActivityMode, PlatformSyncPolicy};
 use morino_ui_workspace::snapshot::{self, MemberFeedState, Snapshot};
-use morino_wire::surface::WireSurfaceSnapshot;
+use morino_wire::{
+    host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
+};
 use tokio::task::JoinHandle;
 
-use crate::runtime::workspace::backend::{BackendOwner, MemberUpdate, SurfaceUpdate};
+use crate::runtime::workspace::backend::{
+    BackendOwner, HostAgentsUpdate, MemberUpdate, SurfaceUpdate,
+};
 
 #[derive(Default)]
 pub(super) struct CachedRegistry {
@@ -34,6 +38,8 @@ pub(super) struct CachedRegistry {
     pub(super) member_activity: HashMap<WorkspaceKey, WorkspaceActivity>,
     pub(super) surface_snapshot: Option<Arc<WireSurfaceSnapshot>>,
     pub(super) surface_supported: bool,
+    pub(super) host_agents_snapshot: Option<Arc<WireHostAgentsSnapshot>>,
+    pub(super) host_agents_supported: bool,
     next_registry_refresh: Option<Instant>,
     registry_refresh: Option<JoinHandle<Result<(ServiceId, RegistrySnapshot), ()>>>,
 }
@@ -118,6 +124,8 @@ impl CachedRegistry {
         self.populated_workspaces.clear();
         self.surface_snapshot = None;
         self.surface_supported = false;
+        self.host_agents_snapshot = None;
+        self.host_agents_supported = false;
         self.service = None;
     }
 
@@ -172,6 +180,33 @@ impl CachedRegistry {
                     .is_none_or(|current| current.revision != next.revision || current != &next);
                 if replace {
                     self.surface_snapshot = Some(Arc::new(next));
+                    changed = true;
+                }
+                changed
+            }
+        }
+    }
+
+    pub(super) fn poll_host_agents(&mut self, owner: &mut BackendOwner, connected: bool) -> bool {
+        let supported = connected && owner.supports_host_agents_sync();
+        let mut changed = self.host_agents_supported != supported;
+        self.host_agents_supported = supported;
+        if !supported {
+            if self.host_agents_snapshot.take().is_some() {
+                changed = true;
+            }
+            return changed;
+        }
+        let service = self.service.as_ref().filter(|_| connected);
+        match owner.poll_host_agents(service) {
+            HostAgentsUpdate::Unchanged | HostAgentsUpdate::Unavailable => changed,
+            HostAgentsUpdate::Snapshot(next) => {
+                let replace = self
+                    .host_agents_snapshot
+                    .as_deref()
+                    .is_none_or(|current| current != &next);
+                if replace {
+                    self.host_agents_snapshot = Some(Arc::new(next));
                     changed = true;
                 }
                 changed

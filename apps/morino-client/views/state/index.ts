@@ -14,7 +14,6 @@ import {
 import { dispatch } from "@/host/actions";
 import { isKeyboardVisible, isWindowForeground } from "@/host/window";
 import { installBuiltinPlugins } from "@/plugins/catalog";
-import { reorderKeys } from "@/shell/sidebar/model";
 import { defineFrontendSlice, registerFrontendAction } from "@/state/registry";
 import {
   applyPreferencesSnapshot,
@@ -50,6 +49,7 @@ import {
   isSinglePaneLayout,
   navigatorMode,
   projectOrder,
+  reorderKeys,
   saveSidebarOrder,
   sessionsHeightRequest,
   setNavigatorMode,
@@ -82,6 +82,7 @@ import {
 } from "@/state/workspace";
 import { attachLiveSurface, setFrameViewportMetrics } from "@/surface/store";
 
+export * from "@/state/dialogs";
 export * from "@/state/layout";
 export * from "@/state/preferences";
 export * from "@/state/system";

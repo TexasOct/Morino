@@ -14,22 +14,8 @@ use std::{
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 use nsh_core::prelude::*;
 
-fn test_runner() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
-        .is_some_and(|stem| stem.contains("nsh-app-") && stem.ends_with("-test"))
-}
-
-fn debug_test_mode() -> bool {
-    std::env::var_os("NSH_TEST_MODE").is_some() || test_runner()
-}
-
 struct Store {
-    loaded: bool,
+    loaded_path: Option<PathBuf>,
     values: BTreeMap<String, String>,
 }
 
@@ -37,25 +23,27 @@ fn store() -> &'static Mutex<Store> {
     static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
     STORE.get_or_init(|| {
         Mutex::new(Store {
-            loaded: false,
+            loaded_path: None,
             values: BTreeMap::new(),
         })
     })
 }
 
 fn storage_path() -> PathBuf {
-    crate::persistence::preferences::client_directory().join("shell/tsx-storage.json")
+    crate::core::process::client_directory().join("shell/tsx-storage.json")
 }
 
 fn ensure_loaded(store: &mut Store) {
-    if store.loaded {
+    if crate::core::process::is_test_runner() {
         return;
     }
-    store.loaded = true;
-    if debug_test_mode() {
+    let path = storage_path();
+    if store.loaded_path.as_ref() == Some(&path) {
         return;
     }
-    let Ok(raw) = fs::read_to_string(storage_path()) else {
+    store.loaded_path = Some(path.clone());
+    store.values.clear();
+    let Ok(raw) = fs::read_to_string(&path) else {
         return;
     };
     if let Ok(values) = serde_json::from_str::<BTreeMap<String, String>>(&raw) {
@@ -64,7 +52,7 @@ fn ensure_loaded(store: &mut Store) {
 }
 
 fn persist(store: &Store) -> bool {
-    if debug_test_mode() {
+    if crate::core::process::is_test_runner() {
         return true;
     }
     let path = storage_path();

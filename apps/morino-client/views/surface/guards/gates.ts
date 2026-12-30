@@ -2,7 +2,7 @@ import { getPendingClose, isCloseCustodyBusy } from "@/surface/close/custody";
 import { hasConfirmation } from "@/surface/close/feedback";
 import { getMainPageId, isFocusOccludedFor, visiblePanelIds } from "@/surface/store";
 import { isWindowForeground, isWindowOpen } from "@/host/window";
-import { addProjectDialogOpen, archivesDialogOpen, projectActionDialog } from "@/shell/dialogs";
+import { addProjectDialogOpen, archivesDialogOpen, projectActionDialog } from "@/state/dialogs";
 import { isDialogModalOpen } from "@/surface/guards/occlusion";
 
 /** Rust `workspace.rs`: pending close/modal custody disables surface controls. */

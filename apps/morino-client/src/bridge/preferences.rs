@@ -4,8 +4,6 @@
 //! and writes the same `SettingsPanel` state as the Rust shell; the local store
 //! is only read for the pre-core bootstrap snapshot.
 
-use std::cell::Cell;
-
 use morino_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
     fonts::FontTarget,
@@ -19,8 +17,8 @@ use nsh_core::{platform::Appearance, prelude::*};
 
 use super::i18n;
 use crate::{
-    core::client::ClientCore,
-    persistence::preferences::{client_directory, load_local_preferences},
+    core::{client::ClientCore, process::client_directory},
+    persistence::preferences::load_local_preferences,
 };
 
 /// One accepted syntax theme exposed to TSX.
@@ -114,11 +112,6 @@ pub struct SettingsNavSnapshot {
     pub search_open: bool,
 }
 
-thread_local! {
-    static PREFERENCES_STATE_STARTED: Cell<bool> = const { Cell::new(false) };
-    static SETTINGS_NAV_STARTED: Cell<bool> = const { Cell::new(false) };
-}
-
 /// Client-global preference reader and atomic writer for TSX.
 #[module]
 pub struct MorinoPreferences;
@@ -133,14 +126,7 @@ impl MorinoPreferences {
         if state.get_untracked() != initial {
             state.set(initial);
         }
-        let already_started = PREFERENCES_STATE_STARTED.with(|flag| {
-            if flag.get() {
-                true
-            } else {
-                flag.set(true);
-                false
-            }
-        });
+        let already_started = core.bridge.preferences_state_started.replace(true);
         if !already_started && let Some(settings) = core.settings.clone() {
             effect(move || {
                 let next = to_snapshot(&settings.preferences().get());
@@ -166,14 +152,7 @@ impl MorinoPreferences {
             if state.get_untracked() != initial {
                 state.set(initial);
             }
-            let already_started = SETTINGS_NAV_STARTED.with(|flag| {
-                if flag.get() {
-                    true
-                } else {
-                    flag.set(true);
-                    false
-                }
-            });
+            let already_started = core.bridge.settings_nav_started.replace(true);
             if !already_started {
                 effect(move || {
                     let next = SettingsNavSnapshot {
@@ -192,7 +171,7 @@ impl MorinoPreferences {
     }
 
     /// Toggles the collapsible Settings sidebar search bar.
-    pub fn toggle_settings_search() {
+    pub fn toggle_settings_search(_cx: &mut ModuleCx) {
         if let Some(core) = ClientCore::current()
             && let Some(settings) = core.settings.clone()
         {

@@ -1043,7 +1043,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 if matches!(reason, DetachReason::LinkLost) {
                     self.prewarms.clear_warm_readings();
                 }
-                self.retain_content = matches!(reason, DetachReason::Parked);
+                self.retain_content = true;
                 self.session_closes.revoke_authorities();
                 self.retire_active();
                 self.connected = false;
@@ -1452,5 +1452,13 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         let mut next = (*self.snapshots[key]).clone();
         update(&mut next);
         self.snapshots.insert(key.clone(), Arc::new(next));
+    }
+
+    pub(super) fn test_retain_content(&self) -> bool {
+        self.retain_content
+    }
+
+    pub(super) fn test_has_session(&self, key: &SessionKey) -> bool {
+        self.state.sessions.iter().any(|row| &row.key == key)
     }
 }

@@ -350,7 +350,7 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
           measuredH.set(nextH);
         }
       }}
-      class="flex-1 flex-col min-w-0 min-h-0 bg-pane"
+      class="flex-1 flex-col min-w-0 min-h-0"
     >
       {/* Main body */}
       <View class="relative flex-1 flex-row min-w-0 min-h-0 overflow-hidden">
@@ -448,8 +448,8 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
         {/* Overlay branch rail (non-wide) */}
         <If when={showBranchRail() && !wide()}>
           <View
-            class="absolute top-0 bottom-0 left-0 w-[220px] shadow-md"
-            style={{ zIndex: 8 }}
+            class="absolute top-0 bottom-0 left-0 w-[220px] bg-popover shadow-md"
+            style={{ zIndex: 8, backdropFilter: "blur(24px)" }}
           >
             <BranchRail
               host={props.ctx.host}

@@ -18,7 +18,6 @@ pub struct UpdateExternalCommand {
 
 thread_local! {
     static UPDATES: RefCell<Option<Rc<Updates>>> = const { RefCell::new(None) };
-    static ATTACHED_SETTINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static UPDATE_SIGNAL: RefCell<Option<Signal<UpdateSnapshot>>> = const { RefCell::new(None) };
     static EXTERNAL_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EXTERNAL_LISTENERS: RefCell<Vec<(u64, Callback<UpdateExternalCommand>)>> =
@@ -90,16 +89,15 @@ fn install_release_action(updates: &Rc<Updates>) -> Option<Rc<dyn Fn(crate::upda
 /// Attaches the shared updater service to `ClientCore`'s `SettingsPanel` once
 /// so Settings' Updates page is live in the TSX shell.
 pub(crate) fn attach_to_settings_if_ready() {
-    if ATTACHED_SETTINGS.with(|flag| flag.get()) {
-        return;
-    }
     let Some(core) = crate::core::client::ClientCore::current() else {
         return;
     };
     let Some(settings) = core.settings.as_ref() else {
         return;
     };
-    ATTACHED_SETTINGS.with(|flag| flag.set(true));
+    if core.bridge.updates_attached.replace(true) {
+        return;
+    }
     let updates = service();
     let on_install = install_release_action(&updates);
     crate::core::updates::attach(settings, &updates, on_install);

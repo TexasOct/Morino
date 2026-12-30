@@ -973,3 +973,115 @@ fn older_daemon_without_surface_sync_capability_degrades_safely() {
     ));
     conn.stop();
 }
+
+#[test]
+fn host_agents_sync_broadcasts_across_connected_clients_on_connect_and_mutation() {
+    use morino_wire::host_agents::{
+        FEATURE_HOST_AGENTS_SYNC, WireHostTerminalAgentReorderRequest,
+        WireHostTerminalAgentUpsertRequest,
+    };
+
+    let fixture = DaemonFixture::start("morino-host-agents-sync-");
+    let control = fixture.daemon.as_ref().unwrap().control();
+    let service = control.bootstrap().service.to_api().unwrap();
+    let backend_id = fixture.workspace.backend.clone();
+    assert!(
+        control
+            .bootstrap()
+            .capabilities
+            .features
+            .iter()
+            .any(|feature| feature == FEATURE_HOST_AGENTS_SYNC),
+        "daemon must advertise {FEATURE_HOST_AGENTS_SYNC}"
+    );
+
+    let client_a_dir = tempfile::tempdir().unwrap();
+    let client_b_dir = tempfile::tempdir().unwrap();
+    let conn_a = Connection::start_isolated(
+        fixture.socket.clone(),
+        client_a_dir.path().to_path_buf(),
+    )
+    .unwrap();
+    let conn_b = Connection::start_isolated(
+        fixture.socket.clone(),
+        client_b_dir.path().to_path_buf(),
+    )
+    .unwrap();
+
+    // Both clients automatically receive initial host agents snapshot on connect.
+    let initial_a = wait_connection_snapshot(&conn_a, |s| {
+        s.connected
+            && s.host_agents_sync_backends.contains(&backend_id)
+            && s.host_agents_snapshots.contains_key(&backend_id)
+    });
+    let initial_b = wait_connection_snapshot(&conn_b, |s| {
+        s.connected
+            && s.host_agents_sync_backends.contains(&backend_id)
+            && s.host_agents_snapshots.contains_key(&backend_id)
+    });
+    assert!(
+        !initial_a.host_agents_snapshots[&backend_id]
+            .terminal_agents
+            .is_empty()
+    );
+    assert_eq!(
+        initial_a.host_agents_snapshots[&backend_id]
+            .terminal_agents
+            .len(),
+        initial_b.host_agents_snapshots[&backend_id]
+            .terminal_agents
+            .len()
+    );
+
+    // Mutate terminal agent visibility & ordering on the daemon.
+    let mut kilo = initial_a.host_agents_snapshots[&backend_id]
+        .terminal_agents
+        .iter()
+        .find(|agent| agent.id == "Kilo Code")
+        .cloned()
+        .expect("built-in Kilo Code entry");
+    kilo.enabled = false;
+    control
+        .host_terminal_agent_upsert(
+            &service,
+            WireHostTerminalAgentUpsertRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                service: (&service).into(),
+                agent: kilo,
+            },
+        )
+        .unwrap();
+    control
+        .host_terminal_agent_reorder(
+            &service,
+            WireHostTerminalAgentReorderRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                service: (&service).into(),
+                ids: vec!["Pi".into()],
+            },
+        )
+        .unwrap();
+
+    let matches_mutation = |s: &Snapshot| {
+        s.host_agents_snapshots
+            .get(&backend_id)
+            .is_some_and(|agents| {
+                let kilo_disabled = agents
+                    .terminal_agents
+                    .iter()
+                    .find(|a| a.id == "Kilo Code")
+                    .is_some_and(|a| !a.enabled);
+                let pi_first = agents
+                    .terminal_agents
+                    .iter()
+                    .find(|a| a.id == "Pi")
+                    .is_some_and(|a| a.order == 0);
+                kilo_disabled && pi_first
+            })
+    };
+    wait_connection_snapshot(&conn_a, matches_mutation);
+    wait_connection_snapshot(&conn_b, matches_mutation);
+
+    conn_a.stop();
+    conn_b.stop();
+}

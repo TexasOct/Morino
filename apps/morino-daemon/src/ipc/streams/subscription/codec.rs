@@ -84,7 +84,8 @@ pub(super) fn event_requested(
         | WireSubscriptionEventBody::FileDirectoryChanged { .. }
         | WireSubscriptionEventBody::FileDirectoryPatched { .. }
         | WireSubscriptionEventBody::DeviceRoutesChanged { .. }
-        | WireSubscriptionEventBody::HostUpdateChanged { .. } => false,
+        | WireSubscriptionEventBody::HostUpdateChanged { .. }
+        | WireSubscriptionEventBody::HostAgentsChanged { .. } => false,
         WireSubscriptionEventBody::RegistryChanged { .. } => {
             resources.contains(&WireSubscriptionResource::Registry)
         }

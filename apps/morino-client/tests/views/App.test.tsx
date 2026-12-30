@@ -1,9 +1,9 @@
 import { open, test } from "nsh/test";
 
 test("unified hybrid and Tier 1 pure TSX plugins drive + menu, RetainedLayer, drawer, and Settings", async () => {
-  const app = await open("../../App.tsx", { width: 1180, height: 780 });
+  const app = await open("../../App.tsx", { width: 1180, height: 780, platform: "macos" });
 
-  await app.waitFor("Ask anything to start a session in this workspace.");
+  await app.waitFor("id:session-pane");
   await app.waitFor("id:session-mounts-1");
 
   // Open Tier 1 pure TS/TSX plugin (zero Rust backend) via `+` menu
@@ -22,7 +22,7 @@ test("unified hybrid and Tier 1 pure TSX plugins drive + menu, RetainedLayer, dr
 
   // Switch back to Session: verify RetainedLayer kept mount count at 1
   await app.press("id:sidebar-panel-session-1");
-  await app.waitFor("Ask anything to start a session in this workspace.");
+  await app.waitFor("id:session-pane");
   await app.waitFor("id:session-mounts-1");
 
   // Open Right Drawer and verify default Files tab -> Git (Inspector tab removed)

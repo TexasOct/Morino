@@ -64,7 +64,7 @@ function DrawerResizeGrip() {
 }
 
 /** Right drawer rendering ordered plugin-contributed drawers. */
-export function RightDrawer() {
+export function RightDrawer(props?: { overlay?: boolean }) {
   const drawerSpecs = computed(() => getDrawerSpecs());
   const selectedId = computed(() => getActiveDrawerId());
   const activePluginDrawers = computed(() => {
@@ -90,6 +90,7 @@ export function RightDrawer() {
         position: "relative",
         paddingTop: isCompactLayout() ? Math.max(12, safeArea().top + 6) : 0,
         paddingBottom: 0,
+        backdropFilter: props?.overlay && !isCompactLayout() ? "blur(24px)" : undefined,
       }}
     >
       <If when={geometry().mode === "docked" && geometry().mounted}>
@@ -397,7 +398,7 @@ export function OverlayDrawerLayer(props: { fullscreen?: boolean }) {
           }
         }}
       >
-        <RightDrawer />
+        <RightDrawer overlay />
       </View>
     </>
   );

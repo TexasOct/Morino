@@ -231,6 +231,7 @@ pub(crate) struct AgentsConfigStore {
     path: Option<PathBuf>,
     state: Mutex<WireHostAgentsSnapshot>,
     probes: Arc<AgentProbeCache>,
+    changed: tokio::sync::watch::Sender<u64>,
 }
 
 impl AgentsConfigStore {
@@ -242,11 +243,23 @@ impl AgentsConfigStore {
             .and_then(|config_path| config_path.parent())
             .filter(|dir| !dir.as_os_str().is_empty())
             .map(|dir| dir.join("agents-probe-cache.json"));
+        let (changed, _) = tokio::sync::watch::channel(1_u64);
+        let probe_changed = changed.clone();
         Self {
             path,
             state: Mutex::new(snapshot),
-            probes: AgentProbeCache::new(cache_path),
+            probes: AgentProbeCache::new_with_notifier(
+                cache_path,
+                Some(Arc::new(move || {
+                    probe_changed.send_modify(|rev| *rev = rev.wrapping_add(1));
+                })),
+            ),
+            changed,
         }
+    }
+
+    pub(crate) fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changed.subscribe()
     }
 
     pub(crate) fn in_memory() -> Self {
@@ -333,6 +346,7 @@ impl AgentsConfigStore {
             persist_snapshot(path, &next)?;
         }
         **guard = next.clone();
+        self.changed.send_modify(|rev| *rev = rev.wrapping_add(1));
         Ok(self.hydrate_snapshot(next, schedule_background))
     }
 
@@ -1443,5 +1457,36 @@ mod tests {
             terminal_agent(&disk_raw, TerminalAgentKind::ClaudeCode).probe,
             WireAgentProbe::default()
         );
+    }
+
+    #[test]
+    fn subscribe_notifies_on_config_mutations() {
+        let store = AgentsConfigStore::in_memory();
+        let mut rx = store.subscribe();
+        let initial = *rx.borrow_and_update();
+
+        let mut terminal = terminal_agent(&store.snapshot(), TerminalAgentKind::Kilo).clone();
+        terminal.enabled = false;
+        store.upsert_terminal_agent(terminal).unwrap();
+        assert!(rx.has_changed().unwrap());
+        let after_upsert = *rx.borrow_and_update();
+        assert!(after_upsert > initial);
+
+        store
+            .reorder_terminal_agents(vec![terminal_agent_id(TerminalAgentKind::Pi).to_owned()])
+            .unwrap();
+        assert!(rx.has_changed().unwrap());
+        let after_reorder = *rx.borrow_and_update();
+        assert!(after_reorder > after_upsert);
+
+        store.upsert_preset(preset("p-1", "claude", true)).unwrap();
+        assert!(rx.has_changed().unwrap());
+        let after_preset = *rx.borrow_and_update();
+        assert!(after_preset > after_reorder);
+
+        store.remove_preset("p-1").unwrap();
+        assert!(rx.has_changed().unwrap());
+        let after_remove = *rx.borrow_and_update();
+        assert!(after_remove > after_preset);
     }
 }

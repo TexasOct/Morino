@@ -322,7 +322,18 @@ mod tests {
                         & 0xff
                 };
                 let expected_workspace = workspace_alpha(&app);
-                assert!([214, 224].contains(&expected_workspace));
+                let expected_canvas_alpha = if dark {
+                    ui_kit::design::material::CANVAS_OPACITY_DARK
+                } else {
+                    ui_kit::design::material::CANVAS_OPACITY_LIGHT
+                };
+                let expected_canvas_byte = nsh_core::Color::from(
+                    nsh_core::color::rgb(0)
+                        .to_hsla()
+                        .alpha(expected_canvas_alpha),
+                )
+                .0 & 0xff;
+                assert_eq!(expected_workspace, expected_canvas_byte);
                 assert_eq!(alpha(&app), expected);
                 app.press("Toggle material");
                 assert_eq!(alpha(&app), 255);

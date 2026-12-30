@@ -1,6 +1,6 @@
 import { test } from "nsh/test";
 import { platform } from "nsh";
-import { asIconName, CONTROL_SIZE, DESKTOP_TYPE, ICON_SIZE, isTouchCompact, materialEnabled, MOBILE_TYPE, RESPONSIVE, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
+import { asIconName, canvasOpacity, CONTROL_SIZE, DESKTOP_TYPE, ICON_SIZE, isTouchCompact, MATERIAL, materialEnabled, MOBILE_TYPE, RESPONSIVE, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
 import { KitTokens } from "morino-ui-kit/native";
 import { MorinoOcclusion } from "morino-client/native";
 import { collectLeaves } from "@/surface/model";
@@ -146,6 +146,12 @@ test("material policy matches Rust floors and gating", () => {
   check(Math.abs(shellOpacity(100, "gpui", false) - 1) < 1e-6, "full tint opaque");
   check(Math.abs(shellOpacity(0, "gpui", false) - 0.58) < 1e-6, "gpui floor");
   check(Math.abs(skyOpacity(50) - 0.79) < 1e-6, "sky opacity formula");
+  check(Math.abs(MATERIAL.canvasOpacityLight - 0.66) < 1e-6, "canvas light opacity constant");
+  check(Math.abs(MATERIAL.canvasOpacityDark - 0.60) < 1e-6, "canvas dark opacity constant");
+  check(Math.abs(canvasOpacity(true, false) - MATERIAL.canvasOpacityLight) < 1e-6, "canvas vibrancy light opacity");
+  check(Math.abs(canvasOpacity(true, true) - MATERIAL.canvasOpacityDark) < 1e-6, "canvas vibrancy dark opacity");
+  check(canvasOpacity(false, false) === 1, "canvas solid light opaque");
+  check(canvasOpacity(false, true) === 1, "canvas solid dark opaque");
 });
 
 test("kit typography classes, presets, and icons stay aligned with Rust exports", () => {

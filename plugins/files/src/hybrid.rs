@@ -3,7 +3,7 @@
 //! Business state, directory/editor actors and native views belong to the
 //! shared Rust `ClientCore`/`SurfaceCore`. The TSX host mounts both the
 //! retained file editor panel and the Files drawer through `CorePanelHost`.
-//! The UI manifest itself lives in `plugins/files/tsx/index.tsx`.
+//! The UI manifest itself lives in `plugins/files/views/index.tsx`.
 
 use std::{cell::RefCell, collections::HashMap};
 

@@ -252,7 +252,7 @@ fn interrupt_uses_exact_turn_and_does_not_claim_queue_or_approval_support() {
         })
     ));
     assert!(host.queue_custody().is_none());
-    assert!(host.subagents().is_none());
+    assert!(host.subagents().is_some());
     host.stop(&session, Duration::from_secs(1));
 }
 
@@ -607,4 +607,220 @@ fn stderr_on_abnormal_exit_is_bounded_and_precedes_exit() {
             "界".repeat(500)
         )
     );
+}
+
+#[test]
+fn formal_protocol_oracle_verifies_codex_rich_session() {
+    use morino_agent_protocol::{AgentCapabilities, verify::ProtocolTraceOracle};
+
+    let (root, mut host, session, wake) = host("rich");
+    let started = host
+        .start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .expect("codex rich session started");
+    let caps = AgentCapabilities::none()
+        .with(Capability::StreamingDeltas)
+        .with(Capability::UsageReporting)
+        .with(Capability::SavedHistory)
+        .with(Capability::ToolEvents)
+        .with(Capability::ModelSwitch)
+        .with(Capability::ThinkingLevels)
+        .with(Capability::SessionRename)
+        .with(Capability::OfflineModelCatalog)
+        .with(Capability::Approvals)
+        .with(Capability::SessionOptions)
+        .with(Capability::ExtensionUi)
+        .with(Capability::QueueSteering);
+    let mut oracle = ProtocolTraceOracle::new(caps);
+    oracle.record_start(&session, &started).expect("valid start");
+    host.send(&session, prompt()).expect("prompt admitted");
+    let mid_events = wait(&mut host, &wake, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::UsageUpdated(_))))
+    });
+    for envelope in &mid_events {
+        oracle
+            .record_envelope(envelope)
+            .expect("codex mid-turn envelope satisfies protocol oracle");
+    }
+    std::fs::write(root.path().join("continue-turn-1"), "go").unwrap();
+    let events = wait(&mut host, &wake, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+    });
+    for envelope in &events {
+        oracle
+            .record_envelope(envelope)
+            .expect("codex envelope satisfies protocol oracle");
+    }
+    assert!(host.stop(&session, Duration::from_secs(2)).is_terminal());
+    for envelope in host.poll() {
+        oracle
+            .record_envelope(&envelope)
+            .expect("codex shutdown envelope satisfies protocol oracle");
+    }
+}
+
+#[test]
+fn subagents_observation_refresh_inspect_and_disconnect_verified_by_formal_oracle() {
+    use morino_agent_protocol::{
+        AgentCapabilities, SubagentAction, SubagentCapabilities, verify::SubagentTraceOracle,
+    };
+    use morino_domain::session::subagents::{
+        SubagentEvent, SubagentInspectionRequest,
+        observation::{
+            ObservationEvent, ObservationFreshness, ObservationIdentity, ObservationSteerRequest,
+            ObservationTarget,
+        },
+    };
+
+    let (root, mut host, session, wake) = host("subagents");
+    let started = host
+        .start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    let caps = AgentCapabilities::none()
+        .with(Capability::SubagentEvents)
+        .with(Capability::SubagentControl);
+    let mut oracle = SubagentTraceOracle::new(caps);
+
+    let discover = host.subagents().unwrap().discover(&session).unwrap();
+    let discovered = wait(&mut host, &wake, |events| {
+        events.iter().any(|e| {
+            matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(discover.as_str()))
+        })
+    });
+    let subagent_caps = discovered
+        .iter()
+        .find_map(|e| match &e.kind {
+            AgentEvent::Response(r) if r.id.as_deref() == Some(discover.as_str()) => {
+                match &r.payload {
+                    ResponsePayload::Commands(Ok(inv)) => Some(inv.subagents.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .expect("discover response with subagent capabilities");
+    assert_eq!(
+        subagent_caps,
+        SubagentCapabilities {
+            refresh: true,
+            inspect: true,
+            steer: false,
+        }
+    );
+    oracle.record_discovered(subagent_caps).unwrap();
+
+    host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, settled);
+    let mut last_snapshot = None;
+    for env in &events {
+        if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) =
+            &env.kind
+        {
+            oracle.record_observation(obs).unwrap();
+            if let ObservationEvent::Snapshot(Some(snap)) = obs {
+                last_snapshot = Some(snap.clone());
+            }
+        }
+    }
+    let snap = last_snapshot.expect("expected live codex subagent snapshot");
+    assert_eq!(snap.roots.len(), 1);
+    assert_eq!(snap.roots[0].identity.run_id, "sub-thread-1");
+
+    let refresh_receipt = host.subagents().unwrap().refresh(&session);
+    oracle
+        .record_action_attempt(
+            &SubagentAction::Refresh,
+            refresh_receipt.as_ref().map(|_| ()),
+        )
+        .unwrap();
+    let refresh_id = refresh_receipt.expect("codex refresh succeeds");
+    let refreshed = wait(&mut host, &wake, |events| {
+        events.iter().any(|e| {
+            matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(refresh_id.as_str()))
+        })
+    });
+    for env in &refreshed {
+        if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) =
+            &env.kind
+        {
+            oracle.record_observation(obs).unwrap();
+        }
+    }
+
+    let target = ObservationTarget {
+        identity: ObservationIdentity {
+            owner_session_uuid: started.native.session_id.to_string(),
+            provider_id: morino_codex::KEY.into(),
+            run_id: "sub-thread-1".into(),
+            node_id: "sub-thread-1".into(),
+        },
+        epoch: snap.epoch.clone(),
+    };
+    let req = morino_codex::new_subagent_inspection(target.clone(), 10).unwrap();
+    let inspect_action = SubagentAction::Inspect(SubagentInspectionRequest::Observation(req.clone()));
+    let inspect_res = host
+        .subagents()
+        .unwrap()
+        .inspect(&session, SubagentInspectionRequest::Observation(req));
+    oracle
+        .record_action_attempt(&inspect_action, inspect_res.as_ref().map(|_| ()))
+        .unwrap();
+    let inspect_id = inspect_res.expect("codex inspect admitted");
+    let inspected = wait(&mut host, &wake, |events| {
+        events.iter().any(|e| {
+            matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(inspect_id.as_str()))
+        })
+    });
+    let mut saw_output = false;
+    for env in &inspected {
+        if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) =
+            &env.kind
+        {
+            oracle.record_observation(obs).unwrap();
+            if let ObservationEvent::Inspection(Some(inspection)) = obs
+                && inspection.reply.final_output.as_deref() == Some("No issues found")
+            {
+                saw_output = true;
+            }
+        }
+    }
+    assert!(saw_output, "expected thread/read final output");
+
+    let steer_req = ObservationSteerRequest {
+        request_id: "steer-1".into(),
+        target,
+        message: "hi".into(),
+        receipt_only: false,
+    };
+    let steer_err = host
+        .subagents()
+        .unwrap()
+        .steer(&session, steer_req.clone())
+        .unwrap_err();
+    oracle
+        .record_action_attempt(&SubagentAction::Steer(steer_req), Err(&steer_err))
+        .unwrap();
+
+    assert!(host.stop(&session, Duration::from_secs(2)).is_terminal());
+    let mut saw_disconnected = false;
+    for env in host.poll() {
+        if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) =
+            &env.kind
+        {
+            oracle.record_observation(obs).unwrap();
+            if let ObservationEvent::Snapshot(Some(snap)) = obs
+                && snap.roots.iter().all(|root| {
+                    root.freshness == Some(ObservationFreshness::Disconnected)
+                        && root.controls.is_none()
+                })
+            {
+                saw_disconnected = true;
+            }
+        }
+    }
+    assert!(saw_disconnected, "expected disconnected final snapshot");
+    oracle.record_process_exit().unwrap();
 }

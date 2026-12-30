@@ -14,13 +14,23 @@ use std::{
 use morino_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentResponse,
     AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake,
-    AvailableModel, ExtensionReply, Generation, ModelCapabilities, ModelCatalog, ModelDefaults,
-    NativeSessionIdentity, PreparedStart, Receipt, ResponsePayload, SessionIntent,
-    SessionOperation, StartPreparation, ThinkingLevel,
+    AvailableModel, Capability, ExtensionReply, Generation, ModelCapabilities, ModelCatalog,
+    ModelDefaults, NativeSessionIdentity, PreparedStart, Receipt, ResponsePayload, SessionIntent,
+    SessionOperation, StartPreparation, SubagentAction, SubagentObserver, ThinkingLevel,
     intent::ExtensionAnswer,
     observation::{ObservationOrigin, ObservationProducer},
 };
-use morino_domain::{SessionId, session::permission::PermissionConsumer};
+use morino_domain::{
+    SessionId,
+    session::{
+        event::SessionEvent,
+        permission::PermissionConsumer,
+        subagents::{
+            SubagentInspectionRequest,
+            observation::{ObservationInspectRequest, ObservationSteerRequest},
+        },
+    },
+};
 use morino_logging::LogContext;
 use morino_sync::PoisonExt;
 use serde_json::Value;
@@ -30,6 +40,8 @@ use crate::{CodexConfig, MAX_PROMPT_BYTES};
 
 #[cfg(unix)]
 mod worker;
+#[cfg(test)]
+mod tests;
 
 pub(crate) fn model_catalog(
     mut config: CodexConfig,
@@ -182,17 +194,172 @@ impl CatalogConnection {
     }
 }
 
-const EVENT_CAPACITY: usize = 256;
-const EVENT_BYTES: usize = 16 * 1024 * 1024;
+const EVENT_CAPACITY: usize = 1024;
+const EVENT_BYTES: usize = 32 * 1024 * 1024;
 const COMMAND_CAPACITY: usize = 64;
 // Limits apply before channel admission/JSON allocation, not only at write time.
 
+struct ByteCounter {
+    count: usize,
+    limit: usize,
+}
+
+impl std::fmt::Write for ByteCounter {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let next = self.count.saturating_add(s.len());
+        if next >= self.limit {
+            self.count = self.limit;
+            Err(std::fmt::Error)
+        } else {
+            self.count = next;
+            Ok(())
+        }
+    }
+}
+
+fn estimate_event_bytes(kind: &AgentEvent) -> usize {
+    use std::fmt::Write as _;
+    let mut counter = ByteCounter {
+        count: 0,
+        limit: EVENT_BYTES,
+    };
+    let _ = write!(&mut counter, "{kind:?}");
+    counter.count
+}
+
+/// Eviction tier for queued events when the bounded sink is full.
+/// `None` marks lifecycle/control/response events that must never be dropped.
+fn event_eviction_tier(kind: &AgentEvent) -> Option<u8> {
+    match kind {
+        AgentEvent::Response(_)
+        | AgentEvent::Exited { .. }
+        | AgentEvent::PermissionRequested(_)
+        | AgentEvent::PermissionSettled { .. }
+        | AgentEvent::PromptDispatched { .. }
+        | AgentEvent::SelectionChanged(_)
+        | AgentEvent::CommandsChanged(_)
+        | AgentEvent::QueueStateChanged(_) => None,
+        AgentEvent::Diagnostic(_)
+        | AgentEvent::Stderr(_)
+        | AgentEvent::Unknown { .. }
+        | AgentEvent::MalformedRecord { .. }
+        | AgentEvent::ForeignSession => Some(0),
+        AgentEvent::HistoryEntryUpdated(_) | AgentEvent::HistoryBootstrapEntryUpdated(_) => Some(1),
+        AgentEvent::Session(session_event) => match session_event {
+            SessionEvent::AgentStart
+            | SessionEvent::AgentEnd { .. }
+            | SessionEvent::AgentSettled
+            | SessionEvent::TurnStart
+            | SessionEvent::TurnEnd { .. }
+            | SessionEvent::RetryStart { .. }
+            | SessionEvent::RetryEnd { .. }
+            | SessionEvent::CompactionObserved { .. }
+            | SessionEvent::CompactionStart { .. }
+            | SessionEvent::CompactionEnd { .. }
+            | SessionEvent::ExtensionRequest(_)
+            | SessionEvent::ExtensionRequestResolved { .. }
+            | SessionEvent::SessionInfoChanged { .. }
+            | SessionEvent::ThinkingLevelChanged { .. }
+            | SessionEvent::Subagents(_)
+            | SessionEvent::SessionLiveness(_) => None,
+            SessionEvent::MessageUpdate { .. }
+            | SessionEvent::ToolUpdate { .. }
+            | SessionEvent::ToolOutputUpdated { .. }
+            | SessionEvent::ToolPresentationUpdated { .. }
+            | SessionEvent::BashUpdate { .. }
+            | SessionEvent::Diagnostic { .. }
+            | SessionEvent::ExtensionNotification { .. }
+            | SessionEvent::ExtensionStatus { .. }
+            | SessionEvent::ExtensionWidget { .. }
+            | SessionEvent::ExtensionTitle { .. }
+            | SessionEvent::ExtensionEditorText { .. }
+            | SessionEvent::ExtensionError { .. }
+            | SessionEvent::Unknown { .. } => Some(0),
+            _ => Some(1),
+        },
+    }
+}
+
+fn evict_buffered(events: &mut Vec<(AgentEnvelope, bool)>, reserved: usize, needed_slots: usize) {
+    while events.len() + reserved + needed_slots > EVENT_CAPACITY {
+        let index = events
+            .iter()
+            .position(|(env, res)| !*res && event_eviction_tier(&env.kind) == Some(0))
+            .or_else(|| {
+                events
+                    .iter()
+                    .position(|(env, res)| !*res && event_eviction_tier(&env.kind) == Some(1))
+            });
+        let Some(index) = index else {
+            break;
+        };
+        events.remove(index);
+    }
+}
+
+struct QueuedEvent {
+    envelope: AgentEnvelope,
+    bytes: usize,
+    reserved: bool,
+}
+
 #[derive(Default)]
 struct Queue {
-    events: VecDeque<(AgentEnvelope, usize)>,
+    events: VecDeque<QueuedEvent>,
     bytes: usize,
     reserved: usize,
 }
+
+impl Queue {
+    fn non_reserved_bytes(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|entry| !entry.reserved)
+            .map(|entry| entry.bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn evict_one(&mut self, tier: u8) -> bool {
+        let Some(index) = self
+            .events
+            .iter()
+            .position(|entry| !entry.reserved && event_eviction_tier(&entry.envelope.kind) == Some(tier))
+        else {
+            return false;
+        };
+        if let Some(removed) = self.events.remove(index) {
+            self.bytes = self.bytes.saturating_sub(removed.bytes);
+            return true;
+        }
+        false
+    }
+
+    fn evict_for_reserve(&mut self, count: usize) {
+        let budget = self.reserved.saturating_add(count).saturating_mul(4096);
+        while self.events.len() + self.reserved + count > EVENT_CAPACITY
+            || self.non_reserved_bytes().saturating_add(budget) > EVENT_BYTES
+        {
+            if !(self.evict_one(0) || self.evict_one(1)) {
+                break;
+            }
+        }
+    }
+
+    fn evict_for_push(&mut self, needed_slots: usize, needed_bytes: usize, reserved_budget: usize) {
+        while self.events.len() + self.reserved + needed_slots > EVENT_CAPACITY
+            || self
+                .bytes
+                .saturating_add(needed_bytes)
+                .saturating_add(reserved_budget)
+                > EVENT_BYTES
+        {
+            if !(self.evict_one(0) || self.evict_one(1)) {
+                break;
+            }
+        }
+    }
+}
+
 struct Sink {
     queue: Mutex<Queue>,
     wake: Mutex<Option<AgentWake>>,
@@ -200,8 +367,10 @@ struct Sink {
 impl Sink {
     fn reserve(&self, count: usize) -> bool {
         let mut queue = self.queue.lock_or_recover();
+        queue.evict_for_reserve(count);
+        let budget = queue.reserved.saturating_add(count).saturating_mul(4096);
         if queue.events.len() + queue.reserved + count > EVENT_CAPACITY
-            || queue.bytes + (queue.reserved + count) * 4096 > EVENT_BYTES
+            || queue.non_reserved_bytes().saturating_add(budget) > EVENT_BYTES
         {
             return false;
         }
@@ -209,35 +378,52 @@ impl Sink {
         true
     }
     fn release(&self, count: usize) {
-        self.queue.lock_or_recover().reserved -= count;
+        let mut queue = self.queue.lock_or_recover();
+        queue.reserved = queue.reserved.saturating_sub(count);
     }
-    fn push(&self, mut envelope: AgentEnvelope, reserve: bool) -> bool {
-        // Bounded estimate includes raw protocol evidence. This work stays on
-        // the producer worker, never a render path.
-        let mut size = format!("{:?}", envelope.kind).len();
+    fn push(&self, envelope: AgentEnvelope, reserve: bool) -> bool {
+        // Zero-allocation capped estimate includes raw protocol evidence. This
+        // work stays on the producer worker, never a render path.
+        let size = estimate_event_bytes(&envelope.kind);
+        let mut should_wake = false;
         {
             let mut queue = self.queue.lock_or_recover();
             if reserve {
-                queue.reserved -= 1;
-                if queue.bytes + queue.reserved * 4096 + size > EVENT_BYTES
-                    && let AgentEvent::Response(response) = &mut envelope.kind
-                {
-                    response.success = false;
-                    response.error = Some("Codex response exceeds retained event capacity".into());
-                    response.payload = ResponsePayload::Other;
-                    size = format!("{:?}", envelope.kind).len();
+                queue.reserved = queue.reserved.saturating_sub(1);
+                let budget = queue.reserved.saturating_mul(4096);
+                queue.evict_for_push(1, size, budget);
+                queue.bytes = queue.bytes.saturating_add(size);
+                queue.events.push_back(QueuedEvent {
+                    envelope,
+                    bytes: size,
+                    reserved: true,
+                });
+                should_wake = true;
+            } else {
+                let budget = queue.reserved.saturating_mul(4096);
+                queue.evict_for_push(1, size, budget);
+                let fits = queue.events.len() + queue.reserved < EVENT_CAPACITY
+                    && queue
+                        .bytes
+                        .saturating_add(size)
+                        .saturating_add(budget)
+                        <= EVENT_BYTES;
+                if fits || event_eviction_tier(&envelope.kind).is_none() {
+                    queue.bytes = queue.bytes.saturating_add(size);
+                    queue.events.push_back(QueuedEvent {
+                        envelope,
+                        bytes: size,
+                        reserved: false,
+                    });
+                    should_wake = true;
                 }
-            } else if queue.events.len() + queue.reserved >= EVENT_CAPACITY
-                || queue.bytes.saturating_add(size) + queue.reserved * 4096 > EVENT_BYTES
-            {
-                return false;
             }
-            queue.bytes = queue.bytes.saturating_add(size);
-            queue.events.push_back((envelope, size));
         }
-        let wake = self.wake.lock_or_recover().clone();
-        if let Some(wake) = wake {
-            wake();
+        if should_wake {
+            let wake = self.wake.lock_or_recover().clone();
+            if let Some(wake) = wake {
+                wake();
+            }
         }
         true
     }
@@ -298,6 +484,7 @@ impl Emitter {
             match &mut *target {
                 EmitTarget::Live { sink, .. } => Some(Arc::clone(sink)),
                 EmitTarget::Buffered { events, reserved } => {
+                    evict_buffered(events, *reserved, count);
                     if events.len() + *reserved + count > EVENT_CAPACITY {
                         return false;
                     }
@@ -370,18 +557,22 @@ impl Emitter {
                 EmitTarget::Buffered { events, reserved } => {
                     if reserve {
                         *reserved = reserved.saturating_sub(1);
-                    } else if events.len() + *reserved >= EVENT_CAPACITY {
-                        return false;
                     }
-                    events.push((
-                        AgentEnvelope {
-                            session_id: self.session.clone(),
-                            generation: 0,
-                            observation: self.producer.observe(ObservationOrigin::Output),
-                            kind,
-                        },
-                        reserve,
-                    ));
+                    evict_buffered(events, *reserved, 1);
+                    if reserve
+                        || events.len() + *reserved < EVENT_CAPACITY
+                        || event_eviction_tier(&kind).is_none()
+                    {
+                        events.push((
+                            AgentEnvelope {
+                                session_id: self.session.clone(),
+                                generation: 0,
+                                observation: self.producer.observe(ObservationOrigin::Output),
+                                kind,
+                            },
+                            reserve,
+                        ));
+                    }
                     return true;
                 }
             }
@@ -501,10 +692,21 @@ impl AsyncTaskHandle {
     }
 }
 
+enum SubagentCommand {
+    Refresh {
+        completion: Completion,
+    },
+    Inspect {
+        request: ObservationInspectRequest,
+        completion: Completion,
+    },
+}
+
 struct Handle {
     generation: Generation,
     native: Option<NativeSessionIdentity>,
     catalog_requests: mpsc::SyncSender<CatalogRequest>,
+    subagent_commands: mpsc::SyncSender<SubagentCommand>,
     commands: mpsc::SyncSender<Command>,
     replies: mpsc::SyncSender<ExtensionReply>,
     physical: Arc<Physical>,
@@ -690,10 +892,10 @@ impl AgentRuntimeHost for CodexHost {
             .lock_or_recover()
             .events
             .iter()
-            .any(|(env, _)| {
-                env.session_id == *session
-                    && env.generation == generation
-                    && matches!(env.kind, AgentEvent::Exited { .. })
+            .any(|entry| {
+                entry.envelope.session_id == *session
+                    && entry.envelope.generation == generation
+                    && matches!(entry.envelope.kind, AgentEvent::Exited { .. })
             })
     }
     fn has_pending_cleanup(&self) -> bool {
@@ -1136,23 +1338,210 @@ impl AgentRuntimeHost for CodexHost {
         let index = queue
             .events
             .iter()
-            .position(|(event, _)| event.session_id == *session)?;
+            .position(|entry| entry.envelope.session_id == *session)?;
         if !queue.events[index]
-            .0
+            .envelope
             .is_history_response(session, generation, request)
         {
             return None;
         }
-        let (event, charge) = queue.events.remove(index)?;
-        queue.bytes -= charge;
-        Some(event)
+        let removed = queue.events.remove(index)?;
+        queue.bytes = queue.bytes.saturating_sub(removed.bytes);
+        Some(removed.envelope)
+    }
+
+    fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
+        Some(self)
     }
 
     fn poll(&mut self) -> Vec<AgentEnvelope> {
         let mut queue = self.sink.queue.lock_or_recover();
-        let events = queue.events.drain(..).map(|(event, _)| event).collect();
+        let events = queue.events.drain(..).map(|entry| entry.envelope).collect();
         queue.bytes = 0;
         events
+    }
+}
+
+impl SubagentObserver for CodexHost {
+    fn validate(
+        &mut self,
+        session: &SessionId,
+        action: &SubagentAction,
+    ) -> Result<(), AgentCommandError> {
+        let handle = self
+            .handles
+            .get(session)
+            .filter(|handle| {
+                handle.physical.running.load(Ordering::Acquire)
+                    && handle.physical.stop.lock_or_recover().is_none()
+            })
+            .ok_or_else(|| AgentCommandError::NotRunning {
+                session_id: session.clone(),
+            })?;
+        match action {
+            SubagentAction::Refresh => Ok(()),
+            SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
+                if request.limit == 0 || request.limit > crate::subagents::MAX_MESSAGES {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                let Some(native) = &handle.native else {
+                    return Err(AgentCommandError::NotRunning {
+                        session_id: session.clone(),
+                    });
+                };
+                if request.target.identity.owner_session_uuid != native.session_id.0
+                    || request.target.identity.provider_id != crate::KEY
+                    || request.target.epoch
+                        != crate::subagents::epoch(&native.session_id.0, handle.generation)
+                {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                Ok(())
+            }
+            SubagentAction::Steer(_) => Err(AgentCommandError::Unsupported {
+                capability: Capability::SubagentControl,
+            }),
+        }
+    }
+
+    fn discover(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        self.send(session, SessionIntent::DiscoverCommands)
+    }
+
+    fn refresh(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        self.validate(session, &SubagentAction::Refresh)?;
+        self.receipt = self
+            .receipt
+            .checked_add(1)
+            .ok_or(AgentCommandError::InvalidCommand)?;
+        let receipt = Receipt::new(format!("codex:{}", self.receipt));
+        if !self.sink.reserve(1) {
+            return Err(AgentCommandError::Backpressure {
+                session_id: session.clone(),
+                capacity: EVENT_CAPACITY,
+            });
+        }
+        let handle = self
+            .handles
+            .get_mut(session)
+            .expect("validated running handle");
+        let admission = handle.physical.admission.lock_or_recover();
+        if !*admission {
+            self.sink.release(1);
+            return Err(AgentCommandError::Disconnected {
+                session_id: session.clone(),
+            });
+        }
+        let completion = Completion {
+            emitter: handle.emitter.clone(),
+            receipt: receipt.clone(),
+            operation: SessionOperation::Other("subagent_refresh".into()),
+            finished: false,
+        };
+        if let Err(error) = handle
+            .subagent_commands
+            .try_send(SubagentCommand::Refresh { completion })
+        {
+            let (cmd, full) = match error {
+                mpsc::TrySendError::Full(cmd) => (cmd, true),
+                mpsc::TrySendError::Disconnected(cmd) => (cmd, false),
+            };
+            let SubagentCommand::Refresh { mut completion } = cmd else {
+                unreachable!()
+            };
+            completion.finished = true;
+            self.sink.release(1);
+            return Err(if full {
+                AgentCommandError::Backpressure {
+                    session_id: session.clone(),
+                    capacity: 16,
+                }
+            } else {
+                AgentCommandError::Disconnected {
+                    session_id: session.clone(),
+                }
+            });
+        }
+        drop(admission);
+        handle.signal();
+        Ok(receipt)
+    }
+
+    fn inspect(
+        &mut self,
+        session: &SessionId,
+        request: SubagentInspectionRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        self.validate(session, &SubagentAction::Inspect(request.clone()))?;
+        let SubagentInspectionRequest::Observation(request) = request;
+        self.receipt = self
+            .receipt
+            .checked_add(1)
+            .ok_or(AgentCommandError::InvalidCommand)?;
+        let receipt = Receipt::new(format!("codex:{}", self.receipt));
+        if !self.sink.reserve(1) {
+            return Err(AgentCommandError::Backpressure {
+                session_id: session.clone(),
+                capacity: EVENT_CAPACITY,
+            });
+        }
+        let handle = self
+            .handles
+            .get_mut(session)
+            .expect("validated running handle");
+        let admission = handle.physical.admission.lock_or_recover();
+        if !*admission {
+            self.sink.release(1);
+            return Err(AgentCommandError::Disconnected {
+                session_id: session.clone(),
+            });
+        }
+        let completion = Completion {
+            emitter: handle.emitter.clone(),
+            receipt: receipt.clone(),
+            operation: SessionOperation::Other("subagent_inspect".into()),
+            finished: false,
+        };
+        if let Err(error) = handle
+            .subagent_commands
+            .try_send(SubagentCommand::Inspect {
+                request,
+                completion,
+            })
+        {
+            let (cmd, full) = match error {
+                mpsc::TrySendError::Full(cmd) => (cmd, true),
+                mpsc::TrySendError::Disconnected(cmd) => (cmd, false),
+            };
+            let SubagentCommand::Inspect { mut completion, .. } = cmd else {
+                unreachable!()
+            };
+            completion.finished = true;
+            self.sink.release(1);
+            return Err(if full {
+                AgentCommandError::Backpressure {
+                    session_id: session.clone(),
+                    capacity: 16,
+                }
+            } else {
+                AgentCommandError::Disconnected {
+                    session_id: session.clone(),
+                }
+            });
+        }
+        drop(admission);
+        handle.signal();
+        Ok(receipt)
+    }
+
+    fn steer(
+        &mut self,
+        _session: &SessionId,
+        _request: ObservationSteerRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        Err(AgentCommandError::Unsupported {
+            capability: Capability::SubagentControl,
+        })
     }
 }
 impl Drop for CodexHost {

@@ -292,3 +292,228 @@ fn child_ancestry_unknown_partial_metadata_and_invalid_graphs() {
         ]
     );
 }
+
+#[test]
+fn formal_oracle_verifies_randomized_pi_observation_traces() {
+    use morino_agent_protocol::{
+        AgentCapabilities, Capability,
+        verify::{SubagentTraceOracle, run_stateful_model},
+    };
+    use morino_domain::session::subagents::observation::{
+        ControlDeliveryState, OBSERVATION_CONTROL_KIND, OBSERVATION_INSPECTION_KIND,
+        OBSERVATION_KIND, ObservationEvent,
+    };
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum WidgetOp {
+        Snapshot { epoch: u8, revision: u64, omitted: bool },
+        Disconnect,
+        Inspection { epoch: u8, req: u8 },
+        Receipt {
+            epoch: u8,
+            req: u8,
+            state: ControlDeliveryState,
+        },
+    }
+
+    let caps = AgentCapabilities::none()
+        .with(Capability::SubagentEvents)
+        .with(Capability::SubagentControl);
+
+    let decode_widget = |key: &str, prefix: &str, payload: Option<&Value>| -> Option<ObservationEvent> {
+        let lines = payload.map(|value| vec![format!("{prefix}{value}")]);
+        let raw = json!({
+            "type": "extension_ui_request",
+            "method": "setWidget",
+            "widgetKey": key,
+            "widgetLines": lines
+        });
+        match decode_record(raw) {
+            DecodedRecord::Event(event) => match *event {
+                PiEvent::Subagents(SubagentEvent::Observation(observation)) => Some(observation),
+                other => panic!("unexpected decoded event: {other:?}"),
+            },
+            other => panic!("unexpected decoded record: {other:?}"),
+        }
+    };
+
+    let result = run_stateful_model(
+        0..64,
+        40,
+        |rng, _| match rng.gen_range(4) {
+            0 => WidgetOp::Snapshot {
+                epoch: rng.gen_range(2) as u8,
+                revision: (rng.gen_range(5) + 1) as u64,
+                omitted: rng.gen_bool(),
+            },
+            1 => WidgetOp::Disconnect,
+            2 => WidgetOp::Inspection {
+                epoch: rng.gen_range(2) as u8,
+                req: rng.gen_range(3) as u8,
+            },
+            _ => WidgetOp::Receipt {
+                epoch: rng.gen_range(2) as u8,
+                req: rng.gen_range(3) as u8,
+                state: match rng.gen_range(4) {
+                    0 => ControlDeliveryState::Queued,
+                    1 => ControlDeliveryState::Delivered,
+                    2 => ControlDeliveryState::Refused,
+                    _ => ControlDeliveryState::Unknown,
+                },
+            },
+        },
+        |ops| {
+            let mut oracle = SubagentTraceOracle::new(caps);
+            let mut terminal: std::collections::HashMap<(u8, u8), ControlDeliveryState> =
+                std::collections::HashMap::new();
+            for op in ops {
+                let observation = match *op {
+                    WidgetOp::Snapshot {
+                        epoch,
+                        revision,
+                        omitted,
+                    } => {
+                        let ep = if epoch == 0 { "e1" } else { "e2" };
+                        let payload = json!({
+                            "kind": OBSERVATION_KIND,
+                            "version": 1,
+                            "ownerSessionUuid": "owner-1",
+                            "epoch": ep,
+                            "revision": revision,
+                            "coverage": {
+                                "complete": !omitted,
+                                "modes": ["async"],
+                                "limitations": []
+                            },
+                            "roots": [{
+                                "identity": {
+                                    "ownerSessionUuid": "owner-1",
+                                    "providerId": "pi-subagents",
+                                    "runId": "run-1",
+                                    "nodeId": "node-1"
+                                },
+                                "parent": null,
+                                "kind": "agent",
+                                "label": "worker",
+                                "state": "running",
+                                "mode": null,
+                                "execution": "async",
+                                "workflowKey": null,
+                                "predecessor": null,
+                                "context": null,
+                                "runner": null,
+                                "freshness": "live",
+                                "controls": {"steer": true},
+                                "startedAt": null,
+                                "updatedAt": null,
+                                "endedAt": null,
+                                "activity": null,
+                                "hostStep": null,
+                                "children": []
+                            }],
+                            "activeExecutions": 1,
+                            "omitted": {
+                                "roots": u64::from(omitted),
+                                "nodes": 0,
+                                "history": 0
+                            },
+                            "historyError": null
+                        });
+                        decode_widget(
+                            observation::OBSERVATION_WIDGET_KEY,
+                            observation::OBSERVATION_WIDGET_PREFIX,
+                            Some(&payload),
+                        )
+                    }
+                    WidgetOp::Disconnect => decode_widget(
+                        observation::OBSERVATION_WIDGET_KEY,
+                        observation::OBSERVATION_WIDGET_PREFIX,
+                        None,
+                    ),
+                    WidgetOp::Inspection { epoch, req } => {
+                        let ep = if epoch == 0 { "e1" } else { "e2" };
+                        let payload = json!({
+                            "kind": OBSERVATION_INSPECTION_KIND,
+                            "version": 1,
+                            "requestId": format!("insp-{req}"),
+                            "target": {
+                                "ownerSessionUuid": "owner-1",
+                                "providerId": "pi-subagents",
+                                "runId": "run-1",
+                                "nodeId": "node-1",
+                                "epoch": ep
+                            },
+                            "revision": 1,
+                            "nodeKind": "agent",
+                            "label": "worker",
+                            "status": "running",
+                            "hostStep": null,
+                            "task": null,
+                            "messages": [],
+                            "transcript": null,
+                            "finalOutput": null,
+                            "fields": {
+                                "task": "absent",
+                                "transcript": "available",
+                                "output": "absent"
+                            },
+                            "fieldErrors": null,
+                            "truncated": {
+                                "task": false,
+                                "messages": 0,
+                                "finalOutput": false,
+                                "transcript": false
+                            },
+                            "error": null
+                        });
+                        decode_widget(
+                            observation::OBSERVATION_INSPECT_WIDGET_KEY,
+                            observation::OBSERVATION_INSPECT_WIDGET_PREFIX,
+                            Some(&payload),
+                        )
+                    }
+                    WidgetOp::Receipt { epoch, req, state } => {
+                        let key = (epoch, req);
+                        let effective = *terminal.get(&key).unwrap_or(&state);
+                        if effective.is_terminal() {
+                            terminal.insert(key, effective);
+                        }
+                        let ep = if epoch == 0 { "e1" } else { "e2" };
+                        let state_str = match effective {
+                            ControlDeliveryState::Queued => "queued",
+                            ControlDeliveryState::Delivered => "delivered",
+                            ControlDeliveryState::Refused => "refused",
+                            ControlDeliveryState::Unknown => "unknown",
+                        };
+                        let payload = json!({
+                            "kind": OBSERVATION_CONTROL_KIND,
+                            "version": 1,
+                            "requestId": format!("ctrl-{req}"),
+                            "target": {
+                                "ownerSessionUuid": "owner-1",
+                                "providerId": "pi-subagents",
+                                "runId": "run-1",
+                                "nodeId": "node-1",
+                                "epoch": ep
+                            },
+                            "state": state_str,
+                            "reason": null
+                        });
+                        decode_widget(
+                            observation::OBSERVATION_CONTROL_WIDGET_KEY,
+                            observation::OBSERVATION_CONTROL_WIDGET_PREFIX,
+                            Some(&payload),
+                        )
+                    }
+                };
+                if let Some(event) = observation {
+                    oracle
+                        .record_observation(&event)
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(())
+        },
+    );
+    assert_eq!(result, Ok(64), "pi observation trace violation: {result:?}");
+}

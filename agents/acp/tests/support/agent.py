@@ -77,6 +77,25 @@ def auto_approve_configuration():
     ]
 
 
+def v2_configuration(model="model-a", effort="balanced", fast=False):
+    levels = ["balanced", "deep"] if model == "model-a" else ["quick"]
+    return [
+        {"configId": "opaque-model-key", "name": "Model", "category": "model",
+         "type": "select", "currentValue": model,
+         "options": [{"groupId": "fixture", "name": "Fixture models", "options": [
+             {"value": "model-a", "name": "Model A"},
+             {"value": "model-b", "name": "Model B"}]}]},
+        {"configId": "opaque-effort-key", "name": "Effort", "category": "thought_level",
+         "type": "select", "currentValue": effort,
+         "options": [{"value": value, "name": value.title()} for value in levels]},
+        {"configId": "fast-key", "name": "Fast mode", "category": "model_config",
+         "type": "boolean", "currentValue": fast},
+    ]
+
+
+is_v2 = mode.startswith("v2-")
+v2_permission_mode = mode == "v2-permission"
+
 for line in sys.stdin:
     frame = json.loads(line)
     method = frame.get("method")
@@ -84,31 +103,65 @@ for line in sys.stdin:
     # The app's own session-free catalog probe is not a conversation; tests that
     # count this conversation's wire frames must not see it. Only `initialize`
     # names the client, so the flag holds for the rest of this process.
-    client = (frame.get("params") or {}).get("clientInfo") or {}
+    params = frame.get("params") or {}
+    client = params.get("clientInfo") or params.get("info") or {}
     if client.get("name") == "morino-settings-probe":
         probe_client = True
     if not probe_client and os.environ.get("MORINO_ACP_FIXTURE_METHOD_LOG"):
         with open(os.environ["MORINO_ACP_FIXTURE_METHOD_LOG"], "a") as log:
-            log.write(json.dumps({"pid": os.getpid(), "method": method, "params": frame.get("params")}) + "\n")
+            log.write(json.dumps({"pid": os.getpid(), "method": method, "params": params}) + "\n")
     if method == "initialize":
         if mode == "startup-hang":
             continue
         if mode == "auth-required":
             send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "authentication required"}})
             continue
+        if is_v2:
+            assert params["protocolVersion"] == 2
+            assert params["info"]["name"]
+            session_caps = {"prompt": {"image": {}}}
+            if mode == "v2-config":
+                session_caps["options"] = {}
+                session_caps["delete"] = {}
+            result(request_id, {
+                "protocolVersion": 2,
+                "info": {"name": "fixture-v2", "version": "2.0"},
+                "capabilities": {"session": session_caps},
+            })
+            continue
+        if params.get("protocolVersion") == 2:
+            assert params.get("info", {}).get("name")
+        else:
+            assert params["clientCapabilities"]["session"]["configOptions"]["boolean"] == {}
         session_caps = {"list": {}} if mode.startswith("history") else {}
         if mode in ("resume-only", "load-fallback-resume"):
             session_caps["resume"] = {}
         if mode == "close-capable":
             session_caps["close"] = {}
         auth_methods = [{"id": "oauth", "name": "OAuth"}] if mode == "new-auth-required" else []
-        assert frame["params"]["clientCapabilities"]["session"]["configOptions"]["boolean"] == {}
         result(request_id, {"protocolVersion": 1, "agentCapabilities": {
             "loadSession": mode not in ("no-load", "history-no-load", "resume-only"),
             "sessionCapabilities": session_caps,
             "promptCapabilities": {"image": mode in ("images", "command-targets")},
         }, "authMethods": auth_methods, "agentInfo": {"name": "fixture", "version": "1"}})
+    elif method == "session/options":
+        assert is_v2
+        result(request_id, {"configOptions": v2_configuration(selected_model, selected_effort, selected_fast)})
+    elif method == "session/delete":
+        assert is_v2
+        result(request_id, {})
     elif method == "session/list":
+        if is_v2:
+            cwd = params["cwd"]
+            cursor = params.get("cursor")
+            if cursor is None:
+                result(request_id, {"sessions": [{"sessionId": session, "cwd": cwd,
+                       "title": "V2 historical fixture", "updatedAt": "2026-11-01T01:02:03Z"}], "nextCursor": "page-2"})
+            else:
+                assert cursor == "page-2"
+                result(request_id, {"sessions": [{"sessionId": "fixture-other-v2", "cwd": cwd,
+                       "title": "Other v2 fixture", "updatedAt": "2026-10-31T01:02:03Z"}]})
+            continue
         assert mode.startswith("history")
         cwd = frame["params"]["cwd"]
         cursor = frame["params"].get("cursor")
@@ -120,6 +173,13 @@ for line in sys.stdin:
             result(request_id, {"sessions": [{"sessionId": "fixture-other", "cwd": cwd,
                    "title": "Other historical fixture", "updatedAt": "2026-10-31T01:02:03Z"}]})
     elif method == "session/new":
+        if is_v2:
+            result(request_id, {
+                "sessionId": session,
+                "configOptions": v2_configuration(selected_model, selected_effort, selected_fast),
+                "availableCommands": [{"type": "command", "name": "review", "description": "Review changes"}],
+            })
+            continue
         if mode == "new-auth-required":
             send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "authentication required"}})
             continue
@@ -236,6 +296,16 @@ for line in sys.stdin:
             session = requested_session
         else:
             assert requested_session == session
+        if is_v2:
+            if mode == "v2-resume-replay":
+                assert params.get("replayFrom") == {"type": "start"}
+                update({"sessionUpdate": "user_message_chunk", "messageId": "replayed-user",
+                        "content": {"type": "text", "text": "replayed question"}})
+                update({"sessionUpdate": "agent_message_chunk", "messageId": "replayed-agent",
+                        "content": {"type": "text", "text": "replayed answer"}})
+                update({"sessionUpdate": "replay_complete"})
+            result(request_id, {"configOptions": v2_configuration(selected_model, selected_effort, selected_fast)})
+            continue
         result(request_id, {"configOptions": configuration()})
     elif method == "session/close":
         assert frame["params"]["sessionId"] == session
@@ -256,6 +326,20 @@ for line in sys.stdin:
             result(request_id, {})
     elif method == "session/set_config_option":
         assert frame["params"]["sessionId"] == session
+        if is_v2:
+            if params["configId"] == "opaque-model-key":
+                assert params["type"] == "id"
+                selected_model = params["value"]
+                selected_effort = "balanced" if selected_model == "model-a" else "quick"
+            elif params["configId"] == "opaque-effort-key":
+                assert params["type"] == "id"
+                selected_effort = params["value"]
+            elif params["configId"] == "fast-key":
+                assert params["type"] == "boolean"
+                assert isinstance(params["value"], bool)
+                selected_fast = params["value"]
+            result(request_id, {"configOptions": v2_configuration(selected_model, selected_effort, selected_fast)})
+            continue
         if mode.startswith("history"):
             assert frame["params"]["configId"] == "opaque-model-key"
             update({"sessionUpdate": "tool_call_update", "toolCallId": "historical-read", "status": "completed",
@@ -366,6 +450,52 @@ for line in sys.stdin:
             result(request_id, {"configOptions": configuration("model-b", "quick", reasoning=False)})
             update({"sessionUpdate": "config_option_update", "configOptions": configuration("model-a", "balanced")})
     elif method == "session/prompt":
+        if is_v2:
+            prompt_count += 1
+            result(request_id, {"messageId": f"prompt-{prompt_count}"})
+            update({"sessionUpdate": "state_update", "state": "running"})
+            tool_id = f"v2-tool-{prompt_count}"
+            update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id,
+                    "title": "v2 command", "kind": "execute", "status": "in_progress"})
+            if mode == "v2-cancel":
+                pending = request_id
+                continue
+            if mode == "v2-permission":
+                pending = request_id
+                permission_count = 1
+                permission_replies = set()
+                send({"jsonrpc": "2.0", "id": 101, "method": "session/request_permission", "params": {
+                    "sessionId": session,
+                    "title": "Run command",
+                    "subject": {"type": "tool_call", "toolCall": {
+                        "toolCallId": tool_id, "title": "v2 command", "status": "in_progress"
+                    }},
+                    "options": [
+                        {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "always", "name": "Allow always", "kind": "allow_always"},
+                        {"optionId": "deny", "name": "Reject", "kind": "reject_once"},
+                    ],
+                }})
+                continue
+            if mode == "v2-subagents":
+                update({"sessionUpdate": "subagent_update", "sessionId": "child-1",
+                        "title": "Researcher", "description": "Audit protocol",
+                        "state": {"state": "running"}})
+                update({"sessionUpdate": "subagent_update", "sessionId": "child-2",
+                        "title": "Helper", "state": {"state": "running"}}, "child-1")
+                update({"sessionUpdate": "tool_call_update", "toolCallId": "child-tool-1",
+                        "name": "read", "title": "Inspect schema", "status": "completed"}, "child-1")
+                update({"sessionUpdate": "agent_message_chunk", "messageId": "child-msg-1",
+                        "content": {"type": "text", "text": "audit complete"}}, "child-1")
+                update({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}, "child-1")
+            update({"sessionUpdate": "tool_call_content_chunk", "toolCallId": tool_id,
+                    "content": {"type": "content", "content": {"type": "text", "text": "v2 partial"}}})
+            update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed"})
+            update({"sessionUpdate": "agent_message_chunk", "messageId": f"agent-{prompt_count}",
+                    "content": {"type": "text", "text": "v2 fixture complete"}})
+            update({"sessionUpdate": "usage_update", "used": 64, "size": 2000})
+            update({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"})
+            continue
         if mode == "config-launch-delayed":
             assert (selected_model, selected_effort) == ("model-b", "deep")
         if mode in ("options-launch", "launch-drops-thinking"):
@@ -450,6 +580,10 @@ for line in sys.stdin:
         update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "fixture complete"}})
         result(request_id, {"stopReason": "end_turn"})
     elif method == "session/cancel":
+        if is_v2:
+            update({"sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled"})
+            pending = None
+            continue
         assert pending is not None, "cancel overtook its accepted prompt"
         if mode == "cancel-disconnect":
             os._exit(7)
@@ -473,7 +607,13 @@ for line in sys.stdin:
             assert outcome == {"outcome": "cancelled"}
             continue
         if len(permission_replies) == permission_count and pending is not None:
-            status = "completed" if mode == "auto-approve" and selected_mode != "plan" else "failed"
-            update({"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "status": status})
-            result(pending, {"stopReason": "end_turn"})
+            status = "completed" if (mode == "auto-approve" and selected_mode != "plan") or v2_permission_mode else "failed"
+            if v2_permission_mode:
+                update({"sessionUpdate": "tool_call_update", "toolCallId": f"v2-tool-{prompt_count}", "status": status})
+                update({"sessionUpdate": "agent_message_chunk", "messageId": f"perm-{prompt_count}",
+                        "content": {"type": "text", "text": f"outcome:{outcome.get('outcome')}:{outcome.get('optionId', '')}"}})
+                update({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"})
+            else:
+                update({"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "status": status})
+                result(pending, {"stopReason": "end_turn"})
             pending = None

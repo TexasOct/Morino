@@ -1167,6 +1167,16 @@ impl AcpStream {
         self.connection.session_id()
     }
 
+    pub fn protocol_version(&self) -> agent_client_protocol::schema::ProtocolVersion {
+        self.connection.protocol_version()
+    }
+
+    pub(crate) fn subagents_tracker(
+        &self,
+    ) -> &std::sync::Arc<std::sync::Mutex<crate::v2::subagents::V2SubagentTracker>> {
+        self.connection.subagents_tracker()
+    }
+
     pub(crate) fn take_history(&mut self) -> HistoryBatch {
         std::mem::replace(&mut self.history, replay::empty_history())
     }

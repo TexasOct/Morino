@@ -28,13 +28,10 @@ impl Projection {
             // acknowledge Abort against an idle local projection.
             return Err("Codex resume found an active or unrecognized native turn; live rejoin is not supported".into());
         }
-        if self.completed_turns.len() >= 4096 && !self.completed_turns.contains(id) {
-            return Err("Codex completed-turn capacity exceeded".into());
-        }
         // The public turn list is requested in ascending order. This records
         // observation freshness only; it never starts/rejoins execution.
         self.last_turn = Some(id.into());
-        self.completed_turns.insert(id.into());
+        self.record_completed_turn(id.into());
         Ok(())
     }
 

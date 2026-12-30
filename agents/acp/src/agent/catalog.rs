@@ -8,7 +8,7 @@ use std::{
 };
 
 use agent_client_protocol::{
-    AcpAgentConfig, ByteStreams, Client, Error, schema::ProtocolVersion, v1::schema::*,
+    AcpAgentConfig, Agent, ByteStreams, Client, ConnectTo, Error, v1::schema::*, v2::schema as v2,
 };
 use morino_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentLaunchRequest, AutoApproveMode, AvailableModel,
@@ -558,7 +558,7 @@ fn probe(
     config: AcpAgentConfig,
     provider: &str,
     auto_approve: Option<AutoApproveMode>,
-    mut publish: impl FnMut(ModelCatalog, bool) + Send,
+    publish: impl FnMut(ModelCatalog, bool) + Send + 'static,
 ) -> Result<ModelCatalog, AgentCatalogError> {
     let cwd = tempfile::Builder::new()
         .prefix("morino-acp-catalog-")
@@ -577,130 +577,358 @@ fn probe(
             })?;
         let notified_options: Arc<Mutex<Option<Vec<SessionConfigOption>>>> =
             Arc::new(Mutex::new(None));
-        let capture_options = Arc::clone(&notified_options);
-        let driver = Client
-            .v1()
-            .name("morino")
-            .on_receive_notification(
-                async move |notification: SessionNotification, _cx| {
-                    if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {
-                        *capture_options.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(update.config_options);
-                    }
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .connect_with(ByteStreams::new(stdin, stdout), async move |cx| {
-                let initialized = cx
-                    .send_request(
-                        InitializeRequest::new(ProtocolVersion::V1)
-                            // Names the probe for agents and fixtures that log
-                            // clients: it is not a conversation.
-                            .client_info(Implementation::new(
-                                "morino-settings-probe",
-                                env!("CARGO_PKG_VERSION"),
-                            ))
-                            .client_capabilities(
-                                ClientCapabilities::new().session(
-                                    ClientSessionCapabilities::new().config_options(
-                                        SessionConfigOptionsCapabilities::new()
-                                            .boolean(BooleanConfigOptionCapabilities::new()),
-                                    ),
-                                ),
-                            ),
+        let (result_tx, result_rx) = async_channel::bounded::<Result<Inventory, Error>>(1);
+
+        struct V1ProbeClient {
+            workspace: PathBuf,
+            probe_provider: String,
+            probe_auto_approve: Option<AutoApproveMode>,
+            notified_options: Arc<Mutex<Option<Vec<SessionConfigOption>>>>,
+            publish: Arc<Mutex<dyn FnMut(ModelCatalog, bool) + Send>>,
+            result_tx: async_channel::Sender<Result<Inventory, Error>>,
+        }
+        impl ConnectTo<Agent> for V1ProbeClient {
+            async fn connect_to(self, agent: impl ConnectTo<Client>) -> Result<(), Error> {
+                let capture_options = Arc::clone(&self.notified_options);
+                let result_tx = self.result_tx.clone();
+                let res = Client
+                    .v1()
+                    .name("morino")
+                    .on_receive_notification(
+                        async move |notification: SessionNotification, _cx| {
+                            if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {
+                                *capture_options.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(update.config_options);
+                            }
+                            Ok(())
+                        },
+                        agent_client_protocol::on_receive_notification!(),
                     )
-                    .block_task()
-                    .await?;
-                let response = cx
-                    .send_request(NewSessionRequest::new(workspace))
-                    .block_task()
-                    .await?;
-                // Publish the base catalog immediately: models, current thinking
-                // and every advertised session/mode/permission option. The
-                // per-model thinking probe below is enrichment, never a gate.
-                let mut levels = Vec::new();
-                let model_select_parts = model_select(&response);
-                if let Some((_, models)) = &model_select_parts {
-                    levels.push((
-                        models.current.clone(),
-                        thought_levels(response.config_options.as_deref().unwrap_or_default()),
-                    ));
-                    publish(
-                        catalog_from_parts(
-                            &probe_provider,
-                            &response,
-                            &levels,
-                            probe_auto_approve.clone(),
-                        ),
-                        false,
-                    );
+                    .connect_with(agent, async move |cx| {
+                        let initialized = cx
+                            .send_request(crate::v2::client_initialize_v1("morino-settings-probe"))
+                            .block_task()
+                            .await?;
+                        let response = cx
+                            .send_request(NewSessionRequest::new(self.workspace))
+                            .block_task()
+                            .await?;
+                        let mut levels = Vec::new();
+                        let model_select_parts = model_select(&response);
+                        if let Some((_, models)) = &model_select_parts {
+                            levels.push((
+                                models.current.clone(),
+                                thought_levels(response.config_options.as_deref().unwrap_or_default()),
+                            ));
+                            (self.publish.lock().unwrap_or_else(|e| e.into_inner()))(
+                                catalog_from_parts(
+                                    &self.probe_provider,
+                                    &response,
+                                    &levels,
+                                    self.probe_auto_approve.clone(),
+                                ),
+                                false,
+                            );
+                        }
+                        if let Some((config_id, models)) = &model_select_parts {
+                            let current = models.current.clone();
+                            let enrichment_deadline = Instant::now() + PROBE_ENRICHMENT_BUDGET;
+                            for value in models.values.iter().take(MAX_PROBED_MODELS) {
+                                if *value == current {
+                                    continue;
+                                }
+                                if Instant::now() >= enrichment_deadline {
+                                    break;
+                                }
+                                *self.notified_options.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                                let options = match cx
+                                    .send_request(SetSessionConfigOptionRequest::new(
+                                        response.session_id.clone(),
+                                        config_id.clone(),
+                                        SessionConfigOptionValue::value_id(value.clone()),
+                                    ))
+                                    .block_task()
+                                    .await
+                                {
+                                    Ok(settled) if !settled.config_options.is_empty() => {
+                                        settled.config_options
+                                    }
+                                    Ok(_) => self
+                                        .notified_options
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .take()
+                                        .unwrap_or_default(),
+                                    Err(_) => continue,
+                                };
+                                levels.push((value.clone(), thought_levels(&options)));
+                            }
+                            let _ = cx
+                                .send_request(SetSessionConfigOptionRequest::new(
+                                    response.session_id.clone(),
+                                    config_id.clone(),
+                                    SessionConfigOptionValue::value_id(current),
+                                ))
+                                .block_task()
+                                .await;
+                        }
+                        if initialized
+                            .agent_capabilities
+                            .session_capabilities
+                            .delete
+                            .is_some()
+                        {
+                            let _ = cx
+                                .send_request(DeleteSessionRequest::new(response.session_id.clone()))
+                                .block_task()
+                                .await;
+                        }
+                        (self.publish.lock().unwrap_or_else(|e| e.into_inner()))(
+                            catalog_from_parts(
+                                &self.probe_provider,
+                                &response,
+                                &levels,
+                                self.probe_auto_approve,
+                            ),
+                            true,
+                        );
+                        let _ = self.result_tx.try_send(Ok(Inventory { response, levels }));
+                        Ok(())
+                    })
+                    .await;
+                if let Err(err) = res {
+                    let _ = result_tx.try_send(Err(err));
                 }
-                // ACP scopes the thinking list to the selected model, so every
-                // model is switched to once and read back. The session is a probe
-                // in a throwaway cwd; its own default model is restored after.
-                if let Some((config_id, models)) = &model_select_parts {
-                    let current = models.current.clone();
-                    let enrichment_deadline = Instant::now() + PROBE_ENRICHMENT_BUDGET;
-                    for value in models.values.iter().take(MAX_PROBED_MODELS) {
-                        if *value == current {
-                            continue;
-                        }
-                        if Instant::now() >= enrichment_deadline {
-                            break;
-                        }
-                        *notified_options.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                        let options = match cx
-                            .send_request(SetSessionConfigOptionRequest::new(
-                                response.session_id.clone(),
-                                config_id.clone(),
-                                SessionConfigOptionValue::value_id(value.clone()),
+                Ok(())
+            }
+        }
+
+        struct V2ProbeClient {
+            workspace: PathBuf,
+            probe_provider: String,
+            probe_auto_approve: Option<AutoApproveMode>,
+            notified_options: Arc<Mutex<Option<Vec<SessionConfigOption>>>>,
+            publish: Arc<Mutex<dyn FnMut(ModelCatalog, bool) + Send>>,
+            result_tx: async_channel::Sender<Result<Inventory, Error>>,
+        }
+        impl ConnectTo<Agent> for V2ProbeClient {
+            async fn connect_to(self, agent: impl ConnectTo<Client>) -> Result<(), Error> {
+                let capture_options = Arc::clone(&self.notified_options);
+                let result_tx = self.result_tx.clone();
+                let res = Client
+                    .v2()
+                    .name("morino")
+                    .on_receive_notification(
+                        async move |notification: v2::UpdateSessionNotification, _cx| {
+                            if let v2::SessionUpdate::ConfigOptionUpdate(update) = notification.update {
+                                *capture_options.lock().unwrap_or_else(|e| e.into_inner()) = Some(
+                                    crate::v2::translate::translate_config_options(
+                                        update.config_options,
+                                    ),
+                                );
+                            }
+                            Ok(())
+                        },
+                        agent_client_protocol::on_receive_notification!(),
+                    )
+                    .connect_with(agent, async move |cx| {
+                        let initialized = match cx
+                            .send_initialize(crate::v2::client_initialize_v2(
+                                "morino-settings-probe",
                             ))
                             .block_task()
-                            .await
+                            .await?
                         {
-                            Ok(settled) if !settled.config_options.is_empty() => {
-                                settled.config_options
+                            agent_client_protocol::v2::InitializeOutcome::Initialized(resp) => *resp,
+                            _ => {
+                                return Err(Error::internal_error()
+                                    .data("ACP v2 probe received non-v2 initialize outcome"));
                             }
-                            Ok(_) => notified_options
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .take()
-                                .unwrap_or_default(),
-                            // A model the agent will not switch to has no known
-                            // thinking list; it never informs another model's.
-                            Err(_) => continue,
                         };
-                        levels.push((value.clone(), thought_levels(&options)));
-                    }
-                    let _ = cx
-                        .send_request(SetSessionConfigOptionRequest::new(
-                            response.session_id.clone(),
-                            config_id.clone(),
-                            SessionConfigOptionValue::value_id(current),
-                        ))
-                        .block_task()
-                        .await;
+                        let has_options = initialized
+                            .capabilities
+                            .session
+                            .as_ref()
+                            .and_then(|session| session.options.as_ref())
+                            .is_some();
+                        let has_delete = initialized
+                            .capabilities
+                            .session
+                            .as_ref()
+                            .and_then(|session| session.delete.as_ref())
+                            .is_some();
+                        let mut session_to_close: Option<v2::SessionId> = None;
+                        let response = if has_options {
+                            let opts = cx
+                                .send_request(v2::SessionOptionsRequest::new(self.workspace.clone()))
+                                .block_task()
+                                .await?;
+                            let translated = NewSessionResponse::new("morino-options-probe")
+                                .config_options(crate::v2::translate::translate_config_options(
+                                    opts.config_options,
+                                ));
+                            let needs_enrich = model_select(&translated)
+                                .is_some_and(|(_, models)| models.values.len() > 1);
+                            if needs_enrich {
+                                let created = cx
+                                    .send_request(v2::NewSessionRequest::new(self.workspace))
+                                    .block_task()
+                                    .await?;
+                                session_to_close = Some(created.session_id.clone());
+                                crate::v2::translate::translate_new_session_response(created).0
+                            } else {
+                                translated
+                            }
+                        } else {
+                            let created = cx
+                                .send_request(v2::NewSessionRequest::new(self.workspace))
+                                .block_task()
+                                .await?;
+                            session_to_close = Some(created.session_id.clone());
+                            crate::v2::translate::translate_new_session_response(created).0
+                        };
+                        let mut levels = Vec::new();
+                        let model_select_parts = model_select(&response);
+                        if let Some((_, models)) = &model_select_parts {
+                            levels.push((
+                                models.current.clone(),
+                                thought_levels(response.config_options.as_deref().unwrap_or_default()),
+                            ));
+                            (self.publish.lock().unwrap_or_else(|e| e.into_inner()))(
+                                catalog_from_parts(
+                                    &self.probe_provider,
+                                    &response,
+                                    &levels,
+                                    self.probe_auto_approve.clone(),
+                                ),
+                                false,
+                            );
+                        }
+                        if let (Some(sid), Some((config_id, models))) =
+                            (&session_to_close, &model_select_parts)
+                        {
+                            let current = models.current.clone();
+                            let enrichment_deadline = Instant::now() + PROBE_ENRICHMENT_BUDGET;
+                            for value in models.values.iter().take(MAX_PROBED_MODELS) {
+                                if *value == current {
+                                    continue;
+                                }
+                                if Instant::now() >= enrichment_deadline {
+                                    break;
+                                }
+                                *self.notified_options.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                                let options = match cx
+                                    .send_request(v2::SetSessionConfigOptionRequest::new(
+                                        sid.clone(),
+                                        config_id.0.to_string(),
+                                        v2::SessionConfigOptionValue::Id {
+                                            value: v2::SessionConfigValueId::new(value.clone()),
+                                        },
+                                    ))
+                                    .block_task()
+                                    .await
+                                {
+                                    Ok(settled) if !settled.config_options.is_empty() => {
+                                        crate::v2::translate::translate_config_options(
+                                            settled.config_options,
+                                        )
+                                    }
+                                    Ok(_) => self
+                                        .notified_options
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .take()
+                                        .unwrap_or_default(),
+                                    Err(_) => continue,
+                                };
+                                levels.push((value.clone(), thought_levels(&options)));
+                            }
+                            let _ = cx
+                                .send_request(v2::SetSessionConfigOptionRequest::new(
+                                    sid.clone(),
+                                    config_id.0.to_string(),
+                                    v2::SessionConfigOptionValue::Id {
+                                        value: v2::SessionConfigValueId::new(current),
+                                    },
+                                ))
+                                .block_task()
+                                .await;
+                        }
+                        if let Some(sid) = session_to_close {
+                            let _ = cx
+                                .send_request(v2::CloseSessionRequest::new(sid.clone()))
+                                .block_task()
+                                .await;
+                            if has_delete {
+                                let _ = cx
+                                    .send_request(v2::DeleteSessionRequest::new(sid))
+                                    .block_task()
+                                    .await;
+                            }
+                        }
+                        (self.publish.lock().unwrap_or_else(|e| e.into_inner()))(
+                            catalog_from_parts(
+                                &self.probe_provider,
+                                &response,
+                                &levels,
+                                self.probe_auto_approve,
+                            ),
+                            true,
+                        );
+                        let _ = self.result_tx.try_send(Ok(Inventory { response, levels }));
+                        Ok(())
+                    })
+                    .await;
+                if let Err(err) = res {
+                    let _ = result_tx.try_send(Err(err));
                 }
-                if initialized
-                    .agent_capabilities
-                    .session_capabilities
-                    .delete
-                    .is_some()
-                {
-                    // The probe session is ours alone. A refused deletion is not
-                    // a catalog failure: the inventory is still authoritative.
-                    let _ = cx
-                        .send_request(DeleteSessionRequest::new(response.session_id.clone()))
-                        .block_task()
-                        .await;
-                }
-                publish(
-                    catalog_from_parts(&probe_provider, &response, &levels, probe_auto_approve),
-                    true,
-                );
-                Ok(Inventory { response, levels })
-            });
+                Ok(())
+            }
+        }
+
+        let publish_shared: Arc<Mutex<dyn FnMut(ModelCatalog, bool) + Send>> =
+            Arc::new(Mutex::new(publish));
+        let v1_client = Arc::new(Mutex::new(Some(V1ProbeClient {
+            workspace: workspace.clone(),
+            probe_provider: probe_provider.clone(),
+            probe_auto_approve: probe_auto_approve.clone(),
+            notified_options: Arc::clone(&notified_options),
+            publish: Arc::clone(&publish_shared),
+            result_tx: result_tx.clone(),
+        })));
+        let v2_client = Arc::new(Mutex::new(Some(V2ProbeClient {
+            workspace,
+            probe_provider,
+            probe_auto_approve,
+            notified_options,
+            publish: publish_shared,
+            result_tx,
+        })));
+        let transport = crate::v2::OnceTransport::new(ByteStreams::new(stdin, stdout));
+        let driver = async move {
+            Client
+                .protocol_connector()
+                .with_v1(move || {
+                    v1_client
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                        .expect("v1 probe constructed once")
+                })
+                .with_v2(move || {
+                    v2_client
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                        .expect("v2 probe constructed once")
+                })
+                .connect_to(move || transport.clone())
+                .await?;
+            match result_rx.try_recv() {
+                Ok(res) => res,
+                Err(_) => Err(Error::internal_error().data("ACP settings probe ended without result")),
+            }
+        };
         let result = futures_lite::future::race(
             async {
                 driver.await.map_err(|e| AgentCatalogError::Io {
@@ -931,88 +1159,196 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
             Process::spawn(&config).map_err(|e| AgentCatalogError::Io {
                 detail: e.to_string(),
             })?;
-        let notified_options: Arc<Mutex<Option<Vec<SessionConfigOption>>>> =
-            Arc::new(Mutex::new(None));
-        let capture_options = Arc::clone(&notified_options);
-        let driver = Client
-            .v1()
-            .name("morino")
-            .on_receive_notification(
-                async move |notification: SessionNotification, _cx| {
-                    if let SessionUpdate::ConfigOptionUpdate(update) = notification.update {
-                        *capture_options.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(update.config_options);
-                    }
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .connect_with(ByteStreams::new(stdin, stdout), async move |cx| {
-                let initialized = cx
-                    .send_request(
-                        InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
-                            ClientCapabilities::new().session(
-                                ClientSessionCapabilities::new().config_options(
-                                    SessionConfigOptionsCapabilities::new()
-                                        .boolean(BooleanConfigOptionCapabilities::new()),
-                                ),
-                            ),
-                        ),
-                    )
-                    .block_task()
-                    .await?;
-                if initialized
-                    .agent_capabilities
-                    .session_capabilities
-                    .list
-                    .is_none()
-                {
-                    return Ok(Vec::new());
-                }
-                let mut rows = Vec::new();
-                let mut ids = HashSet::new();
-                let mut cursors = HashSet::new();
-                let mut cursor = None;
-                let mut bytes = 0usize;
-                for _ in 0..128 {
-                    let page = cx
-                        .send_request(
-                            ListSessionsRequest::new()
-                                .cwd(workspace.clone())
-                                .cursor(cursor),
-                        )
-                        .block_task()
-                        .await?;
-                    bytes = bytes.saturating_add(
-                        serde_json::to_vec(&page)
-                            .map_err(Error::into_internal_error)?
-                            .len(),
-                    );
-                    if rows.len().saturating_add(page.sessions.len()) > 4096
-                        || bytes > 8 * 1024 * 1024
-                    {
-                        return Err(
-                            Error::internal_error().data("ACP session listing exceeds capacity")
-                        );
-                    }
-                    for row in page.sessions {
-                        if !ids.insert(row.session_id.to_string()) {
-                            return Err(Error::internal_error()
-                                .data("ACP session listing repeated an identity"));
+        let (result_tx, result_rx) = async_channel::bounded::<Result<Vec<SessionInfo>, Error>>(1);
+
+        struct V1ListClient {
+            workspace: PathBuf,
+            result_tx: async_channel::Sender<Result<Vec<SessionInfo>, Error>>,
+        }
+        impl ConnectTo<Agent> for V1ListClient {
+            async fn connect_to(self, agent: impl ConnectTo<Client>) -> Result<(), Error> {
+                let result_tx = self.result_tx.clone();
+                let res = Client
+                    .v1()
+                    .name("morino")
+                    .connect_with(agent, async move |cx| {
+                        let initialized = cx
+                            .send_request(crate::v2::client_initialize_v1("morino"))
+                            .block_task()
+                            .await?;
+                        if initialized
+                            .agent_capabilities
+                            .session_capabilities
+                            .list
+                            .is_none()
+                        {
+                            let _ = self.result_tx.try_send(Ok(Vec::new()));
+                            return Ok(());
                         }
-                        rows.push(row);
-                    }
-                    let Some(next) = page.next_cursor else {
-                        return Ok(rows);
-                    };
-                    if next.len() > 4096 || !cursors.insert(next.clone()) {
-                        return Err(Error::internal_error()
-                            .data("ACP session listing cursor is invalid or repeated"));
-                    }
-                    cursor = Some(next);
+                        let mut rows = Vec::new();
+                        let mut ids = HashSet::new();
+                        let mut cursors = HashSet::new();
+                        let mut cursor = None;
+                        let mut bytes = 0usize;
+                        for _ in 0..128 {
+                            let page = cx
+                                .send_request(
+                                    ListSessionsRequest::new()
+                                        .cwd(self.workspace.clone())
+                                        .cursor(cursor),
+                                )
+                                .block_task()
+                                .await?;
+                            bytes = bytes.saturating_add(
+                                serde_json::to_vec(&page)
+                                    .map_err(Error::into_internal_error)?
+                                    .len(),
+                            );
+                            if rows.len().saturating_add(page.sessions.len()) > 4096
+                                || bytes > 8 * 1024 * 1024
+                            {
+                                return Err(Error::internal_error()
+                                    .data("ACP session listing exceeds capacity"));
+                            }
+                            for row in page.sessions {
+                                if !ids.insert(row.session_id.to_string()) {
+                                    return Err(Error::internal_error()
+                                        .data("ACP session listing repeated an identity"));
+                                }
+                                rows.push(row);
+                            }
+                            let Some(next) = page.next_cursor else {
+                                let _ = self.result_tx.try_send(Ok(rows));
+                                return Ok(());
+                            };
+                            if next.len() > 4096 || !cursors.insert(next.clone()) {
+                                return Err(Error::internal_error()
+                                    .data("ACP session listing cursor is invalid or repeated"));
+                            }
+                            cursor = Some(next);
+                        }
+                        Err(Error::internal_error().data("ACP session listing page limit exceeded"))
+                    })
+                    .await;
+                if let Err(err) = res {
+                    let _ = result_tx.try_send(Err(err));
                 }
-                Err(Error::internal_error().data("ACP session listing page limit exceeded"))
-            });
+                Ok(())
+            }
+        }
+
+        struct V2ListClient {
+            workspace: PathBuf,
+            result_tx: async_channel::Sender<Result<Vec<SessionInfo>, Error>>,
+        }
+        impl ConnectTo<Agent> for V2ListClient {
+            async fn connect_to(self, agent: impl ConnectTo<Client>) -> Result<(), Error> {
+                let result_tx = self.result_tx.clone();
+                let res = Client
+                    .v2()
+                    .name("morino")
+                    .connect_with(agent, async move |cx| {
+                        let initialized = match cx
+                            .send_initialize(crate::v2::client_initialize_v2("morino"))
+                            .block_task()
+                            .await?
+                        {
+                            agent_client_protocol::v2::InitializeOutcome::Initialized(resp) => *resp,
+                            _ => {
+                                return Err(Error::internal_error()
+                                    .data("ACP v2 list received non-v2 initialize outcome"));
+                            }
+                        };
+                        if initialized.capabilities.session.is_none() {
+                            let _ = self.result_tx.try_send(Ok(Vec::new()));
+                            return Ok(());
+                        }
+                        let mut rows = Vec::new();
+                        let mut ids = HashSet::new();
+                        let mut cursors = HashSet::new();
+                        let mut cursor: Option<v2::SessionListCursor> = None;
+                        let mut bytes = 0usize;
+                        for _ in 0..128 {
+                            let page = cx
+                                .send_request(
+                                    v2::ListSessionsRequest::new()
+                                        .cwd(self.workspace.clone())
+                                        .cursor(cursor),
+                                )
+                                .block_task()
+                                .await?;
+                            bytes = bytes.saturating_add(
+                                serde_json::to_vec(&page)
+                                    .map_err(Error::into_internal_error)?
+                                    .len(),
+                            );
+                            if rows.len().saturating_add(page.sessions.len()) > 4096
+                                || bytes > 8 * 1024 * 1024
+                            {
+                                return Err(Error::internal_error()
+                                    .data("ACP session listing exceeds capacity"));
+                            }
+                            for row in page.sessions {
+                                let translated = crate::v2::translate::translate_session_info(row);
+                                if !ids.insert(translated.session_id.to_string()) {
+                                    return Err(Error::internal_error()
+                                        .data("ACP session listing repeated an identity"));
+                                }
+                                rows.push(translated);
+                            }
+                            let Some(next) = page.next_cursor else {
+                                let _ = self.result_tx.try_send(Ok(rows));
+                                return Ok(());
+                            };
+                            if next.0.len() > 4096 || !cursors.insert(next.0.to_string()) {
+                                return Err(Error::internal_error()
+                                    .data("ACP session listing cursor is invalid or repeated"));
+                            }
+                            cursor = Some(next);
+                        }
+                        Err(Error::internal_error().data("ACP session listing page limit exceeded"))
+                    })
+                    .await;
+                if let Err(err) = res {
+                    let _ = result_tx.try_send(Err(err));
+                }
+                Ok(())
+            }
+        }
+
+        let v1_client = Arc::new(Mutex::new(Some(V1ListClient {
+            workspace: workspace.clone(),
+            result_tx: result_tx.clone(),
+        })));
+        let v2_client = Arc::new(Mutex::new(Some(V2ListClient {
+            workspace,
+            result_tx,
+        })));
+        let transport = crate::v2::OnceTransport::new(ByteStreams::new(stdin, stdout));
+        let driver = async move {
+            Client
+                .protocol_connector()
+                .with_v1(move || {
+                    v1_client
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                        .expect("v1 list constructed once")
+                })
+                .with_v2(move || {
+                    v2_client
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                        .expect("v2 list constructed once")
+                })
+                .connect_to(move || transport.clone())
+                .await?;
+            match result_rx.try_recv() {
+                Ok(res) => res,
+                Err(_) => Err(Error::internal_error().data("ACP session listing ended without result")),
+            }
+        };
         let result = futures_lite::future::race(
             async {
                 driver.await.map_err(|e| AgentCatalogError::Io {

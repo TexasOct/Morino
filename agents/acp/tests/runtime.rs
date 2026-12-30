@@ -1789,3 +1789,554 @@ fn acp_session_new_auth_required_is_classified_as_auth_required() {
         "expected Transport(auth_required) on session/new AUTH_REQUIRED, got {err:?}"
     );
 }
+
+#[test]
+fn formal_protocol_oracle_verifies_acp_session() {
+    use morino_agent_protocol::verify::{ProtocolTraceOracle, verify_host_capability_soundness};
+
+    let dir = tempfile::tempdir().unwrap();
+    let registration = agent::registration(config("complete"));
+    let mut host = registration.factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-oracle");
+    let started = host
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .expect("acp complete session started");
+    let mut oracle = ProtocolTraceOracle::new(registration.profile.capabilities());
+    oracle
+        .record_start(&local, &started)
+        .expect("valid ACP start");
+    verify_host_capability_soundness(registration.profile.as_ref(), host.as_mut(), &local)
+        .expect("ACP capability soundness holds");
+    host.send(
+        &local,
+        SessionIntent::Prompt {
+            text: "hello ACP".into(),
+            images: Vec::new(),
+            delivery: PromptDelivery::Now,
+        },
+    )
+    .expect("prompt admitted");
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+    });
+    for envelope in &events {
+        oracle
+            .record_envelope(envelope)
+            .expect("acp envelope satisfies protocol oracle");
+    }
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    for envelope in host.poll() {
+        oracle
+            .record_envelope(&envelope)
+            .expect("acp shutdown envelope satisfies protocol oracle");
+    }
+}
+
+#[test]
+fn v2_session_full_lifecycle_verified_by_formal_protocol_oracle() {
+    use morino_agent_protocol::verify::{ProtocolTraceOracle, verify_host_capability_soundness};
+
+    let dir = tempfile::tempdir().unwrap();
+    let registration = agent::registration(config("v2-complete"));
+    let mut host = registration.factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-v2-complete");
+    let started = host
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .expect("acp v2 session started");
+    let mut oracle = ProtocolTraceOracle::new(registration.profile.capabilities());
+    oracle
+        .record_start(&local, &started)
+        .expect("valid ACP v2 start");
+    verify_host_capability_soundness(registration.profile.as_ref(), host.as_mut(), &local)
+        .expect("ACP v2 capability soundness holds");
+    host.send(
+        &local,
+        SessionIntent::Prompt {
+            text: "hello ACP v2".into(),
+            images: Vec::new(),
+            delivery: PromptDelivery::Now,
+        },
+    )
+    .expect("v2 prompt admitted");
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+    });
+    let mut state = ConversationState::default();
+    for envelope in &events {
+        oracle
+            .record_envelope(envelope)
+            .expect("acp v2 envelope satisfies protocol oracle");
+        if let AgentEvent::Session(event) = &envelope.kind {
+            state.apply(event.clone());
+        }
+    }
+    assert_eq!(state.phase, ConversationPhase::Settled);
+    assert!(
+        state
+            .activities
+            .values()
+            .any(|a| a.state == ActivityState::Succeeded),
+        "expected completed v2 tool activity"
+    );
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    for envelope in host.poll() {
+        oracle
+            .record_envelope(&envelope)
+            .expect("acp v2 shutdown envelope satisfies protocol oracle");
+    }
+}
+
+#[test]
+fn v2_cancel_settles_via_idle_cancelled_state_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("v2-cancel")).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-v2-cancel");
+    host.start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    host.send(
+        &local,
+        SessionIntent::Prompt {
+            text: "long task".into(),
+            images: Vec::new(),
+            delivery: PromptDelivery::Now,
+        },
+    )
+    .unwrap();
+    pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::ToolStart { .. })))
+    });
+    host.send(&local, SessionIntent::Abort).unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+    });
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+    );
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn v2_resume_with_replay_from_start_and_replay_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("v2-resume-replay"))
+        .factory
+        .host();
+    let local = SessionId::new("acp-v2-resume");
+    let started = host
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .expect("initial v2 session succeeds");
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    let _ = host.poll();
+    let launch = AgentLaunchRequest::new(local.clone(), dir.path())
+        .resuming(started.native.locator.clone());
+    host.start(launch).expect("v2 resume with replay succeeds");
+    let history_id = host
+        .send(
+            &local,
+            SessionIntent::ReadHistory {
+                anchor: HistoryAnchor::Head,
+            },
+        )
+        .unwrap();
+    let events = host.poll();
+    let response = response_for(&events, &history_id);
+    match &response.payload {
+        ResponsePayload::History(Some(batch)) => {
+            assert!(
+                batch.entries.len() >= 2,
+                "expected replayed user + assistant history entries, got {:?}",
+                batch.entries
+            );
+        }
+        other => panic!("expected history batch after v2 replay, got {other:?}"),
+    }
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn v2_permissions_and_auto_approve_fail_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("v2-permission")).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let consumer = PermissionConsumer::default();
+    let _guard = consumer.acquire();
+    host.set_permission_consumer(consumer.clone());
+    let local = SessionId::new("acp-v2-permission");
+    host.start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    host.send(
+        &local,
+        SessionIntent::Prompt {
+            text: "need approval".into(),
+            images: Vec::new(),
+            delivery: PromptDelivery::Now,
+        },
+    )
+    .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(&e.kind, AgentEvent::PermissionRequested(_)))
+    });
+    let request = events
+        .iter()
+        .find_map(|e| match &e.kind {
+            AgentEvent::PermissionRequested(req) => Some(req.clone()),
+            _ => None,
+        })
+        .expect("permission request emitted");
+    host.send(
+        &local,
+        SessionIntent::DecidePermission {
+            request: request.id,
+            decision: morino_domain::session::permission::PermissionDecision::Select("allow".into()),
+        },
+    )
+    .unwrap();
+    let settled = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+    });
+    let saw_selected = settled.iter().any(|e| match &e.kind {
+        AgentEvent::Session(SessionEvent::MessageUpdate {
+            delta: MessageDelta::Text { delta, .. },
+            ..
+        }) => delta.contains("outcome:selected:allow"),
+        _ => false,
+    });
+    assert!(saw_selected, "expected v2 selected allow outcome: {settled:?}");
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn v2_config_options_and_session_options_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let registration = agent::registration(config("v2-config"));
+    let catalog = registration
+        .catalog
+        .as_ref()
+        .unwrap()
+        .model_catalog(dir.path())
+        .expect("v2 session/options catalog succeeds");
+    assert_eq!(catalog.models.len(), 2);
+    assert!(
+        catalog
+            .session_options
+            .iter()
+            .any(|opt| opt.id == "config:fast-key"),
+        "expected config:fast-key in {:?}",
+        catalog.session_options
+    );
+
+    let mut host = registration.factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-v2-config");
+    host.start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    let opt_id = host
+        .send(
+            &local,
+            SessionIntent::SetOption(SessionOptionChange::new("config:fast-key", "true")),
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(opt_id.as_str())))
+    });
+    assert!(response_for(&events, &opt_id).success);
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn v2_subagents_live_observation_refresh_inspect_and_disconnect_verified_by_formal_oracle() {
+    use morino_agent_protocol::{
+        SubagentAction, SubagentCapabilities, verify::SubagentTraceOracle,
+    };
+    use morino_domain::session::subagents::{
+        SubagentEvent, SubagentInspectionTarget,
+        observation::{
+            ObservationEvent, ObservationFreshness, ObservationIdentity, ObservationTarget,
+            ObservationSteerRequest,
+        },
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let registration = agent::registration(config("v2-subagents"));
+    let mut host = registration.factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-v2-subagents");
+    let started = host
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    let mut oracle = SubagentTraceOracle::new(registration.profile.capabilities());
+
+    let discover_id = host
+        .subagents()
+        .expect("ACP exposes subagent observer")
+        .discover(&local)
+        .expect("discover succeeds");
+    let discovered = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|e| {
+            matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(discover_id.as_str()))
+        })
+    });
+    let discover_resp = response_for(&discovered, &discover_id);
+    let caps = match &discover_resp.payload {
+        ResponsePayload::Commands(Ok(inv)) => inv.subagents.clone(),
+        other => panic!("expected command inventory, got {other:?}"),
+    };
+    assert_eq!(
+        caps,
+        SubagentCapabilities {
+            refresh: true,
+            inspect: true,
+            steer: false,
+        }
+    );
+    oracle.record_discovered(caps).unwrap();
+
+    host.send(
+        &local,
+        SessionIntent::Prompt {
+            text: "delegate audit".into(),
+            images: Vec::new(),
+            delivery: PromptDelivery::Now,
+        },
+    )
+    .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentSettled)))
+    });
+    let mut last_snapshot = None;
+    for env in &events {
+        if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) =
+            &env.kind
+        {
+            oracle.record_observation(obs).unwrap();
+            if let ObservationEvent::Snapshot(Some(snap)) = obs {
+                last_snapshot = Some(snap.clone());
+            }
+        }
+    }
+    let snap = last_snapshot.expect("expected live ACP v2 subagent snapshot");
+    assert_eq!(snap.roots.len(), 1);
+    assert_eq!(snap.roots[0].identity.run_id, "child-1");
+    assert_eq!(snap.roots[0].children.len(), 1);
+    assert_eq!(snap.roots[0].children[0].identity.run_id, "child-2");
+
+    let refresh_receipt = host.subagents().unwrap().refresh(&local);
+    oracle
+        .record_action_attempt(
+            &SubagentAction::Refresh,
+            refresh_receipt.as_ref().map(|_| ()),
+        )
+        .unwrap();
+    refresh_receipt.expect("v2 subagent refresh succeeds");
+
+    let target = ObservationTarget {
+        identity: ObservationIdentity {
+            owner_session_uuid: started.native.session_id.to_string(),
+            provider_id: agent::KEY.into(),
+            run_id: "child-1".into(),
+            node_id: "child-1".into(),
+        },
+        epoch: snap.epoch.clone(),
+    };
+    let inspect_req = registration
+        .profile
+        .new_subagent_inspection(SubagentInspectionTarget::Observation(target.clone()), 10)
+        .unwrap();
+    let inspect_res = host.subagents().unwrap().inspect(&local, inspect_req.clone());
+    oracle
+        .record_action_attempt(
+            &SubagentAction::Inspect(inspect_req),
+            inspect_res.as_ref().map(|_| ()),
+        )
+        .unwrap();
+    inspect_res.expect("v2 subagent inspect succeeds");
+    let inspected_events = host.poll();
+    let mut saw_output = false;
+    for env in &inspected_events {
+        if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) =
+            &env.kind
+        {
+            oracle.record_observation(obs).unwrap();
+            if let ObservationEvent::Inspection(Some(inspection)) = obs
+                && inspection.reply.final_output.as_deref() == Some("audit complete")
+            {
+                saw_output = true;
+            }
+        }
+    }
+    assert!(saw_output, "expected inspected child final output");
+
+    let steer_req = ObservationSteerRequest {
+        request_id: "steer-1".into(),
+        target,
+        message: "hi".into(),
+        receipt_only: false,
+    };
+    let steer_err = host
+        .subagents()
+        .unwrap()
+        .steer(&local, steer_req.clone())
+        .unwrap_err();
+    oracle
+        .record_action_attempt(&SubagentAction::Steer(steer_req), Err(&steer_err))
+        .unwrap();
+
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    let mut saw_disconnected = false;
+    for env in host.poll() {
+        if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) =
+            &env.kind
+        {
+            oracle.record_observation(obs).unwrap();
+            if let ObservationEvent::Snapshot(Some(snap)) = obs
+                && snap.roots.iter().all(|root| {
+                    root.freshness == Some(ObservationFreshness::Disconnected)
+                        && root.controls.is_none()
+                })
+            {
+                saw_disconnected = true;
+            }
+        }
+    }
+    assert!(saw_disconnected, "expected disconnected final snapshot");
+    oracle.record_process_exit().unwrap();
+}
+
+#[test]
+fn v1_fallback_reuses_single_process_with_single_initialize_and_honest_empty_subagent_caps() {
+    use morino_agent_protocol::SubagentCapabilities;
+    use morino_domain::session::subagents::{
+        SubagentInspectionRequest,
+        observation::{ObservationIdentity, ObservationSteerRequest, ObservationTarget},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let method_log = dir.path().join("methods.jsonl");
+    let cfg = config("complete").env("MORINO_ACP_FIXTURE_METHOD_LOG", method_log.to_str().unwrap());
+    let mut host = agent::registration(cfg).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-v1-fallback");
+    let started = host
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+
+    let discover_id = host.subagents().unwrap().discover(&local).unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|e| {
+            matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(discover_id.as_str()))
+        })
+    });
+    let caps = match &response_for(&events, &discover_id).payload {
+        ResponsePayload::Commands(Ok(inv)) => inv.subagents.clone(),
+        other => panic!("expected command inventory, got {other:?}"),
+    };
+    assert_eq!(caps, SubagentCapabilities::default());
+
+    let refresh_err = host.subagents().unwrap().refresh(&local).unwrap_err();
+    assert!(matches!(
+        refresh_err,
+        AgentCommandError::Unsupported {
+            capability: Capability::SubagentControl
+        }
+    ));
+    let target = ObservationTarget {
+        identity: ObservationIdentity {
+            owner_session_uuid: started.native.session_id.to_string(),
+            provider_id: agent::KEY.into(),
+            run_id: "child-1".into(),
+            node_id: "child-1".into(),
+        },
+        epoch: "acp:fixture:1".into(),
+    };
+    let req = morino_acp::new_subagent_inspection(target.clone(), 10).unwrap();
+    let inspect_err = host
+        .subagents()
+        .unwrap()
+        .inspect(&local, SubagentInspectionRequest::Observation(req))
+        .unwrap_err();
+    assert!(matches!(
+        inspect_err,
+        AgentCommandError::Unsupported {
+            capability: Capability::SubagentControl
+        }
+    ));
+    let steer_err = host
+        .subagents()
+        .unwrap()
+        .steer(
+            &local,
+            ObservationSteerRequest {
+                request_id: "s1".into(),
+                target,
+                message: "nope".into(),
+                receipt_only: false,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        steer_err,
+        AgentCommandError::Unsupported {
+            capability: Capability::SubagentControl
+        }
+    ));
+
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+
+    let frames: Vec<serde_json::Value> = std::fs::read_to_string(&method_log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let init_frames: Vec<_> = frames
+        .iter()
+        .filter(|frame| frame["method"] == "initialize")
+        .collect();
+    assert_eq!(init_frames.len(), 1, "expected exactly 1 initialize: {frames:?}");
+    let pids: std::collections::HashSet<_> = frames
+        .iter()
+        .filter_map(|frame| frame["pid"].as_i64())
+        .collect();
+    assert_eq!(pids.len(), 1, "expected single spawned process PID: {frames:?}");
+}

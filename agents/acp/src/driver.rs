@@ -8,7 +8,7 @@ use std::{
 };
 
 use agent_client_protocol::{
-    AcpAgentConfig, ByteStreams, Client, schema::ProtocolVersion, v1::schema::*,
+    AcpAgentConfig, Agent, ByteStreams, Client, ConnectTo, schema::ProtocolVersion, v1::schema::*,
 };
 use morino_agent_protocol::process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta};
 use morino_domain::session::permission::PermissionDecision;
@@ -61,6 +61,8 @@ pub(crate) struct Shared {
     pub physical_exit: Arc<Mutex<Option<Option<i32>>>>,
     pub permission_terminal: Arc<Mutex<Vec<Queued>>>,
     pub permission_slots: Arc<AtomicUsize>,
+    pub subagents: Arc<Mutex<crate::v2::subagents::V2SubagentTracker>>,
+    pub subagents_notified: Arc<AtomicBool>,
     pub order: Arc<AtomicU64>,
     pub event_lock: Arc<Mutex<()>>,
     pub space_notify: Arc<Notify>,
@@ -152,6 +154,7 @@ impl Shared {
             Event::PermissionDecisionFinished { id, accepted } => {
                 Some(serde_json::to_vec(&(id, accepted)))
             }
+            Event::SubagentsChanged => return self.emit_subagents_changed(order),
             Event::Closed(result) => Some(serde_json::to_vec(result)),
         };
         let bytes = match measured {
@@ -228,6 +231,29 @@ impl Shared {
         drop(lock);
         self.signal();
         Ok(())
+    }
+
+    fn emit_subagents_changed(&self, order: u64) -> Result<(), agent_client_protocol::Error> {
+        match self.events.try_send(Queued {
+            event: Event::SubagentsChanged,
+            bytes: 0,
+            order,
+        }) {
+            Ok(()) => {
+                self.signal();
+                Ok(())
+            }
+            Err(async_channel::TrySendError::Full(_)) => {
+                self.subagents_notified.store(false, Ordering::Release);
+                self.signal();
+                Ok(())
+            }
+            Err(async_channel::TrySendError::Closed(_)) => {
+                self.subagents_notified.store(false, Ordering::Release);
+                Err(agent_client_protocol::Error::internal_error()
+                    .data("ACP event queue is unavailable"))
+            }
+        }
     }
 
     /// Bounded async backpressure for ordinary notifications: waits outside
@@ -330,14 +356,14 @@ impl Shared {
 /// Exact accepted-prompt frontier for the reserved cancellation lane.
 /// Publication is synchronous; no response wait is part of this ordering.
 #[derive(Default)]
-struct Cancellations {
+pub(crate) struct Cancellations {
     published: u64,
     requested: u64,
     sent: u64,
 }
 
 impl Cancellations {
-    fn request(&mut self, target: u64, pending: u64) -> bool {
+    pub(crate) fn request(&mut self, target: u64, pending: u64) -> bool {
         if target == 0 || target != pending {
             return false;
         }
@@ -345,7 +371,7 @@ impl Cancellations {
         self.take_ready(pending)
     }
 
-    fn published(&mut self, id: u64, pending: u64) -> bool {
+    pub(crate) fn published(&mut self, id: u64, pending: u64) -> bool {
         self.published = id;
         self.take_ready(pending)
     }
@@ -364,7 +390,7 @@ impl Cancellations {
     }
 }
 
-fn configuration_error(error: agent_client_protocol::Error) -> ConfigurationError {
+pub(crate) fn configuration_error(error: agent_client_protocol::Error) -> ConfigurationError {
     // The callback can also carry local transport/decoding failures. Do not
     // turn an internal/unknown error into proof that the setter had no effect.
     let code = error.code;
@@ -384,7 +410,7 @@ fn configuration_error(error: agent_client_protocol::Error) -> ConfigurationErro
     }
 }
 
-fn classify_startup_error(
+pub(crate) fn classify_startup_error(
     error: &agent_client_protocol::Error,
     resuming: bool,
 ) -> StartupFailureKind {
@@ -415,12 +441,13 @@ pub(crate) struct StartupFailure {
     pub message: String,
 }
 
-type StartupResponse = (
+pub(crate) type StartupResponse = (
     InitializeResponse,
     NewSessionResponse,
     ReplayCapture,
     bool,
     bool,
+    ProtocolVersion,
 );
 
 pub(crate) struct DriverChannels {
@@ -449,29 +476,18 @@ pub(crate) async fn run(
         startup_activity_ms,
         started_at,
     } = channels;
-    let updates = shared.clone();
     // Replay precedes the load response and spills to storage, outside the live
     // queue budget. The response callback closes this receive-ordered frontier.
     let replay = Arc::new(Mutex::new(
         options.resume.as_ref().map(|_| ReplayCapture::default()),
     ));
-    let replay_updates = replay.clone();
-    let replay_complete = replay.clone();
-    let permission_events = shared.clone();
     let permissions = Permissions::default();
-    let permission_requests = permissions.clone();
     let responding_consumer = options.permission_consumer.clone();
     let permission_session = Arc::new(Mutex::new(options.resume.clone()));
     let closing_permissions = permissions.clone();
     let closing_events = shared.clone();
-    let expected = permission_session.clone();
-    let observed = expected.clone();
     let startup = ready.clone();
     let startup_kind = Arc::new(Mutex::new(None::<StartupFailureKind>));
-    let startup_kind_driver = startup_kind.clone();
-    let startup_kind_load = startup_kind.clone();
-    let startup_kind_resume = startup_kind.clone();
-    let startup_kind_new = startup_kind.clone();
     let (graceful_tx, graceful_rx) = async_channel::bounded::<()>(1);
     let agent_key_for_meta = options
         .agent_key
@@ -504,20 +520,27 @@ pub(crate) async fn run(
                 if let Some(adopted) = adopted {
                     match Process::from_adopted(adopted) {
                         Ok((proc, stdin, stdout, stderr, meta)) => {
-                            if let (Ok(init), Ok(session)) = (
-                                serde_json::from_value::<InitializeResponse>(
-                                    meta.agent_state
-                                        .get("init")
-                                        .cloned()
-                                        .unwrap_or(serde_json::Value::Null),
-                                ),
-                                serde_json::from_value::<NewSessionResponse>(
-                                    meta.agent_state
-                                        .get("session")
-                                        .cloned()
-                                        .unwrap_or(serde_json::Value::Null),
-                                ),
-                            ) {
+                            let is_v1 = meta
+                                .agent_state
+                                .get("protocolVersion")
+                                .and_then(serde_json::Value::as_u64)
+                                .is_none_or(|v| v == 1);
+                            if is_v1
+                                && let (Ok(init), Ok(session)) = (
+                                    serde_json::from_value::<InitializeResponse>(
+                                        meta.agent_state
+                                            .get("init")
+                                            .cloned()
+                                            .unwrap_or(serde_json::Value::Null),
+                                    ),
+                                    serde_json::from_value::<NewSessionResponse>(
+                                        meta.agent_state
+                                            .get("session")
+                                            .cloned()
+                                            .unwrap_or(serde_json::Value::Null),
+                                    ),
+                                )
+                            {
                                 adopted_state = Some((init, session));
                             }
                             Ok((proc, stdin, stdout, stderr))
@@ -585,7 +608,65 @@ pub(crate) async fn run(
     let meta_process = Arc::clone(&process_slot);
     let close_process = Arc::clone(&process_slot);
     let physical_exit = shared.physical_exit.clone();
-    let driver = Client
+    struct V1SessionClient {
+        options: SessionOptions,
+        requests: async_channel::Receiver<Command>,
+        cancelling: async_channel::Receiver<()>,
+        graceful_rx: async_channel::Receiver<()>,
+        ready: mpsc::SyncSender<Result<StartupResponse, StartupFailure>>,
+        shared: Shared,
+        startup_activity_ms: Arc<AtomicU64>,
+        started_at: Instant,
+        startup_kind: Arc<Mutex<Option<StartupFailureKind>>>,
+        meta_process: Arc<Mutex<Option<Process>>>,
+        close_process: Arc<Mutex<Option<Process>>>,
+        agent_key_for_meta: String,
+        local_session_for_meta: String,
+        workspace_for_meta: std::path::PathBuf,
+        permissions: Permissions,
+        permission_consumer: morino_domain::session::permission::PermissionConsumer,
+        expected: Arc<Mutex<Option<SessionId>>>,
+        replay: Arc<Mutex<Option<ReplayCapture>>>,
+        adopted_state: Option<(InitializeResponse, NewSessionResponse)>,
+    }
+    impl ConnectTo<Agent> for V1SessionClient {
+        async fn connect_to(
+            self,
+            agent: impl ConnectTo<Client>,
+        ) -> Result<(), agent_client_protocol::Error> {
+            let Self {
+                options,
+                requests,
+                cancelling,
+                graceful_rx,
+                ready,
+                shared,
+                startup_activity_ms,
+                started_at,
+                startup_kind,
+                meta_process,
+                close_process,
+                agent_key_for_meta,
+                local_session_for_meta,
+                workspace_for_meta,
+                permissions,
+                permission_consumer: responding_consumer,
+                expected: permission_session,
+                replay,
+                adopted_state,
+            } = self;
+            let updates = shared.clone();
+            let replay_updates = replay.clone();
+            let replay_complete = replay;
+            let permission_events = shared.clone();
+            let permission_requests = permissions.clone();
+            let expected = permission_session.clone();
+            let observed = expected.clone();
+            let startup_kind_driver = startup_kind.clone();
+            let startup_kind_load = startup_kind.clone();
+            let startup_kind_resume = startup_kind.clone();
+            let startup_kind_new = startup_kind;
+            Client
         .v1()
         .name("morino")
         .on_receive_notification(
@@ -710,7 +791,7 @@ pub(crate) async fn run(
             agent_client_protocol::on_receive_request!(),
         )
         .on_close(async |_cx| Err(agent_client_protocol::Error::internal_error().data("ACP agent closed its output")))
-        .connect_with(ByteStreams::new(stdin, stdout), async move |cx| {
+        .connect_with(agent, async move |cx| {
             let (initialized, response, history, resumed_without_replay, adopted_live_process) =
                 if let Some((adopted_init, adopted_session)) = adopted_state {
                     if let Ok(mut expected_guard) = expected.lock() {
@@ -730,16 +811,7 @@ pub(crate) async fn run(
                 } else {
             let initialized = futures_lite::future::race(
                 async {
-                    cx.send_request(
-                        InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
-                            ClientCapabilities::new().session(
-                                ClientSessionCapabilities::new().config_options(
-                                    SessionConfigOptionsCapabilities::new()
-                                        .boolean(BooleanConfigOptionCapabilities::new()),
-                                ),
-                            ),
-                        ),
-                    )
+                    cx.send_request(crate::v2::client_initialize_v1("morino"))
                     .block_task()
                     .await
                     .inspect_err(|error| {
@@ -935,6 +1007,7 @@ pub(crate) async fn run(
                     workspace: workspace_for_meta.clone(),
                     native_session_id: response.session_id.0.to_string(),
                     agent_state: serde_json::json!({
+                        "protocolVersion": 1,
                         "init": init_json,
                         "session": session_json,
                     }),
@@ -955,6 +1028,7 @@ pub(crate) async fn run(
                     history,
                     resumed_without_replay,
                     adopted_live_process,
+                    ProtocolVersion::V1,
                 )))
                 .map_err(agent_client_protocol::Error::into_internal_error)?;
             let mut cancellations = Cancellations::default();
@@ -1152,7 +1226,99 @@ pub(crate) async fn run(
                 futures_lite::future::yield_now().await;
             }
             Ok(())
-        });
+        })
+        .await
+        }
+    }
+    let driver_startup_kind = Arc::clone(&startup_kind);
+    let driver = async move {
+        if adopted_state.is_some() {
+            V1SessionClient {
+                options,
+                requests,
+                cancelling,
+                graceful_rx,
+                ready,
+                shared,
+                startup_activity_ms,
+                started_at,
+                startup_kind: driver_startup_kind,
+                meta_process,
+                close_process,
+                agent_key_for_meta,
+                local_session_for_meta,
+                workspace_for_meta,
+                permissions,
+                permission_consumer: responding_consumer,
+                expected: permission_session,
+                replay,
+                adopted_state,
+            }
+            .connect_to(ByteStreams::new(stdin, stdout))
+            .await
+        } else {
+            let v1_slot = Arc::new(Mutex::new(Some(V1SessionClient {
+                options: options.clone(),
+                requests: requests.clone(),
+                cancelling: cancelling.clone(),
+                graceful_rx: graceful_rx.clone(),
+                ready: ready.clone(),
+                shared: shared.clone(),
+                startup_activity_ms: Arc::clone(&startup_activity_ms),
+                started_at,
+                startup_kind: Arc::clone(&driver_startup_kind),
+                meta_process: Arc::clone(&meta_process),
+                close_process: Arc::clone(&close_process),
+                agent_key_for_meta: agent_key_for_meta.clone(),
+                local_session_for_meta: local_session_for_meta.clone(),
+                workspace_for_meta: workspace_for_meta.clone(),
+                permissions: permissions.clone(),
+                permission_consumer: responding_consumer.clone(),
+                expected: Arc::clone(&permission_session),
+                replay: Arc::clone(&replay),
+                adopted_state: None,
+            })));
+            let v2_slot = Arc::new(Mutex::new(Some(crate::v2::driver::V2SessionClient {
+                options,
+                requests,
+                cancelling,
+                graceful_rx,
+                ready,
+                shared,
+                startup_activity_ms,
+                started_at,
+                startup_kind: driver_startup_kind,
+                meta_process,
+                close_process,
+                agent_key_for_meta,
+                local_session_for_meta,
+                workspace_for_meta,
+                permissions,
+                permission_consumer: responding_consumer,
+                expected_session: permission_session,
+                replay,
+            })));
+            let transport = crate::v2::OnceTransport::new(ByteStreams::new(stdin, stdout));
+            Client
+                .protocol_connector()
+                .with_v1(move || {
+                    v1_slot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                        .expect("v1 ACP session client constructed once")
+                })
+                .with_v2(move || {
+                    v2_slot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                        .expect("v2 ACP session client constructed once")
+                })
+                .connect_to(move || transport.clone())
+                .await
+        }
+    };
     let terminal_permissions = closing_permissions.clone();
     let terminal_events = closing_events.clone();
     let transport = futures_lite::future::race(

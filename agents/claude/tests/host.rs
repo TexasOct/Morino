@@ -9,6 +9,7 @@ use morino_agent_protocol::{
     AgentCommandError, AgentEvent, AgentLaunchRequest, AgentResponse, AgentRuntimeHost,
     AgentStatus, AgentStopOutcome, Capability, HistoryAnchor, ModelIdentity, NativeSessionRef,
     ResponsePayload, SessionIntent, ThinkingLevel, intent::PromptDelivery,
+    verify::{ProtocolTraceOracle, SubagentTraceOracle},
 };
 use morino_claude::ClaudeHost;
 use morino_domain::{
@@ -971,6 +972,15 @@ fn steering_is_delivered_at_the_childs_next_tool_boundary() {
         log.contains("also list hidden files"),
         "the child received: {log:?}"
     );
+    let mut oracle = SubagentTraceOracle::new(morino_claude::capabilities());
+    for observation in observation_events(&events) {
+        oracle
+            .record_observation(observation)
+            .expect("delivered steer trace satisfies oracle");
+    }
+    oracle
+        .record_process_exit()
+        .expect("delivered steer settles cleanly");
 }
 
 #[test]
@@ -1033,6 +1043,15 @@ fn a_child_that_finishes_before_a_boundary_refuses_the_message() {
             && receipt.reason.as_deref().is_some_and(|reason| reason.contains("boundary"))
     )));
     assert!(!fixture.home.path().join("steer.log").exists());
+    let mut oracle = SubagentTraceOracle::new(morino_claude::capabilities());
+    for observation in observation_events(&events) {
+        oracle
+            .record_observation(observation)
+            .expect("refused steer trace satisfies oracle");
+    }
+    oracle
+        .record_process_exit()
+        .expect("refused steer settles cleanly");
 }
 
 #[test]
@@ -1076,4 +1095,64 @@ fn initial_permission_option_is_applied_before_the_first_prompt() {
         .find(|option| option.id == "permissionMode")
         .expect("permission mode option");
     assert_eq!(option.current, "plan");
+}
+
+#[test]
+fn formal_protocol_oracle_verifies_claude_host_session() {
+    let fixture = Fixture::new("rich");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    let started = host
+        .start(fixture.request())
+        .expect("claude rich session started");
+    let mut oracle = ProtocolTraceOracle::new(morino_claude::capabilities());
+    oracle
+        .record_start(&SessionId::new(SESSION), &started)
+        .expect("valid start");
+    let receipt = host
+        .send(
+            &SessionId::new(SESSION),
+            SessionIntent::Prompt {
+                text: "hello".into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .expect("prompt admitted");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut events = Vec::new();
+    let mut settled = false;
+    while std::time::Instant::now() < deadline && !settled {
+        for envelope in host.poll() {
+            let done = matches!(
+                envelope.kind,
+                AgentEvent::Session(SessionEvent::AgentSettled)
+            ) || matches!(
+                &envelope.kind,
+                AgentEvent::Response(r) if r.id.as_deref() == Some(receipt.as_str()) && !r.success
+            );
+            events.push(envelope);
+            if done {
+                settled = true;
+                break;
+            }
+        }
+        if !settled {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(settled, "timed out waiting for settled turn: {events:#?}");
+    for envelope in &events {
+        oracle
+            .record_envelope(envelope)
+            .expect("claude envelope satisfies protocol oracle");
+    }
+    assert!(
+        host.stop(&SessionId::new(SESSION), Duration::from_secs(2))
+            .is_terminal()
+    );
+    for envelope in host.poll() {
+        oracle
+            .record_envelope(&envelope)
+            .expect("claude shutdown envelope satisfies protocol oracle");
+    }
 }

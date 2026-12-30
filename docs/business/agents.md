@@ -145,7 +145,7 @@ Claude Code 自己发布子代理生命周期：`system/task_started`、`task_pr
 `SubagentObserver::refresh` / `inspect` 只读这些原生文件：refresh 重新扫描元数据形成快照并
 明确标记 `coverage.complete=false`（磁盘上没有写元数据的活跃子代理可能缺席），inspect
 返回子会话消息、最终输出与 `ChildSessionHistory`（带 locator 与 `execution_leaf_id`，
-供子会话历史视图读取）。steer 不是宿主通道，能力位为 false 且调用返回 `Unsupported`；
+供子会话历史视图读取）。当 `initialize` 注册 `PreToolUse` 回调被拒绝时，运行期 `steer` 能力位保持 `false` 且调用返回 `Unsupported`；
 没有 task 帧时退化为 `parent_tool_use_id` 内容帧的部分覆盖。
 
 ### Pi 扩展观察
@@ -169,8 +169,27 @@ bundle 文件名：
 对应命令：`InspectSubagentObservation`、`RefreshSubagentObservation`、
 `SteerSubagentObservation`、`CancelSubagentInspection`，都带 `RuntimeLease`。它们不经过普通
 派发，而是在原始请求完成时由保留的回执准入（普通 `command` 路径只会返回 `Unsupported`）。
-观察的视图模型归 `ui/sessions/src/subagents`，它复用会话 store，只发出 `InspectionIntent`
-交给请求方裁决。
+观察的视图模型归 `plugins/sessions/src/subagents`（通过 `bridge::session_subagents` 投射为 `SubagentHeaderSummaryDto`），入口挂载在对应会话面板 Header 的 `SubagentStatusPill`（使用 `nsh/base` `HoverCard` 在悬停或移动端点击时列出全部子代理、嵌套深度与当前工具）；右侧抽屉入口已退役并保持未注册。
+
+### ACP v2 原生观察与 v1 单连接回退
+
+`morino-acp` 默认通过 `Client.protocol_connector()` 发起 ACP v2 握手，并对 `agy 1.6.6` 等 v1-only 对端在**同一传输连接与单次 `initialize` 请求**上无损回退到 v1（不重启进程）。
+
+- v2 会话支持 `StateUpdate::Idle` 完成结算、`session/resume` + `replayFrom`（`ReplayComplete` 独立标记结束，不提前丢弃已捕获历史）、`session/options` 目录探测、`session/close` / `session/delete` 与 v2 权限请求（无 live `PermissionConsumer` 时 fail-closed 取消）。
+- v2 子代理通过 `SubagentUpdate` 与子会话 `session/update` 投影为 `ObservationSnapshot` + 有界 `ObservationInspection`（`SubagentCapabilities { refresh: true, inspect: true, steer: false }`），按子 `sessionId` 唯一索引并支持嵌套层级；断开时输出 `ObservationFreshness::Disconnected` 且清空 `controls`。
+- v1 回退连接诚实返回空 `SubagentCapabilities::default()`，且 `refresh` / `inspect` / `steer` 均返回 `Unsupported(Capability::SubagentControl)`。
+
+### Codex App Server 子代理观察
+
+`morino-codex` 通过父线程的 `collabAgentToolCall`、`subAgentActivity`（`agentThreadId`）以及子线程的 `thread/started`、`thread/status/changed`、`turn/*`、`item/*` 通知维护按子 `threadId` 唯一索引的观察器，并在 `frame()` 转发给父投影之前拦截子线程通知。
+
+- `SubagentObserver::refresh` 调用 `thread/list`（`ancestorThreadId` + `sourceKinds` + `limit: 64`）。
+- `SubagentObserver::inspect` 调用 `thread/read`（`includeTurns: true`）并投影有界消息与最终输出。
+- `DiscoverCommands`（含 `-32601` 兼容分支）声明 `SubagentCapabilities { refresh: true, inspect: true, steer: false }`；退出前发布 `Disconnected` 快照且清空 `controls`。
+
+### 形式化协议验证
+
+`morino-agent-protocol::verify` 提供零外部依赖的 BFS 模型检查器、确定性 PRNG 与有状态收缩校验（`SubagentTraceOracle`、`ProtocolTraceOracle`、`verify_host_capability_soundness`、`verify_history_page_source`），覆盖观察收敛、终态回执单调吸收、队列 custody、取消与多槽位权限 fail-closed、自动审批选项选择以及 Claude / Pi / Codex / ACP v1+v2 四大适配器。
 
 ## 新增一个 agent
 

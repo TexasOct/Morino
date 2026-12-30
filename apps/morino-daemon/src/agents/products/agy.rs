@@ -15,6 +15,7 @@ use morino_agent_protocol::{
     AgentRuntimeHost, AgentVersion, AutoApproveMode, Capability, SessionRecoverySupport,
     SettingsDiscovery, process_host::ProcessHost,
 };
+use morino_domain::session::subagents::{SubagentInspectionRequest, SubagentInspectionTarget};
 use tokio::runtime::Handle;
 
 /// Native namespace and provenance of the Antigravity product.
@@ -58,6 +59,20 @@ impl AgentProfile for Profile {
             .with(Capability::QueueFollowUp)
             .with(Capability::QueueControl)
             .with(Capability::QueueResume)
+            .with(Capability::SubagentEvents)
+            .with(Capability::SubagentControl)
+    }
+    fn new_subagent_inspection(
+        &self,
+        target: SubagentInspectionTarget,
+        limit: usize,
+    ) -> Result<SubagentInspectionRequest, String> {
+        match target {
+            SubagentInspectionTarget::Observation(target) => {
+                morino_acp::new_subagent_inspection(target, limit)
+                    .map(SubagentInspectionRequest::Observation)
+            }
+        }
     }
     fn auto_approve_mode(&self) -> Option<AutoApproveMode> {
         PRODUCT.auto_approve_mode()

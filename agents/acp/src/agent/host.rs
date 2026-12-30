@@ -7,9 +7,15 @@ use morino_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentLaunchRequest, AgentRuntimeHost, AgentStartError,
     AgentStartResult, AgentStatus, AgentStopOutcome, AgentWake, ExtensionReply, PreparedStart,
     QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy, Receipt,
-    SessionIntent, StartPreparation, process_host::ProcessHost,
+    SessionIntent, StartPreparation, SubagentAction, SubagentObserver, process_host::ProcessHost,
 };
-use morino_domain::{SessionId, session::permission::PermissionConsumer};
+use morino_domain::{
+    SessionId,
+    session::{
+        permission::PermissionConsumer,
+        subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
+    },
+};
 use morino_logging::LogContext;
 use tokio::runtime::Handle;
 
@@ -230,6 +236,40 @@ impl AgentRuntimeHost for AcpHost {
 
     fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
         Some(self)
+    }
+
+    fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
+        Some(self)
+    }
+}
+
+impl SubagentObserver for AcpHost {
+    fn validate(
+        &mut self,
+        session: &SessionId,
+        action: &SubagentAction,
+    ) -> Result<(), AgentCommandError> {
+        self.session(session)?.validate(session, action)
+    }
+    fn discover(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        self.session(session)?.discover(session)
+    }
+    fn refresh(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        self.session(session)?.refresh(session)
+    }
+    fn inspect(
+        &mut self,
+        session: &SessionId,
+        request: SubagentInspectionRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        self.session(session)?.inspect(session, request)
+    }
+    fn steer(
+        &mut self,
+        session: &SessionId,
+        request: ObservationSteerRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        self.session(session)?.steer(session, request)
     }
 }
 

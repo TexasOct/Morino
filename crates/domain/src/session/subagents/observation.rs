@@ -325,13 +325,20 @@ pub struct ObservationSteerRequest {
     pub receipt_only: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ControlDeliveryState {
     Queued,
     Delivered,
     Refused,
     Unknown,
+}
+
+impl ControlDeliveryState {
+    /// Terminal delivery states (`Delivered`, `Refused`, `Unknown`) are absorbing.
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, Self::Queued)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +457,11 @@ impl RetainedObservation {
                 {
                     return;
                 }
+                if self.control_receipts.iter().any(|old| {
+                    old.request_id == receipt.request_id && old.state.is_terminal()
+                }) {
+                    return;
+                }
                 self.control_receipts
                     .retain(|old| old.request_id != receipt.request_id);
                 while self.control_receipts.len() >= MAX_RETAINED_INSPECTIONS {
@@ -500,5 +512,83 @@ mod tests {
                 "partialRecords": 0}});
         let legacy: ObservationInspectReply = serde_json::from_value(typed).unwrap();
         assert_eq!(legacy.evidence_producer(), InspectProducer::Capture);
+    }
+
+    #[test]
+    fn terminal_control_receipts_never_regress_or_flip() {
+        let make_snapshot = |epoch: &str, revision: u64| {
+            ObservationEvent::Snapshot(Some(Box::new(ObservationSnapshot {
+                kind: OBSERVATION_KIND.into(),
+                inventory_mode: None,
+                version: 1,
+                owner_session_uuid: "owner".into(),
+                epoch: epoch.into(),
+                revision,
+                coverage: ObservationCoverage {
+                    complete: true,
+                    modes: Vec::new(),
+                    limitations: Vec::new(),
+                },
+                roots: Vec::new(),
+                active_executions: 0,
+                omitted: ObservationOmitted {
+                    roots: 0,
+                    nodes: 0,
+                    history: 0,
+                },
+                history_error: None,
+            })))
+        };
+        let make_receipt = |epoch: &str, request_id: &str, state: ControlDeliveryState| {
+            ObservationEvent::Control(Some(Box::new(ObservationControlReceipt {
+                kind: OBSERVATION_CONTROL_KIND.into(),
+                version: 1,
+                request_id: request_id.into(),
+                target: ObservationTarget {
+                    identity: ObservationIdentity {
+                        owner_session_uuid: "owner".into(),
+                        provider_id: "provider".into(),
+                        run_id: "run".into(),
+                        node_id: "node".into(),
+                    },
+                    epoch: epoch.into(),
+                },
+                state,
+                reason: None,
+            })))
+        };
+
+        let mut retained = RetainedObservation::default();
+        retained.apply(make_snapshot("epoch-1", 1));
+        retained.apply(make_receipt("epoch-1", "req-1", ControlDeliveryState::Queued));
+        assert_eq!(
+            retained.control_receipts[0].state,
+            ControlDeliveryState::Queued
+        );
+        retained.apply(make_receipt(
+            "epoch-1",
+            "req-1",
+            ControlDeliveryState::Delivered,
+        ));
+        assert_eq!(
+            retained.control_receipts[0].state,
+            ControlDeliveryState::Delivered
+        );
+        retained.apply(make_receipt("epoch-1", "req-1", ControlDeliveryState::Queued));
+        retained.apply(make_receipt("epoch-1", "req-1", ControlDeliveryState::Refused));
+        retained.apply(make_receipt("epoch-1", "req-1", ControlDeliveryState::Unknown));
+        assert_eq!(retained.control_receipts.len(), 1);
+        assert_eq!(
+            retained.control_receipts[0].state,
+            ControlDeliveryState::Delivered
+        );
+
+        retained.apply(make_snapshot("epoch-2", 1));
+        assert!(retained.control_receipts.is_empty());
+        retained.apply(make_receipt("epoch-2", "req-1", ControlDeliveryState::Queued));
+        assert_eq!(
+            retained.control_receipts[0].state,
+            ControlDeliveryState::Queued
+        );
     }
 }

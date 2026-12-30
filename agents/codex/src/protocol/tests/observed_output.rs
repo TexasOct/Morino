@@ -185,3 +185,18 @@ fn completion_capacity_refusal_keeps_pending_file_output_for_exact_retry() {
     assert_eq!(p.pending_tool_progress_count, 0);
     assert_eq!(p.records.len(), 1);
 }
+
+#[test]
+fn completed_turns_evicts_oldest_entries_past_cap() {
+    let mut p = projection();
+    for i in 0..4100 {
+        p.hydrate_terminal_turn(&json!({"id": format!("turn-{i}"), "status": "completed"}))
+            .unwrap();
+    }
+    assert_eq!(p.completed_turns.len(), 4096);
+    assert_eq!(p.completed_turn_order.len(), 4096);
+    assert!(!p.completed_turns.contains("turn-0"));
+    assert!(!p.completed_turns.contains("turn-3"));
+    assert!(p.completed_turns.contains("turn-4"));
+    assert!(p.completed_turns.contains("turn-4099"));
+}

@@ -8,6 +8,7 @@ use morino_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport, SettingsDiscovery,
 };
+use morino_domain::session::subagents::{SubagentInspectionRequest, SubagentInspectionTarget};
 pub const DISPLAY_NAME: &str = "ACP adapter fixture";
 pub const PRODUCT: Product = Product::new(
     KEY,
@@ -37,6 +38,8 @@ impl AgentProfile for Profile {
             Capability::QueueFollowUp,
             Capability::QueueControl,
             Capability::QueueResume,
+            Capability::SubagentEvents,
+            Capability::SubagentControl,
         ]
         .into_iter()
         .fold(AgentCapabilities::none(), |set, capability| {
@@ -46,6 +49,18 @@ impl AgentProfile for Profile {
             base.with(Capability::QueueSteering)
         } else {
             base
+        }
+    }
+    fn new_subagent_inspection(
+        &self,
+        target: SubagentInspectionTarget,
+        limit: usize,
+    ) -> Result<SubagentInspectionRequest, String> {
+        match target {
+            SubagentInspectionTarget::Observation(target) => {
+                morino_acp::new_subagent_inspection(target, limit)
+                    .map(SubagentInspectionRequest::Observation)
+            }
         }
     }
     fn settings_discovery(&self) -> SettingsDiscovery {

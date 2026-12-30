@@ -14,12 +14,24 @@ mod content;
 mod protocol;
 mod runtime;
 mod storage;
+mod subagents;
 mod tools;
 
 pub use catalog::CodexCatalog;
 pub use runtime::CodexHost;
 
 pub const KEY: &str = "codex";
+
+/// Maximum messages returned per bounded Codex subagent inspection request.
+pub const MAX_INSPECTION_MESSAGES: usize = subagents::MAX_MESSAGES;
+
+/// Construct a validated bounded Codex subagent inspection request.
+pub fn new_subagent_inspection(
+    target: morino_domain::session::subagents::observation::ObservationTarget,
+    limit: usize,
+) -> Result<morino_domain::session::subagents::observation::ObservationInspectRequest, String> {
+    subagents::new_inspection_request(target, limit)
+}
 
 /// Exact raw UTF-8 prompt ceiling, shared by native dispatch and product preflight.
 pub const MAX_PROMPT_BYTES: usize = 64 * 1024;
@@ -142,4 +154,6 @@ pub(crate) fn capabilities() -> AgentCapabilities {
         .with(Capability::SessionOptions)
         .with(Capability::ExtensionUi)
         .with(Capability::QueueSteering)
+        .with(Capability::SubagentEvents)
+        .with(Capability::SubagentControl)
 }

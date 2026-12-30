@@ -87,6 +87,7 @@ pub(crate) struct Projection {
     history_bytes: usize,
     active_bytes: usize,
     completed_turns: HashSet<String>,
+    completed_turn_order: VecDeque<String>,
     /// Unknown native fields remain evidence, not a source of semantic joins.
     items: HashMap<(String, String), Value>,
     /// Original starts in receive order. Replay comparison must not compare
@@ -165,6 +166,7 @@ impl Projection {
             history_bytes: 0,
             active_bytes: 0,
             completed_turns: HashSet::new(),
+            completed_turn_order: VecDeque::new(),
             items: HashMap::new(),
             item_starts: vec![],
             tool_progress: HashMap::new(),
@@ -326,6 +328,20 @@ impl Projection {
             hook_retention: Some(self.hook_retention(false)),
         })
     }
+    pub(super) fn record_completed_turn(&mut self, id: String) {
+        if self.completed_turns.contains(&id) {
+            return;
+        }
+        while self.completed_turns.len() >= 4096 {
+            let Some(oldest) = self.completed_turn_order.pop_front() else {
+                break;
+            };
+            self.completed_turns.remove(&oldest);
+        }
+        self.completed_turn_order.push_back(id.clone());
+        self.completed_turns.insert(id);
+    }
+
     fn start_turn(&mut self, turn: &str, events: &mut Vec<SessionEvent>) -> Result<(), String> {
         if self.completed_turns.contains(turn) {
             return Err("late event for a completed Codex turn".into());
@@ -820,10 +836,7 @@ impl Projection {
                         origin: DiagnosticOrigin::Unspecified,
                     });
                 }
-                if self.completed_turns.len() >= 4096 {
-                    return Err("Codex completed-turn capacity exceeded".into());
-                }
-                self.completed_turns.insert(turn.into());
+                self.record_completed_turn(turn.into());
                 self.turn = None;
                 self.items.retain(|key, item| {
                     key.0 != turn

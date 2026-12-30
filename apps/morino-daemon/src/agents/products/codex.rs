@@ -7,6 +7,7 @@ use morino_agent_protocol::{
     WorkspaceReservationInputPolicy,
 };
 use morino_codex::{CodexCatalog, CodexConfig, CodexHost, KEY, MAX_PROMPT_BYTES};
+use morino_domain::session::subagents::{SubagentInspectionRequest, SubagentInspectionTarget};
 use tokio::runtime::Handle;
 
 use super::follow_up;
@@ -38,6 +39,20 @@ impl AgentProfile for Profile {
             .with(Capability::Approvals)
             .with(Capability::SessionOptions)
             .with(Capability::ExtensionUi)
+            .with(Capability::SubagentEvents)
+            .with(Capability::SubagentControl)
+    }
+    fn new_subagent_inspection(
+        &self,
+        target: SubagentInspectionTarget,
+        limit: usize,
+    ) -> Result<SubagentInspectionRequest, String> {
+        match target {
+            SubagentInspectionTarget::Observation(target) => {
+                morino_codex::new_subagent_inspection(target, limit)
+                    .map(SubagentInspectionRequest::Observation)
+            }
+        }
     }
     fn recovery_support(&self) -> SessionRecoverySupport {
         SessionRecoverySupport {

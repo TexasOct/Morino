@@ -105,11 +105,44 @@ for await (const line of read) {
       if (mode !== "settings-no-evidence" && !same) send({ method: "thread/settings/updated", params });
     }
   } else if (request.method === "thread/list") {
+    if (mode === "subagents" && request.params.ancestorThreadId) {
+      reply(request, {
+        data: [{
+          id: "sub-thread-1",
+          name: "Code reviewer",
+          status: { type: "idle" },
+          parentThreadId: "native-thread",
+          source: { subAgent: { thread_spawn: { parent_thread_id: "native-thread", depth: 1 } } }
+        }],
+        nextCursor: null
+      });
+      continue;
+    }
     if (fs.existsSync("refuse-native-discovery")) { send({ id: request.id, error: { code: -32600, message: "fixture discovery refused" } }); continue; }
     assert.equal(request.params.useStateDbOnly, true);
     loadHistory();
     reply(request, { data: fs.existsSync(stateFile) ? [{ id: "native-thread", cwd: process.cwd(), ephemeral: false, updatedAt: 1700000000, name, preview: "Fixture history" }] : [], nextCursor: null });
   } else if (request.method === "thread/read") {
+    if (mode === "subagents" && request.params.includeTurns === true) {
+      assert.equal(request.params.threadId, "sub-thread-1");
+      reply(request, {
+        thread: {
+          id: "sub-thread-1",
+          name: "Code reviewer",
+          status: { type: "idle" },
+          parentThreadId: "native-thread",
+          turns: [{
+            id: "sub-turn-1",
+            status: "completed",
+            items: [
+              { id: "sub-u1", type: "userMessage", content: [{ type: "text", text: "Review diff" }] },
+              { id: "sub-a1", type: "agentMessage", text: "No issues found" }
+            ]
+          }]
+        }
+      });
+      continue;
+    }
     loadHistory();
     assert.equal(request.params.threadId, "native-thread");
     assert.equal(request.params.includeTurns, false);
@@ -261,6 +294,24 @@ for await (const line of read) {
       notify("item/commandExecution/outputDelta", { turnId: turn, itemId: "early-shell", delta: "late after committed item" });
       notify("item/mcpToolCall/progress", { turnId: turn, itemId: "early-mcp", message: "late committed MCP" });
       continue;
+    }
+    if (mode === "subagents") {
+      const collab = {
+        id: "collab-1",
+        type: "collabAgentToolCall",
+        tool: "spawn_agent",
+        status: "inProgress",
+        senderThreadId: "native-thread",
+        receiverThreadIds: ["sub-thread-1"],
+        prompt: "Review diff",
+        agentsStates: { "sub-thread-1": { status: "running", message: "starting" } }
+      };
+      notify("item/started", { turnId: turn, item: collab });
+      send({ method: "thread/started", params: { thread: { id: "sub-thread-1", name: "Code reviewer", parentThreadId: "native-thread", status: { type: "active", activeFlags: [] }, source: { subAgent: { thread_spawn: { parent_thread_id: "native-thread", depth: 1 } } } } } });
+      send({ method: "item/agentMessage/delta", params: { threadId: "sub-thread-1", turnId: "sub-turn-1", itemId: "sub-a1", delta: "No issues found" } });
+      send({ method: "thread/status/changed", params: { threadId: "sub-thread-1", status: { type: "idle" } } });
+      notify("item/completed", { turnId: turn, item: { ...collab, status: "completed", agentsStates: { "sub-thread-1": { status: "completed", message: "No issues found" } } } });
+      notify("item/completed", { turnId: turn, item: { id: "act-1", type: "subAgentActivity", agentThreadId: "sub-thread-1", agentPath: "/reviewer", kind: "completed" } });
     }
     if (mode === "rich") {
       const complete = item => { remember(turn,item); notify("item/completed", { turnId: turn, item }); };

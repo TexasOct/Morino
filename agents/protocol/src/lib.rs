@@ -35,6 +35,7 @@ pub mod registry;
 pub mod response;
 pub mod runtime;
 pub mod subagents;
+pub mod verify;
 
 pub use approval::{AutoApproveMode, select_auto_approve_in, select_auto_approve_option};
 pub use capability::{

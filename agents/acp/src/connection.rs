@@ -12,6 +12,7 @@ use std::{
 
 use agent_client_protocol::{
     AcpAgentConfig,
+    schema::ProtocolVersion,
     v1::schema::{
         ContentBlock, ContentChunk, InitializeResponse, NewSessionResponse, PromptResponse,
         SessionConfigId, SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification,
@@ -168,6 +169,7 @@ pub enum Event {
     ForeignSession {
         session: SessionId,
     },
+    SubagentsChanged,
     Closed(Result<(), String>),
 }
 
@@ -190,11 +192,14 @@ pub(crate) struct Terminal {
 /// does not translate an existing native Codex session into an ACP session.
 pub struct AcpConnection {
     session_id: SessionId,
+    protocol_version: ProtocolVersion,
     initialized: InitializeResponse,
     session_response: NewSessionResponse,
     resumed_without_replay: bool,
     adopted_live_process: bool,
     startup_history: Mutex<ReplayCapture>,
+    subagents: Arc<Mutex<crate::v2::subagents::V2SubagentTracker>>,
+    subagents_notified: Arc<AtomicBool>,
     commands: async_channel::Sender<Command>,
     cancel: async_channel::Sender<()>,
     cancel_requested: Arc<AtomicU64>,
@@ -297,6 +302,8 @@ impl AcpConnection {
         let backpressure_exceeded = Arc::new(AtomicBool::new(false));
         let permission_terminal = Arc::new(Mutex::new(Vec::new()));
         let permission_slots = Arc::new(AtomicUsize::new(0));
+        let subagents = Arc::new(Mutex::new(crate::v2::subagents::V2SubagentTracker::default()));
+        let subagents_notified = Arc::new(AtomicBool::new(false));
         let decision_slots = Arc::new(AtomicUsize::new(0));
         let event_lock = Arc::new(Mutex::new(()));
         let auto_approve = Arc::new(AtomicBool::new(false));
@@ -315,6 +322,8 @@ impl AcpConnection {
             physical_exit: physical_exit.clone(),
             permission_terminal: permission_terminal.clone(),
             permission_slots: permission_slots.clone(),
+            subagents: subagents.clone(),
+            subagents_notified: subagents_notified.clone(),
             order: Arc::new(AtomicU64::new(1)),
             event_lock: event_lock.clone(),
             cancel_requested: cancel_requested.clone(),
@@ -391,13 +400,17 @@ impl AcpConnection {
                 history,
                 resumed_without_replay,
                 adopted_live_process,
+                protocol_version,
             ))) => Ok(Self {
                 session_id: session_response.session_id.clone(),
+                protocol_version,
                 initialized,
                 session_response,
                 resumed_without_replay,
                 adopted_live_process,
                 startup_history: Mutex::new(history),
+                subagents,
+                subagents_notified,
                 commands,
                 cancel,
                 cancel_requested,
@@ -533,6 +546,14 @@ impl AcpConnection {
 
     pub fn session_id(&self) -> &SessionId {
         &self.session_id
+    }
+
+    pub fn protocol_version(&self) -> ProtocolVersion {
+        self.protocol_version
+    }
+
+    pub(crate) fn subagents_tracker(&self) -> &Arc<Mutex<crate::v2::subagents::V2SubagentTracker>> {
+        &self.subagents
     }
 
     pub fn initialized(&self) -> &InitializeResponse {
@@ -770,6 +791,9 @@ impl AcpConnection {
                 }
                 Event::PermissionDecisionFinished { .. } => {
                     self.decision_slots.fetch_sub(1, Ordering::AcqRel);
+                }
+                Event::SubagentsChanged => {
+                    self.subagents_notified.store(false, Ordering::Release);
                 }
                 _ => {}
             }
@@ -1164,6 +1188,8 @@ mod tests {
             event_lock: Arc::new(Mutex::new(())),
             cancel_requested: Arc::new(AtomicU64::new(0)),
             space_notify: Arc::new(Notify::new()),
+            subagents: Arc::new(Mutex::new(crate::v2::subagents::V2SubagentTracker::default())),
+            subagents_notified: Arc::new(AtomicBool::new(false)),
         };
         let _ = shared.fail("ACP event bytes exceed capacity");
         assert!(backpressure_exceeded.load(Ordering::Acquire));

@@ -233,10 +233,36 @@ fn prepare_shutdown(
         .stop
         .lock_or_recover()
         .get_or_insert(Instant::now());
+    if worker.subagents.observed()
+        && let Some(owner) = worker.projection.as_ref().map(|p| p.thread.clone())
+    {
+        let next_rev = worker.subagent_revision.saturating_add(1);
+        let epoch = crate::subagents::epoch(&owner, worker.emitter.generation());
+        if let Some(snapshot) = worker.subagents.snapshot(
+            &owner,
+            &epoch,
+            next_rev,
+            morino_domain::session::subagents::observation::ObservationFreshness::Disconnected,
+        ) {
+            worker.subagent_revision = next_rev;
+            let _ = worker.emitter.event(AgentEvent::Session(
+                SessionEvent::Subagents(
+                    morino_domain::session::subagents::SubagentEvent::Observation(
+                        morino_domain::session::subagents::observation::ObservationEvent::Snapshot(
+                            Some(snapshot),
+                        ),
+                    ),
+                ),
+            ));
+        }
+    }
     worker.pending.clear();
+    worker.pending_subagent_refresh.clear();
+    worker.pending_subagent_inspect.clear();
     worker.approvals.clear();
     worker.physical.approvals.lock_or_recover().clear();
     while worker.commands.try_recv().is_ok() {}
+    while worker.subagent_commands.try_recv().is_ok() {}
     if handoff {
         if worker.exit.is_none() {
             worker.exit = Some(Some(0));
@@ -612,6 +638,7 @@ pub(super) fn spawn(
     let wake = Arc::new(Notify::new());
     let (commands, receive) = mpsc::sync_channel(COMMAND_CAPACITY);
     let (catalog_requests, catalog_receive) = mpsc::sync_channel(1);
+    let (subagent_commands, subagent_receive) = mpsc::sync_channel(16);
     let (replies, receive_replies) = mpsc::sync_channel(16);
     let workspace_write = config.workspace_write;
     let (started, startup) = mpsc::sync_channel(1);
@@ -629,8 +656,13 @@ pub(super) fn spawn(
         stderr,
         wake: worker_wake,
         commands: receive,
+        subagent_commands: subagent_receive,
         catalog_requests: catalog_receive,
         catalog_pending: HashMap::new(),
+        subagents: crate::subagents::Tracker::default(),
+        subagent_revision: 0,
+        pending_subagent_refresh: HashMap::new(),
+        pending_subagent_inspect: HashMap::new(),
         replies: receive_replies,
         workspace_write,
         permission_consumer,
@@ -690,6 +722,7 @@ pub(super) fn spawn(
         generation: 0,
         native: None,
         catalog_requests,
+        subagent_commands,
         commands,
         replies,
         physical,
@@ -751,6 +784,7 @@ struct Worker {
     stderr: AsyncFd<PipeFd>,
     wake: Arc<Notify>,
     commands: mpsc::Receiver<Command>,
+    subagent_commands: mpsc::Receiver<super::SubagentCommand>,
     replies: mpsc::Receiver<ExtensionReply>,
     workspace_write: bool,
     approvals: Vec<Approval>,
@@ -760,6 +794,17 @@ struct Worker {
     startup: Option<mpsc::SyncSender<Result<Ready, AgentStartError>>>,
     catalog_requests: mpsc::Receiver<CatalogRequest>,
     catalog_pending: HashMap<String, (Instant, mpsc::SyncSender<Result<Value, String>>)>,
+    subagents: crate::subagents::Tracker,
+    subagent_revision: u64,
+    pending_subagent_refresh: HashMap<String, (Instant, Completion)>,
+    pending_subagent_inspect: HashMap<
+        String,
+        (
+            Instant,
+            morino_domain::session::subagents::observation::ObservationInspectRequest,
+            Completion,
+        ),
+    >,
     startup_deadline: Instant,
     canonical_workspace: PathBuf,
     request: AgentLaunchRequest,
@@ -781,7 +826,7 @@ struct Worker {
     codex_home: Option<String>,
     hydrate_seen: HashSet<String>,
     catalog_only: bool,
-    deferred_frames: VecDeque<Value>,
+    deferred_frames: VecDeque<(Value, usize)>,
     deferred_bytes: usize,
     initialized: bool,
     pending: HashMap<String, Pending>,
@@ -913,6 +958,21 @@ impl Worker {
                     Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
                 }
             }
+            if !self.catalog_only
+                && self.projection.is_some()
+                && self.physical.stop.lock_or_recover().is_none()
+                && self.transport_closed.is_none()
+            {
+                for _ in 0..16 {
+                    match self.subagent_commands.try_recv() {
+                        Ok(cmd) => {
+                            commands_processed += 1;
+                            self.subagent_command(cmd)?;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
             if self.catalog_only
                 && self.initialized
                 && let Ok(request) = self.catalog_requests.try_recv()
@@ -926,6 +986,7 @@ impl Worker {
                 );
             }
             let now = Instant::now();
+            self.expire_subagent_requests(now);
             if self
                 .catalog_pending
                 .values()
@@ -994,6 +1055,8 @@ impl Worker {
                 .catalog_pending
                 .values()
                 .map(|(deadline, _)| *deadline)
+                .chain(self.pending_subagent_refresh.values().map(|(deadline, _)| *deadline))
+                .chain(self.pending_subagent_inspect.values().map(|(deadline, _, _)| *deadline))
                 .chain(self.skills_refresh.as_ref().map(|(_, deadline)| *deadline))
                 .chain(self.startup.is_some().then_some(self.startup_deadline))
                 .chain(self.closing_at)
@@ -1116,11 +1179,17 @@ impl Worker {
         let size = serde_json::to_vec(&frame)
             .map_err(|error| error.to_string())?
             .len();
-        if self.deferred_frames.len() >= 256 || self.deferred_bytes + size > MAX_HISTORY {
-            return Err("Codex deferred notification capacity exceeded".into());
+        if size > MAX_HISTORY {
+            return Ok(());
         }
-        self.deferred_bytes += size;
-        self.deferred_frames.push_back(frame);
+        while self.deferred_frames.len() >= 256 || self.deferred_bytes.saturating_add(size) > MAX_HISTORY {
+            let Some((_, old_size)) = self.deferred_frames.pop_front() else {
+                break;
+            };
+            self.deferred_bytes = self.deferred_bytes.saturating_sub(old_size);
+        }
+        self.deferred_bytes = self.deferred_bytes.saturating_add(size);
+        self.deferred_frames.push_back((frame, size));
         Ok(())
     }
     fn frame(&mut self, frame: Value) -> Result<(), String> {
@@ -1350,6 +1419,39 @@ impl Worker {
                     self.skills_refresh = Some((id, Instant::now() + BACKGROUND_REQUEST_TIMEOUT));
                 }
                 return Ok(());
+            }
+            if let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) {
+                let notif_thread_id = frame["params"]["threadId"]
+                    .as_str()
+                    .or_else(|| frame["params"]["thread"]["id"].as_str());
+                if let Some(tid) = notif_thread_id
+                    && tid != owner
+                    && (self.subagents.is_tracked(tid)
+                        || (method == "thread/started"
+                            && self
+                                .subagents
+                                .owns_child_thread_start(&owner, &frame["params"])))
+                {
+                    if self
+                        .subagents
+                        .on_child_notification(&owner, method, &frame["params"])
+                    {
+                        self.emit_subagent_snapshot(
+                            morino_domain::session::subagents::observation::ObservationFreshness::Live,
+                        );
+                    }
+                    return Ok(());
+                }
+                if notif_thread_id == Some(owner.as_str())
+                    && matches!(method, "item/started" | "item/completed")
+                    && self
+                        .subagents
+                        .on_parent_item(&owner, &frame["params"]["item"])
+                {
+                    self.emit_subagent_snapshot(
+                        morino_domain::session::subagents::observation::ObservationFreshness::Live,
+                    );
+                }
             }
             if let Some(projection) = &mut self.projection {
                 let events = projection.notification(method, &frame["params"])?;
@@ -1622,6 +1724,64 @@ impl Worker {
             let _ = reply.send(result);
             return Ok(());
         }
+        if let Some((_, completion)) = self.pending_subagent_refresh.remove(id) {
+            if let Some(error) = frame.get("error") {
+                completion.finish(Err(error["message"]
+                    .as_str()
+                    .unwrap_or("Codex subagent refresh refused")
+                    .to_owned()));
+            } else if let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) {
+                if let Some(data) = frame["result"]["data"].as_array() {
+                    let changed = self.subagents.merge_thread_list(&owner, data);
+                    if changed || self.subagents.observed() {
+                        self.emit_subagent_snapshot(
+                            morino_domain::session::subagents::observation::ObservationFreshness::Live,
+                        );
+                    }
+                }
+                completion.finish(Ok(ResponsePayload::Ack));
+            } else {
+                completion.finish(Err("Codex session is not initialized".into()));
+            }
+            return Ok(());
+        }
+        if let Some((_, request, completion)) = self.pending_subagent_inspect.remove(id) {
+            if let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) {
+                let epoch = crate::subagents::epoch(&owner, self.emitter.generation());
+                let inspection = if let Some(error) = frame.get("error") {
+                    self.subagents.inspect_not_found(
+                        &request,
+                        &owner,
+                        &epoch,
+                        self.subagent_revision,
+                        error["message"]
+                            .as_str()
+                            .unwrap_or("Codex subagent thread could not be read"),
+                    )
+                } else {
+                    self.subagents.inspect_from_thread_read(
+                        &request,
+                        &owner,
+                        &epoch,
+                        self.subagent_revision,
+                        &frame["result"]["thread"],
+                    )
+                };
+                let _ = self.emitter.event(AgentEvent::Session(
+                    SessionEvent::Subagents(
+                        morino_domain::session::subagents::SubagentEvent::Observation(
+                            morino_domain::session::subagents::observation::ObservationEvent::Inspection(
+                                Some(Box::new(inspection)),
+                            ),
+                        ),
+                    ),
+                ));
+                completion.finish(Ok(ResponsePayload::Ack));
+            } else {
+                completion.finish(Err("Codex session is not initialized".into()));
+            }
+            return Ok(());
+        }
         if self
             .skills_refresh
             .as_ref()
@@ -1659,7 +1819,14 @@ impl Worker {
             if pending.completion.operation == SessionOperation::DiscoverCommands
                 && error["code"].as_i64() == Some(-32601)
             {
-                Ok(ResponsePayload::Commands(Ok(CommandInventory::default())))
+                Ok(ResponsePayload::Commands(Ok(CommandInventory {
+                    subagents: morino_agent_protocol::SubagentCapabilities {
+                        refresh: true,
+                        inspect: true,
+                        steer: false,
+                    },
+                    ..CommandInventory::default()
+                })))
             } else {
                 if pending.completion.operation == SessionOperation::Prompt
                     && !self.first_prompt_accepted
@@ -1698,7 +1865,7 @@ impl Worker {
                         .completion
                         .finish(Ok(ResponsePayload::Prompt { queued: false }));
                     self.first_prompt_accepted = true;
-                    while let Some(notification) = self.deferred_frames.pop_front() {
+                    while let Some((notification, _)) = self.deferred_frames.pop_front() {
                         self.frame(notification)?;
                     }
                     self.deferred_bytes = 0;
@@ -1798,7 +1965,7 @@ impl Worker {
     fn finish_startup(&mut self) -> Result<(), String> {
         let startup = self.startup.take();
         let result = (|| {
-            while let Some(notification) = self.deferred_frames.pop_front() {
+            while let Some((notification, _)) = self.deferred_frames.pop_front() {
                 if self
                     .projection
                     .as_ref()
@@ -1887,7 +2054,11 @@ impl Worker {
         let inventory = CommandInventory {
             revision: Some(self.commands_revision),
             commands,
-            subagents: Default::default(),
+            subagents: morino_agent_protocol::SubagentCapabilities {
+                refresh: true,
+                inspect: true,
+                steer: false,
+            },
         }
         .normalized()?;
         self.skills = paths;
@@ -2019,6 +2190,119 @@ impl Worker {
         self.session_events(vec![SessionEvent::ExtensionRequestResolved {
             id: approval.token,
         }])
+    }
+    fn emit_subagent_snapshot(
+        &mut self,
+        freshness: morino_domain::session::subagents::observation::ObservationFreshness,
+    ) {
+        let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) else {
+            return;
+        };
+        let next_rev = self.subagent_revision.saturating_add(1);
+        let epoch = crate::subagents::epoch(&owner, self.emitter.generation());
+        if let Some(snapshot) = self.subagents.snapshot(&owner, &epoch, next_rev, freshness) {
+            self.subagent_revision = next_rev;
+            let _ = self.emitter.event(AgentEvent::Session(
+                SessionEvent::Subagents(
+                    morino_domain::session::subagents::SubagentEvent::Observation(
+                        morino_domain::session::subagents::observation::ObservationEvent::Snapshot(
+                            Some(snapshot),
+                        ),
+                    ),
+                ),
+            ));
+        }
+    }
+    fn expire_subagent_requests(&mut self, now: Instant) {
+        let expired_refresh: Vec<String> = self
+            .pending_subagent_refresh
+            .iter()
+            .filter_map(|(id, (deadline, _))| (now >= *deadline).then(|| id.clone()))
+            .collect();
+        for id in expired_refresh {
+            if let Some((_, completion)) = self.pending_subagent_refresh.remove(&id) {
+                completion.finish(Err("Codex subagent refresh timed out".into()));
+            }
+        }
+        let expired_inspect: Vec<String> = self
+            .pending_subagent_inspect
+            .iter()
+            .filter_map(|(id, (deadline, _, _))| (now >= *deadline).then(|| id.clone()))
+            .collect();
+        for id in expired_inspect {
+            if let Some((_, request, completion)) = self.pending_subagent_inspect.remove(&id) {
+                if let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) {
+                    let epoch = crate::subagents::epoch(&owner, self.emitter.generation());
+                    let inspection = self.subagents.inspect_not_found(
+                        &request,
+                        &owner,
+                        &epoch,
+                        self.subagent_revision,
+                        "Codex subagent inspection timed out",
+                    );
+                    let _ = self.emitter.event(AgentEvent::Session(
+                        SessionEvent::Subagents(
+                            morino_domain::session::subagents::SubagentEvent::Observation(
+                                morino_domain::session::subagents::observation::ObservationEvent::Inspection(
+                                    Some(Box::new(inspection)),
+                                ),
+                            ),
+                        ),
+                    ));
+                }
+                completion.finish(Err("Codex subagent inspection timed out".into()));
+            }
+        }
+    }
+    fn subagent_command(&mut self, cmd: super::SubagentCommand) -> Result<(), String> {
+        let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) else {
+            let completion = match cmd {
+                super::SubagentCommand::Refresh { completion }
+                | super::SubagentCommand::Inspect { completion, .. } => completion,
+            };
+            completion.finish(Err("Codex session is not initialized".into()));
+            return Ok(());
+        };
+        let id = format!("subagent-{}", self.next);
+        self.next += 1;
+        let deadline = Instant::now() + BACKGROUND_REQUEST_TIMEOUT;
+        match cmd {
+            super::SubagentCommand::Refresh { completion } => {
+                self.queue(json!({
+                    "id": id,
+                    "method": "thread/list",
+                    "params": {
+                        "ancestorThreadId": owner,
+                        "sourceKinds": [
+                            "subAgent",
+                            "subAgentReview",
+                            "subAgentCompact",
+                            "subAgentThreadSpawn",
+                            "subAgentOther"
+                        ],
+                        "limit": 64
+                    }
+                }))?;
+                self.pending_subagent_refresh
+                    .insert(id, (deadline, completion));
+            }
+            super::SubagentCommand::Inspect {
+                request,
+                completion,
+            } => {
+                self.queue(json!({
+                    "id": id,
+                    "method": "thread/read",
+                    "params": {
+                        "threadId": request.target.identity.run_id,
+                        "includeTurns": true
+                    }
+                }))?;
+                self.pending_subagent_inspect
+                    .insert(id, (deadline, request, completion));
+            }
+        }
+        Ok(())
     }
     fn command(&mut self, command: Command) -> Result<(), String> {
         if self.catalog_only {

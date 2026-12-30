@@ -389,9 +389,18 @@ impl Tracker {
                 let Some(tool_use_id) = token(&raw["tool_use_id"]) else {
                     return false;
                 };
-                let index = self.start(tool_use_id, raw);
+                let task_id = token(&raw["task_id"]);
+                let index = task_id
+                    .and_then(|id| self.index_of_agent(id))
+                    .or_else(|| self.index_of_tool(tool_use_id))
+                    .unwrap_or_else(|| self.start(tool_use_id, raw));
                 let run = &mut self.runs[index];
-                run.agent_id = token(&raw["task_id"]).map(str::to_owned);
+                if run.tool_use_id.is_none() {
+                    run.tool_use_id = Some(tool_use_id.to_owned());
+                }
+                if let Some(id) = task_id {
+                    run.agent_id = Some(id.to_owned());
+                }
                 run.agent_type = token(&raw["subagent_type"])
                     .map(str::to_owned)
                     .or(run.agent_type.take());
@@ -678,12 +687,17 @@ impl Tracker {
         self.revision = self.revision.saturating_add(1);
         let mut omitted = self.spawned.saturating_sub(self.runs.len() as u64);
         let mut views: Vec<RunView> = Vec::new();
+        let mut seen_run_ids = std::collections::HashSet::new();
         for run in &self.runs {
             if views.len() >= MAX_RUNS || run.depth > MAX_DEPTH {
                 omitted = omitted.saturating_add(1);
                 continue;
             }
-            views.push(run.view());
+            let view = run.view();
+            if !seen_run_ids.insert(view.run_id.clone()) {
+                continue;
+            }
+            views.push(view);
         }
         let by_tool: HashMap<String, String> = views
             .iter()
@@ -1557,5 +1571,167 @@ mod tests {
         assert_eq!(snapshot.revision, 1);
         let bumped = tracker.publish().expect("snapshot");
         assert_eq!(bumped.revision, 2);
+    }
+
+    #[test]
+    fn duplicate_task_id_across_tool_use_ids_does_not_duplicate_nodes() {
+        let mut tracker = tracker();
+        tracker.on_frame(&started("tool_a", "agent_b", 3));
+        tracker.on_frame(&started("tool_c", "agent_b", 3));
+        let snapshot = tracker.publish().expect("snapshot");
+        assert_eq!(snapshot.roots.len(), 1);
+        assert_eq!(snapshot.roots[0].identity.run_id, "agent_b");
+    }
+
+    #[test]
+    fn formal_oracle_verifies_randomized_claude_tracker_traces() {
+        use morino_agent_protocol::verify::{SubagentTraceOracle, run_stateful_model};
+        use morino_domain::session::subagents::observation::ObservationEvent;
+
+        #[derive(Clone, Debug, PartialEq)]
+        enum FrameOp {
+            TaskStarted { tool: u8, agent: u8, depth: u64, bg: bool },
+            TaskProgress { tool: u8, agent: u8, uses: u64 },
+            TaskUpdated { tool: u8, agent: u8, status: &'static str },
+            TaskNotification { tool: u8, agent: u8, status: &'static str },
+            ResultSpawned { spawned: u64 },
+            AssistantToolUse { tool: u8, parent: Option<u8> },
+            UserToolResult { tool: u8, is_error: bool },
+            ToggleSteering { steer: bool },
+        }
+
+        const TOOLS: [&str; 3] = ["tool_a", "tool_b", "tool_c"];
+        const AGENTS: [&str; 3] = ["agent_a", "agent_b", "agent_c"];
+        const STATUSES: [&str; 4] = ["running", "completed", "failed", "stopped"];
+
+        let result = run_stateful_model(
+            0..64,
+            50,
+            |rng, _| match rng.gen_range(8) {
+                0 => FrameOp::TaskStarted {
+                    tool: rng.gen_range(3) as u8,
+                    agent: rng.gen_range(3) as u8,
+                    depth: (rng.gen_range(3) + 1) as u64,
+                    bg: rng.gen_bool(),
+                },
+                1 => FrameOp::TaskProgress {
+                    tool: rng.gen_range(3) as u8,
+                    agent: rng.gen_range(3) as u8,
+                    uses: rng.gen_range(10) as u64,
+                },
+                2 => FrameOp::TaskUpdated {
+                    tool: rng.gen_range(3) as u8,
+                    agent: rng.gen_range(3) as u8,
+                    status: STATUSES[rng.gen_range(STATUSES.len())],
+                },
+                3 => FrameOp::TaskNotification {
+                    tool: rng.gen_range(3) as u8,
+                    agent: rng.gen_range(3) as u8,
+                    status: STATUSES[rng.gen_range(STATUSES.len())],
+                },
+                4 => FrameOp::ResultSpawned {
+                    spawned: rng.gen_range(6) as u64,
+                },
+                5 => FrameOp::AssistantToolUse {
+                    tool: rng.gen_range(3) as u8,
+                    parent: rng.gen_bool().then_some(rng.gen_range(3) as u8),
+                },
+                6 => FrameOp::UserToolResult {
+                    tool: rng.gen_range(3) as u8,
+                    is_error: rng.gen_bool(),
+                },
+                _ => FrameOp::ToggleSteering {
+                    steer: rng.gen_bool(),
+                },
+            },
+            |ops| {
+                let mut tracker = tracker();
+                let mut oracle = SubagentTraceOracle::new(crate::capabilities());
+                for op in ops {
+                    let changed = match *op {
+                        FrameOp::TaskStarted {
+                            tool,
+                            agent,
+                            depth,
+                            bg,
+                        } => tracker.on_frame(&json!({
+                            "type": "system",
+                            "subtype": "task_started",
+                            "tool_use_id": TOOLS[tool as usize],
+                            "task_id": AGENTS[agent as usize],
+                            "subagent_type": "Explore",
+                            "description": "probe",
+                            "spawn_depth": depth,
+                            "is_backgrounded": bg
+                        })),
+                        FrameOp::TaskProgress { tool, agent, uses } => tracker.on_frame(&json!({
+                            "type": "system",
+                            "subtype": "task_progress",
+                            "tool_use_id": TOOLS[tool as usize],
+                            "task_id": AGENTS[agent as usize],
+                            "last_tool_name": "Bash",
+                            "usage": {"tool_uses": uses, "total_tokens": uses * 10}
+                        })),
+                        FrameOp::TaskUpdated {
+                            tool,
+                            agent,
+                            status,
+                        } => tracker.on_frame(&json!({
+                            "type": "system",
+                            "subtype": "task_updated",
+                            "tool_use_id": TOOLS[tool as usize],
+                            "task_id": AGENTS[agent as usize],
+                            "patch": {"status": status}
+                        })),
+                        FrameOp::TaskNotification {
+                            tool,
+                            agent,
+                            status,
+                        } => tracker.on_frame(&json!({
+                            "type": "system",
+                            "subtype": "task_notification",
+                            "tool_use_id": TOOLS[tool as usize],
+                            "task_id": AGENTS[agent as usize],
+                            "status": status,
+                            "summary": "done"
+                        })),
+                        FrameOp::ResultSpawned { spawned } => tracker.on_frame(&json!({
+                            "type": "result",
+                            "subagent_stats": {"spawned": spawned}
+                        })),
+                        FrameOp::AssistantToolUse { tool, parent } => {
+                            let parent_value = parent
+                                .map(|idx| json!(TOOLS[idx as usize]))
+                                .unwrap_or(Value::Null);
+                            tracker.on_frame(&json!({
+                                "type": "assistant",
+                                "parent_tool_use_id": parent_value,
+                                "message": {"role": "assistant", "content": [
+                                    {"type": "tool_use", "id": TOOLS[tool as usize], "name": "Agent", "input": {"description": "d"}}
+                                ]}
+                            }))
+                        }
+                        FrameOp::UserToolResult { tool, is_error } => tracker.on_frame(&json!({
+                            "type": "user",
+                            "parent_tool_use_id": null,
+                            "message": {"role": "user", "content": [
+                                {"type": "tool_result", "tool_use_id": TOOLS[tool as usize], "is_error": is_error, "content": "res"}
+                            ]}
+                        })),
+                        FrameOp::ToggleSteering { steer } => {
+                            tracker.set_steering(steer);
+                            true
+                        }
+                    };
+                    if changed && let Some(snapshot) = tracker.publish() {
+                        oracle
+                            .record_observation(&ObservationEvent::Snapshot(Some(snapshot)))
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(64), "claude tracker trace violation: {result:?}");
     }
 }

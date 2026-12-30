@@ -6,6 +6,7 @@ use std::{
 
 use agent_client_protocol::{
     AcpAgentConfig,
+    schema::ProtocolVersion,
     v1::schema::{self, ImageContent, SessionConfigOption, StopReason},
 };
 use morino_agent_protocol::{
@@ -14,7 +15,8 @@ use morino_agent_protocol::{
     AgentStatus, AgentStopOutcome, AgentWake, Capability, ClearedQueue, ExtensionReply,
     HistoryAnchor, ModelIdentity, NativeSessionIdentity, PromptDelivery, QueueCustody,
     QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy, Receipt, ResponsePayload, Selection,
-    SessionIntent, SessionOperation, SessionRecoverySupport, SessionSelection, ThinkingLevel,
+    SessionIntent, SessionOperation, SessionRecoverySupport, SessionSelection, SubagentAction,
+    SubagentCapabilities, SubagentObserver, ThinkingLevel,
     observation::{ObservationOrigin, ObservationProducer},
     process_host::ProcessHost,
 };
@@ -28,6 +30,10 @@ use morino_domain::{
         prompt::CommandTarget,
         queue::{QueuePauseReason, QueueState},
         settings::SessionOptionChange,
+        subagents::{
+            SubagentEvent, SubagentInspectionRequest,
+            observation::{ObservationEvent, ObservationFreshness},
+        },
         usage::UsageSnapshot,
     },
 };
@@ -111,6 +117,9 @@ struct Run {
     custody: usize,
     drained_after_join: bool,
     published_queue_state: Option<QueueState>,
+    subagent_revision: u64,
+    subagent_observed: bool,
+    product_key: String,
 }
 
 /// Explicit turn cancellation state, kept distinct from local Abort command acceptance.
@@ -171,6 +180,45 @@ impl Run {
             observation: self.producer.observe(ObservationOrigin::Output),
             kind,
         });
+    }
+    fn subagent_capabilities(&self) -> SubagentCapabilities {
+        if self.stream.protocol_version() == ProtocolVersion::V2 {
+            SubagentCapabilities {
+                refresh: true,
+                inspect: true,
+                steer: false,
+            }
+        } else {
+            SubagentCapabilities::default()
+        }
+    }
+    fn subagent_epoch(&self) -> String {
+        crate::v2::subagents::subagent_epoch(&self.native.session_id.0, self.generation)
+    }
+    fn emit_subagents_snapshot(&mut self, freshness: ObservationFreshness) {
+        let next_rev = self.subagent_revision.saturating_add(1);
+        let epoch = self.subagent_epoch();
+        let snapshot = self
+            .stream
+            .subagents_tracker()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .snapshot(
+                &self.product_key,
+                &self.native.session_id.0,
+                &epoch,
+                next_rev,
+                freshness,
+            );
+        if let Some(snapshot) = snapshot {
+            self.subagent_revision = next_rev;
+            self.subagent_observed = true;
+            if self.queue.len() + 2 <= CAPACITY {
+                self.emit(AgentEvent::Session(SessionEvent::Subagents(
+                    SubagentEvent::Observation(ObservationEvent::Snapshot(Some(snapshot))),
+                )));
+            }
+        }
     }
     fn launch_step_is_permission(&self, step: &LaunchStep) -> bool {
         let LaunchStep::Option(change) = step else {
@@ -547,7 +595,9 @@ impl Run {
                         let _ = self.stream.set_auto_approve(auto_after);
                     }
                     if command_revision != self.controls.commands().revision {
-                        self.emit(AgentEvent::CommandsChanged(self.controls.commands()));
+                        let mut inventory = self.controls.commands();
+                        inventory.subagents = self.subagent_capabilities();
+                        self.emit(AgentEvent::CommandsChanged(inventory));
                         if let Some(detail) = self.controls.command_error().map(str::to_owned) {
                             self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
                                 code: "acp_command_inventory_refused".into(),
@@ -790,6 +840,9 @@ impl Run {
                 StreamEvent::Source(Event::ForeignSession { .. }) => {
                     self.emit(AgentEvent::ForeignSession)
                 }
+                StreamEvent::Source(Event::SubagentsChanged) => {
+                    self.emit_subagents_snapshot(ObservationFreshness::Live);
+                }
                 StreamEvent::Source(Event::PermissionDenied { .. }) => {
                     self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
                         code: "acp_permission_denied".into(),
@@ -862,6 +915,9 @@ impl Run {
                         }));
                     }
                     if let Some(code) = self.stream.physical_exit() {
+                        if self.subagent_observed {
+                            self.emit_subagents_snapshot(ObservationFreshness::Disconnected);
+                        }
                         self.exited = true;
                         self.emit(AgentEvent::Exited { code });
                     }
@@ -1376,6 +1432,9 @@ impl SessionHost {
             custody: 0,
             drained_after_join: false,
             published_queue_state: None,
+            subagent_revision: 0,
+            subagent_observed: false,
+            product_key: self.catalog.product_key().to_owned(),
         };
         run.finish_launch()?;
         Ok(PreparedAcp { run })
@@ -1769,7 +1828,8 @@ impl AgentRuntimeHost for SessionHost {
                 ResponsePayload::ThinkingLevels(Ok(run.controls.levels()))
             }
             SessionIntent::DiscoverCommands => {
-                let commands = run.controls.commands();
+                let mut commands = run.controls.commands();
+                commands.subagents = run.subagent_capabilities();
                 if commands.revision.is_none() {
                     run.emit(AgentEvent::Response(Box::new(AgentResponse {
                         id: Some(receipt.0.clone()),
@@ -1914,6 +1974,9 @@ impl AgentRuntimeHost for SessionHost {
     fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
         Some(self)
     }
+    fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
+        Some(self)
+    }
 
     fn extension_response_typed(
         &mut self,
@@ -2030,6 +2093,126 @@ impl AgentRuntimeHost for SessionHost {
                 events
             })
             .unwrap_or_default()
+    }
+}
+
+impl SubagentObserver for SessionHost {
+    fn validate(
+        &mut self,
+        session: &SessionId,
+        action: &SubagentAction,
+    ) -> Result<(), AgentCommandError> {
+        let run = self
+            .run
+            .as_ref()
+            .filter(|run| &run.local == session && !run.stopping && !run.exited)
+            .ok_or_else(|| AgentCommandError::NotRunning {
+                session_id: session.clone(),
+            })?;
+        let caps = run.subagent_capabilities();
+        match action {
+            SubagentAction::Refresh => {
+                if !caps.refresh {
+                    return Err(AgentCommandError::Unsupported {
+                        capability: Capability::SubagentControl,
+                    });
+                }
+                Ok(())
+            }
+            SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
+                if !caps.inspect {
+                    return Err(AgentCommandError::Unsupported {
+                        capability: Capability::SubagentControl,
+                    });
+                }
+                if request.limit == 0 || request.limit > crate::v2::subagents::MAX_MESSAGES {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                if request.target.identity.owner_session_uuid != run.native.session_id.0
+                    || request.target.identity.provider_id != run.product_key
+                    || request.target.epoch != run.subagent_epoch()
+                {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                Ok(())
+            }
+            SubagentAction::Steer(_) => Err(AgentCommandError::Unsupported {
+                capability: Capability::SubagentControl,
+            }),
+        }
+    }
+
+    fn discover(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        let run = self
+            .run
+            .as_mut()
+            .filter(|run| &run.local == session && !run.stopping && !run.exited)
+            .ok_or_else(|| AgentCommandError::NotRunning {
+                session_id: session.clone(),
+            })?;
+        if run.queue.len() + 2 > CAPACITY {
+            return Err(AgentCommandError::Backpressure {
+                session_id: session.clone(),
+                capacity: CAPACITY,
+            });
+        }
+        let mut inventory = run.controls.commands();
+        inventory.subagents = run.subagent_capabilities();
+        run.receipt += 1;
+        let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));
+        run.response(
+            &receipt,
+            SessionOperation::DiscoverCommands,
+            ResponsePayload::Commands(Ok(inventory)),
+        );
+        self.announce();
+        Ok(receipt)
+    }
+
+    fn refresh(&mut self, session: &SessionId) -> Result<Receipt, AgentCommandError> {
+        self.validate(session, &SubagentAction::Refresh)?;
+        let run = self.run.as_mut().expect("validated running session");
+        run.drain();
+        run.emit_subagents_snapshot(ObservationFreshness::Live);
+        run.receipt += 1;
+        let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));
+        self.announce();
+        Ok(receipt)
+    }
+
+    fn inspect(
+        &mut self,
+        session: &SessionId,
+        request: SubagentInspectionRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        self.validate(session, &SubagentAction::Inspect(request.clone()))?;
+        let SubagentInspectionRequest::Observation(request) = request;
+        let run = self.run.as_mut().expect("validated running session");
+        let epoch = run.subagent_epoch();
+        let revision = run.subagent_revision;
+        let inspection = run
+            .stream
+            .subagents_tracker()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .inspect(&request, &run.product_key, &run.native.session_id.0, &epoch, revision);
+        run.emit(AgentEvent::Session(SessionEvent::Subagents(
+            SubagentEvent::Observation(ObservationEvent::Inspection(Some(Box::new(inspection)))),
+        )));
+        run.receipt += 1;
+        let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));
+        self.announce();
+        Ok(receipt)
+    }
+
+    fn steer(
+        &mut self,
+        _session: &SessionId,
+        _request: morino_domain::session::subagents::observation::ObservationSteerRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        Err(AgentCommandError::Unsupported {
+            capability: Capability::SubagentControl,
+        })
     }
 }
 

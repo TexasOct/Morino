@@ -216,7 +216,9 @@ pub(super) fn host_phase_label(
     snapshot: &Snapshot,
 ) -> String {
     let observation_unavailable = daemon.connected
-        && matches!(snapshot.status, Status::ObservationUnavailable)
+        && (matches!(snapshot.status, Status::ObservationUnavailable)
+            || (matches!(snapshot.status, Status::OpeningWorkspace)
+                && snapshot.service.is_none()))
         && snapshot.selected.as_ref().is_some_and(|key| {
             daemon
                 .service

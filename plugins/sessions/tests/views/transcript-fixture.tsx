@@ -2,8 +2,13 @@ import { mount, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { setSessionsBridgeAdapter, useSessionSnapshot } from "../../views/state/store";
+import { ImageLightbox } from "../../views/transcript/ImageLightbox";
 import { TranscriptView } from "../../views/transcript/TranscriptView";
 import { createMockSessions, TEST_SESSION_KEY } from "./harness";
+
+const TINY_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const splitPanes = signal(false);
 
 const lastNavAction = signal("none");
 const mock = createMockSessions();
@@ -98,6 +103,20 @@ mock.setSession({
             name: "notes.md",
             text: "# Architecture notes\nKeep attachments compact.",
           },
+        },
+        {
+          key: "1:1:none:0:2",
+          presentation: "body",
+          streaming: false,
+          label: "diagram.png",
+          text: "",
+          kind: "plain",
+          codeLanguage: null,
+          formatted: null,
+          hasImage: true,
+          imageLabel: "diagram.png",
+          imageMime: "image/png",
+          file: null,
         },
       ],
       children: [],
@@ -419,6 +438,7 @@ mock.setSession({
 });
 
 const host = mock.createHost();
+mock.setImage("1:1:none:0:2", TINY_PNG);
 
 function addOverflowRows() {
   const fillers = Array.from({ length: 45 }, (_, idx) => ({
@@ -535,8 +555,19 @@ function TranscriptFixture() {
         <BaseButton testID="transcript-toggle-detach" onPress={() => setDetached(true)}>
           <Text>Detach</Text>
         </BaseButton>
+        <BaseButton testID="transcript-toggle-split" onPress={() => splitPanes.update((v) => !v)}>
+          <Text>Split</Text>
+        </BaseButton>
       </View>
-      <TranscriptView snapshot={snapshot} host={host} />
+      <View class="flex-1 flex-row min-w-0 min-h-0">
+        <TranscriptView snapshot={snapshot} host={host} />
+        <If when={splitPanes()}>
+          <View class="flex-1 min-w-0 min-h-0 border-l border-border/40">
+            <TranscriptView snapshot={snapshot} host={host} />
+          </View>
+        </If>
+      </View>
+      <ImageLightbox host={host} />
     </View>
   );
 }

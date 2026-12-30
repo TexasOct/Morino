@@ -43,7 +43,7 @@ export {
 } from "morino-ui-kit/native";
 export { Collapsible, type CollapsibleProps } from "./Collapsible";
 export { ColorPicker, ColorSwatch, type HostColorPickerProps } from "./ColorPicker";
-export { Dialog, registerModalOcclusionHandler } from "./Dialog";
+export { Dialog, registerModalOcclusionHandler, useModalOcclusion } from "./Dialog";
 export { SegmentedControl, type SegmentedControlProps, type SegmentedItem } from "./SegmentedControl";
 export { Select } from "./Select";
 export { createSheetTransition, type SheetTransition } from "./sheet";

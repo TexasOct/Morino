@@ -112,10 +112,21 @@ export function resolvePanelHostState(
   }
 
   if (host) {
+    const selectedOfflineMismatch =
+      Boolean(wsKey) &&
+      wsKey === snap.selectedWorkspaceKey &&
+      host.connected &&
+      !snap.connected;
     return {
       hostKey: host.key,
       hostLabel: host.hostname || host.label || host.key,
-      phase: normalizePillPhase(host.phase, host.connected, host.connecting),
+      phase: selectedOfflineMismatch
+        ? normalizePillPhase(
+            snap.linkPhase,
+            snap.connected,
+            snap.linkPhase === "connecting",
+          )
+        : normalizePillPhase(host.phase, host.connected, host.connecting),
     };
   }
 

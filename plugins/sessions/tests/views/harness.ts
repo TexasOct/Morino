@@ -11,6 +11,7 @@ import {
   type SessionReaderHandle,
   type SessionsBridgeAdapter,
   type SessionTranscriptDeltaDto,
+  type SubagentHeaderSummaryDto,
   type TranscriptRowDto,
   type VcsSummaryDto,
   type WorkspaceSessionsSnapshotDto,
@@ -37,9 +38,11 @@ export interface MockSessionsController {
   setWorkspace(next: WorkspaceSessionsSnapshotDto): void;
   setSession(next: SessionConversationSnapshotDto): void;
   setHeader(next: VcsSummaryDto | null): void;
+  setSubagents(next: SubagentHeaderSummaryDto | null): void;
   setDraft(next: DraftEmptySnapshotDto): void;
   setImage(sectionKey: string, uri: string): void;
   setLocale(next: string): void;
+  setLinkState(connected: boolean, phase: "connected" | "connecting" | "reconnecting" | "syncing" | "disconnected"): void;
   createHost(): HostContext;
   createPanelContext(): PanelRenderContext;
 }
@@ -63,6 +66,8 @@ const COMMON_ZH: Record<string, string> = {
 export function createMockSessions(initialLocale = "en-US"): MockSessionsController {
   const rev = signal(1);
   const localeSig = signal(initialLocale);
+  const connectedSig = signal(true);
+  const linkPhaseSig = signal<"connected" | "connecting" | "reconnecting" | "syncing" | "disconnected">("connected");
   let ws = emptyWorkspaceSessionsSnapshot();
   let session = emptySessionSnapshot(TEST_SESSION_KEY);
   let header: VcsSummaryDto | null = {
@@ -70,6 +75,7 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     worktree: "feature-tsx",
     linkedWorktree: true,
   };
+  let subagents: SubagentHeaderSummaryDto | null = null;
   let draft = emptyDraftSnapshot(TEST_WS_KEY);
   const images = new Map<string, string>();
   const commands: SessionBridgeCommand[] = [];
@@ -145,6 +151,7 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     setReadingVisible: () => true,
     workspaceSnapshot: () => ws,
     sessionHeader: () => header,
+    sessionSubagents: () => subagents,
     openSession: (): SessionReaderHandle => {
       let lastRows: TranscriptRowDto[] | null = null;
       let lastRev = 0;
@@ -261,8 +268,8 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
       refresh: async () => true,
     },
     daemon: {
-      connected: () => true,
-      linkPhase: () => "connected",
+      connected: () => connectedSig(),
+      linkPhase: () => linkPhaseSig(),
       copyText: (text) => {
         copied.push(text);
         return true;
@@ -371,6 +378,10 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
       header = next;
       bump();
     },
+    setSubagents: (next) => {
+      subagents = next;
+      bump();
+    },
     setDraft: (next) => {
       draft = next;
       bump();
@@ -381,6 +392,10 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     },
     setLocale: (next) => {
       localeSig.set(next);
+    },
+    setLinkState: (connected, phase) => {
+      connectedSig.set(connected);
+      linkPhaseSig.set(phase);
     },
     createHost,
     createPanelContext,

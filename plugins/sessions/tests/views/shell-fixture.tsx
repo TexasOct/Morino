@@ -140,6 +140,86 @@ function ShellFixture() {
         >
           <Text>Open Rename</Text>
         </BaseButton>
+        <BaseButton
+          testID="shell-subagents-running"
+          onPress={() =>
+            mock.setSubagents({
+              totalCount: 2,
+              runningCount: 1,
+              failedCount: 0,
+              attentionCount: 0,
+              status: "running",
+              connected: true,
+              omittedCount: 1,
+              error: null,
+              items: [
+                {
+                  key: "root-1",
+                  label: "Protocol Researcher",
+                  state: "running",
+                  stateLabel: "Running",
+                  kindLabel: "Agent",
+                  depth: 0,
+                  currentTool: "read",
+                  turnCount: 2,
+                  toolCount: 3,
+                  elapsedText: null,
+                  freshness: "live",
+                },
+                {
+                  key: "child-2",
+                  label: "Schema Helper",
+                  state: "complete",
+                  stateLabel: "Complete",
+                  kindLabel: "Agent",
+                  depth: 1,
+                  currentTool: null,
+                  turnCount: 1,
+                  toolCount: 1,
+                  elapsedText: "4s",
+                  freshness: "live",
+                },
+              ],
+            })
+          }
+        >
+          <Text>Subagents Running</Text>
+        </BaseButton>
+        <BaseButton
+          testID="shell-subagents-done"
+          onPress={() =>
+            mock.setSubagents({
+              totalCount: 1,
+              runningCount: 0,
+              failedCount: 0,
+              attentionCount: 0,
+              status: "done",
+              connected: false,
+              omittedCount: 0,
+              error: null,
+              items: [
+                {
+                  key: "root-1",
+                  label: "Protocol Researcher",
+                  state: "complete",
+                  stateLabel: "Complete",
+                  kindLabel: "Agent",
+                  depth: 0,
+                  currentTool: null,
+                  turnCount: 2,
+                  toolCount: 4,
+                  elapsedText: "9s",
+                  freshness: "disconnected",
+                },
+              ],
+            })
+          }
+        >
+          <Text>Subagents Done</Text>
+        </BaseButton>
+        <BaseButton testID="shell-subagents-none" onPress={() => mock.setSubagents(null)}>
+          <Text>Subagents None</Text>
+        </BaseButton>
         <Text testID="shell-last-cmd">{lastCmd()}</Text>
         <Text testID="shell-visual-check">{visualCheckSummary()}</Text>
       </View>

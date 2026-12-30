@@ -39,6 +39,56 @@ pub struct VcsSummaryDto {
     pub linked_worktree: bool,
 }
 
+/// One subagent entry shown in the pane header hover card.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SubagentItemDto {
+    /// Stable presentation key derived from the subagent tree path.
+    pub key: String,
+    /// Display label or task title.
+    pub label: String,
+    /// Normalized state token (`queued`, `running`, `complete`, `failed`, `partial`, `paused`, `stopped`, `rejected`).
+    pub state: String,
+    /// Localized display label for the state.
+    pub state_label: String,
+    /// Localized display label for the node kind.
+    pub kind_label: String,
+    /// Tree nesting depth (0 for top-level subagents).
+    pub depth: u32,
+    /// Active tool name reported for this subagent, if any.
+    pub current_tool: Option<String>,
+    /// Reported turn count, if known.
+    pub turn_count: Option<u32>,
+    /// Reported tool call count, if known.
+    pub tool_count: Option<u32>,
+    /// Formatted elapsed duration for finished subagents, if known.
+    pub elapsed_text: Option<String>,
+    /// Observation freshness label (`live`, `stale`, `disconnected`), if reported.
+    pub freshness: Option<String>,
+}
+
+/// Subagent status summary shown as a header pill with hover list.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SubagentHeaderSummaryDto {
+    /// Total visible subagents in the projected list.
+    pub total_count: u32,
+    /// Count of subagents currently queued or running.
+    pub running_count: u32,
+    /// Count of subagents in failed or rejected state.
+    pub failed_count: u32,
+    /// Count of subagents paused / requiring attention.
+    pub attention_count: u32,
+    /// Aggregate pill tone (`running`, `attention`, `error`, `done`, `idle`).
+    pub status: String,
+    /// Whether the parent session's subagent observation feed is connected.
+    pub connected: bool,
+    /// Count of omitted root/child entries due to snapshot bounds.
+    pub omitted_count: u32,
+    /// Optional protocol error detail.
+    pub error: Option<String>,
+    /// Ordered subagent entries for the hover list.
+    pub items: Vec<SubagentItemDto>,
+}
+
 /// One session row displayed in the sidebar.
 #[derive(Clone, Debug, PartialEq, JsObject)]
 pub struct SidebarSessionDto {
@@ -585,6 +635,8 @@ pub struct ComposerSnapshotDto {
     pub send_shortcut: Option<String>,
     /// Localized editor placeholder text.
     pub placeholder: String,
+    /// Whether adding new attachments is currently disabled (e.g. offline).
+    pub attach_disabled: bool,
     /// Whether the send button is disabled.
     pub send_disabled: bool,
     /// Whether a send request is pending.

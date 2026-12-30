@@ -21,8 +21,9 @@ import { runCommand } from "@/host/commands";
 import { usesCustomWindowControls } from "@/host/window";
 import { getAddMenuEntries, getPanelSpec } from "@/plugins/registry";
 import { workspaceHostLabel } from "@/shell/sidebar/model";
-import { isDrawerOpen, t, workspace } from "@/state";
+import { getHostFilter, isDrawerOpen, t, workspace } from "@/state";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { resolvePanelHostState } from "@/surface/connectionPillModel";
 import {
   activePanel,
   getActiveWorkspaceKey,
@@ -77,6 +78,13 @@ export function MobileTitlebar() {
     return snap.serverHostname ?? host?.hostname ?? host?.label ?? "";
   };
   const isSettings = () => page() === "settings";
+  const titlebarPhase = () =>
+    resolvePanelHostState(
+      { kind: "empty-canvas" },
+      workspace(),
+      getActiveWorkspaceKey(),
+      getHostFilter(),
+    ).phase ?? "connected";
   const openTabs = computed(() => getOpenPanels());
   const addMenuEntries = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
   const currentActiveId = () => activePanel()?.id ?? null;
@@ -102,7 +110,7 @@ export function MobileTitlebar() {
               when={hasWorkspace()}
               else={<BrandLogo size={RESPONSIVE.mobileBrandHeaderLogo} />}
             >
-              <StatusDot tone={phaseTone(workspace().linkPhase)} size={7} />
+              <StatusDot tone={phaseTone(titlebarPhase())} size={7} />
             </If>
           }
         >

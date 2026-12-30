@@ -440,7 +440,9 @@ impl SessionBinding {
     fn poll(&self, scope: &ScopeStamp) {
         crate::bridge::sync_engine_tick();
         let Some(handle) = &self.handle else { return };
-        let changed = self.scope.with_untracked(|old| !old.matches(scope));
+        let old_scope = self.scope.get_untracked();
+        let changed = !old_scope.matches(scope);
+        let same_workspace = old_scope.same_workspace(scope);
         let publication = handle
             .take_for_scope(scope)
             .or_else(|| changed.then(|| handle.snapshot_for_scope(scope)).flatten());
@@ -448,23 +450,40 @@ impl SessionBinding {
             self.window.prune_disposed_composers();
             self.window.submit_composers();
             if changed {
-                self.drafts.switched();
-                if self
-                    .creating_initial
-                    .get_untracked()
-                    .is_some_and(|(ws, _)| scope.workspace.as_ref() != Some(&ws))
-                {
-                    self.creating_initial.set(None);
-                }
                 *self.latest_scope.borrow_mut() = scope.clone();
                 self.scope.set(scope.clone());
-                if self.awaiting_create.get_untracked().is_some() {
-                    self.awaiting_create.set(None);
+                if !same_workspace {
+                    self.drafts.switched();
+                    if self
+                        .creating_initial
+                        .get_untracked()
+                        .is_some_and(|(ws, _)| scope.workspace.as_ref() != Some(&ws))
+                    {
+                        self.creating_initial.set(None);
+                    }
+                    if self.awaiting_create.get_untracked().is_some() {
+                        self.awaiting_create.set(None);
+                    }
+                    if self.awaiting_placement.get_untracked().is_some() {
+                        self.awaiting_placement.set(None);
+                    }
+                    self.window.store.set(Default::default());
+                } else if scope.service.is_none() {
+                    if self.awaiting_create.get_untracked().is_some() {
+                        self.awaiting_create.set(None);
+                    }
+                    if self.awaiting_placement.get_untracked().is_some() {
+                        self.awaiting_placement.set(None);
+                    }
+                    if publication.is_none() {
+                        self.window.store.update(|store| {
+                            store.snapshot_ready = false;
+                            for row in &mut store.rows {
+                                row.mark_disconnected();
+                            }
+                        });
+                    }
                 }
-                if self.awaiting_placement.get_untracked().is_some() {
-                    self.awaiting_placement.set(None);
-                }
-                self.window.store.set(Default::default());
                 self.sync_reading_to_worker();
             }
             if let Some(value) = publication {
@@ -844,5 +863,120 @@ mod tests {
         assert!(inbox.take_creation().is_none());
         assert!(binding.pending_initial.borrow().is_none());
         assert!(binding.creating_initial.get_untracked().is_none());
+    }
+
+    #[test]
+    fn poll_retains_cached_rows_across_same_workspace_disconnect_and_clears_on_switch() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let _rt_guard = rt.enter();
+        let temp = tempfile::tempdir().unwrap();
+        let backend =
+            crate::controller::sync::workspace::client::tests::CommandBackend::new(8);
+        let ws_a = backend.workspace.clone();
+        let mut ws_b = ws_a.clone();
+        ws_b.workspace = WorkspaceId::parse("other-ws").unwrap();
+        let session_a = morino_api::SessionKey {
+            workspace: ws_a.clone(),
+            session: morino_domain::SessionId::new("retained-a"),
+        };
+        let env = RuntimeEnv {
+            request: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            worker_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+            ui_wake: std::sync::Arc::new(tokio::sync::Notify::new()),
+            client_directory: std::path::PathBuf::from(temp.path()),
+        };
+        struct Owner;
+        impl SessionsWorkspaceOwner for Owner {
+            fn key(&self) -> &WorkspaceKey {
+                unreachable!()
+            }
+            fn backend(&self) -> morino_api::BackendHandle {
+                unreachable!()
+            }
+            fn detail_workspace(&self) -> crate::controller::details::DetailWorkspace<'_> {
+                unreachable!()
+            }
+            fn is_invalidated(&self) -> bool {
+                false
+            }
+        }
+        let (handle, _feature) = crate::plugin::build::<Owner>(&env, rt.handle().clone(), None);
+        let binding = SessionBinding::new(Some(handle));
+        let svc_1 = ServiceId {
+            backend: ws_a.backend.clone(),
+            epoch: 1,
+        };
+        let svc_2 = ServiceId {
+            backend: ws_a.backend.clone(),
+            epoch: 2,
+        };
+        let scope_live = ScopeStamp {
+            request: 1,
+            service: Some(svc_1),
+            workspace: Some(ws_a.clone()),
+        };
+        binding.poll(&scope_live);
+        let mut snapshot = crate::controller::test_snapshot(&session_a);
+        snapshot.summary.name = Some("Cached Session".into());
+        let mut row = SessionRow::from_snapshot(&snapshot, Arc::new(Vec::new()), 1);
+        row.composer.editable = true;
+        row.composer.sendable = true;
+        row.composer.text = "draft".into();
+        binding.window.store.update(|store| {
+            store.snapshot_ready = true;
+            store.rows.push(row);
+        });
+
+        // LinkLost (S1 -> None) and retry request bump (req 1 -> 2) keep cached rows offline-safe.
+        binding.poll(&ScopeStamp {
+            request: 1,
+            service: None,
+            workspace: Some(ws_a.clone()),
+        });
+        binding.poll(&ScopeStamp {
+            request: 2,
+            service: None,
+            workspace: Some(ws_a.clone()),
+        });
+        binding.window.store.with_untracked(|store| {
+            assert!(!store.snapshot_ready);
+            let cached = store.row(&session_a).expect("cached row retained");
+            assert_eq!(cached.title, "Cached Session");
+            assert_eq!(cached.composer.text, "draft");
+            assert!(!cached.composer.editable);
+            assert!(!cached.composer.sendable);
+        });
+
+        // Reconnect (None -> S2) on same workspace keeps cached rows until replacement snapshot arrives.
+        binding.poll(&ScopeStamp {
+            request: 2,
+            service: Some(svc_2.clone()),
+            workspace: Some(ws_a),
+        });
+        assert!(
+            binding
+                .window
+                .store
+                .with_untracked(|store| store.row(&session_a).is_some())
+        );
+
+        // Switching to a different workspace clears ws_a rows immediately.
+        binding.poll(&ScopeStamp {
+            request: 3,
+            service: Some(svc_2),
+            workspace: Some(ws_b),
+        });
+        assert!(
+            binding
+                .window
+                .store
+                .with_untracked(|store| store.rows.is_empty())
+        );
     }
 }

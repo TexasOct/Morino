@@ -183,7 +183,8 @@ fn worker_attaches_parks_on_navigate_and_clears_on_link_lost() {
     let first = handle.current().expect("attached binding");
     assert_eq!(first.request, 10);
 
-    // Navigate parks the active slot but preserves the current binding for adoption.
+    // Navigate parks the active slot, sets display inactive, and preserves the binding for adoption.
+    first.controller.set_display_active(true);
     feature.event(
         WorkerEvent::ScopeDetached {
             scope: &attachment,
@@ -192,6 +193,7 @@ fn worker_attaches_parks_on_navigate_and_clears_on_link_lost() {
         &mut host,
     );
     assert!(handle.current().is_none());
+    assert!(!first.controller.display_active());
 
     env.request.store(11, Ordering::Release);
     host.request = 11;
@@ -229,7 +231,9 @@ fn worker_attaches_parks_on_navigate_and_clears_on_link_lost() {
     let fresh = handle.current().expect("fresh binding");
     assert_eq!(fresh.request, 12);
 
-    // LinkLost revokes current transport authority for the workspace and prepares a fresh binding on reconnect.
+    // LinkLost revokes current transport authority while keeping the last display active,
+    // and prepares a fresh binding on reconnect.
+    fresh.controller.set_display_active(true);
     feature.event(
         WorkerEvent::ScopeDetached {
             scope: &fresh_attach,
@@ -238,6 +242,10 @@ fn worker_attaches_parks_on_navigate_and_clears_on_link_lost() {
         &mut host,
     );
     assert!(handle.current().is_none());
+    assert!(
+        fresh.controller.display_active(),
+        "LinkLost must keep last captured terminal display active"
+    );
 
     env.request.store(13, Ordering::Release);
     host.request = 13;

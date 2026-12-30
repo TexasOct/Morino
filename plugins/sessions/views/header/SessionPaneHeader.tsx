@@ -9,14 +9,16 @@ import {
 import type { PanelRenderContext } from "@morino/sdk";
 import { Text, token, View } from "nsh";
 import { resourceKeyToSessionJson, useSessionHeader } from "../state/store";
+import { SubagentStatusPill } from "./SubagentStatusPill";
 
-/** Renders branch & linked-worktree glass chips in the session pane header. */
+/** Renders subagent status pill and branch/worktree glass chips in the session pane header. */
 export function SessionHeaderBadges(props: { ctx: PanelRenderContext }) {
   const sessionKey = () => resourceKeyToSessionJson(props.ctx.instance().resourceKey);
   const vcs = useSessionHeader(sessionKey);
 
   return (
     <View class={`flex-row flex-none items-center gap-1 ${isTouchCompact() ? "pr-0" : "pr-0.5"}`}>
+      <SubagentStatusPill ctx={props.ctx} />
       <If when={Boolean(vcs()?.branch)}>
         <View
           testID="pane-header-branch-chip"

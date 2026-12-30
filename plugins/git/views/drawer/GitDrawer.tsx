@@ -40,6 +40,7 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
 
   // Auto-probe when non-repository, and auto-observe once per workspace scope when repository.
   effect(() => {
+    if (!props.ctx.host.daemon.connected()) return;
     const snap = snapshot();
     const scope = snap.scope;
     if (!scope) return;
@@ -150,7 +151,7 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
             icon="worktree"
             label={tr(props.ctx.host, "git-setup-worktree-title")}
             selected={requestedStep() === "worktree"}
-            disabled={!snapshot().displayedRepository || snapshot().unborn}
+            disabled={!props.ctx.host.daemon.connected() || !snapshot().displayedRepository || snapshot().unborn}
             onPress={() =>
               requestedStep.set(requestedStep() === "worktree" ? null : "worktree")
             }
@@ -160,7 +161,7 @@ export function GitDrawer(props: { ctx: DrawerRenderContext }) {
             icon="globe"
             label={tr(props.ctx.host, "git-setup-remote-title")}
             selected={requestedStep() === "remote"}
-            disabled={!snapshot().displayedRepository}
+            disabled={!props.ctx.host.daemon.connected() || !snapshot().displayedRepository}
             onPress={() =>
               requestedStep.set(requestedStep() === "remote" ? null : "remote")
             }

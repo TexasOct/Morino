@@ -185,6 +185,7 @@ export function ComposerPanel(props: {
   };
 
   const pickAttachments = () => {
+    if (props.composer()?.attachDisabled) return;
     const key = props.sessionKeyJson();
     if (useMobilePicker()) {
       attachSheetOpen.set(true);
@@ -323,6 +324,7 @@ export function ComposerPanel(props: {
             <BaseButton
               testID="session-composer-attach"
               accessibilityLabel={trSession("composer-attachment-add", undefined, props.host)}
+              disabled={props.composer()!.attachDisabled}
               onPress={pickAttachments}
               class={`flex-none items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
                 isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
@@ -331,7 +333,7 @@ export function ComposerPanel(props: {
               <View
                 class={`items-center justify-center ${GLASS_CLASS.pill} ${
                   isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
-                }`}
+                } ${props.composer()!.attachDisabled ? "opacity-45" : "opacity-100"}`}
                 style={{ boxShadow: glassShadow() }}
               >
                 <Icon
@@ -456,14 +458,6 @@ export function ComposerPanel(props: {
             </View>
           </View>
         </View>
-
-        <If when={props.composer()!.deferredHint}>
-          <View class="flex-row items-center justify-between px-2 pt-1">
-            <Text class={`${TYPE.caption} text-muted-foreground`} style={scaleUiRole("caption")}>
-              {trSession("session-deferred-send-hint", undefined, props.host)}
-            </Text>
-          </View>
-        </If>
 
         <If when={useMobilePicker()}>
           <Sheet

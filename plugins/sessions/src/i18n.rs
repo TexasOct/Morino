@@ -297,6 +297,9 @@ morino_plugin_sdk::i18n::plugin_messages! {
         SessionCodeCollapse,
         SessionCopyText,
         SessionCopied,
+        SubagentsPillTitle,
+        SubagentsPillA11y,
+        SubagentsPillOmitted,
     }
 }
 

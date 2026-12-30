@@ -1,6 +1,6 @@
 //! Pure projection from Rust session/composer/transcript state into camelCase DTOs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
 use morino_api::{
@@ -11,7 +11,10 @@ use morino_api::{
 use morino_domain::{
     ActivityState, RuntimeState,
     session::{
-        message::ExtensionMethod, permission::PermissionOptionKind, queue::QueuePauseReason,
+        message::ExtensionMethod,
+        permission::PermissionOptionKind,
+        queue::QueuePauseReason,
+        subagents::{SubagentNodeKind, SubagentState, observation::ObservationFreshness},
     },
 };
 use morino_plugin_sdk::i18n::{format::SystemTimeZone, message::UiText};
@@ -29,6 +32,7 @@ use crate::{
         work_time,
     },
     reading::{history::HistoryLoad as WorkerHistoryLoad, row::SessionRow},
+    subagents::{model as subagent_model, view_model::SubagentsView},
     window::{identity, tab::SessionTab},
 };
 
@@ -439,13 +443,16 @@ pub(crate) fn project_selectors(
         }
         dto
     });
+    let has_service = rt.binding.scope.get_untracked().service.is_some();
     SelectorsSnapshotDto {
         agent,
         model: settings.model.as_ref().map(project_setting_control),
         thinking: settings.thinking.as_ref().map(project_setting_control),
         options: settings.options.as_ref().map(project_setting_control),
-        connect: settings.connect.as_ref().map(project_connect),
-        enabled: settings.enabled,
+        connect: has_service
+            .then(|| settings.connect.as_ref().map(project_connect))
+            .flatten(),
+        enabled: has_service && settings.enabled,
         agent_switch_pending: settings.agent_switch_pending,
         status: settings.status.clone(),
     }
@@ -705,6 +712,8 @@ fn project_composer(
         completion_policy_json,
         send_shortcut: None,
         placeholder,
+        attach_disabled: composer.attachment_add_disabled()
+            || rt.binding.scope.get_untracked().service.is_none(),
         send_disabled: composer.send_disabled(),
         send_pending: composer.send_pending(),
         queue_mode: queue_mode.to_owned(),
@@ -733,6 +742,163 @@ pub(crate) fn project_session_header(
     key: &SessionKey,
 ) -> Option<VcsSummaryDto> {
     vcs_summary(rt, Some(&key.workspace))
+}
+
+fn subagent_state_key(state: SubagentState) -> &'static str {
+    match state {
+        SubagentState::Queued => "queued",
+        SubagentState::Running => "running",
+        SubagentState::Complete => "complete",
+        SubagentState::Failed => "failed",
+        SubagentState::Partial => "partial",
+        SubagentState::Paused => "paused",
+        SubagentState::Stopped => "stopped",
+        SubagentState::Rejected => "rejected",
+    }
+}
+
+fn subagent_state_label(rt: &BridgeRuntime, state: SubagentState) -> String {
+    let msg = match state {
+        SubagentState::Queued => crate::i18n::SessionsMessage::SubagentsQueued,
+        SubagentState::Running => crate::i18n::SessionsMessage::SubagentsRunning,
+        SubagentState::Complete => crate::i18n::SessionsMessage::SubagentsComplete,
+        SubagentState::Failed => crate::i18n::SessionsMessage::SubagentsFailed,
+        SubagentState::Partial => crate::i18n::SessionsMessage::SubagentsPartial,
+        SubagentState::Paused => crate::i18n::SessionsMessage::SubagentsPaused,
+        SubagentState::Stopped => crate::i18n::SessionsMessage::SubagentsStopped,
+        SubagentState::Rejected => crate::i18n::SessionsMessage::SubagentsRejected,
+    };
+    render_text(rt, &UiText::from_ref(msg))
+}
+
+fn subagent_kind_label(rt: &BridgeRuntime, kind: SubagentNodeKind) -> String {
+    let msg = match kind {
+        SubagentNodeKind::Subagent => crate::i18n::SessionsMessage::SubagentsKindSubagent,
+        SubagentNodeKind::Workflow => crate::i18n::SessionsMessage::SubagentsKindWorkflow,
+        SubagentNodeKind::Step => crate::i18n::SessionsMessage::SubagentsKindStep,
+        SubagentNodeKind::HostStep => crate::i18n::SessionsMessage::SubagentsKindHost,
+    };
+    render_text(rt, &UiText::from_ref(msg))
+}
+
+pub(crate) fn project_subagents_summary(
+    rt: &BridgeRuntime,
+    view: &SubagentsView,
+) -> Option<SubagentHeaderSummaryDto> {
+    let collapsed = HashSet::new();
+    let rows = if view.observed.is_some() {
+        subagent_model::inventory_rows(
+            view.inventory.as_deref(),
+            view.observed.as_deref(),
+            &collapsed,
+        )
+    } else {
+        view.inventory
+            .as_deref()
+            .map(|snapshot| subagent_model::rows(snapshot, &collapsed))
+            .unwrap_or_default()
+    };
+    let omitted_count = view
+        .observed
+        .as_ref()
+        .map(|obs| obs.omitted.roots.saturating_add(obs.omitted.nodes))
+        .or_else(|| {
+            view.inventory
+                .as_ref()
+                .map(|inv| inv.omitted.runs.saturating_add(inv.omitted.children))
+        })
+        .unwrap_or(0)
+        .min(u32::MAX as u64) as u32;
+    if rows.is_empty() && view.protocol_error.is_none() && omitted_count == 0 {
+        return None;
+    }
+    let mut running_count = 0u32;
+    let mut failed_count = 0u32;
+    let mut attention_count = 0u32;
+    let items: Vec<SubagentItemDto> = rows
+        .into_iter()
+        .map(|row| {
+            match row.state {
+                SubagentState::Queued | SubagentState::Running => {
+                    running_count = running_count.saturating_add(1);
+                }
+                SubagentState::Failed | SubagentState::Rejected => {
+                    failed_count = failed_count.saturating_add(1);
+                }
+                SubagentState::Paused => {
+                    attention_count = attention_count.saturating_add(1);
+                }
+                _ => {}
+            }
+            let current_tool = row
+                .activity
+                .as_ref()
+                .and_then(|activity| activity.current_tool.clone());
+            let turn_count = row
+                .activity
+                .as_ref()
+                .and_then(|activity| activity.turn_count)
+                .map(|count| count.min(u32::MAX as u64) as u32);
+            let tool_count = row
+                .activity
+                .as_ref()
+                .and_then(|activity| activity.tool_count)
+                .map(|count| count.min(u32::MAX as u64) as u32);
+            let freshness = row.freshness.map(|fresh| match fresh {
+                ObservationFreshness::Live => "live".to_owned(),
+                ObservationFreshness::LastKnown => "lastKnown".to_owned(),
+                ObservationFreshness::Disconnected => "disconnected".to_owned(),
+            });
+            SubagentItemDto {
+                key: row.key,
+                label: row.label,
+                state: subagent_state_key(row.state).to_owned(),
+                state_label: subagent_state_label(rt, row.state),
+                kind_label: subagent_kind_label(rt, row.kind),
+                depth: row.depth.min(u32::MAX as usize) as u32,
+                current_tool,
+                turn_count,
+                tool_count,
+                elapsed_text: row.elapsed.map(work_time::duration_text),
+                freshness,
+            }
+        })
+        .collect();
+    let total_count = items.len().min(u32::MAX as usize) as u32;
+    let status = if running_count > 0 {
+        "running"
+    } else if attention_count > 0 {
+        "attention"
+    } else if failed_count > 0 || view.protocol_error.is_some() {
+        "error"
+    } else if total_count > 0 {
+        "done"
+    } else {
+        "idle"
+    };
+    Some(SubagentHeaderSummaryDto {
+        total_count,
+        running_count,
+        failed_count,
+        attention_count,
+        status: status.to_owned(),
+        connected: view.connected,
+        omitted_count,
+        error: view.protocol_error.clone(),
+        items,
+    })
+}
+
+pub(crate) fn project_session_subagents(
+    rt: &BridgeRuntime,
+    key: &SessionKey,
+) -> Option<SubagentHeaderSummaryDto> {
+    let view = rt
+        .binding
+        .window
+        .store
+        .with_untracked(|store| store.row(key).map(|row| row.subagents.clone()))?;
+    project_subagents_summary(rt, &view)
 }
 
 pub(crate) fn project_session_meta(

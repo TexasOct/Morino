@@ -104,7 +104,9 @@ export function SetupView(props: SetupViewProps) {
     }
   };
 
-  const busy = () => Boolean(props.snapshot().setup.busy || props.snapshot().loading);
+  const offline = () => !props.host.daemon.connected();
+  const busy = () =>
+    offline() || Boolean(props.snapshot().setup.busy || props.snapshot().loading);
   const inputClass = () =>
     isTouchCompact()
       ? "h-11 rounded-[12px] border border-border/55 bg-inset px-3.5 text-[15px] text-foreground"

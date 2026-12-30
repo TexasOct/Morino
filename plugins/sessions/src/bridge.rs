@@ -755,6 +755,15 @@ impl MorinoSessions {
         BRIDGE_CACHE.with(|slot| slot.borrow().vcs_by_workspace.get(&key.workspace).cloned())
     }
 
+    /// Returns the projected subagent status pill summary for one session header.
+    pub fn session_subagents(session_key_json: String) -> Option<types::SubagentHeaderSummaryDto> {
+        let key = parse_session_key(&session_key_json)?;
+        if in_matching_engine() {
+            return with_runtime(|rt| projection::project_session_subagents(rt, &key)).flatten();
+        }
+        BRIDGE_CACHE.with(|slot| slot.borrow().subagents_by_session.get(&key).cloned())
+    }
+
     /// Projects a full conversation snapshot for callers that do not keep a [`SessionReader`].
     pub fn session_snapshot(session_key_json: String) -> types::SessionConversationSnapshotDto {
         let Some(key) = parse_session_key(&session_key_json) else {

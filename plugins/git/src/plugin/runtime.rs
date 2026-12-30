@@ -98,7 +98,11 @@ impl GitFeature {
             None => ScopeStamp {
                 request: active_request,
                 service: None,
-                workspace: None,
+                workspace: self
+                    .published_view
+                    .scope
+                    .as_ref()
+                    .map(|scope| scope.workspace.clone()),
             },
         }
     }

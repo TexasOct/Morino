@@ -22,15 +22,30 @@ export function DrawerChanges(props: DrawerChangesProps) {
     collapsedGroups.update((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const showOfflineEmpty = () => {
+    const snap = props.snapshot();
+    return (
+      snap.presence.kind === "unknown" &&
+      !snap.displayedRepository &&
+      props.host.daemon.linkPhase() === "disconnected"
+    );
+  };
   const needsSetup = () => {
     const snap = props.snapshot();
     if (props.requestedStep() !== null) return true;
+    if (snap.presence.kind === "unknown") return false;
     if (!snap.displayedRepository) return true;
     return snap.setupStep !== null;
   };
   const showLoading = () => {
     const snap = props.snapshot();
-    return snap.overviewPending && !snap.head && snap.statusGroups.length === 0;
+    if (showOfflineEmpty()) return false;
+    return (
+      (snap.overviewPending && !snap.head && snap.statusGroups.length === 0) ||
+      (snap.presence.kind === "unknown" &&
+        !snap.displayedRepository &&
+        props.host.daemon.linkPhase() !== "disconnected")
+    );
   };
   const nonEmptyGroups = () =>
     props.snapshot().statusGroups.filter((group) => group.count > 0);
@@ -47,7 +62,29 @@ export function DrawerChanges(props: DrawerChangesProps) {
         </View>
       </If>
 
-      <If when={!showLoading() && needsSetup()}>
+      <If when={showOfflineEmpty()}>
+        <View
+          testID="git-drawer-offline-empty"
+          class="flex-col items-center gap-2 py-8 px-4"
+        >
+          <View
+            class={`rounded-full bg-foreground/6 items-center justify-center ${
+              isTouchCompact() ? "h-[44px] w-[44px]" : "h-[32px] w-[32px]"
+            }`}
+          >
+            <Icon name="git-branch" size={ICON_SIZE.lg()} tintColor={token("muted-foreground")} />
+          </View>
+          <Text
+            class={`${
+              isTouchCompact() ? TYPE.bodySmall : TYPE.secondary
+            } text-muted-foreground text-center`}
+          >
+            {tr(props.host, "shell-not-connected")}
+          </Text>
+        </View>
+      </If>
+
+      <If when={!showLoading() && !showOfflineEmpty() && needsSetup()}>
         <SetupView
           host={props.host}
           workspaceKey={props.workspaceKey}

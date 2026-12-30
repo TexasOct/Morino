@@ -188,6 +188,8 @@ fn install_wires_handle_and_feature_lifecycle() {
             &mut host,
         );
         let retained = handle.try_take().expect("link-lost keeps published view");
+        assert!(retained.scope.service.is_none());
+        assert_eq!(retained.scope.workspace.as_ref(), Some(&workspace));
         assert_eq!(
             retained.value.view.scope.as_ref().map(|s| &s.workspace),
             Some(&workspace)
@@ -202,6 +204,7 @@ fn install_wires_handle_and_feature_lifecycle() {
             &mut host,
         );
         let detached = handle.try_take().expect("detach clears view");
+        assert!(detached.scope.workspace.is_none());
         assert!(detached.value.view.scope.is_none());
 
         feature.event(WorkerEvent::Shutdown, &mut host);

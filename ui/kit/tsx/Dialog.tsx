@@ -12,6 +12,20 @@ export function registerModalOcclusionHandler(handler: ModalOcclusionHandler) {
   modalOcclusionHandler = handler;
 }
 
+/** Coordinates native view occlusion custody for a modal overlay's open state. */
+export function useModalOcclusion(open: () => boolean, occlusionReason?: string) {
+  const reason = occlusionReason ?? `dialog:${nextModalId++}`;
+  effect(() => {
+    const active = open();
+    let cancelled = false;
+    if (active) queueMicrotask(() => { if (!cancelled) modalOcclusionHandler?.(true, reason); });
+    return () => {
+      cancelled = true;
+      if (active) queueMicrotask(() => modalOcclusionHandler?.(false, reason));
+    };
+  });
+}
+
 /** Titled modal dialog that coordinates occlusion custody with native views. */
 export function Dialog(props: {
   open: boolean;
@@ -29,16 +43,7 @@ export function Dialog(props: {
   children: JSX.Element;
   footer?: JSX.Element;
 }) {
-  const reason = props.occlusionReason ?? `dialog:${nextModalId++}`;
-  effect(() => {
-    const active = props.open;
-    let cancelled = false;
-    if (active) queueMicrotask(() => { if (!cancelled) modalOcclusionHandler?.(true, reason); });
-    return () => {
-      cancelled = true;
-      if (active) queueMicrotask(() => modalOcclusionHandler?.(false, reason));
-    };
-  });
+  useModalOcclusion(() => props.open, props.occlusionReason);
 
   const compact = () => isTouchCompact();
   return (

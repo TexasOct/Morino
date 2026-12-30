@@ -699,9 +699,9 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
 
     fn project_sessions(&mut self, request: u64) {
         self.state.watermarks = self.inbox.watermarks();
-        // A link failure keeps the previous service identity but has no
-        // observation owner to project against.
-        if self.active.is_none() && self.published_service.is_some() {
+        // A link failure keeps retained readings without an observation owner
+        // to project against; never overwrite them with empty defaults.
+        if self.active.is_none() && (self.published_service.is_some() || self.retain_content) {
             return;
         }
         let projects = &self.workspace_projects;
@@ -1046,6 +1046,10 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 self.retain_content = true;
                 self.session_closes.revoke_authorities();
                 self.retire_active();
+                for row in &mut self.state.sessions {
+                    row.mark_disconnected();
+                }
+                self.published_service = None;
                 self.connected = false;
                 self.publish(ctx.active_request);
                 if self.retired_sessions.len() >= 32 {
@@ -1059,6 +1063,9 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 self.retain_content = true;
                 self.session_closes.revoke_authorities();
                 self.retire_active();
+                for row in &mut self.state.sessions {
+                    row.mark_disconnected();
+                }
                 if self.retired_sessions.len() >= 32 {
                     return Err("Original permission observers are still pending; workspace replacement deferred.".into());
                 }

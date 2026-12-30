@@ -159,6 +159,17 @@ impl<O: BindingOwner> Retained<O> {
         }
     }
 
+    /// Revoke current transport slot on link loss without blanking the last
+    /// captured terminal frame so users can keep reading cached output offline.
+    pub fn detach_current_keeping_display(&self) {
+        self.clear_live_terminals_for(None);
+        if let Ok(mut slot) = self.0.slot.lock()
+            && slot.take().is_some()
+        {
+            self.bump_revision();
+        }
+    }
+
     pub fn wake_current(&self) {
         if let Ok(slot) = self.0.slot.lock()
             && let Some(binding) = slot.as_ref()

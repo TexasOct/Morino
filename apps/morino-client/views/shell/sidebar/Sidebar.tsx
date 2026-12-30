@@ -222,10 +222,10 @@ export function Sidebar() {
       return { icon: "loader-circle" as const, heading: t("navigator-host-connecting"), hint: t("navigator-not-connected-hint"), spinning: true };
     }
     return {
-      icon: "loader-circle" as const,
-      heading: t("workspace-loading"),
+      icon: "server" as const,
+      heading: t("shell-not-connected"),
       hint: t("navigator-not-connected-hint"),
-      spinning: true,
+      spinning: false,
     };
   };
   const searchWorkspaceSubtitle = (ws: ReturnType<typeof searchSidebarResults>["workspaces"][number]) => {

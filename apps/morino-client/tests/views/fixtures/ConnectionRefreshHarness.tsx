@@ -281,10 +281,30 @@ function Harness() {
           <Text>syncing</Text>
         </BaseButton>
         <BaseButton
+          testID="fixture-set-reconnecting"
+          onPress={() => setSnapshot({ ...BASE_SNAPSHOT, connected: false, linkPhase: "reconnecting", status: "reconnecting" })}
+        >
+          <Text>reconnecting</Text>
+        </BaseButton>
+        <BaseButton
           testID="fixture-set-disconnected"
           onPress={() => setSnapshot({ ...BASE_SNAPSHOT, connected: false, linkPhase: "disconnected", status: "selectWorkspace" })}
         >
           <Text>disconnected</Text>
+        </BaseButton>
+        <BaseButton
+          testID="fixture-set-stale-host-offline"
+          onPress={() => {
+            setSnapshot({
+              ...multiSnapshot(LOCAL_WS, true),
+              connected: false,
+              linkPhase: "disconnected",
+              status: "selectWorkspace",
+            });
+            mountPage(LOCAL_WS, "offline:stale-host");
+          }}
+        >
+          <Text>stale host offline</Text>
         </BaseButton>
         <BaseButton
           testID="fixture-set-connected"

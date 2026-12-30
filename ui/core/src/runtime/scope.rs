@@ -107,6 +107,14 @@ impl ScopeStamp {
     pub fn matches(&self, other: &Self) -> bool {
         self == other
     }
+
+    /// True when both stamps refer to the same non-empty workspace (e.g.
+    /// link loss, park, manual retry advancing `request`, or reconnect).
+    /// UI bindings retain cached readings across same-workspace transitions
+    /// while revoking live write authority until a fresh publication lands.
+    pub fn same_workspace(&self, other: &Self) -> bool {
+        self.workspace.is_some() && self.workspace == other.workspace
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,6 +283,32 @@ mod tests {
         assert!(!a.matches(&stamp(1, "local", "ws-a", 2)));
         assert!(!a.matches(&stamp(1, "local", "ws-b", 1)));
         assert!(!a.matches(&ScopeStamp::default()));
+    }
+
+    #[test]
+    fn scope_stamp_same_workspace_matches_only_non_empty_equal_workspaces() {
+        let live_a = stamp(1, "local", "ws-a", 1);
+        let offline_a = ScopeStamp {
+            request: 1,
+            service: None,
+            workspace: live_a.workspace.clone(),
+        };
+        let retry_a = ScopeStamp {
+            request: 2,
+            service: None,
+            workspace: live_a.workspace.clone(),
+        };
+        let reconnected_a = stamp(2, "local", "ws-a", 2);
+        let live_b = stamp(1, "local", "ws-b", 1);
+        let empty = ScopeStamp::default();
+
+        assert!(live_a.same_workspace(&offline_a));
+        assert!(offline_a.same_workspace(&retry_a));
+        assert!(retry_a.same_workspace(&reconnected_a));
+        assert!(live_a.same_workspace(&reconnected_a));
+        assert!(!live_a.same_workspace(&live_b));
+        assert!(!live_a.same_workspace(&empty));
+        assert!(!empty.same_workspace(&empty));
     }
 
     #[test]

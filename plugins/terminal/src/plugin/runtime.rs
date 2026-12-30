@@ -84,19 +84,25 @@ impl<O: BindingOwner + Send + Sync + 'static> WorkerPlugin for TerminalFeature<O
             }
             WorkerEvent::ScopeDetached { scope, reason } => {
                 match reason {
-                    DetachReason::Archived | DetachReason::LinkLost | DetachReason::Parked => {
+                    DetachReason::Archived | DetachReason::Parked => {
                         self.retained.withdraw_current(scope.workspace);
+                        self.retained.park_current();
+                    }
+                    DetachReason::LinkLost => {
+                        self.retained.withdraw_current(scope.workspace);
+                        self.retained.detach_current_keeping_display();
                     }
                     DetachReason::Stopped | DetachReason::Reset | DetachReason::Released => {
                         let _ = self.retained.clear_current();
+                        self.retained.park_current();
                     }
                     DetachReason::Reconnect | DetachReason::Unselected => {
                         if matches!(reason, DetachReason::Unselected) && scope.reconnecting {
                             let _ = self.retained.clear_current();
                         }
+                        self.retained.park_current();
                     }
                 }
-                self.retained.park_current();
             }
             WorkerEvent::Revalidate { .. } => {
                 self.retained.wake_current();

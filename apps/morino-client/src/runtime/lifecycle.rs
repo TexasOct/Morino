@@ -461,6 +461,8 @@ impl Worker {
         self.model.registry_request = None;
         // A connection or observation failure is not an authoritative removal.
         self.model.status = Status::ObservationUnavailable;
+        self.daemons
+            .sync_rows_into(&self.backend, &self.reconnect, &mut self.model);
         self.publish();
     }
 
@@ -522,12 +524,15 @@ impl Worker {
                     .mark_secondary_link_lost(&key.backend, error.clone());
             }
         } else {
+            self.backend.disconnect();
             self.daemons.clear_primary_authority();
             self.daemons.set_primary_error(Some(error.clone()));
         }
         self.model.error = Some(error);
         self.model.connected = false;
         self.model.status = Status::ObservationUnavailable;
+        self.daemons
+            .sync_rows_into(&self.backend, &self.reconnect, &mut self.model);
         self.publish();
     }
 
@@ -960,6 +965,8 @@ impl Worker {
         self.reconnect.set_suspended(true);
         self.observation_retry.set_suspended(true);
         self.daemons.set_suspended(true);
+        self.daemons
+            .sync_rows_into(&self.backend, &self.reconnect, &mut self.model);
         self.publish();
     }
 

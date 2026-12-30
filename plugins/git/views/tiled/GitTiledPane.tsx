@@ -117,6 +117,10 @@ export function GitTiledPane(props: { ctx: PanelRenderContext }) {
   };
 
   effect(() => {
+    if (!props.ctx.host.daemon.connected()) {
+      pendingAutoSelectKey = "";
+      return;
+    }
     const snap = snapshot();
     const scope = snap.scope;
     const repo = snap.repository;

@@ -859,3 +859,52 @@ fn reconnect_with_active_secondary_advances_model_request_and_keeps_publishing()
     let _ = primary_server.join();
     let _ = secondary_server.join();
 }
+
+#[test]
+fn pool_poll_detects_primary_closed_without_suspect_heartbeat() {
+    let root = tempfile::tempdir().unwrap();
+    let client_directory = root.path().join("client");
+    let primary_service = WireServiceId {
+        backend: WireBackendId {
+            value: "primary-closed".into(),
+        },
+        epoch: 1,
+    };
+    let (_primary_dir, primary_socket, primary_server) =
+        crate::ipc::fixtures::scripted_registry_daemon(primary_service, || {});
+    let mut primary = BackendOwner::new(LocalProfile::attach(primary_socket), client_directory);
+    let service = primary.connect_link().ok().expect("connect_link succeeded");
+    let registry = primary
+        .read_initial_registry(&service)
+        .ok()
+        .expect("read_initial_registry succeeded");
+
+    let mut pool = DaemonPool::default();
+    pool.set_primary_connected(service, &registry, Some("host".into()));
+
+    // Simulate an unexpected transport close while link_health is Closed (not Suspect).
+    primary.disconnect();
+    let mut model = Snapshot::connecting(1);
+    let report = pool.poll(
+        &mut primary,
+        Some(LinkHealthSnapshot {
+            health: LinkHealth::Closed,
+            consecutive_misses: 0,
+            last_round_trip: None,
+            wake_probe_active: false,
+            wake_verified_seq: 0,
+        }),
+        &ReconnectState::default(),
+        None,
+        ClientActivityMode::ForegroundActive,
+        &PlatformSyncPolicy::desktop(),
+        &mut model,
+        Waker::noop(),
+    );
+    assert!(
+        report.primary_dead_link.is_some(),
+        "pool.poll must report primary_dead_link when primary control closes even without Suspect heartbeat"
+    );
+
+    let _ = primary_server.join();
+}

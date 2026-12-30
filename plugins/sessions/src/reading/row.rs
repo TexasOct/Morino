@@ -172,6 +172,49 @@ impl SessionRow {
                 UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionDisconnected);
         }
     }
+
+    /// Physical link or observation was lost: keep cached transcript, drafts,
+    /// attachments, queue cards, subagents and selector values visible, while
+    /// revoking all live write and control authority until re-attached.
+    pub fn mark_disconnected(&mut self) {
+        let row = Arc::make_mut(&mut self.record);
+        self.publication = NEXT_PUBLICATION.fetch_add(1, Ordering::Relaxed);
+        row.composer.send_context_ready = false;
+        row.composer.sendable = false;
+        row.composer.editable = false;
+        row.composer.removable = false;
+        row.composer.status =
+            if !row.composer.text.trim().is_empty() || !row.composer.attachments.is_empty() {
+                UiText::from_ref(crate::i18n::SessionsMessage::ComposerDisconnectedSaved)
+            } else {
+                UiText::verbatim("")
+            };
+        row.stop.enabled = false;
+        row.queue.target = None;
+        for card in &mut row.queue.cards {
+            card.mutable = false;
+            card.resume = false;
+            card.priority = false;
+            card.send_now = false;
+        }
+        row.completion = Default::default();
+        row.subagents.connected = false;
+        row.subagents.inspection.enabled = false;
+        let settings = Arc::make_mut(&mut row.session_settings);
+        settings.enabled = false;
+        settings.connect = None;
+        for permission in &mut row.permissions {
+            permission.enabled = false;
+            permission.status =
+                "Responding connection was withdrawn. Reconnect or select the workspace again."
+                    .into();
+        }
+        if let Some(extension) = &mut row.extension {
+            extension.enabled = false;
+            extension.status =
+                UiText::from_ref(crate::i18n::SessionsMessage::SessionExtensionDisconnected);
+        }
+    }
 }
 
 impl Deref for SessionRow {

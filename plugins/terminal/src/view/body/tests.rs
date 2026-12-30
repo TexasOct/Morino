@@ -2106,3 +2106,141 @@ fn unfocused_running_terminal_shows_centered_focus_button_without_rendering_grid
         std::thread::sleep(Duration::from_millis(16));
     }
 }
+
+#[test]
+fn failed_terminal_with_frame_keeps_grid_visible_unless_no_process() {
+    use nsh_core::MountItem;
+
+    use crate::view::page::TerminalPageText;
+
+    // Obtain a real frame Notice from a short-lived running leaf, then stop its worker.
+    let (sample_leaf, _gate) = running_leaf();
+    let sample_worker = observation::Worker::start(sample_leaf.controller.clone()).unwrap();
+    let mut sample_notice = None;
+    wait_for(|| {
+        if let Some(update) = sample_worker.poll()
+            && let Some(notice) = update.frame
+        {
+            sample_notice = Some(notice);
+        }
+        sample_notice.is_some()
+    });
+    let sample_notice = sample_notice.expect("captured frame notice");
+    drop(sample_worker);
+    sample_leaf.controller.dispose();
+
+    let copy_labels: TerminalPageCopy = Rc::new(|msg| match msg {
+        TerminalPageText::Failed => "FAILED_TITLE".into(),
+        TerminalPageText::RestoreUnavailable => "RESTORE_MISSING".into(),
+        TerminalPageText::Error(detail) => detail,
+        _ => String::new(),
+    });
+
+    thread_local! {
+        static STATE_SLOT: RefCell<Option<(
+            TerminalLeaf,
+            TerminalPageCopy,
+            super::super::mailbox::Notice,
+        )>> = const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn FailedGridFixture() -> impl IntoElement {
+        let (leaf, copy, sample_notice) = STATE_SLOT.with(|s| s.borrow_mut().take()).unwrap();
+        let mut initial_failed = status(TerminalState::Failed, 1, false);
+        initial_failed.detail = Some("link lost".into());
+        let status_sig = signal(Some(initial_failed));
+        let frame_sig = signal(Some(sample_notice));
+        let observed = Observation::new(None, true, None, None, None);
+        effect(move || {
+            observed.status.set(status_sig.get());
+            observed.frame.set(frame_sig.get());
+        });
+        *leaf.observation.borrow_mut() = Some(observed);
+        view()
+            .child(
+                nsh_base::button()
+                    .test_id("set-no-process")
+                    .on_press(move || {
+                        let mut missing = status(TerminalState::Failed, 1, false);
+                        missing.no_process = true;
+                        status_sig.set(Some(missing));
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .test_id("set-no-frame")
+                    .on_press(move || {
+                        let mut failed_empty = status(TerminalState::Failed, 1, false);
+                        failed_empty.detail = Some("link lost".into());
+                        status_sig.set(Some(failed_empty));
+                        frame_sig.set(None);
+                    }),
+            )
+            .child(terminal_body(leaf, None, copy))
+    }
+
+    let collect_batch = |core: &mut Core<ApproxTextEngine>| -> (Vec<String>, Vec<(String, nsh_core::NodeId)>) {
+        let mut texts = Vec::new();
+        let mut ids = Vec::new();
+        while let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::Text { text, .. } => texts.push(text.text.clone()),
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(tid) = props.test_id {
+                            ids.push((tid.to_string(), id));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (texts, ids)
+    };
+
+    STATE_SLOT.with(|s| *s.borrow_mut() = Some((leaf(), copy_labels, sample_notice)));
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(800.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<FailedGridFixture>(|| ()));
+    core.run_component_tasks();
+    let (texts, ids) = collect_batch(&mut core);
+    let find_btn = |name: &str| {
+        ids.iter()
+            .find_map(|(tid, id)| (tid == name).then_some(*id))
+            .unwrap_or_else(|| panic!("missing button {name}"))
+    };
+    let no_process_btn = find_btn("set-no-process");
+    let no_frame_btn = find_btn("set-no-frame");
+
+    assert!(
+        !texts.iter().any(|t| t == "FAILED_TITLE" || t == "RESTORE_MISSING"),
+        "Failed with captured frame and live process must keep grid visible, got {texts:?}"
+    );
+
+    // Setting no_process = true switches to the RestoreUnavailable notice.
+    assert!(core.component_event(
+        no_process_btn,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    let (texts, _) = collect_batch(&mut core);
+    assert!(
+        texts.iter().any(|t| t == "RESTORE_MISSING"),
+        "Failed with no_process must show RestoreUnavailable notice, got {texts:?}"
+    );
+
+    // Dropping the captured frame with no_process = false shows Failed notice.
+    assert!(core.component_event(
+        no_frame_btn,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    let (texts, _) = collect_batch(&mut core);
+    assert!(
+        texts.iter().any(|t| t == "FAILED_TITLE"),
+        "Failed with no captured frame must show Failed notice, got {texts:?}"
+    );
+}

@@ -92,6 +92,25 @@ test("TSX session sidebar, header chips, and empty draft render and respond", as
   await app.type("id:session-rename-field", "Renamed Session");
   await app.press("id:session-rename-save");
   await app.waitFor("renameSession:Renamed Session");
+
+  // Subagent header pill: hidden when empty, running count + hover card list, done state, and hidden again.
+  if (app.count("id:pane-header-subagents-pill") !== 0) {
+    throw new Error("subagent pill must stay hidden when session has no subagents");
+  }
+  await app.press("id:shell-subagents-running");
+  await app.waitFor("id:pane-header-subagents-pill");
+  await app.waitFor("1/2");
+  await app.press("id:pane-header-subagents-pill");
+  await app.waitFor("id:pane-header-subagents-card");
+  await app.waitFor("Protocol Researcher");
+  await app.waitFor("Schema Helper");
+  await app.waitFor("read · 3 tools · 2 turns");
+  await app.waitFor("1 tool · 1 turn · 4s");
+  await app.waitFor("+1 omitted");
+  await app.press("id:shell-subagents-done");
+  await app.waitFor("1");
+  await app.press("id:shell-subagents-none");
+  await app.waitUntil(() => app.count("id:pane-header-subagents-pill") === 0);
 });
 
 test("TSX composer renders queue, permission, extension, selectors, completion, context meter, and dispatches commands", async () => {
@@ -344,4 +363,28 @@ test("mobile Android group child opens and dismisses Model Sheet", async () => {
   await app.waitFor("id:session-section-params-1:3:none:0:in");
   await app.press("id:session-activity-sheet-close");
   await app.waitUntil(() => !app.shows("id:session-activity-sheet"));
+});
+
+test("split panes share a single fullscreen image lightbox overlay", async () => {
+  const app = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 1180,
+    height: 760,
+    platform: "macos",
+  });
+  await app.waitFor("id:session-transcript-list");
+  await app.press("id:transcript-toggle-split");
+  await app.waitUntil(() => app.count("id:session-transcript-list") === 2);
+
+  await app.press("id:session-attachment-1:1:none:0:2 >> nth=0");
+  await app.waitFor("id:session-image-lightbox");
+  if (app.count("id:session-image-lightbox") !== 1) {
+    throw new Error(
+      `expected exactly one fullscreen lightbox across split panes, got ${app.count("id:session-image-lightbox")}`,
+    );
+  }
+  await app.waitFor("diagram.png");
+  await app.waitFor("id:session-lightbox-copy");
+  await app.waitFor("id:session-lightbox-close");
+  await app.press("id:session-lightbox-close");
+  await app.waitUntil(() => app.count("id:session-image-lightbox") === 0);
 });

@@ -15,7 +15,6 @@ import { Button as BaseButton } from "nsh/base";
 import { trSession } from "../state/i18n";
 import { dispatchSessionCommand } from "../state/store";
 import type { SessionConversationSnapshotDto, TranscriptRowDto } from "../state/types";
-import { ImageLightbox } from "./ImageLightbox";
 import {
   ActivityDetailContext,
   ActivityDetailSheet,
@@ -288,18 +287,37 @@ export function TranscriptView(props: {
     rows().length === 0 &&
     (props.snapshot().status === "loading" || props.snapshot().status === "disconnected");
 
+  const disconnectedIdle = () =>
+    props.snapshot().status === "disconnected" ||
+    props.host?.daemon.linkPhase() === "disconnected";
+
   return (
     <View class="relative flex-1 min-w-0 min-h-0 flex-col">
       <If when={emptyTranscript()}>
-        <View
-          testID={props.snapshot().status === "loading" ? "session-transcript-loading" : "session-transcript-empty"}
-          class="flex-1 flex-row items-center justify-center gap-2"
+        <If
+          when={disconnectedIdle()}
+          else={
+            <View
+              testID="session-transcript-loading"
+              class="flex-1 flex-row items-center justify-center gap-2"
+            >
+              <Spinner size={16} />
+              <Text class={`${TYPE.bodySmall} text-muted-foreground`}>
+                {trSession("session-reading-loading", undefined, props.host)}
+              </Text>
+            </View>
+          }
         >
-          <Spinner size={16} />
-          <Text class={`${TYPE.bodySmall} text-muted-foreground`}>
-            {trSession("session-reading-loading", undefined, props.host)}
-          </Text>
-        </View>
+          <View
+            testID="session-transcript-empty"
+            class="flex-1 flex-row items-center justify-center gap-2 px-6"
+          >
+            <Icon name="message-square" size={16} tintColor={token("muted-foreground")} />
+            <Text class={`${TYPE.bodySmall} text-muted-foreground text-center`}>
+              {trSession("session-error-disconnected", undefined, props.host)}
+            </Text>
+          </View>
+        </If>
       </If>
 
       <If when={!emptyTranscript()}>
@@ -437,8 +455,6 @@ export function TranscriptView(props: {
         onClose={() => inspectedEntry.set(null)}
         host={props.host}
       />
-
-      <ImageLightbox host={props.host} />
     </View>
   );
 }

@@ -213,7 +213,9 @@ impl FilesBinding {
     pub(super) fn poll(&self, scope: &ScopeStamp) {
         let Some(backend) = &self.backend else { return };
         let publications = backend.publications();
-        let changed = self.scope.with_untracked(|old| !old.matches(scope));
+        let old_scope = self.scope.get_untracked();
+        let changed = !old_scope.matches(scope);
+        let same_workspace = old_scope.same_workspace(scope);
         let publication = publications.try_take_for_scope(scope).or_else(|| {
             changed
                 .then(|| publications.snapshot_for_scope(scope))
@@ -224,9 +226,11 @@ impl FilesBinding {
                 backend.withdraw_file_create();
                 self.mutations.clear_idle();
                 self.scope.set(scope.clone());
-                self.view.set(FilesView::default());
-                self.editor_error.set(None);
-                self.line_jump.set(None);
+                if !same_workspace {
+                    self.view.set(FilesView::default());
+                    self.editor_error.set(None);
+                    self.line_jump.set(None);
+                }
             }
             if let Some(scoped) = publication {
                 self.view.set(scoped.value.view);

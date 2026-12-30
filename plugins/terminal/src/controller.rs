@@ -463,6 +463,11 @@ impl TerminalController {
         self.inner.display_active.store(active, Ordering::Release);
     }
 
+    #[cfg(test)]
+    pub(crate) fn display_active(&self) -> bool {
+        self.inner.display_active.load(Ordering::Acquire)
+    }
+
     /// Update OSC default-color replies independently of terminal output.
     pub fn set_default_colors(&self, foreground: [u8; 3], background: [u8; 3]) {
         *self.inner.colors.lock_or_recover() = Some([foreground, background]);

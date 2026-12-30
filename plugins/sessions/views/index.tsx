@@ -14,12 +14,13 @@ import { SessionDraftEmpty } from "./draft/SessionDraftEmpty";
 import { SessionHeaderBadges } from "./header/SessionPaneHeader";
 import { SessionRenameOverlay } from "./overlays/SessionRenameOverlay";
 import { SessionPane } from "./SessionPane";
+import { ImageLightbox } from "./transcript/ImageLightbox";
 import { trCommon } from "./state/i18n";
 import {
   dispatchSessionCommand,
   openSessionRename,
+  readSessionMetaOnce,
   resourceKeyToSessionJson,
-  useSessionSnapshot,
   useWorkspaceSessionsSnapshot,
 } from "./state/store";
 
@@ -30,6 +31,7 @@ export { SessionPane } from "./SessionPane";
 export { SessionSidebarSection } from "./sidebar/SessionSidebarSection";
 export { ComposerPanel } from "./composer/ComposerPanel";
 export * from "./message";
+export { ImageLightbox } from "./transcript/ImageLightbox";
 export { TranscriptView } from "./transcript/TranscriptView";
 export { setSessionsBridgeAdapter } from "./state/store";
 export type {
@@ -83,15 +85,15 @@ export const sessionsPlugin: MorinoPlugin = definePlugin({
         if (action !== "refresh") return false;
         const key = resourceKeyToSessionJson(ctx.instance().resourceKey);
         if (!key) return false;
-        const snap = useSessionSnapshot(() => key)();
-        if (snap.history.load === "failed" && snap.history.hasEarlier) {
+        const meta = readSessionMetaOnce(key);
+        if (meta && meta.history.load === "failed" && meta.history.hasEarlier) {
           dispatchSessionCommand(
             {
               type: "requestHistory",
               sessionKeyJson: key,
               direction: "older",
               trigger: "reader",
-              generation: snap.history.requestGeneration,
+              generation: meta.history.requestGeneration,
             },
             ctx.host,
           );
@@ -133,7 +135,12 @@ export const sessionsPlugin: MorinoPlugin = definePlugin({
     return <SessionDraftEmpty host={host} />;
   },
   renderShellOverlay(host) {
-    return <SessionRenameOverlay host={host} />;
+    return (
+      <>
+        <SessionRenameOverlay host={host} />
+        <ImageLightbox host={host} />
+      </>
+    );
   },
   addMenu: [
     {

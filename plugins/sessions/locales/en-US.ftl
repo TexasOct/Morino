@@ -325,3 +325,6 @@ session-code-show-all = Show all ({ $lines } lines)
 session-code-collapse = Collapse
 session-copy-text = Copy
 session-copied = Copied
+subagents-pill-title = Subagents
+subagents-pill-a11y = { $total } subagents, { $running } running
+subagents-pill-omitted = +{ $count } omitted

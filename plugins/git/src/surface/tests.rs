@@ -443,6 +443,90 @@ fn poll_rehydrates_view_from_snapshot_clears_stale_view_and_dedups_by_scope() {
 }
 
 #[test]
+fn poll_retains_view_across_link_lost_and_clears_on_workspace_switch() {
+    use super::worker::GitBinding;
+    use crate::{
+        plugin::{GitHandle, GitPublication},
+        reader::{GitPresence, GitScope, GitView},
+    };
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
+        client_directory: std::env::temp_dir(),
+    };
+    let handle = GitHandle::for_test(env);
+    let binding = GitBinding::new(Some(handle.clone()), &nsh_core::prelude::Owner::current());
+
+    let backend_id = BackendId::parse("local").unwrap();
+    let service = ServiceId {
+        backend: backend_id.clone(),
+        epoch: 1,
+    };
+    let ws_a = WorkspaceKey {
+        backend: backend_id.clone(),
+        workspace: WorkspaceId::new(),
+    };
+    let ws_b = WorkspaceKey {
+        backend: backend_id,
+        workspace: WorkspaceId::new(),
+    };
+    let online_a = ScopeStamp {
+        request: 1,
+        service: Some(service.clone()),
+        workspace: Some(ws_a.clone()),
+    };
+    let offline_a = ScopeStamp {
+        request: 2,
+        service: None,
+        workspace: Some(ws_a.clone()),
+    };
+    let scope_b = ScopeStamp {
+        request: 3,
+        service: Some(service),
+        workspace: Some(ws_b),
+    };
+
+    let pub_a = GitPublication {
+        view: GitView {
+            presence: GitPresence::Repository,
+            scope: Some(GitScope {
+                workspace: ws_a.clone(),
+                request: 1,
+                incarnation: 1,
+            }),
+            ..GitView::default()
+        },
+        summaries: HashMap::new(),
+    };
+    assert!(handle.publish_for_test(online_a.clone(), pub_a));
+    binding.poll(&online_a);
+    assert_eq!(binding.state.view().presence, GitPresence::Repository);
+    assert_eq!(
+        binding.state.view().scope.as_ref().map(|s| &s.workspace),
+        Some(&ws_a)
+    );
+
+    // Same-workspace disconnect with request bump keeps cached GitView visible.
+    binding.poll(&offline_a);
+    assert_eq!(binding.state.view().presence, GitPresence::Repository);
+    assert_eq!(
+        binding.state.view().scope.as_ref().map(|s| &s.workspace),
+        Some(&ws_a)
+    );
+
+    // Switching to another workspace still clears the cached view.
+    binding.poll(&scope_b);
+    assert!(binding.state.view().scope.is_none());
+    assert_eq!(binding.state.view().presence, GitPresence::Unknown);
+}
+
+#[test]
 fn git_overview_demand_survives_tab_hide_and_drops_on_close() {
     use nsh_core::prelude::signal;
 

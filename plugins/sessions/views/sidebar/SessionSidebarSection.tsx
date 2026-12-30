@@ -30,6 +30,7 @@ function panelResourceKey(row: SidebarSessionDto): string {
 
 function SessionRowItem(props: {
   row: () => SidebarSessionDto;
+  connected: () => boolean;
   host: HostContext;
 }) {
   const statusTone = (): StatusTone => props.row().statusLight;
@@ -56,10 +57,12 @@ function SessionRowItem(props: {
       return;
     }
     const targetKey = panelResourceKey(r);
-    dispatchSessionCommand(
-      { type: "focusSession", sessionKeyJson: r.sessionKeyJson },
-      props.host,
-    );
+    if (props.connected()) {
+      dispatchSessionCommand(
+        { type: "focusSession", sessionKeyJson: r.sessionKeyJson },
+        props.host,
+      );
+    }
     void props.host.actions.dispatch({
       type: "OpenPanel",
       kind: "session",
@@ -183,7 +186,7 @@ export function SessionSidebarSection(props: { host: HostContext }) {
       </View>
 
       <Each of={ws().sessions} key={(row) => row.sessionKeyJson}>
-        {(row) => <SessionRowItem row={row} host={props.host} />}
+        {(row) => <SessionRowItem row={row} connected={() => ws().connected} host={props.host} />}
       </Each>
     </View>
   );

@@ -130,6 +130,7 @@ pub(super) fn toolbar(
                     computed(move || model.with(|model| refresh_available(model, &scope, &key)))
                 };
                 let submit = stored(submit.clone());
+                let reconnect = stored(use_context::<crate::view::FilesReconnect>());
                 let dispatch = move |action| {
                     if !available.get_untracked() {
                         return;
@@ -143,6 +144,15 @@ pub(super) fn toolbar(
                     }));
                 };
                 let dispatch = stored(dispatch);
+                let refresh_without_ime = move || {
+                    available_without_ime.get()
+                        || (reconnect.with(|r| r.is_some()) && model.with(|m| !m.connected()))
+                };
+                let refresh_enabled = move || {
+                    available.get()
+                        || (reconnect.with(|r| r.is_some())
+                            && model.with(|m| !m.connected() && !m.files_composing()))
+                };
                 let preferences = move || model.with(|model| model.files().preferences);
                 let refresh_label = move || {
                     let root = row.get().1;
@@ -388,12 +398,20 @@ pub(super) fn toolbar(
                             .label(refresh_label)
                             .disabled_style(move |s| {
                                 s.opacity(move || {
-                                    style::availability_opacity(!available_without_ime.get(), 1.0)
+                                    style::availability_opacity(!refresh_without_ime(), 1.0)
                                 })
                             })
-                            .disabled(move || !available.get())
+                            .disabled(move || !refresh_enabled())
                             .on_press(move || {
-                                dispatch.with(|dispatch| dispatch(FilesAction::Refresh))
+                                if available.get_untracked() {
+                                    dispatch.with(|dispatch| dispatch(FilesAction::Refresh));
+                                } else if model.with_untracked(|m| !m.connected() && !m.files_composing()) {
+                                    reconnect.with(|reconnect| {
+                                        if let Some(reconnect) = reconnect {
+                                            (reconnect.0)();
+                                        }
+                                    });
+                                }
                             })
                             .child(
                                 style::adaptive_icon("refresh-cw", FILE_TREE_ICON, MOBILE_ICON_MD)

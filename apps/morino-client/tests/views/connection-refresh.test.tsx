@@ -64,6 +64,21 @@ test("mobile cold start keeps the restored page and shows a panel-level connecti
   await app.press("id:fixture-set-syncing");
   await waitPillText(app, pillId, /正在同步|Syncing/);
 
+  const getRefreshCount = () => refreshCalls.length;
+  await app.press("id:fixture-set-reconnecting");
+  await waitPillText(app, pillId, /正在重新连接.*刷新|Reconnecting.*Refresh/);
+  check(
+    app.accessibility(`id:${pillId}`)?.disabled !== true,
+    "reconnecting pill must keep refresh action clickable",
+  );
+  await app.press(`id:${pillId}`);
+  check(
+    app.accessibility(`id:${pillId}`)?.disabled === true,
+    "reconnecting pill must enter single-flight disabled state on tap",
+  );
+  await app.wait(950);
+  check(getRefreshCount() === 1, `reconnecting pill click must fire once, got ${JSON.stringify(refreshCalls)}`);
+
   await app.press("id:fixture-set-disconnected");
   await waitPillText(app, pillId, /已断连.*刷新|Disconnected.*Refresh/);
   await app.press(`id:${pillId}`);
@@ -78,8 +93,11 @@ test("mobile cold start keeps the restored page and shows a panel-level connecti
     app.accessibility(`id:${pillId}`)?.disabled !== true,
     "pill must leave single-flight disabled state after cooldown",
   );
-  check(refreshCalls.length === 1, `pill click must be single-flight, got ${JSON.stringify(refreshCalls)}`);
-  check(app.texts("id:fixture-refresh-log").join("").trim() === first, "pill click must send refresh to its own panel");
+  check(getRefreshCount() === 2, `pill click must be single-flight, got ${JSON.stringify(refreshCalls)}`);
+  check(
+    app.texts("id:fixture-refresh-log").join("").trim() === `${first},${first}`,
+    "pill clicks must send refresh to its own panel",
+  );
   check(app.shows("Restored offline page"), "page content must remain mounted during refresh");
 
   await app.press("id:fixture-set-connected");
@@ -96,11 +114,35 @@ test("desktop disconnected empty workspace shows a neutral empty shell with fall
   await app.press("id:fixture-clear-page");
   await app.press("id:fixture-set-disconnected");
   await app.waitFor("id:surface-neutral-empty");
+  const neutralText = app.texts("id:surface-neutral-empty").join(" ").trim();
+  check(
+    /已断连|未连接|Not connected|Disconnected/i.test(neutralText),
+    `disconnected neutral empty state should show calm not-connected text, got ${JSON.stringify(neutralText)}`,
+  );
+  check(
+    !/正在加载|Loading/i.test(neutralText),
+    `disconnected neutral empty state must not show loading text, got ${JSON.stringify(neutralText)}`,
+  );
   await app.waitFor("id:connection-refresh-pill-empty");
   await waitPillText(app, "connection-refresh-pill-empty", /已断连.*刷新|Disconnected.*Refresh/);
   check(app.count("id:surface-disconnected-state") === 0, "desktop disconnected takeover must not render");
   check(app.count("id:mobile-disconnected-state") === 0, "mobile disconnected takeover must not render");
   check(app.count("id:sidebar-reconnect") === 0, "sidebar reconnect row must be removed");
+});
+
+test("stale host row cannot mask pill when selected workspace snapshot is offline", async () => {
+  const app = await open("./fixtures/ConnectionRefreshHarness.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "macos",
+  });
+  await app.press("id:fixture-set-stale-host-offline");
+  await app.waitFor("Restored offline page");
+  await waitPanelMeta(app, "offline:stale-host");
+  const { first } = await waitPanelIds(app, (ids) => Boolean(ids.first));
+  const pillId = `connection-refresh-pill-${first}`;
+  await app.waitFor(`id:${pillId}`);
+  await waitPillText(app, pillId, /已断连.*刷新|Disconnected.*Refresh/);
 });
 
 test("split backend panels mount independent pills across inline and retained modes", async () => {
@@ -242,10 +284,44 @@ test("disconnected transcript keeps cached rows and shows a neutral empty skelet
   check(app.count("id:session-disconnected-empty") === 0, "disconnected session takeover must be removed");
   check(app.count("id:session-transcript-list") === 1, "cached transcript rows must stay rendered");
 
+  // Offline composer disables attach button without rendering hint text below the card.
+  await app.waitFor("id:session-composer-attach");
+  check(
+    app.accessibility("id:session-composer-attach")?.disabled === true,
+    "offline composer attach button must be disabled",
+  );
+  check(
+    app.count("id:session-composer-delivery-hint") === 0,
+    "composer must not render hint text below the card",
+  );
+  check(
+    !app.shows("Draft saved locally."),
+    "composer must not render delivery hint text below the card",
+  );
+
+  // Offline sidebar row opens panel without dispatching focusSession.
+  const beforeRow = app.texts("id:disconnected-open-count").join("").trim();
+  await app.press(`id:sessions-sidebar-row-${JSON.stringify({ workspace: { backend: "local", workspace: "00000000-0000-0000-0000-000000000001" }, session: "session-1" })}`);
+  await app.waitUntil(() => app.texts("id:disconnected-open-count").join("").trim() !== beforeRow);
+  check(
+    app.texts("id:disconnected-focus-count").join("").trim() === "0",
+    "offline sidebar row click must not dispatch focusSession",
+  );
+
+  // Refresh action reads session meta once and disposes the reader handle immediately.
+  const deltaBefore = app.texts("id:disconnected-reader-delta").join("").trim();
+  await app.press("id:disconnected-refresh-action");
+  await app.waitUntil(() => app.texts("id:disconnected-rev").join("").trim() === "1");
+  check(
+    app.texts("id:disconnected-reader-delta").join("").trim() === deltaBefore,
+    `refresh action leaked a SessionReader handle (before=${deltaBefore}, after=${app.texts("id:disconnected-reader-delta").join("").trim()})`,
+  );
+
   await app.press("id:disconnected-empty");
   await app.waitFor("id:session-transcript-empty");
   check(app.count("id:session-disconnected-empty") === 0, "empty disconnected session must not use takeover page");
-  check(app.count("id:session-transcript-list") === 0, "empty disconnected session renders neutral skeleton");
+  check(app.count("id:session-transcript-list") === 0, "empty disconnected session renders neutral empty state");
+  check(app.count("id:session-transcript-loading") === 0, "empty disconnected session must not spin forever");
 });
 
 test("mobile with no paired hosts shows pair onboarding instead of infinite loading spinner", async () => {

@@ -37,19 +37,21 @@ impl GitBinding {
             crate::bridge::sync_engine_tick();
             let Some(handle) = &self.handle else { return };
             let publication = handle.try_take();
-            let changed = self.scope.with_untracked(|old| !old.matches(scope));
+            let old_scope = self.scope.get_untracked();
+            let changed = !old_scope.matches(scope);
+            let same_workspace = old_scope.same_workspace(scope);
             if changed {
                 self.scope.set(scope.clone());
             }
             let mut applied_view = false;
             if let Some(scoped) = publication {
                 let accept_view = scoped.scope.matches(scope);
-                if changed && !accept_view {
+                if changed && !accept_view && !same_workspace {
                     self.state.clear_view();
                 }
                 self.state.apply_frame(scoped.value, accept_view);
                 applied_view = accept_view;
-            } else if changed {
+            } else if changed && !same_workspace {
                 self.state.clear_view();
             }
             if changed

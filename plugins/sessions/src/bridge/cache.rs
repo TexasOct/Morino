@@ -47,6 +47,7 @@ pub(super) struct PlainBridgeCache {
     pub(super) draft_reset_workspace_key: Option<String>,
     pub(super) workspace: types::WorkspaceSessionsSnapshotDto,
     pub(super) vcs_by_workspace: HashMap<WorkspaceKey, types::VcsSummaryDto>,
+    pub(super) subagents_by_session: HashMap<SessionKey, types::SubagentHeaderSummaryDto>,
     pub(super) sessions: HashMap<SessionKey, CachedSessionEntry>,
     pub(super) default_draft: types::DraftEmptySnapshotDto,
 }
@@ -154,6 +155,24 @@ pub(super) fn refresh_cache(
         );
     }
 
+    let mut subagents_by_session = HashMap::new();
+    let row_subagents: Vec<(SessionKey, crate::subagents::view_model::SubagentsView)> = rt
+        .binding
+        .window
+        .store
+        .with_untracked(|store| {
+            store
+                .rows
+                .iter()
+                .map(|row| (row.key.clone(), row.subagents.clone()))
+                .collect()
+        });
+    for (row_key, view) in row_subagents {
+        if let Some(summary) = projection::project_subagents_summary(rt, &view) {
+            subagents_by_session.insert(row_key, summary);
+        }
+    }
+
     let default_draft = projection::project_draft_snapshot(rt, None);
 
     PlainBridgeCache {
@@ -163,6 +182,7 @@ pub(super) fn refresh_cache(
         draft_reset_workspace_key,
         workspace,
         vcs_by_workspace,
+        subagents_by_session,
         sessions,
         default_draft,
     }

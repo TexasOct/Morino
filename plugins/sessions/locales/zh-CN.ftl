@@ -286,3 +286,6 @@ session-code-show-all = 展开全部（{ $lines } 行）
 session-code-collapse = 收起
 session-copy-text = 复制
 session-copied = 已复制
+subagents-pill-title = 子代理
+subagents-pill-a11y = { $total } 个子代理，{ $running } 个运行中
+subagents-pill-omitted = 另有 { $count } 个已省略

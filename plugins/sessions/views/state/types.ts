@@ -11,6 +11,40 @@ export interface VcsSummaryDto {
   linkedWorktree: boolean;
 }
 
+export interface SubagentItemDto {
+  key: string;
+  label: string;
+  state:
+    | "queued"
+    | "running"
+    | "complete"
+    | "failed"
+    | "partial"
+    | "paused"
+    | "stopped"
+    | "rejected";
+  stateLabel: string;
+  kindLabel: string;
+  depth: number;
+  currentTool: string | null;
+  turnCount: number | null;
+  toolCount: number | null;
+  elapsedText: string | null;
+  freshness: "live" | "lastKnown" | "disconnected" | null;
+}
+
+export interface SubagentHeaderSummaryDto {
+  totalCount: number;
+  runningCount: number;
+  failedCount: number;
+  attentionCount: number;
+  status: "running" | "attention" | "error" | "done" | "idle";
+  connected: boolean;
+  omittedCount: number;
+  error: string | null;
+  items: SubagentItemDto[];
+}
+
 export interface SidebarSessionDto {
   sessionKeyJson: string;
   resourceKey: string;
@@ -294,6 +328,7 @@ export interface ComposerSnapshotDto {
   completionPolicyJson: string | null;
   sendShortcut: string | null;
   placeholder: string;
+  attachDisabled: boolean;
   sendDisabled: boolean;
   sendPending: boolean;
   queueMode: "prompt" | "steer" | "followUp";
@@ -474,6 +509,7 @@ export interface SessionsBridgeAdapter {
   setReadingVisible(sessionKeyJson: string, visible: boolean, focused: boolean): boolean;
   workspaceSnapshot(): WorkspaceSessionsSnapshotDto;
   sessionHeader(sessionKeyJson: string): VcsSummaryDto | null;
+  sessionSubagents(sessionKeyJson: string): SubagentHeaderSummaryDto | null;
   openSession(sessionKeyJson: string): SessionReaderHandle;
   draftSnapshot(workspaceKeyJson?: string | null): DraftEmptySnapshotDto;
   imageDataUri(sessionKeyJson: string, sectionKey: string): string | null;

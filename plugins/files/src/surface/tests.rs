@@ -1505,10 +1505,34 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
             .is_some_and(|root| root.children[0].expanded)
     );
 
+    // Same-workspace disconnect (service dropped, request bumped) preserves cached tree & editor_error.
+    binding.editor_error.set(Some("cached editor notice".into()));
+    let offline_a = ScopeStamp {
+        request: 2,
+        service: None,
+        workspace: Some(ws_a),
+    };
+    binding.poll(&offline_a);
+    let view_after_disconnect = binding.view.get_untracked();
+    assert_eq!(
+        view_after_disconnect.workspace_root,
+        Some(std::path::PathBuf::from("/tmp/ws-a"))
+    );
+    assert!(
+        view_after_disconnect
+            .tree
+            .as_ref()
+            .is_some_and(|root| root.children[0].expanded)
+    );
+    assert_eq!(
+        binding.editor_error.get_untracked().as_deref(),
+        Some("cached editor notice")
+    );
+
     // Switching to another workspace immediately clears the old root path before ws_b arrives.
     selected_ws.set(Some(serde_json::to_string(&ws_b).unwrap()));
     let scope_b = ScopeStamp {
-        request: 1,
+        request: 3,
         service: Some(service),
         workspace: Some(ws_b),
     };
@@ -1516,6 +1540,7 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
     let cleared = binding.view.get_untracked();
     assert_eq!(cleared.workspace_root, None);
     assert_eq!(cleared.scope, None);
+    assert_eq!(binding.editor_error.get_untracked(), None);
 
     // Relative file link must refuse when old workspace scope is gone (no stale root reuse).
     let file_host = host.service::<FileOpenHost>().expect("file open host");

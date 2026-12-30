@@ -698,6 +698,20 @@ fn link_lost_detach_retains_content_across_reattach() {
         &mut host,
     );
     assert!(feature.test_retain_content());
+    let detached = _handle.snapshot();
+    assert_eq!(detached.scope.service, None);
+    assert_eq!(detached.scope.workspace, Some(backend.workspace.clone()));
+    let retained_row = detached
+        .value
+        .sessions
+        .iter()
+        .find(|row| row.key == session)
+        .expect("cached session row retained on LinkLost");
+    assert!(!retained_row.composer.sendable);
+    assert!(!retained_row.composer.editable);
+    assert!(!retained_row.composer.removable);
+    assert!(!retained_row.session_settings.enabled);
+    assert!(!retained_row.subagents.connected);
 
     // Re-attach even with `reconnecting: false` must consume retain_content and keep session rows.
     feature.event(WorkerEvent::Connected, &mut host);

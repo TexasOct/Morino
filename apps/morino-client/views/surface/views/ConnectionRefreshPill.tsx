@@ -97,7 +97,8 @@ export function ConnectionRefreshPill(props: { scope: ConnectionPillScope }) {
   };
 
   const spinning = () => busy() || phase() !== "disconnected";
-  const showRefreshAction = () => !spinning() && phase() === "disconnected";
+  const showRefreshAction = () =>
+    !busy() && (phase() === "disconnected" || phase() === "reconnecting");
 
   const accessibilityLabel = () => {
     const hostLabel = hostState().hostLabel;

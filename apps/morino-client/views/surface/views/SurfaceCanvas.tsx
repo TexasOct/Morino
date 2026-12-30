@@ -558,10 +558,24 @@ export function SurfaceCanvas() {
                             testID="surface-neutral-empty"
                             class="flex-1 flex-col items-center justify-center gap-2 px-8"
                           >
-                            <Spinner size={isCompactLayout() ? 20 : 16} tintColor={token("icon")} />
-                            <Text class={`${TYPE.bodySmall} text-muted-foreground text-center`}>
-                              {t("workspace-loading")}
-                            </Text>
+                            <If
+                              when={workspace().linkPhase === "disconnected"}
+                              else={
+                                <>
+                                  <Spinner size={isCompactLayout() ? 20 : 16} tintColor={token("icon")} />
+                                  <Text class={`${TYPE.bodySmall} text-muted-foreground text-center`}>
+                                    {t("workspace-loading")}
+                                  </Text>
+                                </>
+                              }
+                            >
+                              <>
+                                <Icon name="server" size={isCompactLayout() ? 20 : 16} tintColor={token("muted-foreground")} />
+                                <Text class={`${TYPE.bodySmall} text-muted-foreground text-center`}>
+                                  {t("shell-not-connected")}
+                                </Text>
+                              </>
+                            </If>
                           </View>
                         </If>
                       }

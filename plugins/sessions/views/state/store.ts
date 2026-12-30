@@ -9,9 +9,11 @@ import {
   type DraftEmptySnapshotDto,
   type SessionBridgeCommand,
   type SessionConversationSnapshotDto,
+  type SessionMetaSnapshotDto,
   type SessionReaderHandle,
   type SessionsBridgeAdapter,
   type SessionTranscriptDeltaDto,
+  type SubagentHeaderSummaryDto,
   type TranscriptRowDto,
   type VcsSummaryDto,
   type WorkspaceSessionsSnapshotDto,
@@ -63,6 +65,8 @@ const defaultAdapter: SessionsBridgeAdapter = {
     MorinoSessions.workspaceSnapshot() as WorkspaceSessionsSnapshotDto,
   sessionHeader: (sessionKeyJson) =>
     MorinoSessions.sessionHeader(sessionKeyJson) as VcsSummaryDto | null,
+  sessionSubagents: (sessionKeyJson) =>
+    MorinoSessions.sessionSubagents(sessionKeyJson) as SubagentHeaderSummaryDto | null,
   openSession: (sessionKeyJson) => {
     const reader = MorinoSessions.openSession(sessionKeyJson);
     flushSessionsBridge();
@@ -496,6 +500,23 @@ export function useSessionHeader(
   });
 }
 
+export function useSessionSubagents(
+  sessionKeyJson: () => string | null,
+): Accessor<SubagentHeaderSummaryDto | null> {
+  return computed(() => {
+    const adapter = getSessionsBridge();
+    adapter.subscribe();
+    localRev();
+    const key = sessionKeyJson();
+    if (!key) return null;
+    try {
+      return adapter.sessionSubagents(key);
+    } catch {
+      return null;
+    }
+  });
+}
+
 export function useSessionSnapshot(
   sessionKeyJson: () => string | null,
 ): Accessor<SessionConversationSnapshotDto> {
@@ -576,6 +597,26 @@ export function useSessionSnapshot(
       return emptySessionSnapshot(key);
     }
   });
+}
+
+/** Reads one session's metadata snapshot synchronously without leaking a retained reader. */
+export function readSessionMetaOnce(
+  sessionKeyJson: string,
+): SessionMetaSnapshotDto | null {
+  if (!sessionKeyJson) return null;
+  let reader: SessionReaderHandle | null = null;
+  try {
+    reader = getSessionsBridge().openSession(sessionKeyJson);
+    return reader.meta();
+  } catch {
+    return null;
+  } finally {
+    try {
+      reader?.dispose();
+    } catch {
+      // Ignore double-dispose during teardown.
+    }
+  }
 }
 
 export function useDraftSnapshot(

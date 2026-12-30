@@ -341,7 +341,8 @@ fn tree_source(model: Prop<FilesModel>) -> Memo<Option<TreeSource>> {
                 .scope
                 .as_ref()
                 .filter(|scope| {
-                    model.request() == scope.request && model.selected() == Some(&scope.workspace)
+                    model.selected() == Some(&scope.workspace)
+                        && (model.request() == scope.request || !model.connected())
                 })
                 .zip(files.cached_tree.as_deref().or(files.tree.as_ref()));
             let mut previous = previous.borrow_mut();

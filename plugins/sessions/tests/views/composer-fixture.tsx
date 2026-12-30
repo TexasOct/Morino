@@ -72,6 +72,7 @@ const composer: ComposerSnapshotDto = {
   completionPolicyJson: null,
   sendShortcut: null,
   placeholder: "Ask anything…",
+  attachDisabled: false,
   sendDisabled: false,
   sendPending: false,
   queueMode: "prompt",

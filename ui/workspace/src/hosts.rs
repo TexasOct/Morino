@@ -54,7 +54,9 @@ pub fn selected_link_phase(model: &Snapshot) -> HostConnectionPhase {
         })
     {
         if row.connected {
-            return if model.status == Status::ObservationUnavailable {
+            return if model.status == Status::ObservationUnavailable
+                || (model.status == Status::OpeningWorkspace && model.service.is_none())
+            {
                 HostConnectionPhase::Syncing
             } else {
                 HostConnectionPhase::Connected
@@ -78,6 +80,19 @@ pub fn selected_link_phase(model: &Snapshot) -> HostConnectionPhase {
         && model.error.is_none()
     {
         HostConnectionPhase::Connecting
+    } else if model.selected.is_none() && !model.daemons.is_empty() {
+        if model.daemons.iter().any(|row| row.connected) {
+            HostConnectionPhase::Connected
+        } else if model.daemons.iter().any(|row| {
+            row.reconnect.active
+                || (row.connecting && (row.verified_backend.is_some() || row.service.is_some()))
+        }) {
+            HostConnectionPhase::Reconnecting
+        } else if model.daemons.iter().any(|row| row.connecting) {
+            HostConnectionPhase::Connecting
+        } else {
+            HostConnectionPhase::Disconnected
+        }
     } else {
         HostConnectionPhase::Disconnected
     }
@@ -522,5 +537,45 @@ mod tests {
         let entries = host_menu_entries(&model, "Fallback");
         assert_eq!(entries[0].workspaces, 0);
         assert_eq!(entries[0].name, "Label-:primary");
+    }
+
+    #[test]
+    fn selected_link_phase_reports_syncing_while_opening_and_tracks_mobile_cold_start_daemons() {
+        let backend = BackendId::parse("b-open").unwrap();
+        let mut model = Snapshot::connecting(10);
+        model.connected = true;
+        model.status = Status::OpeningWorkspace;
+        model.service = None;
+        model.selected = Some(WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("w-open").unwrap(),
+        });
+        let mut row = daemon_row(LOCAL_DAEMON_ROW, true, true);
+        row.service = Some(ServiceId {
+            backend: backend.clone(),
+            epoch: 1,
+        });
+        model.daemons = vec![row];
+        assert_eq!(selected_link_phase(&model), HostConnectionPhase::Syncing);
+
+        let mut mobile = Snapshot::connecting(1);
+        mobile.connected = false;
+        mobile.status = Status::NoWorkspaces;
+        let mut connecting = daemon_row("sec-1", false, false);
+        connecting.connecting = true;
+        mobile.daemons = vec![connecting];
+        assert_eq!(
+            selected_link_phase(&mobile),
+            HostConnectionPhase::Connecting
+        );
+
+        let mut reconnecting = daemon_row("sec-1", false, false);
+        reconnecting.connecting = true;
+        reconnecting.verified_backend = Some(backend);
+        mobile.daemons = vec![reconnecting];
+        assert_eq!(
+            selected_link_phase(&mobile),
+            HostConnectionPhase::Reconnecting
+        );
     }
 }

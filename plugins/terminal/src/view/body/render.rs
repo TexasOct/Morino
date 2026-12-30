@@ -108,6 +108,9 @@ pub fn terminal_body(
                         s.state,
                         TerminalState::Exited | TerminalState::Closing | TerminalState::CloseFailed
                     )
+                    || (s.state == TerminalState::Failed
+                        && !s.no_process
+                        && frame.with(Option::is_some))
             })
     });
     // The native grid's window focus bridge; the in-tree component registers

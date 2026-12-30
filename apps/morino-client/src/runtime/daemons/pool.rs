@@ -196,6 +196,20 @@ impl DaemonPool {
         self.dirty = true;
     }
 
+    pub(in crate::runtime) fn sync_rows_into(
+        &mut self,
+        primary: &BackendOwner,
+        primary_reconnect: &ReconnectState,
+        model: &mut Snapshot,
+    ) {
+        self.primary_reconnect = primary_reconnect.snapshot();
+        let primary_connected = primary
+            .control()
+            .is_ok_and(|control| control.client().closed_reason().is_none());
+        model.daemons = self.build_rows(primary, primary_connected);
+        self.dirty = false;
+    }
+
     pub(in crate::runtime) fn primary_backend(&self) -> Option<&BackendId> {
         self.primary_cached
             .service
@@ -1041,6 +1055,14 @@ impl DaemonPool {
             let reason = "Heartbeat probe timed out after 3 consecutive misses";
             control.client().disconnect(reason);
             report.primary_dead_link = Some(reason.to_owned());
+        } else if self.primary_cached.service.is_some() && !primary_connected {
+            let reason = primary
+                .control()
+                .ok()
+                .and_then(|control| control.client().closed_reason())
+                .unwrap_or_else(|| DAEMON_DISCONNECTED.to_owned());
+            report.primary_dead_link = Some(reason);
+            self.dirty = true;
         }
         if self.primary_link_health != primary_health {
             self.primary_link_health = primary_health;

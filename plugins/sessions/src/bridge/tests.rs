@@ -1037,3 +1037,190 @@ fn project_selectors_filters_disabled_session_agents_but_keeps_selected() {
     });
     owner.dispose();
 }
+
+#[test]
+fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
+    use morino_domain::session::subagents::{
+        SubagentActivity, SubagentNode, SubagentNodeKind, SubagentSnapshot, SubagentState,
+        observation::{
+            ObservationCoverage, ObservationFreshness, ObservationIdentity, ObservationNode,
+            ObservationNodeKind, ObservationOmitted, ObservationSnapshot,
+        },
+    };
+
+    use morino_ui_surface::plugin::{DemandLedger, ServiceContainer};
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    use crate::{subagents::view_model::SubagentsView, surface::SessionBinding};
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        super::install_runtime(
+            SessionBinding::new(None),
+            DemandLedger::default(),
+            ServiceContainer::default(),
+        );
+        super::with_runtime(|rt| {
+            // Empty view stays hidden (None).
+            assert_eq!(
+                projection::project_subagents_summary(rt, &SubagentsView::default()),
+                None
+            );
+
+            // Observed snapshot with nested running + complete items and omitted count.
+            let observed = ObservationSnapshot {
+                kind: "subagent-observation".into(),
+                inventory_mode: Some("acp-v2-subagents".into()),
+                version: 1,
+                owner_session_uuid: "parent".into(),
+                epoch: "ep-1".into(),
+                revision: 2,
+                coverage: ObservationCoverage {
+                    complete: false,
+                    modes: vec!["acp-v2".into()],
+                    limitations: Vec::new(),
+                },
+                roots: vec![ObservationNode {
+                    identity: ObservationIdentity {
+                        owner_session_uuid: "parent".into(),
+                        provider_id: "agy".into(),
+                        run_id: "child-1".into(),
+                        node_id: "child-1".into(),
+                    },
+                    parent: None,
+                    kind: ObservationNodeKind::Agent,
+                    label: "Researcher".into(),
+                    state: SubagentState::Running,
+                    mode: None,
+                    execution: None,
+                    detached: false,
+                    workflow_key: None,
+                    predecessor: None,
+                    context: None,
+                    runner: None,
+                    freshness: Some(ObservationFreshness::Live),
+                    controls: None,
+                    started_at: Some(1_000.0),
+                    updated_at: Some(2_000.0),
+                    ended_at: None,
+                    activity: Some(SubagentActivity {
+                        state: Some("running".into()),
+                        current_tool: Some("read".into()),
+                        last_activity_at: Some(2_000.0),
+                        current_tool_started_at: None,
+                        turn_count: Some(2),
+                        tool_count: Some(3),
+                    }),
+                    host_step: None,
+                    children: vec![ObservationNode {
+                        identity: ObservationIdentity {
+                            owner_session_uuid: "parent".into(),
+                            provider_id: "agy".into(),
+                            run_id: "child-2".into(),
+                            node_id: "child-2".into(),
+                        },
+                        parent: None,
+                        kind: ObservationNodeKind::Agent,
+                        label: "Helper".into(),
+                        state: SubagentState::Complete,
+                        mode: None,
+                        execution: None,
+                        detached: false,
+                        workflow_key: None,
+                        predecessor: None,
+                        context: None,
+                        runner: None,
+                        freshness: Some(ObservationFreshness::Live),
+                        controls: None,
+                        started_at: Some(1_000.0),
+                        updated_at: Some(5_000.0),
+                        ended_at: Some(5_000.0),
+                        activity: None,
+                        host_step: None,
+                        children: Vec::new(),
+                    }],
+                }],
+                active_executions: 1,
+                omitted: ObservationOmitted {
+                    roots: 1,
+                    nodes: 2,
+                    history: 0,
+                },
+                history_error: None,
+            };
+            let view = SubagentsView {
+                observed: Some(Arc::new(observed)),
+                connected: true,
+                ..SubagentsView::default()
+            };
+            let summary = projection::project_subagents_summary(rt, &view).expect("summary");
+            assert_eq!(summary.total_count, 2);
+            assert_eq!(summary.running_count, 1);
+            assert_eq!(summary.status, "running");
+            assert_eq!(summary.omitted_count, 3);
+            assert_eq!(summary.items[0].current_tool.as_deref(), Some("read"));
+            assert_eq!(summary.items[1].depth, 1);
+
+            // Legacy snapshot fallback without observation reports error status.
+            let legacy = SubagentSnapshot {
+                kind: "subagent-snapshot".into(),
+                observation_companion: None,
+                version: 1,
+                generated_at: 1_000.0,
+                caps: morino_domain::session::subagents::SubagentCaps {
+                    max_runs: 64,
+                    max_children_per_node: 32,
+                    max_depth: 8,
+                    max_string_length: 512,
+                    max_serialized_bytes: 65_536,
+                },
+                omitted: morino_domain::session::subagents::SubagentOmitted {
+                    runs: 0,
+                    children: 0,
+                    byte_limit_exceeded: false,
+                },
+                runs: vec![SubagentNode {
+                    id: "legacy-1".into(),
+                    label: "Failed Worker".into(),
+                    kind: SubagentNodeKind::Subagent,
+                    state: SubagentState::Failed,
+                    activity: None,
+                    host_step: None,
+                    observation_target: None,
+                    started_at: None,
+                    updated_at: None,
+                    ended_at: None,
+                    children: Vec::new(),
+                }],
+            };
+            let legacy_view = SubagentsView {
+                inventory: Some(Arc::new(legacy)),
+                connected: false,
+                ..SubagentsView::default()
+            };
+            let legacy_summary =
+                projection::project_subagents_summary(rt, &legacy_view).expect("legacy summary");
+            assert_eq!(legacy_summary.total_count, 1);
+            assert_eq!(legacy_summary.failed_count, 1);
+            assert_eq!(legacy_summary.status, "error");
+            assert!(!legacy_summary.connected);
+
+            // Error-only view stays visible so users see retrieval failures.
+            let err_view = SubagentsView {
+                protocol_error: Some("subagent channel unavailable".into()),
+                ..SubagentsView::default()
+            };
+            let err_summary =
+                projection::project_subagents_summary(rt, &err_view).expect("error summary");
+            assert_eq!(err_summary.total_count, 0);
+            assert_eq!(err_summary.status, "error");
+            assert_eq!(
+                err_summary.error.as_deref(),
+                Some("subagent channel unavailable")
+            );
+        });
+        super::clear_runtime();
+    });
+    owner.dispose();
+}

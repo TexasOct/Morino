@@ -46,6 +46,7 @@ export { ColorPicker, ColorSwatch, type HostColorPickerProps } from "./ColorPick
 export { Dialog, registerModalOcclusionHandler } from "./Dialog";
 export { SegmentedControl, type SegmentedControlProps, type SegmentedItem } from "./SegmentedControl";
 export { Select } from "./Select";
+export { createSheetTransition, type SheetTransition } from "./sheet";
 export {
   asIconName,
   canvasOpacity,

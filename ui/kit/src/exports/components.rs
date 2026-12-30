@@ -791,6 +791,8 @@ pub enum ActionSheetEvent {
     Close,
     /// The leading back button was pressed to return to a previous sheet.
     Back,
+    /// The sheet finished its exit transition and unmounted its native modal.
+    Dismissed,
 }
 
 /// Props for [`ActionSheet`].
@@ -876,6 +878,9 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
             if let SheetEvent::OpenChange(false, _) = event {
                 cx.emit(ActionSheetEvent::Close);
             }
+        })
+        .on_close(move || {
+            cx.emit(ActionSheetEvent::Dismissed);
         })
         .child(
             view()

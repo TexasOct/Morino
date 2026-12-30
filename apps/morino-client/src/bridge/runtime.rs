@@ -174,14 +174,16 @@ impl MorinoRuntime {
         actions::reveal_in_finder(path)
     }
 
-    /// Validates and starts a project rename through the shared workspace handle.
-    pub fn rename_project(project_id: String, name: String) -> bool {
-        actions::rename_project(project_id, name)
+    /// Validates and runs a project rename through the shared workspace handle,
+    /// awaiting the ticket outcome instead of succeeding on enqueue.
+    pub async fn rename_project(project_id: String, name: String) -> bool {
+        actions::rename_project(project_id, name).await
     }
 
-    /// Validates and starts a workspace rename through the shared workspace handle.
-    pub fn rename_workspace(workspace_key: String, name: String) -> bool {
-        actions::rename_workspace(workspace_key, name)
+    /// Validates and runs a workspace rename through the shared workspace handle,
+    /// awaiting the ticket outcome instead of succeeding on enqueue.
+    pub async fn rename_workspace(workspace_key: String, name: String) -> bool {
+        actions::rename_workspace(workspace_key, name).await
     }
 
     /// Archives or restores one workspace across any connected host using the

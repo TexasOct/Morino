@@ -83,11 +83,9 @@ fn test_core(provider: Rc<dyn PanelProvider>) -> Rc<ClientCore> {
         FrameServices::default(),
         [0.0; 4],
     ))));
+    let initial = Snapshot::connecting(1);
     Rc::new(ClientCore {
-        link: crate::core::client::ClientLink {
-            model: signal(Snapshot::connecting(1)),
-            connection: None,
-        },
+        link: crate::core::client::ClientLink::new(signal(initial.clone()), initial, None),
         surface: Rc::new(crate::core::surface::SurfaceCore::new(
             frame,
             locale_cell.clone(),
@@ -622,11 +620,9 @@ fn test_core_with_settings(
         FrameServices::default(),
         [0.0; 4],
     ))));
+    let initial = Snapshot::connecting(1);
     Rc::new(ClientCore {
-        link: crate::core::client::ClientLink {
-            model: signal(Snapshot::connecting(1)),
-            connection: None,
-        },
+        link: crate::core::client::ClientLink::new(signal(initial.clone()), initial, None),
         surface: Rc::new(crate::core::surface::SurfaceCore::new(
             frame,
             locale_cell.clone(),

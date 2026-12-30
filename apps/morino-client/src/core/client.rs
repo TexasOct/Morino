@@ -222,7 +222,31 @@ impl AppHost {
 #[derive(Clone)]
 pub(crate) struct ClientLink {
     pub model: Signal<Snapshot>,
+    pub latest: Rc<RefCell<Snapshot>>,
     pub connection: Option<Rc<Connection>>,
+}
+
+impl ClientLink {
+    pub(crate) fn new(
+        model: Signal<Snapshot>,
+        initial: Snapshot,
+        connection: Option<Rc<Connection>>,
+    ) -> Self {
+        Self {
+            model,
+            latest: Rc::new(RefCell::new(initial)),
+            connection,
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        self.latest.borrow().clone()
+    }
+
+    pub(crate) fn with_snapshot<R>(&self, f: impl FnOnce(&Snapshot) -> R) -> R {
+        let snap = self.latest.borrow();
+        f(&snap)
+    }
 }
 
 /// One workspace-scoped resource exposed by a Rust plugin provider to TSX.
@@ -444,7 +468,9 @@ impl ClientCore {
         snapshot.keyboard_visible = host_ui.keyboard_visible;
         snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
 
-        let model = signal(Snapshot::connecting(1));
+        let initial_snapshot = Snapshot::connecting(1);
+        let model = signal(initial_snapshot.clone());
+        let latest = Rc::new(RefCell::new(initial_snapshot));
         let display_workspace_scope = signal::<Option<String>>(None);
         snapshot.connected = computed(move || model.with(|m| m.connected));
         snapshot.link_phase = computed(move || {
@@ -470,11 +496,13 @@ impl ClientCore {
         });
 
         if super::process::is_test_runner() {
+            latest.borrow_mut().status = morino_ui_workspace::snapshot::Status::NoWorkspaces;
             model.update(|m| m.status = morino_ui_workspace::snapshot::Status::NoWorkspaces);
             let frame = Rc::new(RefCell::new(host.into_frame(snapshot, [0.0; 4])));
             let core = Rc::new(Self {
                 link: ClientLink {
                     model,
+                    latest,
                     connection: None,
                 },
                 surface: Rc::new(SurfaceCore::with_display_workspace_scope(
@@ -504,11 +532,13 @@ impl ClientCore {
 
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if super::process::offline_preview() {
+            latest.borrow_mut().status = morino_ui_workspace::snapshot::Status::NoWorkspaces;
             model.update(|m| m.status = morino_ui_workspace::snapshot::Status::NoWorkspaces);
             let frame = Rc::new(RefCell::new(host.into_frame(snapshot, [0.0; 4])));
             let core = Rc::new(Self {
                 link: ClientLink {
                     model,
+                    latest,
                     connection: None,
                 },
                 surface: Rc::new(SurfaceCore::with_display_workspace_scope(
@@ -569,11 +599,14 @@ impl ClientCore {
         let connection = match result {
             Ok(connection) => Rc::new(connection),
             Err(error) => {
-                model.update(|m| m.error = Some(error.to_string()));
+                let message = error.to_string();
+                latest.borrow_mut().error = Some(message.clone());
+                model.update(|m| m.error = Some(message));
                 let frame = Rc::new(RefCell::new(host.into_frame(snapshot, [0.0; 4])));
                 let core = Rc::new(Self {
                     link: ClientLink {
                         model,
+                        latest,
                         connection: None,
                     },
                     surface: Rc::new(SurfaceCore::with_display_workspace_scope(
@@ -610,17 +643,22 @@ impl ClientCore {
         let poll_updates = updates.clone();
         let last_activity = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
         let poll_activity = last_activity.clone();
+        let poll_latest = latest.clone();
         let poll = Rc::new(move || {
             batch(|| {
                 if let Some(next) = reader.take() {
                     poll_activity.set(std::time::Instant::now());
+                    *poll_latest.borrow_mut() = next.clone();
                     model.set(next);
                 }
-                let scope = model.with_untracked(|m| ScopeStamp {
-                    request: m.request,
-                    service: m.service.clone().filter(|_| m.connected),
-                    workspace: m.selected.clone(),
-                });
+                let scope = {
+                    let m = poll_latest.borrow();
+                    ScopeStamp {
+                        request: m.request,
+                        service: m.service.clone().filter(|_| m.connected),
+                        workspace: m.selected.clone(),
+                    }
+                };
                 poll_updates.poll(&scope);
             });
         });
@@ -679,6 +717,7 @@ impl ClientCore {
         let core = Rc::new(Self {
             link: ClientLink {
                 model,
+                latest,
                 connection: Some(connection),
             },
             surface,
@@ -863,7 +902,8 @@ impl ClientCore {
             snapshot.single_pane = host_ui.single_pane;
             snapshot.keyboard_visible = host_ui.keyboard_visible;
             snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
-            let headless_model = signal(Snapshot::connecting(1));
+            let initial_snapshot = Snapshot::connecting(1);
+            let headless_model = signal(initial_snapshot.clone());
             let display_workspace_scope = signal::<Option<String>>(None);
             snapshot.workspace_id = computed(move || {
                 headless_model
@@ -880,10 +920,7 @@ impl ClientCore {
                 registry, snapshot, services, [0.0; 4],
             )));
             let core = Rc::new(Self {
-                link: ClientLink {
-                    model: headless_model,
-                    connection: None,
-                },
+                link: ClientLink::new(headless_model, initial_snapshot, None),
                 surface: Rc::new(SurfaceCore::with_display_workspace_scope(
                     frame,
                     locale_cell.clone(),
@@ -928,7 +965,7 @@ impl ClientCore {
                     && (core.link.connection.is_some()
                         || core.bridge.workspace_loop_started.get())
             })
-            .map(|core| core.link.model.with_untracked(|m| m.clone()))
+            .map(|core| core.link.snapshot())
     }
 
     pub(crate) fn with_latest_snapshot<R>(f: impl FnOnce(Option<&Snapshot>) -> R) -> R {
@@ -936,7 +973,7 @@ impl ClientCore {
             !core.headless
                 && (core.link.connection.is_some() || core.bridge.workspace_loop_started.get())
         }) {
-            Some(core) => core.link.model.with_untracked(|m| f(Some(m))),
+            Some(core) => core.link.with_snapshot(|m| f(Some(m))),
             None => f(None),
         }
     }

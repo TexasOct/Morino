@@ -68,10 +68,11 @@ pub(in crate::bridge) fn resolve_workspace(
 ) -> Result<Arc<crate::ipc::backend::RemoteWorkspace>, String> {
     let raw_key = match workspace_key.filter(|k| !k.trim().is_empty()) {
         Some(key) => key.to_owned(),
-        None => nsh_core::prelude::global::<super::WorkspaceBridgeSnapshot>()
-            .get_untracked()
-            .selected_workspace_key
-            .ok_or_else(|| "No workspace selected".to_owned())?,
+        None => ClientCore::with_latest_snapshot(|snap| {
+            snap.and_then(|s| s.selected.as_ref())
+                .and_then(|key| serde_json::to_string(key).ok())
+        })
+        .ok_or_else(|| "No workspace selected".to_owned())?,
     };
     let key: WorkspaceKey = serde_json::from_str(&raw_key)
         .map_err(|error| format!("Invalid workspace key: {error}"))?;
@@ -215,15 +216,11 @@ pub(super) fn handle_workspace_switch(link: &ClientLink, path: &str) -> bool {
     if target.as_os_str().is_empty() {
         return false;
     }
-    let existing = link
-        .model
-        .with_untracked(|m| m.unique_workspace_for_project_path(target));
+    let existing = link.with_snapshot(|m| m.unique_workspace_for_project_path(target));
     match existing {
         Some(key) => connection.select_with_hints(key, Vec::new()).is_ok(),
         None => {
-            if let Some((request, service)) =
-                link.model.with_untracked(|m| m.current_registry_scope())
-            {
+            if let Some((request, service)) = link.with_snapshot(|m| m.current_registry_scope()) {
                 connection
                     .add_project(target.to_path_buf(), request, service)
                     .is_ok()

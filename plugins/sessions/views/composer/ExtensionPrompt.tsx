@@ -153,6 +153,11 @@ export function ExtensionPrompt(props: {
             multiline={currentExt()?.method === "editor"}
             readonly={!currentExt()?.enabled}
             onChange={(e) => draftValue.set(e.value)}
+            onSubmit={() => {
+              if (currentExt()?.method === "input" && currentExt()?.enabled) {
+                respond("text", draftValue());
+              }
+            }}
             style={{ ...scaleUiRole("bodySmall"), placeholderColor: token("muted-foreground") }}
             class={`w-full border-[0.5px] border-border/60 bg-composer px-3 py-2 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[130ms] ease-out motion-reduce:transition-none focus:border-ring/65 ${
               isTouchCompact() ? "rounded-[12px]" : "rounded-[10px]"

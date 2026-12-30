@@ -1,4 +1,4 @@
-import { Button, Dialog, TYPE } from "@morino/kit";
+import { Button, Dialog, isTouchCompact, TYPE } from "@morino/kit";
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { dispatch } from "@/host/actions";
@@ -10,6 +10,7 @@ const actionValue = signal("");
 const actionError = signal("");
 const submitting = signal(false);
 const composing = signal(false);
+let submitSeq = 0;
 
 function actionTitle(action: ProjectActionDialog): string {
   if (!action) return "";
@@ -43,14 +44,16 @@ async function submitAction() {
   const action = projectActionDialog();
   if (!action || submitting()) return;
   if (action.kind === "remove-project") {
+    const seq = ++submitSeq;
     submitting.set(true);
     actionError.set("");
     try {
       const ok = await dispatch({ type: "RemoveProject", projectId: action.projectId });
+      if (seq !== submitSeq || projectActionDialog() !== action) return;
       if (ok) closeProjectActionDialog();
       else actionError.set(failureMessage(action));
     } finally {
-      submitting.set(false);
+      if (seq === submitSeq) submitting.set(false);
     }
     return;
   }
@@ -70,6 +73,7 @@ async function submitAction() {
     );
     return;
   }
+  const seq = ++submitSeq;
   submitting.set(true);
   actionError.set("");
   try {
@@ -78,10 +82,11 @@ async function submitAction() {
       : action.kind === "rename-workspace"
         ? await dispatch({ type: "RenameWorkspace", workspaceKey: action.workspaceKey, title: value })
         : await dispatch({ type: "CreateWorkspace", projectId: action.projectId, title: value });
+    if (seq !== submitSeq || projectActionDialog() !== action) return;
     if (ok) closeProjectActionDialog();
     else actionError.set(failureMessage(action));
   } finally {
-    submitting.set(false);
+    if (seq === submitSeq) submitting.set(false);
   }
 }
 
@@ -89,7 +94,9 @@ export function ProjectActionModal() {
   const action = () => projectActionDialog();
   effect(() => {
     const current = action();
+    submitSeq += 1;
     queueMicrotask(() => {
+      if (projectActionDialog() !== current) return;
       submitting.set(false);
       composing.set(false);
       if (!current) return;
@@ -102,6 +109,7 @@ export function ProjectActionModal() {
       testID="project-action-dialog"
       occlusionReason="project-action"
       open={action() !== null}
+      closeOnEscape={!composing() && !submitting()}
       onOpenChange={(next) => { if (!next && !submitting()) closeProjectActionDialog(); }}
       title={actionTitle(action())}
       description={actionDescription(action())}
@@ -119,6 +127,7 @@ export function ProjectActionModal() {
             testID="project-action-confirm"
             variant={action()?.kind === "remove-project" ? "destructive" : "primary"}
             size="sm"
+            loading={submitting()}
             disabled={submitting()}
             label={action()?.kind === "remove-project" ? t("navigator-remove-project") : t("common-save")}
             onPress={() => void submitAction()}
@@ -130,6 +139,8 @@ export function ProjectActionModal() {
         <If when={action()?.kind !== "remove-project"}>
           <Input
             testID="project-action-input"
+            autoFocus
+            disabled={submitting()}
             value={actionValue()}
             placeholder={t("navigator-rename-new-name")}
             accessibilityLabel={t("navigator-rename-new-name")}
@@ -138,14 +149,11 @@ export function ProjectActionModal() {
               if (actionError()) actionError.set("");
             }}
             onCompositionChange={(event) => composing.set(event.composing)}
-            onKeyDown={(e: { key: string; preventDefault?: () => void }) => {
-              if (composing()) return;
-              if (e.key === "Enter") {
-                e.preventDefault?.();
-                void submitAction();
-              }
+            onBlur={() => composing.set(false)}
+            onSubmit={() => {
+              if (!composing()) void submitAction();
             }}
-            class={`h-9 rounded-[10px] border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
+            class={`${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
             style={uiInputStyle("bodySmall")}
           />
         </If>

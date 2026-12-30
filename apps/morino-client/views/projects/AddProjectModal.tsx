@@ -459,9 +459,6 @@ function AddProjectModalBody() {
         e.preventDefault?.();
         drillIntoEntry(target);
       }
-    } else if (e.key === "Enter") {
-      e.preventDefault?.();
-      submitAddProject();
     }
   };
   return (
@@ -483,6 +480,10 @@ function AddProjectModalBody() {
                 placeholder={t("add-project-search-placeholder")}
                 accessibilityLabel={t("add-project-search-placeholder")}
                 onCompositionChange={(event) => pathComposing.set(event.composing)}
+                onBlur={() => pathComposing.set(false)}
+                onSubmit={() => {
+                  if (!pathComposing() && !addBusy()) submitAddProject();
+                }}
                 onKeyDown={onPathKeyDown}
                 onChange={({ value }) => {
                   if (addPath() !== value) {
@@ -643,6 +644,9 @@ function AddProjectModalBody() {
               placeholder={t("add-project-clone-url-placeholder")}
               accessibilityLabel={t("add-project-clone-url")}
               onChange={({ value }) => addUrl.set(value)}
+              onSubmit={() => {
+                if (!addBusy()) submitAddProject();
+              }}
               class={`${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
               style={uiInputStyle("bodySmall")}
             />
@@ -658,6 +662,9 @@ function AddProjectModalBody() {
                 placeholder={t("add-project-parent-folder")}
                 accessibilityLabel={t("add-project-parent-folder")}
                 onChange={({ value }) => addParent.set(value)}
+                onSubmit={() => {
+                  if (!addBusy()) submitAddProject();
+                }}
                 class={`flex-1 min-w-0 ${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
                 style={uiInputStyle("bodySmall")}
               />
@@ -686,6 +693,9 @@ function AddProjectModalBody() {
               placeholder={deriveRepoFolder(addUrl()) ?? t("add-project-folder-name-placeholder")}
               accessibilityLabel={t("add-project-folder-name-optional")}
               onChange={({ value }) => addName.set(value)}
+              onSubmit={() => {
+                if (!addBusy()) submitAddProject();
+              }}
               class={`${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
               style={uiInputStyle("bodySmall")}
             />
@@ -706,6 +716,9 @@ function AddProjectModalBody() {
                 placeholder={t("add-project-parent-folder")}
                 accessibilityLabel={t("add-project-parent-folder")}
                 onChange={({ value }) => addParent.set(value)}
+                onSubmit={() => {
+                  if (!addBusy()) submitAddProject();
+                }}
                 class={`flex-1 min-w-0 ${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
                 style={uiInputStyle("bodySmall")}
               />
@@ -734,6 +747,9 @@ function AddProjectModalBody() {
               placeholder={t("add-project-folder-name-placeholder")}
               accessibilityLabel={t("add-project-folder-name")}
               onChange={({ value }) => addName.set(value)}
+              onSubmit={() => {
+                if (!addBusy()) submitAddProject();
+              }}
               class={`${isTouchCompact() ? "h-11 rounded-[12px]" : "h-9 rounded-[10px]"} border border-input bg-composer px-3 ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
               style={uiInputStyle("bodySmall")}
             />

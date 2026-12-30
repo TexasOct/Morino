@@ -1,11 +1,14 @@
 //! Project, workspace, archive, and host-directory actions for `MorinoRuntime`.
 
-use std::{sync::TryLockError, time::Duration};
+use std::{rc::Rc, sync::TryLockError, time::Duration};
 
 use morino_api::WorkspaceKey;
 use morino_ui_workspace::{
     archive::ArchiveProjection,
-    runtime::rename::{ProjectCapture, WorkspaceCapture, validate_name, validate_registry_name},
+    runtime::rename::{
+        Phase, ProjectCapture, RenameTicket, WorkspaceCapture, validate_name,
+        validate_registry_name,
+    },
     snapshot::RemoveProject,
 };
 
@@ -13,7 +16,11 @@ use super::scope::{
     active_registry_scope, browse_error_json, handle_workspace_switch, project_host_and_id,
     registry_scope_for_backend, registry_scope_for_host,
 };
-use crate::{core::client::ClientCore, runtime::WorkspaceHandle};
+use crate::{
+    core::client::ClientCore,
+    ipc::RegistryCommandObservation,
+    runtime::{Connection, WorkspaceHandle},
+};
 
 pub(super) fn select_workspace(workspace_key: String) -> bool {
     if let Ok(key) = serde_json::from_str::<WorkspaceKey>(&workspace_key) {
@@ -285,14 +292,43 @@ pub(super) fn reveal_in_finder(path: String) -> bool {
     }
 }
 
-pub(super) fn rename_project(project_id: String, name: String) -> bool {
+pub(super) fn wait_for_rename_phase(mut phase: impl FnMut() -> Phase, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match phase() {
+            Phase::Completed => return true,
+            Phase::Failed(_) | Phase::Unknown(_) => return false,
+            Phase::Pending => {}
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+async fn await_rename_ticket(
+    connection: Rc<Connection>,
+    ticket: RenameTicket<RegistryCommandObservation>,
+) -> bool {
+    connection.wake_worker();
+    let completed = nsh_core::element::blocking(move || {
+        wait_for_rename_phase(|| ticket.phase(), Duration::from_secs(15))
+    })
+    .await
+    .unwrap_or(false);
+    connection.wake_worker();
+    completed
+}
+
+pub(super) async fn rename_project(project_id: String, name: String) -> bool {
     let Some((host_key, project)) = project_host_and_id(&project_id) else {
         return false;
     };
     if validate_registry_name(&name).is_err() {
         return false;
     }
-    let Some((_connection, handle, snapshot, service, request, version)) =
+    let Some((connection, handle, snapshot, service, request, version)) =
         registry_scope_for_host(host_key)
     else {
         return false;
@@ -314,14 +350,17 @@ pub(super) fn rename_project(project_id: String, name: String) -> bool {
         title: row.title.clone(),
         version,
     };
-    handle.rename_project(capture, name).is_ok()
+    let Ok(ticket) = handle.rename_project(capture, name) else {
+        return false;
+    };
+    await_rename_ticket(connection, ticket).await
 }
 
-pub(super) fn rename_workspace(workspace_key: String, name: String) -> bool {
+pub(super) async fn rename_workspace(workspace_key: String, name: String) -> bool {
     let Ok(key) = serde_json::from_str::<WorkspaceKey>(&workspace_key) else {
         return false;
     };
-    let Some((_connection, handle, snapshot, service, request, _version)) =
+    let Some((connection, handle, snapshot, service, request, _version)) =
         registry_scope_for_backend(&key.backend)
     else {
         return false;
@@ -346,7 +385,10 @@ pub(super) fn rename_workspace(workspace_key: String, name: String) -> bool {
         workspace: key,
         naming,
     };
-    handle.rename_workspace(capture, name).is_ok()
+    let Ok(ticket) = handle.rename_workspace(capture, name) else {
+        return false;
+    };
+    await_rename_ticket(connection, ticket).await
 }
 
 pub(super) fn archive_workspace(workspace_key: String, archived: bool) -> bool {

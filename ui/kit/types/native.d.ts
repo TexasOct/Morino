@@ -454,6 +454,8 @@ declare module "morino-ui-kit/native" {
     onClose?: () => void;
     /** The leading back button was pressed to return to a previous sheet. */
     onBack?: () => void;
+    /** The sheet finished its exit transition and unmounted its native modal. */
+    onDismissed?: () => void;
   }
 
   /** Reusable mobile bottom-to-top action sheet matching the native Model Sheet geometry. */

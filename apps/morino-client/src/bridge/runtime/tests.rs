@@ -505,3 +505,135 @@ fn host_phase_label_isolates_observation_unavailable_and_exposes_backend_id() {
         Some("offline-backend")
     );
 }
+
+#[test]
+fn wait_for_rename_phase_handles_completed_failed_unknown_and_timeout() {
+    use std::cell::Cell;
+
+    use morino_ui_workspace::runtime::rename::Phase;
+
+    assert!(actions::wait_for_rename_phase(
+        || Phase::Completed,
+        Duration::from_millis(50),
+    ));
+
+    let polls = Cell::new(0);
+    assert!(actions::wait_for_rename_phase(
+        || {
+            let n = polls.get();
+            polls.set(n + 1);
+            if n < 2 {
+                Phase::Pending
+            } else {
+                Phase::Completed
+            }
+        },
+        Duration::from_millis(300),
+    ));
+    assert!(polls.get() >= 3);
+
+    assert!(!actions::wait_for_rename_phase(
+        || Phase::Failed("boom".into()),
+        Duration::from_millis(50),
+    ));
+    assert!(!actions::wait_for_rename_phase(
+        || Phase::Unknown("lost".into()),
+        Duration::from_millis(50),
+    ));
+    assert!(!actions::wait_for_rename_phase(
+        || Phase::Pending,
+        Duration::from_millis(35),
+    ));
+}
+
+#[test]
+fn snapshot_accessors_work_outside_reactive_runtime() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use morino_api::BackendId;
+    use morino_domain::settings::locale::SupportedLocale;
+    use morino_domain::workspace::WorkspaceId;
+    use morino_i18n::I18n;
+    use morino_plugin_sdk::RustPluginRegistry;
+    use morino_ui_core::runtime::scope::SurfaceUpdates;
+    use morino_ui_surface::{
+        frame::{FrameServices, FrameState, WorkspaceFrame},
+        plugin::{HostSnapshot, PluginRegistry},
+    };
+
+    use crate::core::{
+        client::{BridgeState, ClientLink, HostUiSignals},
+        surface::SurfaceCore,
+    };
+
+    struct ClearCurrentCore;
+    impl Drop for ClearCurrentCore {
+        fn drop(&mut self) {
+            ClientCore::set_current_for_test(None);
+        }
+    }
+
+    let runtime = nsh_core::element::Runtime::default();
+    let _clear = ClearCurrentCore;
+    let selected = WorkspaceKey {
+        backend: BackendId::parse("local").unwrap(),
+        workspace: WorkspaceId::parse("ws-outside").unwrap(),
+    };
+    let mut initial = Snapshot::connecting(42);
+    initial.connected = true;
+    initial.selected = Some(selected.clone());
+
+    {
+        let _entered = runtime.enter();
+        let locale_cell = Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs)));
+        let locale = signal_with(locale_cell.clone(), SignalEquals::Never).read_only();
+        let host_ui = HostUiSignals::new_headless();
+        let mut snapshot = HostSnapshot::new(locale);
+        snapshot.compact = host_ui.compact;
+        snapshot.single_pane = host_ui.single_pane;
+        snapshot.keyboard_visible = host_ui.keyboard_visible;
+        snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
+        let frame = Rc::new(RefCell::new(WorkspaceFrame::new(FrameState::new(
+            PluginRegistry::new(),
+            snapshot,
+            FrameServices::default(),
+            [0.0; 4],
+        ))));
+        let core = Rc::new(ClientCore {
+            link: ClientLink::new(signal(initial.clone()), initial, None),
+            surface: Rc::new(SurfaceCore::new(frame, locale_cell.clone())),
+            updates: Rc::new(SurfaceUpdates::default()),
+            locale_cell,
+            settings: None,
+            updates_service: None,
+            presentation: None,
+            syntax: None,
+            rust_plugins: RustPluginRegistry::default(),
+            host_ui,
+            drag: crate::platform::host::Drag::headless(),
+            activity_mode: signal("foregroundActive".to_owned()),
+            occlusion: RefCell::new(None),
+            modal_lease: RefCell::new(None),
+            startup_effects_installed: std::cell::Cell::new(false),
+            _power_guard: RefCell::new(None),
+            bridge: BridgeState::default(),
+            headless: false,
+        });
+        core.bridge.workspace_loop_started.set(true);
+        ClientCore::set_current_for_test(Some(core));
+    }
+
+    let snap = ClientCore::latest_snapshot().expect("latest snapshot outside reactive runtime");
+    assert_eq!(snap.request, 42);
+    assert_eq!(snap.selected.as_ref(), Some(&selected));
+    assert_eq!(
+        ClientCore::with_latest_snapshot(|s| s.map(|s| s.request)),
+        Some(42)
+    );
+    assert!(!MorinoRuntime::refresh_archives());
+    assert!(!MorinoRuntime::refresh_workspaces());
+    assert_eq!(
+        scope::resolve_workspace(None).err().as_deref(),
+        Some("Daemon connection not active")
+    );
+}

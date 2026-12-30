@@ -20,7 +20,7 @@ import {
   readRustTabMenuEntries,
 } from "@/surface/store";
 import { tabGesture } from "@/surface/drag/tabGesture";
-import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { createGuardedMenuOpen, isSurfaceBlocked } from "@/surface/guards/gates";
 import { asIconName } from "@morino/kit";
 
 export function PaneHeader(props: {
@@ -37,6 +37,8 @@ export function PaneHeader(props: {
   const splitHovered = signal(false);
   const narrowHovered = signal(false);
   const closeHovered = signal(false);
+  const splitMenu = createGuardedMenuOpen();
+  const narrowMenu = createGuardedMenuOpen();
   const ws = () => activeWorkspace();
   const compact = () => isCompactLayout();
   const blocked = () => compact() || isSurfaceBlocked() || inlineEditorActive();
@@ -297,7 +299,8 @@ export function PaneHeader(props: {
           {pluginHeaderBadge}
           <If when={!compact()}>
             <Menu
-              open={isSurfaceBlocked() ? false : null}
+              open={splitMenu.open()}
+              onOpenChange={splitMenu.onOpenChange}
               trigger={
                 <View
                   testID="pane-split-menu"
@@ -394,7 +397,8 @@ export function PaneHeader(props: {
           </If>
           <If when={switchLeaves().length > 0}>
             <Menu
-              open={isSurfaceBlocked() ? false : null}
+              open={narrowMenu.open()}
+              onOpenChange={narrowMenu.onOpenChange}
               trigger={
                 <View
                   testID="pane-narrow-switcher"

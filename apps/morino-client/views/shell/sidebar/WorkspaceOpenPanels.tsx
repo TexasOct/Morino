@@ -6,7 +6,7 @@ import { dispatch } from "@/host/actions";
 import { getAddMenuEntries, getPanelContribution, getPanelSpec } from "@/plugins/registry";
 import { selectedWorkspaceKey, workspaceContentGroups, type WorkspaceContentItem } from "@/shell/workspaceContent";
 import { t, uiTypeStyle } from "@/state";
-import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { createGuardedMenuOpen, isSurfaceBlocked } from "@/surface/guards/gates";
 import { collectLeaves, findLeaf } from "@/surface/model";
 import { createPanelRenderContext, getMergedAddMenuEntries, getOpenPanels, getStages, getTilingRoot, invokeRustTabMenuEntry, readRustTabMenuEntries } from "@/surface/store";
 import { ADD_MENU_POPUP_CLASS, AddMenuContent } from "@/surface/views/AddMenuContent";
@@ -266,6 +266,7 @@ export function WorkspaceOpenPanels() {
   const hasWorkspace = () =>
     selectedWorkspaceKey() !== null || MorinoCore.hasWorkspace() || groups().length > 0;
   const addEntries = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
+  const addMenu = createGuardedMenuOpen(() => isSurfaceBlocked() || addEntries().length === 0);
 
   return (
     <View class="flex-1 flex-col w-full min-w-0 min-h-0">
@@ -281,7 +282,8 @@ export function WorkspaceOpenPanels() {
             {t("navigator-current-workspace-sessions")}
           </Text>
           <Menu
-            open={isSurfaceBlocked() || addEntries().length === 0 ? false : null}
+            open={addMenu.open()}
+            onOpenChange={addMenu.onOpenChange}
             placement="bottom"
             align="end"
             offset={4}

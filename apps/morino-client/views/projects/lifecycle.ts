@@ -49,11 +49,7 @@ export function validateWorkspaceName(
   const base = validateRegistryName(name);
   if (base !== "ok") return base;
   const current = (snapshot.workspaces ?? []).find((ws) => ws.key === workspaceKey);
-  if (!current) return "unavailable";
-  const duplicate = (snapshot.workspaces ?? []).some(
-    (ws) => ws.projectId === current.projectId && ws.key !== workspaceKey && ws.title === name,
-  );
-  return duplicate ? "duplicate" : "ok";
+  return current ? "ok" : "unavailable";
 }
 
 export function resolveTypedPath(raw: string, home?: string | null): string | null {

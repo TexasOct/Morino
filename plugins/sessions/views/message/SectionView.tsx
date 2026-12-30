@@ -1,6 +1,7 @@
 import {
   ActionSheet,
   Button,
+  createSheetTransition,
   Dialog,
   glassOverlayStyle,
   glassPopupMacos,
@@ -42,6 +43,7 @@ export function UserAttachmentStrip(props: {
   host?: HostContext;
 }) {
   const stackOpen = signal(false);
+  const stackSheet = createSheetTransition(stackOpen);
   const selectedFile = signal<{ name: string; text: string } | null>(null);
   const inlineItems = () => props.items().slice(0, MESSAGE_STYLE.inlineAttachmentLimit);
   const isStacked = () => props.items().length > MESSAGE_STYLE.inlineAttachmentLimit;
@@ -114,8 +116,12 @@ export function UserAttachmentStrip(props: {
             <BaseButton
               testID={`session-stack-item-${s().key}`}
               onPress={() => {
-                stackOpen.set(false);
-                openSection(s());
+                if (isTouchCompact()) {
+                  stackSheet.closeThen(() => openSection(s()));
+                } else {
+                  stackOpen.set(false);
+                  openSection(s());
+                }
               }}
               class="w-full flex-row items-center gap-2.5 rounded-[10px] px-2 py-1.5 hover:bg-foreground/6 active:bg-foreground/10 transition-colors duration-[130ms] ease-out motion-reduce:transition-none"
             >
@@ -202,7 +208,8 @@ export function UserAttachmentStrip(props: {
           </BaseButton>
           <ActionSheet
             open={stackOpen()}
-            onClose={() => stackOpen.set(false)}
+            onClose={stackSheet.close}
+            onDismissed={stackSheet.onDismissed}
             title={`${props.items().length} Attachments`}
           >
             {stackList()}

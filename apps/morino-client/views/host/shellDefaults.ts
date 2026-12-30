@@ -94,10 +94,10 @@ export async function executeShellAction(action: ShellAction, source?: string): 
     }
     case "RenameProject":
       if (!action.title.trim()) return false;
-      return MorinoRuntime.renameProject(action.projectId, action.title.trim());
+      return await MorinoRuntime.renameProject(action.projectId, action.title.trim());
     case "RenameWorkspace":
       if (!action.title.trim()) return false;
-      return MorinoRuntime.renameWorkspace(action.workspaceKey, action.title.trim());
+      return await MorinoRuntime.renameWorkspace(action.workspaceKey, action.title.trim());
     case "ArchiveWorkspace":
       return MorinoRuntime.archiveWorkspace(action.workspaceKey, true);
     case "RestoreWorkspace": {

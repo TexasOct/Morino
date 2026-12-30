@@ -724,6 +724,11 @@ export function PairClientDialogBody(props: {
               disabled={waiting()}
               placeholder="morino-pair://v1?..."
               onChange={({ value }) => link.set(value)}
+              onSubmit={() => {
+                if (!waiting() && link().trim().length > 0) {
+                  props.onSubmitLink(link(), remoteAddress());
+                }
+              }}
               class={`w-full rounded-[11px] border border-input bg-composer px-3 font-mono ${TYPE.small} text-foreground placeholder:text-muted-foreground ${compact() ? "h-11" : "h-9"}`}
               style={{ ...MONO_STYLE, placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />

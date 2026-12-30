@@ -622,11 +622,13 @@ mod tests {
                 services,
                 [0.0, 0.0, 800.0, 600.0],
             ))));
+            let initial = morino_ui_workspace::snapshot::Snapshot::connecting(1);
             let core = Rc::new(ClientCore {
-                link: crate::core::client::ClientLink {
-                    model: signal(morino_ui_workspace::snapshot::Snapshot::connecting(1)),
-                    connection: None,
-                },
+                link: crate::core::client::ClientLink::new(
+                    signal(initial.clone()),
+                    initial,
+                    None,
+                ),
                 surface: Rc::new(SurfaceCore::new(frame, locale_cell.clone())),
                 updates: Rc::new(morino_ui_core::runtime::scope::SurfaceUpdates::default()),
                 locale_cell,

@@ -1,4 +1,4 @@
-import { ActionSheet, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, ICON_SIZE, ListRow, menuPopupClass, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
+import { ActionSheet, createSheetTransition, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, ICON_SIZE, ListRow, menuPopupClass, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type WorkspaceSummary } from "morino-client/native";
@@ -14,7 +14,7 @@ import {
   uiTypeStyle,
   workspace,
 } from "@/state";
-import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { createGuardedMenuOpen, isSurfaceBlocked } from "@/surface/guards/gates";
 import { isHostConnected, isLocalHost, rollupWorkspaceStatus, workspaceHostLabel, workspaceMetadata } from "./model";
 import { sidebarOrderDrag, sidebarOrderDragging, sidebarOrderTransformStyle } from "./orderDrag";
 import { sidebarTooltip } from "./SidebarControls";
@@ -187,7 +187,8 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
 export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: () => "projects" | "activity" }) {
   const ws = () => props.ws();
   const hovered = signal(false);
-  const optionsOpen = signal(false);
+  const optionsMenu = createGuardedMenuOpen();
+  const optionsSheet = createSheetTransition(optionsMenu.open);
   const selected = () => selectedWorkspaceKey() === ws().key;
   const status = () => rollupWorkspaceStatus(ws());
   const meta = () => workspaceMetadata(ws());
@@ -232,8 +233,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
     { longPress: compact },
   );
   const dragging = () => sidebarOrderDragging(orderMeta());
-  const showActions = () => (hovered() || optionsOpen() || compact()) && !dragging();
-  const closeOptions = () => optionsOpen.set(false);
+  const showActions = () => (hovered() || optionsMenu.open() || compact()) && !dragging();
   const worktreeLabel = () =>
     meta().linkedWorktree && meta().worktree
       ? meta().worktree!.split(/[\\/]/).pop() ?? meta().worktree!
@@ -344,7 +344,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                 accessibilityLabel={t("navigator-workspace-options")}
                 disabled={isSurfaceBlocked()}
                 hitSlop={{ top: 6, right: 6, bottom: 6, left: 6 }}
-                onPress={() => optionsOpen.set(true)}
+                onPress={() => optionsMenu.setOpen(true)}
                 class={`h-[32px] w-[32px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
               >
                 <Icon name="dots" size={ICON_SIZE.sm()} tintColor={token("icon")} />
@@ -352,8 +352,8 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
             }
           >
             <Menu
-              open={isSurfaceBlocked() ? false : null}
-              onOpenChange={(event) => optionsOpen.set(event.open)}
+              open={optionsMenu.open()}
+              onOpenChange={optionsMenu.onOpenChange}
               placement="bottom"
               align="start"
               offset={4}
@@ -382,8 +382,9 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
       <If when={compact()}>
         <ActionSheet
           testID={`sidebar-workspace-sheet-${ws().key}`}
-          open={optionsOpen()}
-          onClose={closeOptions}
+          open={optionsMenu.open()}
+          onClose={optionsSheet.close}
+          onDismissed={optionsSheet.onDismissed}
           title={ws().title}
           closeLabel={t("common-close")}
         >
@@ -414,8 +415,9 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
             leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
-              closeOptions();
-              openProjectActionDialog({ kind: "rename-workspace", workspaceKey: ws().key, title: ws().title });
+              optionsSheet.closeThen(() => {
+                openProjectActionDialog({ kind: "rename-workspace", workspaceKey: ws().key, title: ws().title });
+              });
             }}
           />
           <ListRow
@@ -424,7 +426,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
             leading={<Icon name="inbox" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
-              closeOptions();
+              optionsSheet.close();
               void dispatch({ type: "ArchiveWorkspace", workspaceKey: ws().key }).then((ok) => {
                 if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });
               });
@@ -437,7 +439,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
             leading={<Icon name="copy" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked()}
             onPress={() => {
-              closeOptions();
+              optionsSheet.close();
               MorinoRuntime.copyText(ws().rootPath);
             }}
           />
@@ -448,7 +450,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
               leading={<Icon name="folder-open" size={ICON_SIZE.md()} tintColor={token("icon")} />}
               disabled={isSurfaceBlocked()}
               onPress={() => {
-                closeOptions();
+                optionsSheet.close();
                 MorinoRuntime.revealInFinder(ws().rootPath);
               }}
             />

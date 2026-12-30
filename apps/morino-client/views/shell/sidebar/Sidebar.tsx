@@ -300,11 +300,14 @@ export function Sidebar() {
               void dispatch({ type: "SetSidebarSearch", query: value });
             }}
             onCompositionChange={(event) => composing.set(event.composing)}
+            onBlur={() => composing.set(false)}
+            onSubmit={() => {
+              if (!composing()) confirmSearchSelection();
+            }}
             onKeyDown={(e: { key: string; preventDefault?: () => void }) => {
               if (composing()) return;
               if (e.key === "ArrowDown") { e.preventDefault?.(); moveSearchSelection(1); }
               else if (e.key === "ArrowUp") { e.preventDefault?.(); moveSearchSelection(-1); }
-              else if (e.key === "Enter") { e.preventDefault?.(); confirmSearchSelection(); }
               else if (e.key === "Escape") {
                 e.preventDefault?.();
                 animateDisclosure();

@@ -1,3 +1,4 @@
+import { effect, signal } from "nsh";
 import { getPendingClose, isCloseCustodyBusy } from "@/surface/close/custody";
 import { hasConfirmation } from "@/surface/close/feedback";
 import { getMainPageId, isFocusOccludedFor, visiblePanelIds } from "@/surface/store";
@@ -14,6 +15,23 @@ export const isSurfaceBlocked = () =>
   archivesDialogOpen() ||
   projectActionDialog() !== null ||
   isDialogModalOpen();
+
+/** Controlled menu open state that auto-closes when blocked without losing OpenState sync. */
+export function createGuardedMenuOpen(blocked: () => boolean = isSurfaceBlocked) {
+  const open = signal(false);
+  effect(() => {
+    if (!blocked()) return;
+    queueMicrotask(() => {
+      if (blocked() && open()) open.set(false);
+    });
+  });
+  return {
+    open,
+    setOpen: (next: boolean) => open.set(next && !blocked()),
+    onOpenChange: (event: { open: boolean }) => open.set(event.open && !blocked()),
+    close: () => open.set(false),
+  };
+}
 
 /** Blocking conditions that also prevent modal-submitted registry actions from running. */
 export const isModalActionBlocked = () =>

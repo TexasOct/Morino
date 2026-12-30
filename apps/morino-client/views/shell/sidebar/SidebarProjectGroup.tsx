@@ -1,4 +1,4 @@
-import { ActionSheet, glassOverlayStyle, glassPopupMacos, Icon, ICON_SIZE, ListRow, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
+import { ActionSheet, createSheetTransition, glassOverlayStyle, glassPopupMacos, Icon, ICON_SIZE, ListRow, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
 import { reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type ProjectSummary } from "morino-client/native";
@@ -15,7 +15,7 @@ import {
   uiTypeStyle,
   workspace,
 } from "@/state";
-import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { createGuardedMenuOpen, isSurfaceBlocked } from "@/surface/guards/gates";
 import { sidebarGroupTarget } from "./drag";
 import {
   isHostConnected,
@@ -88,7 +88,8 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
 export function SidebarProjectGroup(props: { project: () => ProjectSummary; first?: () => boolean }) {
   const project = () => props.project();
   const hovered = signal(false);
-  const optionsOpen = signal(false);
+  const optionsMenu = createGuardedMenuOpen();
+  const optionsSheet = createSheetTransition(optionsMenu.open);
   const creating = signal(false);
   const hostOnline = () => isHostConnected(workspace(), project().hostKey);
   const compact = () => isCompactLayout();
@@ -106,7 +107,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
     { longPress: compact },
   );
   const dragging = () => sidebarOrderDragging(orderMeta());
-  const showActions = () => (hovered() || optionsOpen() || compact()) && !dragging();
+  const showActions = () => (hovered() || optionsMenu.open() || compact()) && !dragging();
   const createDefaultWorkspace = () => {
     if (isSurfaceBlocked() || !hostOnline() || creating()) return;
     creating.set(true);
@@ -120,7 +121,6 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
       })
       .finally(() => creating.set(false));
   };
-  const closeOptions = () => optionsOpen.set(false);
   const renderHeaderButton = () => (
     <BaseButton
       testID={`sidebar-project-header-${project().id}`}
@@ -217,7 +217,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                 accessibilityLabel={t("navigator-project-options")}
                 disabled={isSurfaceBlocked()}
                 hitSlop={{ top: 6, right: 4, bottom: 6, left: 4 }}
-                onPress={() => optionsOpen.set(true)}
+                onPress={() => optionsMenu.setOpen(true)}
                 class={`h-[32px] w-[32px] items-center justify-center rounded-full hover:bg-foreground/6 ${MOTION_CLASS.iconButton}`}
               >
                 <Icon name="dots" size={ICON_SIZE.sm()} tintColor={token("icon")} />
@@ -225,8 +225,8 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             }
           >
             <Menu
-              open={isSurfaceBlocked() ? false : null}
-              onOpenChange={(event) => optionsOpen.set(event.open)}
+              open={optionsMenu.open()}
+              onOpenChange={optionsMenu.onOpenChange}
               placement="bottom"
               align="start"
               offset={4}
@@ -255,8 +255,9 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
       <If when={compact()}>
         <ActionSheet
           testID={`sidebar-project-sheet-${project().id}`}
-          open={optionsOpen()}
-          onClose={closeOptions}
+          open={optionsMenu.open()}
+          onClose={optionsSheet.close}
+          onDismissed={optionsSheet.onDismissed}
           title={project().title}
           closeLabel={t("common-close")}
         >
@@ -266,8 +267,9 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             leading={<Icon name="plus" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
-              closeOptions();
-              openProjectActionDialog({ kind: "create-workspace", projectId: project().id, title: "" });
+              optionsSheet.closeThen(() => {
+                openProjectActionDialog({ kind: "create-workspace", projectId: project().id, title: "" });
+              });
             }}
           />
           <ListRow
@@ -276,8 +278,9 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
-              closeOptions();
-              openProjectActionDialog({ kind: "rename-project", projectId: project().id, title: project().title });
+              optionsSheet.closeThen(() => {
+                openProjectActionDialog({ kind: "rename-project", projectId: project().id, title: project().title });
+              });
             }}
           />
           <ListRow
@@ -286,8 +289,9 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             leading={<Icon name="trash" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked() || !hostOnline()}
             onPress={() => {
-              closeOptions();
-              openProjectActionDialog({ kind: "remove-project", projectId: project().id, title: project().title });
+              optionsSheet.closeThen(() => {
+                openProjectActionDialog({ kind: "remove-project", projectId: project().id, title: project().title });
+              });
             }}
           />
           <View class="my-1 mx-2 h-px bg-border/55" />
@@ -297,7 +301,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             leading={<Icon name="copy" size={ICON_SIZE.md()} tintColor={token("icon")} />}
             disabled={isSurfaceBlocked()}
             onPress={() => {
-              closeOptions();
+              optionsSheet.close();
               MorinoRuntime.copyText(projectPath(project()));
             }}
           />
@@ -308,7 +312,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
               leading={<Icon name="folder-open" size={ICON_SIZE.md()} tintColor={token("icon")} />}
               disabled={isSurfaceBlocked()}
               onPress={() => {
-                closeOptions();
+                optionsSheet.close();
                 MorinoRuntime.revealInFinder(projectPath(project()));
               }}
             />

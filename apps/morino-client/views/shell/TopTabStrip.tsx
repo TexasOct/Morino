@@ -24,7 +24,7 @@ import {
 } from "@/surface/store";
 import { bindStripNode, stageTarget } from "@/surface/drag/geometry";
 import { tabGesture } from "@/surface/drag/tabGesture";
-import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { createGuardedMenuOpen, isSurfaceBlocked } from "@/surface/guards/gates";
 import { getTabDragState } from "@/surface/drag/coordinator";
 
 interface TopLeafSpec {
@@ -313,6 +313,7 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
   const activeLeaf = () =>
     getStages().find((stage) => stage.id === stageId())?.activeLeafId ?? firstLeaf() ?? "";
   const tuckedPanels = () => stageTuckedPanels(stageId());
+  const splitMenu = createGuardedMenuOpen();
   const groupRef = stageTarget(() => stageId());
   return (
     <View
@@ -392,7 +393,8 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
       <If when={leaves().length > 1}>
         <View class="w-px h-[14px] bg-border/60 mx-[1px] flex-none" />
         <Menu
-          open={isSurfaceBlocked() ? false : null}
+          open={splitMenu.open()}
+          onOpenChange={splitMenu.onOpenChange}
           trigger={
             <View
               testID="top-tab-split-menu"
@@ -494,6 +496,7 @@ function TuckedStrip(props: { tabs: () => PanelInstance[] }) {
   const limit = () => (isCompactLayout() ? 1 : 2);
   const visible = () => props.tabs().slice(0, limit());
   const overflow = () => props.tabs().slice(limit());
+  const tuckedMenu = createGuardedMenuOpen();
   return (
     <View testID="titlebar-tucked-strip" class="flex-row items-center gap-0.5 min-w-0">
       <Each of={visible()} key={(panel) => panel.id}>
@@ -517,7 +520,8 @@ function TuckedStrip(props: { tabs: () => PanelInstance[] }) {
       </Each>
       <If when={overflow().length > 0}>
         <Menu
-          open={isSurfaceBlocked() ? false : null}
+          open={tuckedMenu.open()}
+          onOpenChange={tuckedMenu.onOpenChange}
           trigger={
             <View
               testID="titlebar-tucked-menu"
@@ -558,6 +562,7 @@ export function TopTabStrip() {
   const specs = computed(() => currentTopStages());
   const tucked = computed(() => currentTuckedPanels());
   const addEntries = computed(() => getMergedAddMenuEntries(getAddMenuEntries()));
+  const addMenuOpen = createGuardedMenuOpen(() => isSurfaceBlocked() || addEntries().length === 0);
   const dropMarker = computed(() => {
     const target = getTabDragState()?.target;
     if (!target) return null;
@@ -568,7 +573,8 @@ export function TopTabStrip() {
   });
   const addMenu = (
     <Menu
-      open={isSurfaceBlocked() || addEntries().length === 0 ? false : null}
+      open={addMenuOpen.open()}
+      onOpenChange={addMenuOpen.onOpenChange}
       placement="bottom"
       align="start"
       offset={6}

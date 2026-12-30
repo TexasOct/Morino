@@ -77,7 +77,7 @@ test("project and workspace naming validation matches Rust rules", () => {
       },
     ],
   } satisfies WorkspaceBridgeSnapshot;
-  check(validateWorkspaceName(snapshot, "\"a\"", "B") === "duplicate", "duplicate workspace name accepted");
+  check(validateWorkspaceName(snapshot, "\"a\"", "B") === "ok", "duplicate workspace name must match Rust rules");
   check(validateWorkspaceName(snapshot, "\"missing\"", "C") === "unavailable", "missing workspace accepted");
   check(validateWorkspaceName(snapshot, "\"a\"", "C") === "ok", "valid rename rejected");
 });
@@ -170,4 +170,57 @@ test("closing add-project dialog during git clone keeps UI unblocked and ignores
   await app.waitUntil(() => resolvers.length === 2);
   resolvers[1]!("~/work/repo");
   await app.waitFor("id:add-project-dialog", { state: "gone" });
+});
+
+test("add-project modal submits via Input onSubmit in existing and new-folder modes", async () => {
+  const addCalls: Array<{ path: string; hostKey: string | null | undefined }> = [];
+  const createCalls: Array<{ parent: string; name: string; hostKey: string | null | undefined }> = [];
+  const app = await open("./fixtures/SidebarHarness.tsx", {
+    width: 900,
+    height: 700,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoRuntime.browseHostDirectories": async () =>
+          JSON.stringify({ ok: false, error: "Not connected", entries: [] }),
+        "MorinoRuntime.addProject": (path: string, hostKey?: string | null) => {
+          addCalls.push({ path, hostKey });
+          return true;
+        },
+        "MorinoRuntime.createProjectFolder": async (
+          parent: string,
+          name: string,
+          hostKey?: string | null,
+        ) => {
+          createCalls.push({ parent, name, hostKey });
+          return `${parent}/${name}`;
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:sidebar-add-project");
+  await app.press("id:sidebar-add-project");
+  await app.waitFor("id:add-project-dialog");
+  await app.type("id:add-project-path", "/Users/dev/Workspace/Demo");
+  await app.submit("id:add-project-path");
+  await app.waitFor("id:add-project-dialog", { state: "gone" });
+  check(
+    addCalls.length === 1 && addCalls[0]!.path === "/Users/dev/Workspace/Demo",
+    `expected addProject submit, got ${JSON.stringify(addCalls)}`,
+  );
+
+  await app.press("id:sidebar-add-project");
+  await app.waitFor("id:add-project-dialog");
+  await app.press("id:add-project-tab-new-folder");
+  await app.type("id:add-project-parent", "/tmp/work");
+  await app.type("id:add-project-folder-name", "fresh-app");
+  await app.submit("id:add-project-folder-name");
+  await app.waitFor("id:add-project-dialog", { state: "gone" });
+  check(
+    createCalls.length === 1 &&
+      createCalls[0]!.parent === "/tmp/work" &&
+      createCalls[0]!.name === "fresh-app",
+    `expected createProjectFolder submit, got ${JSON.stringify(createCalls)}`,
+  );
 });

@@ -1321,11 +1321,8 @@ mod tests {
                 }),
             )]));
 
-            let model = signal(snap);
-            let link = ClientLink {
-                model,
-                connection: None,
-            };
+            let model = signal(snap.clone());
+            let link = ClientLink::new(model, snap, None);
             install_surface_sync(&link, &surface);
             (surface, model)
         });

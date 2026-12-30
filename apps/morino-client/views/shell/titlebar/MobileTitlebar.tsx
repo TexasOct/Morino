@@ -2,6 +2,7 @@ import {
   ActionSheet,
   asIconName,
   BrandLogo,
+  createSheetTransition,
   glassLiftedShadow,
   Icon,
   MOTION_CLASS,
@@ -57,6 +58,8 @@ export function MobileTitlebar() {
   const tabSheetOpen = signal(false);
   const addSheetOpen = signal(false);
   const addSheetFromTabs = signal(false);
+  const tabSheet = createSheetTransition(tabSheetOpen);
+  const addSheet = createSheetTransition(addSheetOpen);
   const title = () => {
     if (page() === "settings") return t("settings-title");
     const key = workspace().selectedWorkspaceKey ?? getActiveWorkspaceKey();
@@ -165,7 +168,8 @@ export function MobileTitlebar() {
           <ActionSheet
             testID="mobile-tabs-sheet"
             open={tabSheetOpen()}
-            onClose={() => tabSheetOpen.set(false)}
+            onClose={tabSheet.close}
+            onDismissed={tabSheet.onDismissed}
             title={t("navigator-current-workspace-sessions")}
             closeLabel={t("workspace-close-tab")}
             footer={
@@ -174,9 +178,10 @@ export function MobileTitlebar() {
                 disabled={isSurfaceBlocked()}
                 onPress={() => {
                   if (isSurfaceBlocked()) return;
-                  tabSheetOpen.set(false);
-                  addSheetFromTabs.set(true);
-                  addSheetOpen.set(true);
+                  tabSheet.closeThen(() => {
+                    addSheetFromTabs.set(true);
+                    addSheetOpen.set(true);
+                  });
                 }}
                 class={`min-h-[50px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 hover:bg-foreground/6 active:bg-foreground/10 ${MOTION_CLASS.row}`}
               >
@@ -215,7 +220,7 @@ export function MobileTitlebar() {
                       <BaseButton
                         testID={`mobile-tab-item-${tab().id}`}
                         onPress={() => {
-                          tabSheetOpen.set(false);
+                          tabSheet.close();
                           void dispatch({ type: "FocusPanel", resource: tab().id });
                         }}
                         class="flex-1 min-w-0 flex-row items-center gap-2.5 py-2.5 pr-1"
@@ -255,8 +260,13 @@ export function MobileTitlebar() {
                         accessibilityLabel={t("workspace-close-tab")}
                         onPress={() => {
                           const closingLast = openTabs().length <= 1;
-                          void dispatch({ type: "ClosePanel", resource: tab().id });
-                          if (closingLast) tabSheetOpen.set(false);
+                          if (closingLast) {
+                            tabSheet.closeThen(() => {
+                              void dispatch({ type: "ClosePanel", resource: tab().id });
+                            });
+                          } else {
+                            void dispatch({ type: "ClosePanel", resource: tab().id });
+                          }
                         }}
                         class={`h-10 w-10 items-center justify-center rounded-full hover:bg-glass-fill-hover flex-none ${MOTION_CLASS.iconButton}`}
                       >
@@ -287,14 +297,16 @@ export function MobileTitlebar() {
             showBack={addSheetFromTabs()}
             backLabel={t("navigator-host-back")}
             onBack={() => {
-              addSheetOpen.set(false);
-              addSheetFromTabs.set(false);
-              tabSheetOpen.set(true);
+              addSheet.closeThen(() => {
+                addSheetFromTabs.set(false);
+                tabSheetOpen.set(true);
+              });
             }}
             onClose={() => {
-              addSheetOpen.set(false);
+              addSheet.close();
               addSheetFromTabs.set(false);
             }}
+            onDismissed={addSheet.onDismissed}
             title={t("workspace-new-pane")}
             closeLabel={t("workspace-close-tab")}
           >
@@ -303,7 +315,7 @@ export function MobileTitlebar() {
               placement="newStage"
               testIdPrefix="mobile-add"
               onSelect={() => {
-                addSheetOpen.set(false);
+                addSheet.close();
                 addSheetFromTabs.set(false);
               }}
             />

@@ -1,5 +1,6 @@
 import {
   ActionSheet,
+  createSheetTransition,
   GLASS_CLASS,
   glassOverlayStyle,
   glassPopupMacos,
@@ -15,11 +16,14 @@ import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { dispatch } from "@/host/actions";
 import { hostMenuPhaseLabelKey, resolveHostDotColor } from "@/hosts/model";
 import { getHostFilter, isCompactLayout, t, uiTypeStyle, workspace } from "@/state";
-import { isSurfaceBlocked } from "@/surface/guards/gates";
+import { createGuardedMenuOpen, isSurfaceBlocked } from "@/surface/guards/gates";
 
 export function HostPill() {
   const hosts = () => workspace().hosts ?? [];
+  const blocked = () => isSurfaceBlocked();
   const hostSheetOpen = signal(false);
+  const hostSheet = createSheetTransition(hostSheetOpen);
+  const hostMenu = createGuardedMenuOpen(blocked);
   const currentLabel = computed(() => {
     const filter = getHostFilter();
     const list = hosts();
@@ -32,7 +36,6 @@ export function HostPill() {
     return workspace().serverHostname || t("navigator-host-remote");
   });
   const anyConnected = () => workspace().connected || hosts().some((h) => h.connected);
-  const blocked = () => isSurfaceBlocked();
   const allSelected = () => getHostFilter() === null;
   const selectedHost = computed(() => {
     const filter = getHostFilter();
@@ -102,7 +105,8 @@ export function HostPill() {
         <ActionSheet
           testID="host-menu-sheet"
           open={hostSheetOpen()}
-          onClose={() => hostSheetOpen.set(false)}
+          onClose={hostSheet.close}
+          onDismissed={hostSheet.onDismissed}
           title={t("navigator-host-menu-title")}
           closeLabel={t("workspace-close-tab")}
           footer={
@@ -111,8 +115,9 @@ export function HostPill() {
               disabled={blocked()}
               onPress={() => {
                 if (isSurfaceBlocked()) return;
-                hostSheetOpen.set(false);
-                void dispatch({ type: "RequestManageHosts" });
+                hostSheet.closeThen(() => {
+                  void dispatch({ type: "RequestManageHosts" });
+                });
               }}
               class={`min-h-[50px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 hover:bg-foreground/6 active:bg-foreground/10 ${MOTION_CLASS.row}`}
             >
@@ -131,7 +136,7 @@ export function HostPill() {
             selected={allSelected()}
             onPress={() => {
               if (isSurfaceBlocked()) return;
-              hostSheetOpen.set(false);
+              hostSheet.close();
               void dispatch({ type: "SetHostFilter", hostKey: null });
             }}
             class={`min-h-[54px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 py-2.5 ${MOTION_CLASS.row} ${
@@ -191,7 +196,7 @@ export function HostPill() {
                   selected={isSelected()}
                   onPress={() => {
                     if (isSurfaceBlocked()) return;
-                    hostSheetOpen.set(false);
+                    hostSheet.close();
                     void dispatch({ type: "SetHostFilter", hostKey: host().key });
                   }}
                   class={`min-h-[54px] w-full flex-row items-center gap-3 rounded-[12px] px-3.5 py-2.5 ${MOTION_CLASS.row} ${
@@ -236,7 +241,8 @@ export function HostPill() {
   }
   return (
     <Menu
-      open={blocked() ? false : null}
+      open={hostMenu.open()}
+      onOpenChange={hostMenu.onOpenChange}
       placement="top"
       align="end"
       offset={6}

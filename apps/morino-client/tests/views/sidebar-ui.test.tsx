@@ -277,3 +277,124 @@ test("add-project modal browses host directories, seeds default parent, and open
   check(addCalls[0]!.path === "/Users/dev/Workspace/Octarium", `unexpected path: ${addCalls[0]!.path}`);
   check(addCalls[0]!.hostKey === ":primary", `unexpected hostKey: ${String(addCalls[0]!.hostKey)}`);
 });
+
+test("workspace rename submits on Enter, closes desktop ellipsis menu cleanly, and awaits async outcome", async () => {
+  const calls: string[] = [];
+  let resolvePending: ((ok: boolean) => void) | null = null;
+  let nextResult: boolean | "pending" = true;
+  const app = await open("./fixtures/SidebarHarness.tsx", {
+    width: 900,
+    height: 700,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoRuntime.renameWorkspace": (key: string, title: string) => {
+          calls.push(`renameWorkspace:${key}:${title}`);
+          if (nextResult === "pending") {
+            return new Promise<boolean>((resolve) => {
+              resolvePending = resolve;
+            });
+          }
+          return Promise.resolve(nextResult);
+        },
+        "MorinoRuntime.renameProject": (id: string, title: string) => {
+          calls.push(`renameProject:${id}:${title}`);
+          return Promise.resolve(true);
+        },
+      },
+    },
+  });
+  await app.waitFor("id:sidebar-workspace-\"ws-local\"");
+
+  // 1. Opening from desktop workspace `...` menu, submitting via Enter, and ensuring menu does not pop back open
+  await app.hover("id:sidebar-workspace-row-\"ws-local\"");
+  await app.waitFor("id:sidebar-workspace-options-\"ws-local\"");
+  await app.press("id:sidebar-workspace-options-\"ws-local\"");
+  await app.waitFor("id:sidebar-workspace-rename");
+  await app.press("id:sidebar-workspace-rename");
+  await app.waitFor("id:project-action-dialog");
+  await app.clear("id:project-action-input");
+  await app.type("id:project-action-input", "Enter Renamed");
+  await app.submit("id:project-action-input");
+  await app.waitFor("id:project-action-dialog", { state: "gone" });
+  await app.wait(60);
+  check(calls.includes(`renameWorkspace:"ws-local":Enter Renamed`), `expected Enter renameWorkspace call, got ${JSON.stringify(calls)}`);
+  check(app.count("id:sidebar-workspace-rename") === 0, "workspace ellipsis menu reopened after dialog closed");
+
+  // 2. Desktop project `...` menu also stays closed after canceling rename dialog
+  await app.hover("id:sidebar-project-:primary::/repo/local");
+  await app.waitFor("id:sidebar-project-options-:primary::/repo/local");
+  await app.press("id:sidebar-project-options-:primary::/repo/local");
+  await app.waitFor("id:sidebar-project-rename");
+  await app.press("id:sidebar-project-rename");
+  await app.waitFor("id:project-action-dialog");
+  await app.press("id:project-action-cancel");
+  await app.waitFor("id:project-action-dialog", { state: "gone" });
+  await app.wait(60);
+  check(app.count("id:sidebar-project-rename") === 0, "project ellipsis menu reopened after dialog closed");
+
+  // 3. Async pending rename keeps dialog busy, displays error on false, closes on true
+  nextResult = "pending";
+  await app.rightClick("id:sidebar-workspace-\"ws-local\"");
+  await app.waitFor("id:sidebar-workspace-rename");
+  await app.press("id:sidebar-workspace-rename");
+  await app.waitFor("id:project-action-dialog");
+  await app.clear("id:project-action-input");
+  await app.type("id:project-action-input", "Async Fail");
+  await app.submit("id:project-action-input");
+  await app.waitUntil(() => resolvePending !== null);
+  check(app.accessibility("id:project-action-confirm")?.disabled === true, "confirm must be disabled while async rename is pending");
+  check(app.count("id:project-action-dialog") === 1, "dialog must stay open while async rename is pending");
+  resolvePending!(false);
+  resolvePending = null;
+  await app.waitFor("id:project-action-error");
+  check(app.count("id:project-action-dialog") === 1, "failed async rename must keep dialog open");
+
+  await app.clear("id:project-action-input");
+  await app.type("id:project-action-input", "Async OK");
+  await app.submit("id:project-action-input");
+  await app.waitUntil(() => resolvePending !== null);
+  resolvePending!(true);
+  resolvePending = null;
+  await app.waitFor("id:project-action-dialog", { state: "gone" });
+  check(calls.includes(`renameWorkspace:"ws-local":Async OK`), `expected Async OK call, got ${JSON.stringify(calls)}`);
+});
+
+test("mobile workspace ActionSheet dismisses before presenting rename dialog and submits on Enter", async () => {
+  const calls: string[] = [];
+  const app = await open("./fixtures/SidebarHarness.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+    modules: {
+      "morino-client/native": {
+        "MorinoRuntime.renameWorkspace": async (key: string, title: string) => {
+          calls.push(`renameWorkspace:${key}:${title}`);
+          return true;
+        },
+      },
+    },
+  });
+  await app.waitFor("id:sidebar-workspace-options-\"ws-local\"");
+  await app.press("id:sidebar-workspace-options-\"ws-local\"");
+  await app.waitFor("id:sidebar-workspace-rename");
+  await app.press("id:sidebar-workspace-rename");
+  await app.waitFor("id:sidebar-workspace-rename", { state: "gone" });
+  await app.waitFor("id:project-action-dialog");
+  await app.clear("id:project-action-input");
+  await app.type("id:project-action-input", "Mobile WS");
+  await app.submit("id:project-action-input");
+  await app.waitFor("id:project-action-dialog", { state: "gone" });
+  check(calls.includes(`renameWorkspace:"ws-local":Mobile WS`), `expected Mobile WS rename call, got ${JSON.stringify(calls)}`);
+});
+
+test("sidebar search activates selected result on Input onSubmit", async () => {
+  const app = await open("../../App.tsx", { width: 1180, height: 780, platform: "macos" });
+  await app.waitFor("id:session-mounts-1");
+  await app.press("id:toggle-sidebar-search");
+  await app.waitFor("id:sidebar-search");
+  await app.type("id:sidebar-search", "session");
+  await app.waitFor("id:sidebar-search-results");
+  await app.submit("id:sidebar-search");
+  await app.waitFor("id:sidebar-search-results", { state: "gone" });
+});

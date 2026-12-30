@@ -3,18 +3,21 @@ import {
   Button,
   createSheetTransition,
   Dialog,
+  GLASS_CLASS,
   glassOverlayStyle,
   glassPopupMacos,
+  glassShadow,
   Icon,
   isTouchCompact,
   MOTION_CLASS,
+  RESPONSIVE,
   scaleMonoFont,
   scaleUiFont,
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { Image, Scroll, signal, Text, token, View } from "nsh";
-import { Button as BaseButton, Popover, TextView } from "nsh/base";
+import { effect, Image, safeArea, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
+import { Button as BaseButton, Popover, Sheet, TextView } from "nsh/base";
 import { trCommon, trSession } from "../state/i18n";
 import {
   dispatchSessionCommand,
@@ -23,7 +26,21 @@ import {
 } from "../state/store";
 import type { SectionDto } from "../state/types";
 import { CopyIconButton } from "./CopyButton";
-import { markdownClasses, markdownStyles, MESSAGE_STYLE, MOBILE_STREAM_TYPO } from "./styles";
+import {
+  countLines,
+  isInputSection,
+  parseStructuredParams,
+  truncateLines,
+  type ParamPrimitiveKind,
+} from "./params";
+import {
+  markdownClasses,
+  markdownStyles,
+  MESSAGE_STYLE,
+  MOBILE_STREAM_TYPO,
+  mobileIconHitSlop,
+  mobilePillHitSlop,
+} from "./styles";
 
 /** Routes Markdown links to external browser or workspace file opener. */
 export function handleMarkdownLink(url: string, host?: HostContext) {
@@ -49,6 +66,9 @@ export function UserAttachmentStrip(props: {
   const isStacked = () => props.items().length > MESSAGE_STYLE.inlineAttachmentLimit;
   const tileRadiusClass = () =>
     isTouchCompact() ? "rounded-[14px]" : "rounded-[10px]";
+
+  const fileSheetHeight = () =>
+    Math.round(Math.max(320, Math.min(680, windowSize().height * 0.72)));
 
   const openSection = (section: SectionDto) => {
     if (section.file) {
@@ -123,7 +143,9 @@ export function UserAttachmentStrip(props: {
                   openSection(s());
                 }
               }}
-              class="w-full flex-row items-center gap-2.5 rounded-[10px] px-2 py-1.5 hover:bg-foreground/6 active:bg-foreground/10 transition-colors duration-[130ms] ease-out motion-reduce:transition-none"
+              class={`w-full flex-row items-center gap-2.5 rounded-[10px] px-2.5 hover:bg-foreground/6 active:bg-foreground/10 transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
+                isTouchCompact() ? "min-h-[48px] py-2" : "py-1.5"
+              }`}
             >
               <View class="w-[40px] h-[40px] flex-none overflow-hidden rounded-[8px] bg-inset border border-border/40 items-center justify-center">
                 <If
@@ -210,78 +232,455 @@ export function UserAttachmentStrip(props: {
             open={stackOpen()}
             onClose={stackSheet.close}
             onDismissed={stackSheet.onDismissed}
-            title={`${props.items().length} Attachments`}
+            title={trSession(
+              "session-attachment-stack",
+              { count: props.items().length },
+              props.host,
+            )}
           >
             {stackList()}
           </ActionSheet>
         </If>
       </If>
 
-      <Dialog
-        testID="session-file-preview-dialog"
-        open={Boolean(selectedFile())}
-        onOpenChange={(open) => {
-          if (!open) selectedFile.set(null);
-        }}
-        title={selectedFile()?.name ?? ""}
-        class="w-[560px]"
-        footer={
-          <Button
-            size="sm"
-            variant="secondary"
-            label={trCommon(props.host, "common-close", "Close")}
-            onPress={() => selectedFile.set(null)}
-          />
+      <If
+        when={isTouchCompact()}
+        else={
+          <Dialog
+            testID="session-file-preview-dialog"
+            open={Boolean(selectedFile())}
+            onOpenChange={(open) => {
+              if (!open) selectedFile.set(null);
+            }}
+            title={selectedFile()?.name ?? ""}
+            headerExtra={
+              <If when={Boolean(props.host)}>
+                <CopyIconButton
+                  label={trSession("session-copy-text", undefined, props.host)}
+                  host={props.host}
+                  onCopy={() => {
+                    const text = selectedFile()?.text;
+                    if (text !== undefined && props.host) props.host.daemon.copyText(text);
+                  }}
+                />
+              </If>
+            }
+            class="w-[560px]"
+            footer={
+              <Button
+                size="sm"
+                variant="secondary"
+                label={trCommon(props.host, "common-close", "Close")}
+                onPress={() => selectedFile.set(null)}
+              />
+            }
+          >
+            <Scroll
+              class="max-h-[420px] w-full rounded-[10px] border border-border/45 bg-inset"
+              contentClass="p-3"
+            >
+              <View selectable>
+                <Text
+                  class={`${TYPE.small} text-foreground font-mono`}
+                  style={scaleMonoFont(12, 18)}
+                >
+                  {selectedFile()?.text ?? ""}
+                </Text>
+              </View>
+            </Scroll>
+          </Dialog>
         }
       >
-        <Scroll class="max-h-[420px] w-full rounded-[10px] border border-border/45 bg-inset" contentClass="p-3">
-          <Text
-            class={`${TYPE.small} text-foreground font-mono`}
-            style={scaleMonoFont(isTouchCompact() ? 12.5 : 12, isTouchCompact() ? 18 : 18)}
+        <Sheet
+          open={Boolean(selectedFile())}
+          side="bottom"
+          closeOnEscape
+          closeOnBackdropPress
+          closeOnSwipe
+          grabber
+          grabberClass="w-full pt-2.5 pb-1.5 items-center justify-center"
+          grabberContent={<View class="w-[36px] h-[4px] rounded-full bg-border" />}
+          backdropClass="bg-black/40"
+          popupClass="flex-col w-full rounded-t-[24px] rounded-b-none overflow-hidden"
+          popupStyle={glassOverlayStyle("sheet", {
+            height: fileSheetHeight(),
+            maxHeight: "86%",
+          })}
+          accessibilityLabel={selectedFile()?.name ?? ""}
+          onOpenChange={(e) => {
+            if (!e.open) selectedFile.set(null);
+          }}
+        >
+          <View
+            testID="session-file-preview-sheet"
+            class="flex-1 flex-col w-full min-h-0"
+            style={{ paddingBottom: Math.max(16, safeArea().bottom) }}
           >
-            {selectedFile()?.text ?? ""}
-          </Text>
-        </Scroll>
-      </Dialog>
+            <View class="flex-row flex-none items-center justify-between gap-2.5 px-[16px] pt-[4px] pb-[12px]">
+              <View class="flex-row items-center flex-1 min-w-0 gap-2.5">
+                <View class="w-[32px] h-[32px] flex-none items-center justify-center rounded-[10px] bg-foreground/6">
+                  <Icon name="file-text" size={RESPONSIVE.mobileIconMd} tintColor={token("icon-active")} />
+                </View>
+                <Text
+                  class={`${TYPE.mobileBarTitle} font-semibold text-foreground flex-1 min-w-0 truncate`}
+                  style={{ numberOfLines: 1 }}
+                >
+                  {selectedFile()?.name ?? ""}
+                </Text>
+              </View>
+              <View class="flex-row items-center gap-1.5 flex-none">
+                <If when={Boolean(props.host)}>
+                  <CopyIconButton
+                    testID="session-file-preview-copy"
+                    label={trSession("session-copy-text", undefined, props.host)}
+                    host={props.host}
+                    onCopy={() => {
+                      const text = selectedFile()?.text;
+                      if (text !== undefined && props.host) props.host.daemon.copyText(text);
+                    }}
+                  />
+                </If>
+                <BaseButton
+                  testID="session-file-preview-close"
+                  accessibilityLabel={trCommon(props.host, "common-close", "Close")}
+                  hitSlop={mobileIconHitSlop(36)}
+                  onPress={() => selectedFile.set(null)}
+                  class={`w-[36px] h-[36px] flex-none items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                  style={{ boxShadow: glassShadow() }}
+                >
+                  <Icon name="close" size={RESPONSIVE.mobileIconSm} tintColor={token("icon")} />
+                </BaseButton>
+              </View>
+            </View>
+            <View class="w-full h-px bg-border/45 flex-none" />
+            <Scroll
+              class="flex-1 min-h-0"
+              contentClass="p-[16px]"
+              fadingEdgeLength={{ start: 8, end: 8 }}
+            >
+              <View class="w-full rounded-[14px] border border-border/45 bg-inset p-3.5">
+                <View selectable>
+                  <Text
+                    class="text-[13px] leading-[20px] text-foreground font-mono"
+                    style={scaleMonoFont(13, 20)}
+                  >
+                    {selectedFile()?.text ?? ""}
+                  </Text>
+                </View>
+              </View>
+            </Scroll>
+          </View>
+        </Sheet>
+      </If>
     </View>
   );
 }
 
-/** Framed Dia code/terminal section card with checkmark copy feedback. */
-export function CodeSectionCard(props: { section: () => SectionDto; host?: HostContext }) {
+function paramValueToneClass(kind: ParamPrimitiveKind): string {
+  switch (kind) {
+    case "number":
+    case "boolean":
+      return "text-primary";
+    case "null":
+      return "text-muted-foreground";
+    default:
+      return "text-foreground";
+  }
+}
+
+/** Framed Dia code/terminal section card with structured JSON parameter inspection and copy feedback. */
+export function CodeSectionCard(props: {
+  section: () => SectionDto;
+  compact?: boolean;
+  inSheet?: boolean;
+  defaultStructured?: boolean;
+  host?: HostContext;
+}) {
+  const modeOverride = signal<"fields" | "raw" | null>(null);
+  const expandedAll = signal(false);
+  let lastKey = untracked(() => props.section().key);
+
+  effect(() => {
+    const key = props.section().key;
+    if (key !== lastKey) {
+      lastKey = key;
+      untracked(() => {
+        modeOverride.set(null);
+        expandedAll.set(false);
+      });
+    }
+  });
+
   const codeText = () => props.section().formatted ?? props.section().text;
+  const parsedParams = () => parseStructuredParams(props.section());
+  const showingFields = () => {
+    const params = parsedParams();
+    if (!params) return false;
+    const override = modeOverride();
+    if (override !== null) return override === "fields";
+    return Boolean(props.defaultStructured);
+  };
+
+  const totalLines = () => countLines(codeText());
+  const canCap = () =>
+    Boolean(props.compact && !props.inSheet) &&
+    totalLines() > MESSAGE_STYLE.compactCodePreviewLines;
+  const displayedCode = () =>
+    canCap() && !expandedAll()
+      ? truncateLines(codeText(), MESSAGE_STYLE.compactCodePreviewLines)
+      : codeText();
+
+  const label = () => props.section().label;
+  const language = () => props.section().codeLanguage;
+  const showLanguageBadge = () => Boolean(language() && language() !== label());
+  const showHeader = () =>
+    Boolean(label() || language() || parsedParams() || props.host);
+
+  const monoMetric = () => {
+    if (props.inSheet) return { size: 13, lineHeight: 20 };
+    if (isTouchCompact()) return MOBILE_STREAM_TYPO.codeBlock;
+    return { size: 12.5, lineHeight: 19 };
+  };
+
   return (
-    <View class="w-full min-w-0 flex-col overflow-hidden rounded-[12px] border border-border/60 hover:border-foreground/20 transition-colors duration-[130ms] ease-out motion-reduce:transition-none bg-card">
-      <If when={Boolean(props.section().label || props.section().codeLanguage)}>
-        <View class="flex-row items-center justify-between gap-2 border-b border-border/45 px-3 py-1.5">
-          <Text
-            class={`${TYPE.secondary} font-medium text-muted-foreground`}
-            style={scaleUiFont(
-              isTouchCompact() ? MOBILE_STREAM_TYPO.codeLabel.size : 11,
-              isTouchCompact() ? MOBILE_STREAM_TYPO.codeLabel.lineHeight : 16,
-            )}
-          >
-            {props.section().label || props.section().codeLanguage || ""}
-          </Text>
-          <If when={Boolean(props.host)}>
-            <CopyIconButton
-              label={trSession("session-copy-code", undefined, props.host)}
-              onCopy={() => props.host?.daemon.copyText(codeText())}
-            />
-          </If>
+    <View
+      class={`w-full min-w-0 flex-col overflow-hidden border transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
+        props.inSheet
+          ? "rounded-[16px] border-[0.5px] border-glass-edge bg-card/90"
+          : "rounded-[12px] border-border/60 hover:border-foreground/20 bg-card"
+      }`}
+      style={props.inSheet ? { boxShadow: glassShadow() } : undefined}
+    >
+      <If when={showHeader()}>
+        <View
+          class={`flex-row items-center justify-between gap-2 border-b border-border/45 ${
+            props.inSheet ? "px-3.5 py-2" : "px-3 py-1.5"
+          }`}
+        >
+          <View class="flex-row items-center gap-2 min-w-0 flex-1">
+            <If when={Boolean(label() || language())}>
+              <Text
+                class={`${TYPE.secondary} font-medium text-muted-foreground truncate`}
+                style={scaleUiFont(
+                  props.inSheet ? 12.5 : isTouchCompact() ? MOBILE_STREAM_TYPO.codeLabel.size : 11,
+                  props.inSheet ? 17 : isTouchCompact() ? MOBILE_STREAM_TYPO.codeLabel.lineHeight : 16,
+                  { numberOfLines: 1 },
+                )}
+              >
+                {label() || language() || ""}
+              </Text>
+            </If>
+            <If when={showLanguageBadge()}>
+              <View class="flex-none rounded-[5px] bg-foreground/6 px-1.5 py-[1px]">
+                <Text
+                  class="font-mono text-[10.5px] leading-[14px] text-muted-foreground"
+                  style={scaleMonoFont(10.5, 14)}
+                >
+                  {language() ?? ""}
+                </Text>
+              </View>
+            </If>
+          </View>
+          <View class="flex-row items-center gap-1.5 flex-none">
+            <If when={Boolean(parsedParams())}>
+              <BaseButton
+                testID={`session-section-mode-toggle-${props.section().key}`}
+                hitSlop={mobilePillHitSlop(props.inSheet ? 28 : 24)}
+                accessibilityLabel={
+                  showingFields()
+                    ? trSession("session-activity-detail-raw", undefined, props.host)
+                    : trSession("session-activity-detail-formatted", undefined, props.host)
+                }
+                onPress={() => modeOverride.set(showingFields() ? "raw" : "fields")}
+                class={`rounded-full bg-foreground/6 hover:bg-foreground/11 active:bg-foreground/14 ${
+                  props.inSheet ? "min-h-[28px] px-2.5 justify-center" : "h-[22px] px-2 justify-center"
+                } ${MOTION_CLASS.button}`}
+              >
+                <Text
+                  class={`${
+                    props.inSheet ? "text-[12px] leading-[16px]" : "text-[10.5px] leading-[14px]"
+                  } font-medium text-foreground/85`}
+                  style={
+                    props.inSheet
+                      ? scaleUiFont(12, 16)
+                      : scaleUiFont(10.5, 14)
+                  }
+                >
+                  {showingFields()
+                    ? trSession("session-activity-detail-raw", undefined, props.host)
+                    : trSession("session-activity-detail-formatted", undefined, props.host)}
+                </Text>
+              </BaseButton>
+            </If>
+            <If when={Boolean(props.host)}>
+              <CopyIconButton
+                compact={!props.inSheet}
+                label={trSession("session-copy-code", undefined, props.host)}
+                host={props.host}
+                onCopy={() => props.host?.daemon.copyText(codeText())}
+              />
+            </If>
+          </View>
         </View>
       </If>
-      <Scroll horizontal scrollbar={false} class="w-full min-w-0" contentClass={isTouchCompact() ? "p-2.5" : "p-3"}>
-        <Text
-          class={`${isTouchCompact() ? "text-[12px] leading-[18px]" : "text-[12.5px] leading-[19px]"} text-foreground font-mono`}
-          style={scaleMonoFont(
-            isTouchCompact() ? MOBILE_STREAM_TYPO.codeBlock.size : 12.5,
-            isTouchCompact() ? MOBILE_STREAM_TYPO.codeBlock.lineHeight : 19,
-          )}
+
+      <If
+        when={showingFields()}
+        else={
+          <View class="w-full min-w-0 flex-col">
+            <Scroll
+              horizontal
+              scrollbar={false}
+              class="w-full min-w-0"
+              contentClass={props.inSheet ? "p-3.5" : isTouchCompact() ? "p-2.5" : "p-3"}
+            >
+              <View selectable>
+                <Text
+                  class={`${
+                    props.inSheet
+                      ? "text-[13px] leading-[20px]"
+                      : isTouchCompact()
+                        ? "text-[12px] leading-[18px]"
+                        : "text-[12.5px] leading-[19px]"
+                  } text-foreground font-mono`}
+                  style={scaleMonoFont(monoMetric().size, monoMetric().lineHeight)}
+                >
+                  {displayedCode()}
+                </Text>
+              </View>
+            </Scroll>
+            <If when={canCap()}>
+              <BaseButton
+                testID={`session-code-expand-${props.section().key}`}
+                hitSlop={mobilePillHitSlop(30)}
+                onPress={() => expandedAll.update((v) => !v)}
+                class={`w-full flex-row items-center justify-center gap-1 border-t border-border/40 bg-foreground/3 hover:bg-foreground/6 active:bg-foreground/9 ${
+                  isTouchCompact() ? "min-h-[36px] px-3" : "h-[28px] px-3"
+                } ${MOTION_CLASS.button}`}
+              >
+                <Icon
+                  name={expandedAll() ? "chevron-up" : "chevron-down"}
+                  size={13}
+                  tintColor={token("icon")}
+                />
+                <Text
+                  class={`${TYPE.secondary} font-medium text-muted-foreground`}
+                  style={scaleUiFont(11, 16)}
+                >
+                  {expandedAll()
+                    ? trSession("session-code-collapse", undefined, props.host)
+                    : trSession(
+                        "session-code-show-all",
+                        { lines: totalLines() },
+                        props.host,
+                      )}
+                </Text>
+              </BaseButton>
+            </If>
+          </View>
+        }
+      >
+        <View
+          testID={`session-section-params-${props.section().key}`}
+          class="w-full min-w-0 flex-col"
         >
-          {codeText()}
-        </Text>
-      </Scroll>
+          <Each
+            of={(parsedParams()?.fields ?? []).map((field, index) => ({ ...field, index }))}
+            key={(item) => item.key}
+          >
+            {(item) => (
+              <View class="w-full min-w-0 flex-col">
+                <If when={item().index > 0}>
+                  <View class="w-full h-px bg-border/35" />
+                </If>
+                <If
+                  when={item().multiline || item().complex}
+                  else={
+                    <View
+                      class={`w-full min-w-0 flex-row items-start gap-3 ${
+                        props.inSheet ? "px-3.5 py-2.5" : "px-3 py-2"
+                      }`}
+                    >
+                      <Text
+                        class={`min-w-[76px] max-w-[42%] flex-none font-mono text-muted-foreground ${
+                          props.inSheet ? "text-[12.5px] leading-[18.5px]" : "text-[11.5px] leading-[17.5px]"
+                        }`}
+                        style={scaleMonoFont(
+                          props.inSheet ? 12.5 : 11.5,
+                          props.inSheet ? 18.5 : 17.5,
+                        )}
+                      >
+                        {item().key}
+                      </Text>
+                      <View selectable class="flex-1 min-w-0">
+                        <Text
+                          class={`font-mono ${paramValueToneClass(item().primitiveKind)} ${
+                            props.inSheet ? "text-[13px] leading-[19px]" : "text-[12px] leading-[18px]"
+                          }`}
+                          style={scaleMonoFont(
+                            props.inSheet ? 13 : 12,
+                            props.inSheet ? 19 : 18,
+                          )}
+                        >
+                          {item().value}
+                        </Text>
+                      </View>
+                    </View>
+                  }
+                >
+                  <View
+                    class={`w-full min-w-0 flex-col gap-1.5 ${
+                      props.inSheet ? "px-3.5 py-2.5" : "px-3 py-2"
+                    }`}
+                  >
+                    <View class="flex-row items-center justify-between gap-2 min-w-0">
+                      <Text
+                        class={`font-mono text-muted-foreground flex-1 min-w-0 ${
+                          props.inSheet ? "text-[12.5px] leading-[18px]" : "text-[11.5px] leading-[17px]"
+                        }`}
+                        style={scaleMonoFont(
+                          props.inSheet ? 12.5 : 11.5,
+                          props.inSheet ? 18 : 17,
+                        )}
+                      >
+                        {item().key}
+                      </Text>
+                      <If when={Boolean(props.host)}>
+                        <CopyIconButton
+                          compact
+                          label={trSession("session-copy-text", undefined, props.host)}
+                          host={props.host}
+                          onCopy={() => props.host?.daemon.copyText(item().value)}
+                        />
+                      </If>
+                    </View>
+                    <Scroll
+                      horizontal
+                      scrollbar={false}
+                      class="w-full min-w-0 rounded-[8px] border border-border/35 bg-inset"
+                      contentClass="p-2"
+                    >
+                      <View selectable>
+                        <Text
+                          class={`font-mono text-foreground ${
+                            props.inSheet ? "text-[12.5px] leading-[19px]" : "text-[12px] leading-[18px]"
+                          }`}
+                          style={scaleMonoFont(
+                            props.inSheet ? 12.5 : 12,
+                            props.inSheet ? 19 : 18,
+                          )}
+                        >
+                          {item().value}
+                        </Text>
+                      </View>
+                    </Scroll>
+                  </View>
+                </If>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
     </View>
   );
 }
@@ -291,8 +690,15 @@ export function SectionView(props: {
   sessionKeyJson: () => string;
   section: () => SectionDto;
   compact: boolean;
+  inSheet?: boolean;
+  defaultStructured?: boolean;
   host?: HostContext;
 }) {
+  const defaultStructured = () =>
+    props.defaultStructured !== undefined
+      ? props.defaultStructured
+      : isInputSection(props.section(), trSession("session-input", undefined, props.host));
+
   return (
     <View class="w-full min-w-0">
       <If when={props.section().kind === "markdown"}>
@@ -320,29 +726,37 @@ export function SectionView(props: {
         />
       </If>
       <If when={props.section().kind === "code" || props.section().kind === "terminal"}>
-        <CodeSectionCard section={props.section} host={props.host} />
+        <CodeSectionCard
+          section={props.section}
+          compact={props.compact}
+          inSheet={props.inSheet}
+          defaultStructured={defaultStructured()}
+          host={props.host}
+        />
       </If>
       <If when={props.section().kind === "plain" && !props.section().hasImage && !props.section().file}>
-        <Text
-          class={
-            props.compact
-              ? `${TYPE.bodySmall} text-muted-foreground`
-              : `${TYPE.body} text-foreground`
-          }
-          style={
-            props.compact
-              ? scaleUiFont(
-                  isTouchCompact() ? MOBILE_STREAM_TYPO.plainCompact.size : 13,
-                  isTouchCompact() ? MOBILE_STREAM_TYPO.plainCompact.lineHeight : 18,
-                )
-              : scaleUiFont(
-                  isTouchCompact() ? MOBILE_STREAM_TYPO.body.size : 14.5,
-                  isTouchCompact() ? MOBILE_STREAM_TYPO.body.lineHeight : 23.2,
-                )
-          }
-        >
-          {props.section().text}
-        </Text>
+        <View selectable class="w-full min-w-0">
+          <Text
+            class={
+              props.compact
+                ? `${TYPE.bodySmall} text-muted-foreground`
+                : `${TYPE.body} text-foreground`
+            }
+            style={
+              props.compact
+                ? scaleUiFont(
+                    isTouchCompact() ? MOBILE_STREAM_TYPO.plainCompact.size : 13,
+                    isTouchCompact() ? MOBILE_STREAM_TYPO.plainCompact.lineHeight : 18,
+                  )
+                : scaleUiFont(
+                    isTouchCompact() ? MOBILE_STREAM_TYPO.body.size : 14.5,
+                    isTouchCompact() ? MOBILE_STREAM_TYPO.body.lineHeight : 23.2,
+                  )
+            }
+          >
+            {props.section().text}
+          </Text>
+        </View>
       </If>
     </View>
   );

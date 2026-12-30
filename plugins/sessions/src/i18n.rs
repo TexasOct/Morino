@@ -289,6 +289,14 @@ morino_plugin_sdk::i18n::plugin_messages! {
         SessionHookStopped,
         SessionHookRetention,
         SubagentsCopy,
+        SessionActivityDetailParameters,
+        SessionActivityDetailRaw,
+        SessionActivityDetailFormatted,
+        SessionActivityDetailEmpty,
+        SessionCodeShowAll,
+        SessionCodeCollapse,
+        SessionCopyText,
+        SessionCopied,
     }
 }
 

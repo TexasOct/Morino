@@ -1,6 +1,18 @@
-import { glassOverlayStyle, IconButton, TYPE } from "@morino/kit";
+import {
+  GLASS_CLASS,
+  glassOverlayStyle,
+  glassShadow,
+  Icon,
+  IconButton,
+  isTouchCompact,
+  MOTION_CLASS,
+  RESPONSIVE,
+  TYPE,
+} from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { Image, Text, View } from "nsh";
+import { Image, safeArea, Text, token, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { mobileIconHitSlop } from "../message/styles";
 import { trCommon } from "../state/i18n";
 import {
   activeLightbox,
@@ -23,7 +35,15 @@ export function ImageLightbox(props: { host?: HostContext }) {
       <View
         testID="session-image-lightbox"
         class="absolute inset-0 items-center justify-center p-4"
-        style={{ zIndex: 80 }}
+        style={
+          isTouchCompact()
+            ? {
+                zIndex: 80,
+                paddingTop: Math.max(16, safeArea().top + 8),
+                paddingBottom: Math.max(16, safeArea().bottom + 8),
+              }
+            : { zIndex: 80 }
+        }
         onKeyDown={(e) => {
           if (e.key === "Escape") closeImageLightbox();
         }}
@@ -33,7 +53,9 @@ export function ImageLightbox(props: { host?: HostContext }) {
           onPress={closeImageLightbox}
         />
         <View
-          class="relative w-full max-w-[960px] max-h-[90%] flex-col overflow-hidden rounded-[16px]"
+          class={`relative w-full max-w-[960px] max-h-[90%] flex-col overflow-hidden ${
+            isTouchCompact() ? "rounded-[20px]" : "rounded-[16px]"
+          }`}
           style={glassOverlayStyle("dialog")}
         >
           <View class="flex-row items-center justify-between gap-3 border-b border-border/45 px-4 py-2.5">
@@ -43,31 +65,66 @@ export function ImageLightbox(props: { host?: HostContext }) {
             >
               {payload()?.label || "Image"}
             </Text>
-            <View class="flex-row items-center gap-1 flex-none">
-              <If when={Boolean(imageSrc() && props.host)}>
-                <IconButton
-                  testID="session-lightbox-copy"
-                  icon="copy"
-                  size="md"
-                  tone="muted"
-                  label={trCommon(props.host, "media-image-copy", "Copy image")}
-                  onPress={() => {
-                    const src = imageSrc();
-                    if (src && props.host) {
-                      props.host.daemon.copyText(src);
-                    }
-                  }}
-                />
-              </If>
-              <IconButton
-                testID="session-lightbox-close"
-                icon="close"
-                size="md"
-                tone="muted"
-                label={trCommon(props.host, "common-close", "Close")}
-                onPress={closeImageLightbox}
-              />
-            </View>
+            <If
+              when={isTouchCompact()}
+              else={
+                <View class="flex-row items-center gap-1 flex-none">
+                  <If when={Boolean(imageSrc() && props.host)}>
+                    <IconButton
+                      testID="session-lightbox-copy"
+                      icon="copy"
+                      size="md"
+                      tone="muted"
+                      label={trCommon(props.host, "media-image-copy", "Copy image")}
+                      onPress={() => {
+                        const src = imageSrc();
+                        if (src && props.host) {
+                          props.host.daemon.copyText(src);
+                        }
+                      }}
+                    />
+                  </If>
+                  <IconButton
+                    testID="session-lightbox-close"
+                    icon="close"
+                    size="md"
+                    tone="muted"
+                    label={trCommon(props.host, "common-close", "Close")}
+                    onPress={closeImageLightbox}
+                  />
+                </View>
+              }
+            >
+              <View class="flex-row items-center gap-2 flex-none">
+                <If when={Boolean(imageSrc() && props.host)}>
+                  <BaseButton
+                    testID="session-lightbox-copy"
+                    hitSlop={mobileIconHitSlop(36)}
+                    accessibilityLabel={trCommon(props.host, "media-image-copy", "Copy image")}
+                    onPress={() => {
+                      const src = imageSrc();
+                      if (src && props.host) {
+                        props.host.daemon.copyText(src);
+                      }
+                    }}
+                    class={`w-[36px] h-[36px] flex-none items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                    style={{ boxShadow: glassShadow() }}
+                  >
+                    <Icon name="copy" size={RESPONSIVE.mobileIconSm} tintColor={token("icon")} />
+                  </BaseButton>
+                </If>
+                <BaseButton
+                  testID="session-lightbox-close"
+                  hitSlop={mobileIconHitSlop(36)}
+                  accessibilityLabel={trCommon(props.host, "common-close", "Close")}
+                  onPress={closeImageLightbox}
+                  class={`w-[36px] h-[36px] flex-none items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                  style={{ boxShadow: glassShadow() }}
+                >
+                  <Icon name="close" size={RESPONSIVE.mobileIconSm} tintColor={token("icon")} />
+                </BaseButton>
+              </View>
+            </If>
           </View>
 
           <View class="flex-1 min-h-[240px] items-center justify-center bg-inset p-4">

@@ -20,7 +20,12 @@ import {
   TranscriptScrollContext,
 } from "./motion";
 import { SectionView, UserAttachmentStrip } from "./SectionView";
-import { MESSAGE_STYLE, MOBILE_STREAM_TYPO } from "./styles";
+import {
+  MESSAGE_STYLE,
+  MOBILE_STREAM_TYPO,
+  mobilePillHitSlop,
+  mobileTouchRowMinHeight,
+} from "./styles";
 
 /** Right-aligned user prompt bubble with optional attachments, optimistic delivery state, and actions. */
 export function UserMessageRow(props: {
@@ -181,24 +186,26 @@ export function UserMessageRow(props: {
         measured.set({ id, sig, height });
       }}
     >
-      <Each of={textSections()} key={(s) => s.key}>
-        {(s) => (
-          <Text
-            class={
-              isTouchCompact()
-                ? "min-w-0 max-w-full text-[14px] leading-[20px] text-foreground"
-                : "min-w-0 max-w-full text-[13.5px] leading-[21.6px] text-foreground"
-            }
-            style={scaleUiFont(
-              isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.size : 13.5,
-              isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.lineHeight : 21.6,
-              { fontWeight: 480 },
-            )}
-          >
-            {s().text}
-          </Text>
-        )}
-      </Each>
+      <View selectable class="min-w-0 max-w-full flex-col gap-2">
+        <Each of={textSections()} key={(s) => s.key}>
+          {(s) => (
+            <Text
+              class={
+                isTouchCompact()
+                  ? "min-w-0 max-w-full text-[14px] leading-[20px] text-foreground"
+                  : "min-w-0 max-w-full text-[13.5px] leading-[21.6px] text-foreground"
+              }
+              style={scaleUiFont(
+                isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.size : 13.5,
+                isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.lineHeight : 21.6,
+                { fontWeight: 480 },
+              )}
+            >
+              {s().text}
+            </Text>
+          )}
+        </Each>
+      </View>
     </View>
   );
 
@@ -264,13 +271,12 @@ export function UserMessageRow(props: {
                 testID={`session-user-toggle-${props.row().id}`}
                 accessibilityLabel={toggleLabel()}
                 accessibilityState={{ expanded: expanded() }}
+                style={{ minHeight: isTouchCompact() ? mobileTouchRowMinHeight() : 30 }}
                 onPress={() => {
                   scrollAnchor?.onDisclosureToggle?.();
                   toggleRowExpanded(props.sessionKeyJson(), props.row().id);
                 }}
-                class={`w-full flex-row items-center justify-center gap-1.5 border-t border-border/25 text-muted-foreground hover:bg-foreground/5 hover:text-foreground active:bg-foreground/10 focus-visible:bg-foreground/8 transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
-                  isTouchCompact() ? "min-h-[44px] px-3" : "h-[30px] px-3"
-                } ${MOTION_CLASS.button}`}
+                class={`w-full flex-row items-center justify-center gap-1.5 border-t border-border/25 text-muted-foreground hover:bg-foreground/5 hover:text-foreground active:bg-foreground/10 focus-visible:bg-foreground/8 transition-colors duration-[130ms] ease-out motion-reduce:transition-none px-3 ${MOTION_CLASS.button}`}
               >
                 <Icon
                   name={expanded() ? "chevron-up" : "chevron-down"}
@@ -312,25 +318,43 @@ export function UserMessageRow(props: {
                 )}
             </Text>
           </View>
-          <View class="flex-row items-center gap-1">
+          <View class={`flex-row items-center ${isTouchCompact() ? "gap-2" : "gap-1.5"}`}>
             <If when={isFailed() && Boolean(clientMessageId())}>
               <BaseButton
                 testID={`session-local-retry-${props.row().id}`}
+                hitSlop={mobilePillHitSlop(36)}
                 accessibilityLabel={trSession("session-message-retry", undefined, props.host)}
                 onPress={retryAction}
-                class={`rounded-[8px] px-2 py-1 bg-foreground/7 hover:bg-foreground/12 ${MOTION_CLASS.button}`}
+                class={`items-center justify-center bg-primary/14 hover:bg-primary/20 active:bg-primary/25 ${
+                  isTouchCompact()
+                    ? "min-h-[36px] rounded-[10px] px-3.5"
+                    : "h-[26px] rounded-[8px] px-2.5"
+                } ${MOTION_CLASS.button}`}
               >
-                <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                <Text
+                  class={`${
+                    isTouchCompact() ? "text-[13.5px] leading-[18px]" : TYPE.secondary
+                  } font-medium text-primary`}
+                >
                   {trSession("session-message-retry", undefined, props.host)}
                 </Text>
               </BaseButton>
               <BaseButton
                 testID={`session-local-edit-${props.row().id}`}
+                hitSlop={mobilePillHitSlop(36)}
                 accessibilityLabel={trSession("session-message-edit", undefined, props.host)}
                 onPress={editAction}
-                class={`rounded-[8px] px-2 py-1 bg-foreground/7 hover:bg-foreground/12 ${MOTION_CLASS.button}`}
+                class={`items-center justify-center bg-foreground/7 hover:bg-foreground/12 active:bg-foreground/16 ${
+                  isTouchCompact()
+                    ? "min-h-[36px] rounded-[10px] px-3.5"
+                    : "h-[26px] rounded-[8px] px-2.5"
+                } ${MOTION_CLASS.button}`}
               >
-                <Text class={`${TYPE.secondary} text-foreground`}>
+                <Text
+                  class={`${
+                    isTouchCompact() ? "text-[13.5px] leading-[18px]" : TYPE.secondary
+                  } font-medium text-foreground`}
+                >
                   {trSession("session-message-edit", undefined, props.host)}
                 </Text>
               </BaseButton>
@@ -338,11 +362,20 @@ export function UserMessageRow(props: {
             <If when={isUnknown() && Boolean(clientMessageId())}>
               <BaseButton
                 testID={`session-local-resend-${props.row().id}`}
+                hitSlop={mobilePillHitSlop(36)}
                 accessibilityLabel={trSession("session-message-resend", undefined, props.host)}
                 onPress={retryAction}
-                class={`rounded-[8px] px-2 py-1 bg-foreground/7 hover:bg-foreground/12 ${MOTION_CLASS.button}`}
+                class={`items-center justify-center bg-primary/14 hover:bg-primary/20 active:bg-primary/25 ${
+                  isTouchCompact()
+                    ? "min-h-[36px] rounded-[10px] px-3.5"
+                    : "h-[26px] rounded-[8px] px-2.5"
+                } ${MOTION_CLASS.button}`}
               >
-                <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                <Text
+                  class={`${
+                    isTouchCompact() ? "text-[13.5px] leading-[18px]" : TYPE.secondary
+                  } font-medium text-primary`}
+                >
                   {trSession("session-message-resend", undefined, props.host)}
                 </Text>
               </BaseButton>
@@ -350,11 +383,20 @@ export function UserMessageRow(props: {
             <If when={Boolean(clientMessageId())}>
               <BaseButton
                 testID={`session-local-dismiss-${props.row().id}`}
+                hitSlop={mobilePillHitSlop(36)}
                 accessibilityLabel={trSession("session-message-dismiss", undefined, props.host)}
                 onPress={dismissAction}
-                class={`rounded-[8px] px-2 py-1 hover:bg-foreground/8 ${MOTION_CLASS.button}`}
+                class={`items-center justify-center hover:bg-foreground/8 active:bg-foreground/12 ${
+                  isTouchCompact()
+                    ? "min-h-[36px] rounded-[10px] px-3.5"
+                    : "h-[26px] rounded-[8px] px-2.5"
+                } ${MOTION_CLASS.button}`}
               >
-                <Text class={`${TYPE.secondary} text-muted-foreground`}>
+                <Text
+                  class={`${
+                    isTouchCompact() ? "text-[13.5px] leading-[18px]" : TYPE.secondary
+                  } text-muted-foreground`}
+                >
                   {trSession("session-message-dismiss", undefined, props.host)}
                 </Text>
               </BaseButton>
@@ -366,14 +408,14 @@ export function UserMessageRow(props: {
       <If when={!isFailed() && !isUnknown()}>
         <View
           testID={`session-user-meta-${props.row().id}`}
-          class={`flex-row items-center justify-end gap-1.5 ${
-            isSending() && showSendingHint()
-              ? isTouchCompact()
-                ? "h-[34px] opacity-100"
-                : "h-[26px] opacity-100"
-              : isTouchCompact()
-                ? "h-[34px] opacity-100"
-                : "h-[26px] opacity-0 group-hover/user-message:opacity-100 group-focus-within/user-message:opacity-100 transition-opacity duration-[130ms] ease-out motion-reduce:transition-none"
+          class={`flex-row items-center justify-end ${
+            isTouchCompact() ? "min-h-[38px] gap-2 opacity-100" : "h-[26px] gap-1.5"
+          } ${
+            isTouchCompact()
+              ? ""
+              : isSending() && showSendingHint()
+                ? "opacity-100"
+                : "opacity-0 group-hover/user-message:opacity-100 group-focus-within/user-message:opacity-100 transition-opacity duration-[130ms] ease-out motion-reduce:transition-none"
           }`}
         >
           <If when={isSending() && showSendingHint()}>
@@ -399,6 +441,7 @@ export function UserMessageRow(props: {
             <CopyIconButton
               testID={`session-user-copy-${props.row().id}`}
               label={trSession("session-copy-reply", undefined, props.host)}
+              host={props.host}
               onCopy={() => props.host?.daemon.copyText(copyText())}
             />
           </If>
@@ -425,7 +468,10 @@ export function MessageRowItem(props: {
     props.row().presentation === "inset" ||
     props.row().presentation === "notice";
 
-  const renderChild = (child: () => TranscriptRowDto, nextDepth: number) => (
+  const renderChild = (
+    child: () => TranscriptRowDto,
+    nextDepth: number,
+  ) => (
     <MessageRowItem
       sessionKeyJson={props.sessionKeyJson}
       row={child}

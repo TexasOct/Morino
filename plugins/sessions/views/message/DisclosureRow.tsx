@@ -29,6 +29,7 @@ import { Button as BaseButton } from "nsh/base";
 import { trSession } from "../state/i18n";
 import { isRowExpanded, toggleRowExpanded } from "../state/store";
 import type { TranscriptRowDto } from "../state/types";
+import { ActivityDetailContext } from "./ActivityDetailSheet";
 import { CopyIconButton } from "./CopyButton";
 import { LiveWorkClock } from "./LiveWorkClock";
 import {
@@ -44,6 +45,7 @@ import {
   iconToneToken,
   MESSAGE_STYLE,
   MOBILE_STREAM_TYPO,
+  mobilePillHitSlop,
   outcomeToneToken,
   resolveRowVisual,
   statusToneClass,
@@ -343,7 +345,7 @@ export function WorkFooterRow(props: {
     <View testID={`session-row-activity-${props.row().id}`} class="w-full min-w-0 flex-col">
       <View
         ref={reveal.setHeaderRef}
-        class={`flex-row items-center min-w-0 ${isTouchCompact() ? "gap-1.5" : "gap-2"}`}
+        class="flex-row items-center min-w-0 gap-2"
       >
         <If
           when={disclosable()}
@@ -369,6 +371,7 @@ export function WorkFooterRow(props: {
           <BaseButton
             testID={`session-disclosure-${props.row().id}`}
             role="button"
+            hitSlop={mobilePillHitSlop(28)}
             accessibilityLabel={props.row().accessibilityLabel || props.row().title}
             accessibilityState={{ expanded: expanded() }}
             onPress={() => toggleRowExpanded(props.sessionKeyJson(), props.row().id)}
@@ -376,11 +379,15 @@ export function WorkFooterRow(props: {
             onMouseLeave={() => {
               if (hoveredRowId() === props.row().id) hoveredRowId.set(null);
             }}
-            class={`flex-row items-center gap-1.5 rounded-[8px] px-1.5 py-1 hover:bg-foreground/5 focus-visible:bg-foreground/8 ${MOTION_CLASS.row}`}
+            class={`flex-row items-center gap-1.5 hover:bg-foreground/5 focus-visible:bg-foreground/8 ${
+              isTouchCompact()
+                ? "min-h-[28px] rounded-[8px] px-0.5 py-1"
+                : "rounded-[8px] px-1.5 py-1"
+            } ${MOTION_CLASS.row}`}
           >
             <Icon
               name={expanded() ? "chevron-down" : "chevron-right"}
-              size={isTouchCompact() ? 15 : 13}
+              size={13}
               tintColor={token(hovered() || expanded() ? "icon-active" : "icon")}
             />
             <Text
@@ -401,6 +408,7 @@ export function WorkFooterRow(props: {
           <CopyIconButton
             testID={`session-reply-copy-${props.row().id}`}
             label={trSession("session-copy-reply", undefined, props.host)}
+            host={props.host}
             onCopy={() => {
               const text = props.row().replyCopyText;
               if (text && props.host) props.host.daemon.copyText(text);
@@ -450,6 +458,7 @@ export function DisclosureRow(props: {
   host?: HostContext;
   renderRow: (row: () => TranscriptRowDto, depth: number) => unknown;
 }) {
+  const detailSheet = ActivityDetailContext();
   const hoveredRowId = signal<string | null>(null);
   const hovered = () => hoveredRowId() === props.row().id;
   const groupedChild = () => props.depth > 0;
@@ -457,14 +466,21 @@ export function DisclosureRow(props: {
   const visual = () => resolveRowVisual(props.row(), groupedChild());
   const disclosable = () =>
     props.row().group || props.row().disclosure || props.row().expandable;
+  const opensDetailSheet = () =>
+    isTouchCompact() && groupedChild() && disclosable() && Boolean(detailSheet);
+  const inlineDisclosable = () => disclosable() && !opensDetailSheet();
   const expanded = () =>
-    disclosable() ? isRowExpanded(props.sessionKeyJson(), props.row().id) : true;
-  const emphasized = () => (expanded() && disclosable()) || hovered();
+    opensDetailSheet()
+      ? false
+      : inlineDisclosable()
+        ? isRowExpanded(props.sessionKeyJson(), props.row().id)
+        : true;
+  const emphasized = () => (expanded() && inlineDisclosable()) || hovered();
   const hasContent = () =>
     props.row().children.length > 0 || props.row().sections.length > 0;
   const reveal = useDisclosureReveal({
     rowId: () => props.row().id,
-    disclosable,
+    disclosable: inlineDisclosable,
     expanded,
     isGroup,
     hasContent,
@@ -473,18 +489,20 @@ export function DisclosureRow(props: {
   const surfaceContainerClass = () => {
     const s = visual().surface;
     if (s === "alertError") {
-      return `bg-destructive/12 ${isTouchCompact() ? "rounded-[12px]" : "rounded-[8px]"}`;
+      return `bg-destructive/12 ${isTouchCompact() ? "rounded-[12px]" : "rounded-[10px]"}`;
     }
     if (s === "alertWarning") {
-      return `bg-status-warning/12 ${isTouchCompact() ? "rounded-[12px]" : "rounded-[8px]"}`;
+      return `bg-status-warning/12 ${isTouchCompact() ? "rounded-[12px]" : "rounded-[10px]"}`;
     }
     if (s === "group" && expanded()) {
       return `bg-foreground/4 border border-border/45 hover:border-foreground/15 ${
-        isTouchCompact() ? "rounded-[12px]" : "rounded-[8px]"
+        isTouchCompact() ? "rounded-[12px]" : "rounded-[10px]"
       }`;
     }
     if (s === "group") {
-      return `border border-transparent ${isTouchCompact() ? "rounded-[12px]" : "rounded-[8px]"}`;
+      return isTouchCompact()
+        ? "border border-transparent rounded-[12px]"
+        : "border border-transparent rounded-[10px]";
     }
     return "";
   };
@@ -494,27 +512,25 @@ export function DisclosureRow(props: {
       ? `bg-foreground/4 ${isTouchCompact() ? "rounded-[12px]" : "rounded-[8px]"}`
       : "";
 
+  const rowHasFill = () =>
+    visual().surface === "alertError" ||
+    visual().surface === "alertWarning" ||
+    (visual().surface === "group" && expanded()) ||
+    Boolean(standaloneCollapsedSurface());
+
   const rowGeometryClass = () => {
     if (isTouchCompact()) {
-      if (groupedChild() && !expanded()) {
-        return "min-h-[36px] px-[6px] py-[4px] gap-[6px]";
+      if (groupedChild()) {
+        return "min-h-[38px] px-[8px] py-[6px] gap-[8px]";
       }
-      const hasFill =
-        visual().surface === "alertError" ||
-        visual().surface === "alertWarning" ||
-        (visual().surface === "group" && expanded()) ||
-        Boolean(standaloneCollapsedSurface());
-      return hasFill
-        ? "min-h-[40px] px-[10px] py-[6px] gap-[8px]"
+      return rowHasFill()
+        ? "min-h-[36px] px-[10px] py-[6px] gap-[8px]"
         : "min-h-[30px] px-0 py-[4px] gap-[8px]";
     }
-    if (groupedChild() && !expanded()) {
-      return "min-h-[26px] px-[4px] py-[3px] gap-[8px]";
+    if (groupedChild()) {
+      return "min-h-[28px] px-[6px] py-[4px] gap-[8px]";
     }
-    if (isGroup() && !expanded()) {
-      return "min-h-[28px] px-[7.5px] py-[4px] gap-[8px]";
-    }
-    return "min-h-[35px] px-[7.5px] py-[6px] gap-[8.25px]";
+    return "min-h-[32px] px-[8px] py-[5px] gap-[8px]";
   };
 
   const metaTextClass = () =>
@@ -531,7 +547,7 @@ export function DisclosureRow(props: {
           testID={`session-row-activity-${props.row().id}`}
           class={`w-full min-w-0 flex-row items-center gap-2 bg-foreground/4 ${
             isTouchCompact()
-              ? "min-h-[36px] rounded-[12px] px-2.5 py-1.5"
+              ? "min-h-[40px] rounded-[12px] px-3 py-2"
               : "min-h-[28px] rounded-[8px] px-2 py-1"
           }`}
         >
@@ -572,8 +588,17 @@ export function DisclosureRow(props: {
             role="button"
             disabled={!disclosable()}
             accessibilityLabel={props.row().accessibilityLabel || props.row().title}
-            accessibilityState={{ expanded: disclosable() ? expanded() : undefined }}
+            accessibilityState={{ expanded: inlineDisclosable() ? expanded() : undefined }}
+            hitSlop={
+              isTouchCompact() && disclosable()
+                ? mobilePillHitSlop(groupedChild() ? 38 : rowHasFill() ? 36 : 30)
+                : undefined
+            }
             onPress={() => {
+              if (opensDetailSheet() && detailSheet) {
+                detailSheet.openItem(props.row());
+                return;
+              }
               if (disclosable()) toggleRowExpanded(props.sessionKeyJson(), props.row().id);
             }}
             onMouseEnter={() => hoveredRowId.set(props.row().id)}
@@ -581,15 +606,19 @@ export function DisclosureRow(props: {
               if (hoveredRowId() === props.row().id) hoveredRowId.set(null);
             }}
             class={`w-full flex-row items-center ${rowGeometryClass()} ${
-              isTouchCompact() ? "rounded-[12px]" : "rounded-[8px]"
+              isTouchCompact()
+                ? groupedChild() || !rowHasFill()
+                  ? "rounded-[8px]"
+                  : "rounded-[12px]"
+                : "rounded-[8px]"
             } ${standaloneCollapsedSurface()} ${
-              disclosable() ? `${MOTION_CLASS.row} hover:bg-foreground/5 focus-visible:bg-foreground/8` : ""
+              disclosable() ? `${MOTION_CLASS.row} hover:bg-foreground/5 active:bg-foreground/8 focus-visible:bg-foreground/8` : ""
             }`}
           >
             <View class="w-[15px] h-[15px] flex-none items-center justify-center">
               <Icon
                 name={disclosureIconName(visual(), expanded(), hovered())}
-                size={isTouchCompact() ? 14 : 13.5}
+                size={13.5}
                 tintColor={token(iconToneToken(visual().iconTone, emphasized()))}
               />
             </View>
@@ -709,68 +738,85 @@ export function DisclosureRow(props: {
                   </If>
                 </View>
               </If>
+              <If when={opensDetailSheet()}>
+                <View class="opacity-50 flex-none">
+                  <Icon name="chevron-right" size={12} tintColor={token("icon")} />
+                </View>
+              </If>
             </View>
           </BaseButton>
           </View>
         </If>
 
-        <View
-          ref={reveal.setRevealRef}
-          onLayout={(e) => reveal.onRevealLayout(e.bounds.size.height)}
-          class="w-full min-w-0 flex-col"
-          style={reveal.revealContainerStyle()}
-        >
-          <If when={reveal.mountBody()}>
-            <View class="w-full min-w-0 flex-col" style={reveal.contentTransitionStyle()}>
-              <If
-                when={isGroup()}
-                else={
-                  <View class={`w-full min-w-0 flex-col gap-2 pt-1 pb-1.5 ${isTouchCompact() ? "pl-1" : "pl-2"}`}>
-                    <Each of={props.row().children} key={(child) => child.id}>
-                      {(child) => props.renderRow(child, props.depth + 1) as never}
-                    </Each>
-                    <Each of={props.row().sections} key={(s) => s.key}>
-                      {(s) => (
-                        <SectionView
-                          sessionKeyJson={props.sessionKeyJson}
-                          section={s}
-                          compact
-                          host={props.host}
-                        />
-                      )}
-                    </Each>
-                  </View>
-                }
-              >
-                <Scroll
-                  scrollbar
-                  class="w-full min-w-0 flex-none"
-                  style={{ maxHeight: MESSAGE_STYLE.toolGroupMaxHeight }}
+        <If when={!opensDetailSheet()}>
+          <View
+            ref={reveal.setRevealRef}
+            onLayout={(e) => reveal.onRevealLayout(e.bounds.size.height)}
+            class="w-full min-w-0 flex-col"
+            style={reveal.revealContainerStyle()}
+          >
+            <If when={reveal.mountBody()}>
+              <View class="w-full min-w-0 flex-col" style={reveal.contentTransitionStyle()}>
+                <If
+                  when={isGroup()}
+                  else={
+                    <View
+                      class={`w-full min-w-0 flex-col ${
+                        groupedChild()
+                          ? "ml-[13px] pl-[10px] border-l border-border/55 pt-[4px] pb-[6px] gap-[6px]"
+                          : `gap-2 pt-1 pb-1.5 ${isTouchCompact() ? "pl-1" : "pl-2"}`
+                      }`}
+                    >
+                      <Each of={props.row().children} key={(child) => child.id}>
+                        {(child) =>
+                          props.renderRow(child, props.depth + 1) as never
+                        }
+                      </Each>
+                      <Each of={props.row().sections} key={(s) => s.key}>
+                        {(s) => (
+                          <SectionView
+                            sessionKeyJson={props.sessionKeyJson}
+                            section={s}
+                            compact
+                            host={props.host}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  }
                 >
-                  <View
-                    class={`w-full min-w-0 flex-col gap-[1px] pb-[4px] ${
-                      isTouchCompact() ? "px-[4px]" : "px-[6px]"
-                    }`}
+                  <Scroll
+                    scrollbar
+                    class="w-full min-w-0 flex-none"
+                    style={{ maxHeight: MESSAGE_STYLE.toolGroupMaxHeight }}
                   >
-                    <Each of={props.row().children} key={(child) => child.id}>
-                      {(child) => props.renderRow(child, props.depth + 1) as never}
-                    </Each>
-                    <Each of={props.row().sections} key={(s) => s.key}>
-                      {(s) => (
-                        <SectionView
-                          sessionKeyJson={props.sessionKeyJson}
-                          section={s}
-                          compact
-                          host={props.host}
-                        />
-                      )}
-                    </Each>
-                  </View>
-                </Scroll>
-              </If>
-            </View>
-          </If>
-        </View>
+                    <View
+                      class={`w-full min-w-0 flex-col gap-[2px] pb-[6px] ${
+                        isTouchCompact() ? "px-[4px]" : "px-[6px]"
+                      }`}
+                    >
+                      <Each of={props.row().children} key={(child) => child.id}>
+                        {(child) =>
+                          props.renderRow(child, props.depth + 1) as never
+                        }
+                      </Each>
+                      <Each of={props.row().sections} key={(s) => s.key}>
+                        {(s) => (
+                          <SectionView
+                            sessionKeyJson={props.sessionKeyJson}
+                            section={s}
+                            compact
+                            host={props.host}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </Scroll>
+                </If>
+              </View>
+            </If>
+          </View>
+        </If>
       </View>
     </If>
   );

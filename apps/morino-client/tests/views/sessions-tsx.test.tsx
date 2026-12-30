@@ -255,3 +255,93 @@ test("TSX mobile composer attach button opens photo/file sheet and batch imports
   await app.press("id:session-attach-files");
   await app.waitFor("text:cmd:composerImportFiles:2:notes.txt,readme.md");
 });
+
+test("desktop group child expands inline with structured JSON parameters and raw toggle", async () => {
+  const app = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 900,
+    height: 720,
+    platform: "macos",
+  });
+  await app.waitFor("id:session-transcript-list");
+  await app.press("id:session-disclosure-1:2");
+  await app.waitFor("id:session-row-activity-1:3");
+  await app.press("id:session-disclosure-1:3");
+  await app.waitFor("id:session-section-params-1:3:none:0:in");
+  await app.waitFor("startLine");
+  await app.waitFor("endLine");
+  await app.press("id:session-section-mode-toggle-1:3:none:0:in");
+  await app.waitUntil(() => app.count("id:session-section-params-1:3:none:0:in") === 0);
+  await app.press("id:session-section-mode-toggle-1:3:none:0:in");
+  await app.waitFor("id:session-section-params-1:3:none:0:in");
+});
+
+test("mobile iOS group child opens single-item Model Sheet with parameters and file preview sheet", async () => {
+  const app = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+  });
+  await app.waitFor("id:session-transcript-list");
+  await app.press("id:session-disclosure-1:2");
+  await app.waitFor("id:session-row-activity-1:3");
+  await app.waitFor("id:session-row-activity-1:3b");
+
+  // Tapping a grouped child opens the Model Sheet instead of expanding inline.
+  await app.press("id:session-disclosure-1:3");
+  await app.waitFor("id:session-activity-sheet");
+  await app.waitFor("id:session-activity-sheet-title");
+  await app.waitFor("id:session-activity-sheet-meta");
+  await app.waitFor("read_file");
+  await app.waitFor("Cargo.toml");
+  await app.waitFor("id:session-section-params-1:3:none:0:in");
+  await app.waitFor("path");
+  await app.waitFor("startLine");
+  await app.waitFor("1");
+  await app.waitFor("Output");
+
+  // Single-item sheet omits pagination controls and parent-group context.
+  await app.waitUntil(() => app.count("id:session-activity-sheet-prev") === 0);
+  await app.waitUntil(() => app.count("id:session-activity-sheet-next") === 0);
+  await app.waitUntil(() => app.count("text:1 / 2") === 0);
+  await app.waitUntil(() => app.count("text:Explored 2 files · 1/2") === 0);
+
+  // Toggle structured Fields <-> Raw JSON inside the sheet.
+  await app.press("id:session-section-mode-toggle-1:3:none:0:in");
+  await app.waitUntil(() => app.count("id:session-section-params-1:3:none:0:in") === 0);
+  await app.press("id:session-section-mode-toggle-1:3:none:0:in");
+  await app.waitFor("id:session-section-params-1:3:none:0:in");
+
+  await app.press("id:session-activity-sheet-close");
+  await app.waitUntil(() => !app.shows("id:session-activity-sheet"));
+
+  // Opening a different grouped child directly displays that item.
+  await app.press("id:session-disclosure-1:3b");
+  await app.waitFor("id:session-activity-sheet");
+  await app.waitFor("bash");
+  await app.waitFor("cargo test -p morino-ui-sessions");
+  await app.press("id:session-activity-sheet-close");
+  await app.waitUntil(() => !app.shows("id:session-activity-sheet"));
+
+  // File attachment preview also uses a Model Sheet on mobile.
+  await app.press("id:session-file-1:1:none:0:1");
+  await app.waitFor("id:session-file-preview-sheet");
+  await app.waitFor("# Architecture notes\nKeep attachments compact.");
+  await app.press("id:session-file-preview-close");
+  await app.waitUntil(() => !app.shows("id:session-file-preview-sheet"));
+});
+
+test("mobile Android group child opens and dismisses Model Sheet", async () => {
+  const app = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 412,
+    height: 915,
+    platform: "android",
+  });
+  await app.waitFor("id:session-transcript-list");
+  await app.press("id:session-disclosure-1:2");
+  await app.waitFor("id:session-row-activity-1:3");
+  await app.press("id:session-disclosure-1:3");
+  await app.waitFor("id:session-activity-sheet");
+  await app.waitFor("id:session-section-params-1:3:none:0:in");
+  await app.press("id:session-activity-sheet-close");
+  await app.waitUntil(() => !app.shows("id:session-activity-sheet"));
+});

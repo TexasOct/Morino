@@ -6,11 +6,14 @@
  * collects all rules.
  */
 import {
+  isTouchCompact,
+  RESPONSIVE,
   unifiedMonoFontStack,
   unifiedUiFontScale,
   unifiedUiFontStack,
   type IconName,
 } from "@morino/kit";
+import { platform } from "nsh";
 import type { TextViewClasses, TextViewStyles } from "nsh/base";
 import type { RowVisualStyleDto, TranscriptRowDto } from "../state/types";
 
@@ -35,6 +38,7 @@ export interface MessageStyleTokens {
   h2Tracking: number;
   toolGroupMaxHeight: number;
   toolDurationMinWidth: number;
+  compactCodePreviewLines: number;
 }
 
 /** Shared message layout metrics matching the Dia reading scale. */
@@ -59,7 +63,34 @@ export const MESSAGE_STYLE: MessageStyleTokens = {
   h2Tracking: -0.159,
   toolGroupMaxHeight: 480,
   toolDurationMinWidth: 54,
+  compactCodePreviewLines: 14,
 };
+
+/** Platform minimum touch target (`44pt` iOS / `48dp` Android). */
+export function mobileMinTouchTarget(): number {
+  return platform.os === "android" ? RESPONSIVE.androidTouchTarget : RESPONSIVE.touchTarget;
+}
+
+/** Symmetric `hitSlop` expanding a square visual icon button to the platform touch target. */
+export function mobileIconHitSlop(visualSize: number): number | undefined {
+  if (!isTouchCompact()) return undefined;
+  const pad = Math.max(0, Math.ceil((mobileMinTouchTarget() - visualSize) / 2));
+  return pad > 0 ? pad : undefined;
+}
+
+/** `hitSlop` expanding a compact horizontal pill button to the platform touch target height. */
+export function mobilePillHitSlop(
+  visualHeight: number,
+): { top: number; bottom: number; left: number; right: number } | undefined {
+  if (!isTouchCompact()) return undefined;
+  const vertical = Math.max(0, Math.ceil((mobileMinTouchTarget() - visualHeight) / 2));
+  return { top: vertical, bottom: vertical, left: 4, right: 4 };
+}
+
+/** Minimum interactive row height on touch devices (`44pt` iOS / `48dp` Android). */
+export function mobileTouchRowMinHeight(): number {
+  return mobileMinTouchTarget();
+}
 
 /**
  * Independent mobile stream message typography metrics for denser reading

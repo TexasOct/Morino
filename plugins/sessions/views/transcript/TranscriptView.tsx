@@ -1,10 +1,11 @@
 import {
   Button,
-  glassShadow,
+  glassOverlayShadow,
   Icon,
   isTouchCompact,
   LAYOUT,
   MOTION_CLASS,
+  RESPONSIVE,
   Spinner,
   TYPE,
 } from "@morino/kit";
@@ -16,9 +17,14 @@ import { dispatchSessionCommand } from "../state/store";
 import type { SessionConversationSnapshotDto, TranscriptRowDto } from "../state/types";
 import { ImageLightbox } from "./ImageLightbox";
 import {
+  ActivityDetailContext,
+  ActivityDetailSheet,
   MESSAGE_STYLE,
   MessageRowItem,
+  mobileMinTouchTarget,
   TranscriptScrollContext,
+  type ActivityDetailController,
+  type ActivityDetailTarget,
   type TranscriptScrollAnchor,
 } from "../message";
 
@@ -69,10 +75,24 @@ export function TranscriptView(props: {
 
   const scrolledAwayKey = signal<string | null>(null);
   const overflowKey = signal<string | null>(null);
+  const inspectedEntry = signal<{ sessionKey: string; target: ActivityDetailTarget } | null>(null);
+  const inspectedItem = () => {
+    const entry = inspectedEntry();
+    return entry && entry.sessionKey === sessionKey() ? entry.target : null;
+  };
   const atLatest = () => scrolledAwayKey() !== sessionKey();
   const hasOverflow = () => overflowKey() === sessionKey();
   const setAtLatest = (next: boolean) => {
     scrolledAwayKey.set(next ? null : sessionKey());
+  };
+
+  const detailController: ActivityDetailController = {
+    openItem: (row) => {
+      inspectedEntry.set({
+        sessionKey: sessionKey(),
+        target: { rowId: row.id, fallbackRow: row },
+      });
+    },
   };
 
   const scrollAnchor: TranscriptScrollAnchor = {
@@ -228,26 +248,32 @@ export function TranscriptView(props: {
         <View testID="session-history-loading" class="flex-row items-center gap-2 py-1">
           <Spinner size={14} />
           <Text class={`${TYPE.secondary} text-muted-foreground`}>
-            {trSession("session-reading-loading", undefined, props.host)}
+            {trSession("session-history-loading", undefined, props.host)}
           </Text>
         </View>
       </If>
       <If when={history().load === "failed"}>
         <View
           testID="session-history-failed"
-          class="flex-row items-center gap-3 rounded-[10px] border border-border/50 bg-inset px-3 py-2"
+          class={`flex-row items-center gap-3 border border-border/50 bg-inset px-3 py-2 ${
+            isTouchCompact() ? "w-full max-w-full rounded-[12px]" : "rounded-[10px]"
+          }`}
         >
           <Icon name="alert-circle" size={14} tintColor={token("status-error")} />
-          <Text class={`${TYPE.secondary} text-foreground`}>
+          <Text
+            class={`${TYPE.secondary} text-foreground ${isTouchCompact() ? "flex-1 min-w-0" : ""}`}
+          >
             {trSession("session-error-timeout", undefined, props.host)}
           </Text>
-          <Button
-            testID="session-history-retry"
-            size="sm"
-            variant="secondary"
-            label={trSession("composer-retry-connection", undefined, props.host)}
-            onPress={retryEarlier}
-          />
+          <View class="flex-none">
+            <Button
+              testID="session-history-retry"
+              size="sm"
+              variant="secondary"
+              label={trSession("composer-retry-connection", undefined, props.host)}
+              onPress={retryEarlier}
+            />
+          </View>
         </View>
       </If>
       <If when={history().detached || history().stale}>
@@ -277,14 +303,15 @@ export function TranscriptView(props: {
       </If>
 
       <If when={!emptyTranscript()}>
-        <TranscriptScrollContext.Provider value={scrollAnchor}>
-          <List<TranscriptRowDto>
-            ref={(node) => {
-              listRef = node;
-            }}
-            testID="session-transcript-list"
-            class="flex-1 min-w-0 min-h-0"
-            contentClass={isTouchCompact() ? "pt-1 pb-3" : "pt-4 pb-4"}
+        <ActivityDetailContext.Provider value={detailController}>
+          <TranscriptScrollContext.Provider value={scrollAnchor}>
+            <List<TranscriptRowDto>
+              ref={(node) => {
+                listRef = node;
+              }}
+              testID="session-transcript-list"
+              class="flex-1 min-w-0 min-h-0"
+              contentClass={isTouchCompact() ? "pt-1.5 pb-5" : "pt-4 pb-6"}
             bounces={false}
             fadingEdgeLength={{
               start: LAYOUT.readingFadeTop,
@@ -369,6 +396,7 @@ export function TranscriptView(props: {
             )}
           </List>
         </TranscriptScrollContext.Provider>
+        </ActivityDetailContext.Provider>
       </If>
 
       <If when={showJumpLatest()}>
@@ -380,25 +408,35 @@ export function TranscriptView(props: {
             testID="session-jump-latest"
             accessibilityLabel={trSession("session-jump-latest", undefined, props.host)}
             onPress={jumpToLatest}
-            class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-              isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
-            }`}
+            style={{
+              width: isTouchCompact() ? mobileMinTouchTarget() : 32,
+              height: isTouchCompact() ? mobileMinTouchTarget() : 32,
+            }}
+            class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton}`}
           >
             <View
-              class={`items-center justify-center rounded-full bg-popover border border-border/55 hover:bg-foreground/6 transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
-                isTouchCompact() ? "w-[34px] h-[34px]" : "w-[30px] h-[30px]"
+              class={`items-center justify-center rounded-full bg-popover border-[0.5px] border-glass-edge hover:bg-foreground/6 transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
+                isTouchCompact() ? "w-[38px] h-[38px]" : "w-[32px] h-[32px]"
               }`}
-              style={{ boxShadow: glassShadow() }}
+              style={{ boxShadow: glassOverlayShadow("menu") }}
             >
               <Icon
                 name="arrow-down"
-                size={isTouchCompact() ? 18 : 15}
+                size={isTouchCompact() ? RESPONSIVE.mobileIconMd : 15}
                 tintColor={token("icon-active")}
               />
             </View>
           </BaseButton>
         </View>
       </If>
+
+      <ActivityDetailSheet
+        target={inspectedItem}
+        rows={rows}
+        sessionKeyJson={sessionKey}
+        onClose={() => inspectedEntry.set(null)}
+        host={props.host}
+      />
 
       <ImageLightbox host={props.host} />
     </View>

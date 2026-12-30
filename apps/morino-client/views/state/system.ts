@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import {
   type Accessor,
   MorinoHost,
@@ -68,52 +68,47 @@ const FALLBACK_UPDATE: UpdateSnapshot = {
   canOpenPage: false,
 };
 
-let liveSystemEnvironment: Accessor<SystemEnvironmentSnapshot> | null = null;
-let liveResizeAccessor: Accessor<boolean> | null = null;
-let liveUpdates: Accessor<UpdateSnapshot> | null = null;
-let liveNotifications: Accessor<NotificationEvent> | null = null;
+const liveSystemEnvironment = signal<Accessor<SystemEnvironmentSnapshot> | null>(null);
+const liveResizeAccessor = signal<Accessor<boolean> | null>(null);
+const liveUpdates = signal<Accessor<UpdateSnapshot> | null>(null);
+const liveNotifications = signal<Accessor<NotificationEvent> | null>(null);
 
-export const systemEnvironmentReady = signal(false);
-const liveResizeReady = signal(false);
-export const updatesReady = signal(false);
-export const notificationsReady = signal(false);
+export const systemEnvironmentReady = computed(() => liveSystemEnvironment() !== null);
+export const updatesReady = computed(() => liveUpdates() !== null);
+export const notificationsReady = computed(() => liveNotifications() !== null);
 
 export const getSystemEnvironment = (): SystemEnvironmentSnapshot => {
-  systemEnvironmentReady();
-  return liveSystemEnvironment?.() ?? FALLBACK_SYSTEM_ENVIRONMENT;
+  const live = liveSystemEnvironment();
+  return live ? live() : FALLBACK_SYSTEM_ENVIRONMENT;
 };
 
 export function bindSystemEnvironment(accessor: Accessor<SystemEnvironmentSnapshot> | null) {
-  liveSystemEnvironment = accessor;
-  systemEnvironmentReady.set(accessor !== null);
+  liveSystemEnvironment.set(accessor);
 }
 
 export const isLiveResize = (): boolean => {
-  liveResizeReady();
-  return liveResizeAccessor?.() ?? false;
+  const live = liveResizeAccessor();
+  return live ? live() : false;
 };
 
 export function attachLiveResize(accessor: Accessor<boolean> | null) {
-  liveResizeAccessor = accessor;
-  liveResizeReady.set(accessor !== null);
+  liveResizeAccessor.set(accessor);
 }
 
 export const getUpdateSnapshot = (): UpdateSnapshot => {
-  updatesReady();
-  return liveUpdates?.() ?? FALLBACK_UPDATE;
+  const live = liveUpdates();
+  return live ? live() : FALLBACK_UPDATE;
 };
 
 export function attachLiveUpdates(accessor: Accessor<UpdateSnapshot> | null) {
-  liveUpdates = accessor;
-  updatesReady.set(accessor !== null);
+  liveUpdates.set(accessor);
 }
 
 export const getNotificationEvent = (): NotificationEvent => {
-  notificationsReady();
-  return liveNotifications?.() ?? { seq: 0, message: null, level: null };
+  const live = liveNotifications();
+  return live ? live() : { seq: 0, message: null, level: null };
 };
 
 export function attachLiveNotifications(accessor: Accessor<NotificationEvent> | null) {
-  liveNotifications = accessor;
-  notificationsReady.set(accessor !== null);
+  liveNotifications.set(accessor);
 }

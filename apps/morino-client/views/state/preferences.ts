@@ -33,17 +33,16 @@ const fallbackSettingsNav: Accessor<SettingsNavSnapshot> = () => ({
   activeTitle: "",
   searchOpen: false,
 });
-let liveSettingsNav: Accessor<SettingsNavSnapshot> | null = null;
-const settingsNavReady = signal(false);
+const liveSettingsNav = signal<Accessor<SettingsNavSnapshot> | null>(null);
 
 export function attachLiveSettingsNav(accessor: Accessor<SettingsNavSnapshot> | null) {
-  liveSettingsNav = accessor;
-  settingsNavReady.set(accessor !== null);
+  liveSettingsNav.set(accessor);
 }
 
 export function settingsNavState(): SettingsNavSnapshot {
-  if (!settingsNavReady() || !liveSettingsNav) return fallbackSettingsNav();
-  return liveSettingsNav();
+  const live = liveSettingsNav();
+  if (!live) return fallbackSettingsNav();
+  return live();
 }
 
 export function toggleSettingsSearch() {
@@ -54,12 +53,10 @@ export function toggleSettingsSearch() {
   }
 }
 
-let livePreferences: Accessor<PreferencesSnapshot> | null = null;
-const preferencesReady = signal(false);
+const livePreferences = signal<Accessor<PreferencesSnapshot> | null>(null);
 let preferencesBound = false;
 
-let liveLocale: Accessor<string> | null = null;
-const localeReady = signal(false);
+const liveLocale = signal<Accessor<string> | null>(null);
 let localeBound = false;
 
 let appliedThemeKey: string | null = null;
@@ -145,14 +142,12 @@ function applyPreferencesToStore(next: PreferencesSnapshot, emit: boolean) {
 }
 
 export function attachLivePreferences(accessor: Accessor<PreferencesSnapshot> | null) {
-  livePreferences = accessor;
-  preferencesReady.set(accessor !== null);
+  livePreferences.set(accessor);
   if (accessor) applyPreferencesSnapshot(accessor());
 }
 
 export function attachLiveLocale(accessor: Accessor<string> | null) {
-  liveLocale = accessor;
-  localeReady.set(accessor !== null);
+  liveLocale.set(accessor);
   if (accessor) {
     void MorinoI18n.refreshLocale();
     locales.set(MorinoI18n.supportedLocales());
@@ -165,9 +160,9 @@ export function bindPreferencesState() {
   if (preferencesBound) return;
   preferencesBound = true;
   effect(() => {
-    preferencesReady();
-    if (livePreferences) {
-      const next = livePreferences();
+    const live = livePreferences();
+    if (live) {
+      const next = live();
       queueMicrotask(() => applyPreferencesSnapshot(next));
     }
   });
@@ -178,9 +173,9 @@ export function bindLocaleState() {
   if (localeBound) return;
   localeBound = true;
   effect(() => {
-    localeReady();
-    if (liveLocale) {
-      liveLocale();
+    const live = liveLocale();
+    if (live) {
+      live();
       const nextLocales = MorinoI18n.supportedLocales();
       queueMicrotask(() => {
         locales.set(nextLocales);
@@ -195,8 +190,8 @@ export const getLocales = () => locales();
 
 /** Reactive translation lookup backed by `morino-i18n`. */
 export function t(key: string, args?: Record<string, string | number>): string {
-  localeReady();
-  liveLocale?.();
+  const live = liveLocale();
+  if (live) live();
   localeVersion();
   if (args && Object.keys(args).length > 0) {
     return MorinoI18n.trArgs(key, JSON.stringify(args));

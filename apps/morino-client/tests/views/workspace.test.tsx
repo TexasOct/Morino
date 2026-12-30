@@ -1,6 +1,6 @@
 import { definePlugin } from "@morino/sdk";
 import type { WorkspaceBridgeSnapshot } from "morino-client/native";
-import { View } from "nsh";
+import { signal, View } from "nsh";
 import { test } from "nsh/test";
 import type { LayoutStorageAdapter } from "./fixtures/layoutPersistence";
 import { restoreWorkspaceLayout, saveWorkspaceLayout, switchWorkspaceLayout } from "./fixtures/layoutPersistence";
@@ -20,6 +20,7 @@ import { installBuiltinPlugins } from "@/plugins/catalog";
 import { registerPlugin, unregisterPlugin } from "@/plugins/registry";
 import {
   activeWorkspace,
+  attachLiveWorkspace,
   getDrawerWidthRequest,
   hideDrawerImmediately,
   isDrawerOpen,
@@ -29,6 +30,8 @@ import {
   setSidebarOpen,
   setWorkspaceSnapshotForTest,
   showDrawerState,
+  workspace,
+  workspaceReady,
 } from "@/state";
 import { workspaceContentGroups } from "@/shell/workspaceContent";
 
@@ -256,4 +259,28 @@ test("workspace layout persists drawer visibility, active id and width", () => {
   switchWorkspaceLayout("ws-drawer-other", "ws-drawer-a", adapter);
   assert(!isDrawerOpen(), "hidden drawer stays hidden on restore");
   assertEq(getDrawerWidthRequest(), 420, "hidden drawer still restores width");
+});
+
+test("attachLiveWorkspace reactively switches accessors without detaching in between", () => {
+  setWorkspaceSnapshotForTest(null);
+  try {
+    const snapA = signal(snapshot("\"ws-a\""));
+    const snapB = signal(snapshot("\"ws-b\""));
+    attachLiveWorkspace(() => snapA());
+    assert(workspaceReady(), "workspaceReady true after first attach");
+    assertEq(workspace().selectedWorkspaceKey, "\"ws-a\"", "workspace reflects accessor A");
+
+    // Re-attaching directly (as happens during HMR when a kept ready flag stays true)
+    // must still re-evaluate `workspace()` with the new accessor.
+    attachLiveWorkspace(() => snapB());
+    assert(workspaceReady(), "workspaceReady stays true after second attach");
+    assertEq(workspace().selectedWorkspaceKey, "\"ws-b\"", "workspace reflects accessor B");
+
+    snapB.set(snapshot("\"ws-a\""));
+    assertEq(workspace().selectedWorkspaceKey, "\"ws-a\"", "workspace reacts to accessor B updates");
+  } finally {
+    attachLiveWorkspace(null);
+  }
+  assert(!workspaceReady(), "workspaceReady false after detach");
+  assertEq(workspace().linkPhase, "connecting", "workspace falls back to default when detached");
 });

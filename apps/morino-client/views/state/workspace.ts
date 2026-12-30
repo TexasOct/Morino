@@ -68,9 +68,9 @@ function saveCollapsedProjects(next: Record<string, boolean>) {
 export const selectedHostFilter = signal<string | null>(null);
 export const collapsedProjects = signal<Record<string, boolean>>(loadCollapsedProjects());
 export const runtimeInfo = signal<RuntimeInfo>(MorinoRuntime.info());
-export const workspaceReady = signal(false);
+const liveWorkspace = signal<Accessor<WorkspaceBridgeSnapshot> | null>(null);
+export const workspaceReady = computed(() => liveWorkspace() !== null);
 export const workspaceOverride = signal<WorkspaceBridgeSnapshot | null>(null);
-let liveWorkspace: Accessor<WorkspaceBridgeSnapshot> | null = null;
 
 type ProjectionSlice = {
   workspaceOverride: typeof workspaceOverride;
@@ -85,9 +85,9 @@ export const workspace = computed<WorkspaceBridgeSnapshot>(() => {
   const slice = projectionSlice();
   const override = (slice?.workspaceOverride ?? workspaceOverride)();
   if (override) return override;
-  const ready = (slice?.workspaceReady ?? workspaceReady)();
-  if (!ready || !liveWorkspace) return DEFAULT_WORKSPACE;
-  return liveWorkspace() ?? DEFAULT_WORKSPACE;
+  const live = liveWorkspace();
+  if (!live) return DEFAULT_WORKSPACE;
+  return live() ?? DEFAULT_WORKSPACE;
 });
 
 /** Test seam for projecting a host workspace snapshot without a live daemon. */
@@ -96,8 +96,7 @@ export function setWorkspaceSnapshotForTest(snapshot: WorkspaceBridgeSnapshot | 
 }
 
 export function attachLiveWorkspace(accessor: Accessor<WorkspaceBridgeSnapshot> | null) {
-  liveWorkspace = accessor;
-  workspaceReady.set(accessor !== null);
+  liveWorkspace.set(accessor);
 }
 
 export const activeWorkspace = computed(() => {

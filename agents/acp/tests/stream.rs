@@ -657,3 +657,156 @@ fn late_metadata_on_ended_tool_returns_late_update_while_status_flip_conflicts()
         StreamError::ConflictingTool
     );
 }
+
+#[test]
+fn interleaved_thinking_tools_and_progress_messages_preserve_chronological_entry_order() {
+    let (mut projection, mut state) = projector();
+    let mut appended_order =
+        Vec::<(String, Option<String>, Vec<ContentBlock>, Option<ActivityState>)>::new();
+    let record = |events: &[SessionEvent],
+                  out: &mut Vec<(String, Option<String>, Vec<ContentBlock>, Option<ActivityState>)>| {
+        for event in events {
+            if let SessionEvent::EntryAppended { entry } = event
+                && let SessionEntryKind::Message(message) = &entry.kind
+                && let Some(id) = entry.meta.id.clone()
+            {
+                out.push((
+                    id,
+                    entry.meta.parent_id.clone(),
+                    message.blocks.clone(),
+                    message.state,
+                ));
+            }
+        }
+    };
+
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_thought_chunk","messageId":"step-1","content":{"type":"text","text":"think-1"}}),
+    );
+    record(&e, &mut appended_order);
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"tool-1","name":"read_file","title":"Read 1","kind":"read","status":"in_progress"}),
+    );
+    record(&e, &mut appended_order);
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed","content":text("out-1")}),
+    );
+    record(&e, &mut appended_order);
+
+    // Mid-turn check: tool-1 completion anchored think-1 before tool-1 without settling its state.
+    assert!(
+        state
+            .streaming
+            .iter()
+            .chain(state.suspended_streams.iter())
+            .filter_map(|draft| draft.message.as_ref())
+            .all(|msg| msg.state.is_none()),
+        "mid-turn provisional anchor must not fabricate a settled message state"
+    );
+    assert_eq!(appended_order.len(), 3, "think-1 + tool-1 call/result");
+    assert_eq!(appended_order[0].2, vec![ContentBlock::Thinking("think-1".into())]);
+    assert_eq!(appended_order[0].3, None);
+    assert_eq!(appended_order[1].1.as_deref(), Some(appended_order[0].0.as_str()));
+
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","messageId":"step-2","content":{"type":"text","text":"progress-1"}}),
+    );
+    record(&e, &mut appended_order);
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_thought_chunk","messageId":"step-3","content":{"type":"text","text":"think-2"}}),
+    );
+    record(&e, &mut appended_order);
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"tool-2","name":"edit_file","title":"Edit 2","kind":"edit","status":"in_progress"}),
+    );
+    record(&e, &mut appended_order);
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"tool-2","status":"completed","content":text("out-2")}),
+    );
+    record(&e, &mut appended_order);
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","messageId":"step-4","content":{"type":"text","text":"progress-2"}}),
+    );
+    record(&e, &mut appended_order);
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_thought_chunk","messageId":"step-5","content":{"type":"text","text":"think-3"}}),
+    );
+    record(&e, &mut appended_order);
+    let e = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","messageId":"step-6","content":{"type":"text","text":"final-text"}}),
+    );
+    record(&e, &mut appended_order);
+
+    let finish_events = projection
+        .finish_prompt(1, &Ok(PromptResponse::new(StopReason::EndTurn)))
+        .unwrap();
+    for event in finish_events {
+        state.apply(event);
+    }
+
+    let summary: Vec<_> = state
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            TimelineItem::HistoryMessage(msg) | TimelineItem::Message(msg) => {
+                let tag = match &msg.role {
+                    MessageRole::User => format!("user:{}", msg.plain_text()),
+                    MessageRole::ToolResult => format!("result:{}", msg.tool_name.as_deref().unwrap_or("")),
+                    MessageRole::Assistant => match msg.blocks.as_slice() {
+                        [ContentBlock::Thinking(t)] => format!("think:{t}"),
+                        [ContentBlock::Text(t)] => format!("text:{t}"),
+                        [ContentBlock::ToolCall { name, .. }] => format!("call:{name}"),
+                        _ => "other".into(),
+                    },
+                    _ => "other".into(),
+                };
+                Some((tag, msg.state))
+            }
+            _ => None,
+        })
+        .collect();
+
+    let tags: Vec<_> = summary.iter().map(|(tag, _)| tag.as_str()).collect();
+    assert_eq!(
+        tags,
+        vec![
+            "user:hello",
+            "think:think-1",
+            "call:read_file",
+            "result:read_file",
+            "text:progress-1",
+            "think:think-2",
+            "call:edit_file",
+            "result:edit_file",
+            "text:progress-2",
+            "think:think-3",
+            "text:final-text",
+        ]
+    );
+    assert!(
+        summary
+            .iter()
+            .all(|(_, st)| *st == Some(ActivityState::Succeeded)),
+        "every settled message must carry Succeeded: {summary:?}"
+    );
+}

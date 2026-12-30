@@ -130,6 +130,12 @@ impl ConversationState {
     /// The producer can omit ordinary entries from this event stream. Keep the
     /// observation without advancing the last confirmed append cursor or leaf.
     pub fn apply_appended_entry(&mut self, entry: SessionEntry) -> Vec<HistoryEffect> {
+        if let Some(id) = entry.meta.id.as_deref().filter(|id| !id.trim().is_empty())
+            && self.reading_layers.contains_entry_id(id)
+        {
+            self.apply_history_entry_update(entry);
+            return Vec::new();
+        }
         let previous_order = self.capture_timeline_order();
         let durations = self.take_work_boundaries();
         let start = self.timeline.len();
@@ -212,6 +218,7 @@ impl ConversationState {
         if !self.retain_history_update(entry.clone()) {
             return false;
         }
+        let entry_id = id.to_owned();
         entry.meta.canonical_kind = entry.kind.canonical_kind();
         self.history_entries[meta_index] = entry.meta.clone();
         if let Some(pending) = self
@@ -228,6 +235,39 @@ impl ConversationState {
         self.reconcile_history_tail(start, false);
         self.restore_work_boundaries(durations);
         self.restore_timeline_order(&previous_order);
+        if self
+            .timeline
+            .iter()
+            .any(|item| matches!(item, TimelineItem::Message(_)))
+            && let Some(updated_idx) = self.timeline.iter().position(|item| {
+                matches!(item, TimelineItem::HistoryMessage(msg) if msg.source_entry_id.as_deref() == Some(entry_id.as_str()))
+            })
+        {
+            let updated_item = self.timeline[updated_idx].clone();
+            if let TimelineItem::HistoryMessage(updated_msg) = &updated_item {
+                let updated_seq = updated_msg.observation_sequence;
+                let producer = updated_msg
+                    .producer_message_id
+                    .as_deref()
+                    .filter(|id| !id.trim().is_empty());
+                self.retain_timeline(|candidate| match candidate {
+                    TimelineItem::Message(live) => {
+                        if updated_item.replaces_live_projection(candidate) {
+                            return false;
+                        }
+                        let same_producer = producer.is_some()
+                            && live.producer_message_id.as_deref() == producer
+                            && live.role == updated_msg.role
+                            && live.tool_call_id == updated_msg.tool_call_id
+                            && live.tool_name == updated_msg.tool_name;
+                        !(same_producer
+                            && updated_seq.is_some()
+                            && live.observation_sequence == updated_seq)
+                    }
+                    _ => true,
+                });
+            }
+        }
         true
     }
 

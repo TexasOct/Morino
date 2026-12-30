@@ -168,6 +168,75 @@ fn replacement_keeps_source_identity_cursor_and_parent_and_rejects_incompatible_
 }
 
 #[test]
+fn provisional_appended_entry_updates_in_place_and_prunes_live_end_duplicate() {
+    let mut state = ConversationState::default();
+    let mut live_preview = stream_message("prod-1", "first thought");
+    state.apply(SessionEvent::MessageStart {
+        message: live_preview.clone(),
+    });
+    live_preview.source_entry_id = Some("entry-1".into());
+    live_preview.state = None;
+    let provisional = SessionEntry {
+        meta: EntryMeta::new(Some("entry-1".into()), None, None, json!({"v": 1})),
+        kind: SessionEntryKind::Message(live_preview.clone()),
+    };
+    state.apply_appended_entry(provisional);
+
+    let mut tool_msg = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "t1".into(),
+            name: "read_file".into(),
+            arguments: json!({}).into(),
+            argument_buffer: String::new(),
+        }],
+        json!({"tool": "t1"}),
+    );
+    tool_msg.source_entry_id = Some("tool-1".into());
+    tool_msg.state = Some(ActivityState::Succeeded);
+    state.apply_appended_entry(SessionEntry {
+        meta: EntryMeta::new(
+            Some("tool-1".into()),
+            Some("entry-1".into()),
+            None,
+            json!({"tool": "t1"}),
+        ),
+        kind: SessionEntryKind::Message(tool_msg),
+    });
+
+    let mut ended = stream_message("prod-1", "first thought");
+    ended.state = Some(ActivityState::Succeeded);
+    state.apply(SessionEvent::MessageEnd {
+        message: ended.clone(),
+    });
+    ended.source_entry_id = Some("entry-1".into());
+    let settled = SessionEntry {
+        meta: EntryMeta::new(Some("entry-1".into()), None, None, json!({"v": 2})),
+        kind: SessionEntryKind::Message(ended),
+    };
+    state.apply_appended_entry(settled);
+
+    let rows: Vec<_> = state
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            TimelineItem::HistoryMessage(m) | TimelineItem::Message(m) => {
+                Some((m.source_entry_id.as_deref(), m.state))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (Some("entry-1"), Some(ActivityState::Succeeded)),
+            (Some("tool-1"), Some(ActivityState::Succeeded)),
+        ]
+    );
+    assert_eq!(state.timeline.len(), state.timeline_sequences.len());
+}
+
+#[test]
 fn prebootstrap_replacement_budget_refuses_oversized_evidence_without_rows() {
     let mut state = ConversationState::default();
     assert!(!state.apply_history_entry_update(entry(&"x".repeat(8 * 1024 * 1024))));

@@ -108,6 +108,7 @@ struct Turn {
     approx_bytes: BTreeMap<String, usize>,
     evicted: Vec<(String, NormalizedMessage)>,
     order: Vec<String>,
+    flushed_order_prefix: usize,
     focus: Option<String>,
     focus_message_id: Option<String>,
     steered_focus_alias: Option<(String, String)>,
@@ -320,6 +321,7 @@ impl StreamProjection {
             approx_bytes: BTreeMap::new(),
             evicted: Vec::new(),
             order: Vec::new(),
+            flushed_order_prefix: 0,
             focus: None,
             focus_message_id: None,
             steered_focus_alias: None,
@@ -366,6 +368,7 @@ impl StreamProjection {
                 }
             }
             turn.order = remaining_order;
+            turn.flushed_order_prefix = 0;
             turn.segment = turn.segment.saturating_add(1);
             if let Some((message_id, focused_key)) = keep_focus {
                 turn.focus = Some(focused_key.clone());
@@ -468,21 +471,25 @@ impl StreamProjection {
             return Ok(Vec::new());
         }
         self.reserve(raw_bytes)?;
+        let mut prefix_events = Vec::new();
         if !self.replaying
             && matches!(
                 &notification.update,
                 schema::SessionUpdate::ToolCall(_) | schema::SessionUpdate::ToolCallUpdate(_)
             )
-            && let Some(turn) = &mut self.turn
+            && self.should_flush_before_tool(&notification.update)?
         {
-            // A tool boundary always starts a new assistant segment, even when
-            // the producer reused its messageId for text on both sides.
-            turn.segment = turn.segment.saturating_add(1);
-            turn.focus = None;
-            turn.focus_message_id = None;
-            turn.steered_focus_alias = None;
+            prefix_events = self.flush_pending_before_tool()?;
+            if let Some(turn) = &mut self.turn {
+                // A tool boundary always starts a new assistant segment, even when
+                // the producer reused its messageId for text on both sides.
+                turn.segment = turn.segment.saturating_add(1);
+                turn.focus = None;
+                turn.focus_message_id = None;
+                turn.steered_focus_alias = None;
+            }
         }
-        match &notification.update {
+        let mut events = match &notification.update {
             schema::SessionUpdate::AgentMessageChunk(chunk) => self.chunk(chunk, false),
             schema::SessionUpdate::AgentThoughtChunk(chunk) => self.chunk(chunk, true),
             schema::SessionUpdate::ToolCall(call) => self.tool_call(call.clone()),
@@ -510,7 +517,89 @@ impl StreamProjection {
                 ))])
             }
             _ => Ok(Vec::new()),
+        }?;
+        if prefix_events.is_empty() {
+            return Ok(events);
         }
+        prefix_events.append(&mut events);
+        Ok(prefix_events)
+    }
+
+    fn should_flush_before_tool(&self, update: &schema::SessionUpdate) -> Result<bool, StreamError> {
+        if self.turn.is_none() {
+            return Ok(false);
+        }
+        match update {
+            schema::SessionUpdate::ToolCall(call) => {
+                let source_id = call.tool_call_id.to_string();
+                if source_id.trim().is_empty() {
+                    return Ok(false);
+                }
+                if let Some(previous) = self.tool(&source_id)? {
+                    let current_turn_id = self.turn.as_ref().map(|turn| turn.id.as_str());
+                    let reused_across_turns = previous.ended
+                        && current_turn_id
+                            .is_some_and(|turn_id| !turn_id.is_empty() && previous.turn_id != turn_id);
+                    if !reused_across_turns && (previous.ended || previous.call == *call) {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            schema::SessionUpdate::ToolCallUpdate(update) => {
+                let id = update.tool_call_id.to_string();
+                let Some(previous) = self.tool(&id)? else {
+                    return Ok(false);
+                };
+                if previous.ended {
+                    return Ok(false);
+                }
+                let mut call = previous.call.clone();
+                call.update(update.fields.clone());
+                let output_chunk = update.meta.as_ref().is_some_and(|meta| {
+                    meta.contains_key("terminal_output_delta")
+                        || meta.contains_key("terminal_output")
+                });
+                Ok(call != previous.call || output_chunk)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn flush_pending_before_tool(&mut self) -> Result<Vec<SessionEvent>, StreamError> {
+        let keys = {
+            let Some(turn) = self.turn.as_ref() else {
+                return Ok(Vec::new());
+            };
+            if turn.flushed_order_prefix >= turn.order.len() {
+                return Ok(Vec::new());
+            }
+            turn.order[turn.flushed_order_prefix..].to_vec()
+        };
+        let mut pending = Vec::with_capacity(keys.len());
+        for key in keys {
+            let message = if let Some(message) =
+                self.turn.as_ref().and_then(|turn| turn.messages.get(&key))
+            {
+                Some(message.clone())
+            } else {
+                self.tools.message(&key).map_err(StreamError::Storage)?
+            };
+            if let Some(mut message) = message {
+                // Provisional pre-tool anchors preserve chronological order
+                // without manufacturing a settled outcome before PromptFinished.
+                message.state = None;
+                pending.push((key, message));
+            }
+        }
+        if let Some(turn) = self.turn.as_mut() {
+            turn.flushed_order_prefix = turn.order.len();
+        }
+        let mut events = Vec::with_capacity(pending.len());
+        for (key, message) in pending {
+            events.push(self.entry(key, message));
+        }
+        Ok(events)
     }
 
     fn chunk(
@@ -1434,13 +1523,29 @@ mod steer_tests {
     #[test]
     fn commit_steer_finalizes_prior_segments_and_keeps_identified_focus_contiguous() {
         let mut projection = StreamProjection::new(schema::SessionId::new("native"), "s".into());
-        projection
+        let init_events = projection
             .begin_prompt(1, &prompt_block("initial"))
             .unwrap();
-        projection
+        let init_id = init_events
+            .iter()
+            .find_map(|e| match e {
+                SessionEvent::EntryAppended { entry } => entry.meta.id.clone(),
+                _ => None,
+            })
+            .unwrap();
+        let seg1_and_tool = projection
             .notification(&text_chunk(Some("seg-1"), "before tool"))
             .unwrap();
-        projection.notification(&tool_call("tool-1")).unwrap();
+        assert!(seg1_and_tool.iter().all(|e| !matches!(e, SessionEvent::EntryAppended { .. })));
+        let tool_events = projection.notification(&tool_call("tool-1")).unwrap();
+        let tool_ids = tool_events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::EntryAppended { entry } => entry.meta.id.clone(),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(tool_ids.len(), 3, "seg-1 anchor + tool-1 call + tool-1 result");
         projection
             .notification(&text_chunk(Some("step-1"), "starting"))
             .unwrap();
@@ -1461,11 +1566,16 @@ mod steer_tests {
         }
         assert_eq!(finalized_before_user.len(), 1);
         assert_eq!(entry_text(&finalized_before_user[0]), "before tool");
+        assert_eq!(
+            finalized_before_user[0].meta.parent_id.as_deref(),
+            Some(init_id.as_str()),
+            "pre-tool segment stays anchored before tool-1"
+        );
         let steered_user = steered_user.expect("steered user entry emitted");
         assert_eq!(
             steered_user.meta.parent_id.as_deref(),
-            finalized_before_user[0].meta.id.as_deref(),
-            "steered user parent must chain after finalized pre-steer segment"
+            Some(tool_ids[2].as_str()),
+            "steered user parent must chain after the preceding tool-1 result"
         );
         assert!(
             steer_events
@@ -1520,11 +1630,26 @@ mod steer_tests {
     fn commit_steer_finalizes_all_entries_when_post_tool_or_anonymous_focus() {
         // Case 1: focus cleared by tool boundary.
         let mut post_tool = StreamProjection::new(schema::SessionId::new("native"), "pt".into());
-        post_tool.begin_prompt(1, &prompt_block("init")).unwrap();
+        let init_events = post_tool.begin_prompt(1, &prompt_block("init")).unwrap();
+        let init_id = init_events
+            .iter()
+            .find_map(|e| match e {
+                SessionEvent::EntryAppended { entry } => entry.meta.id.clone(),
+                _ => None,
+            })
+            .unwrap();
         post_tool
             .notification(&text_chunk(Some("m1"), "first"))
             .unwrap();
-        post_tool.notification(&tool_call("t1")).unwrap();
+        let tool_events = post_tool.notification(&tool_call("t1")).unwrap();
+        let tool_result_id = tool_events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::EntryAppended { entry } => entry.meta.id.clone(),
+                _ => None,
+            })
+            .last()
+            .unwrap();
         let prepared = post_tool.prepare_steer(&prompt_block("steer")).unwrap();
         let events = post_tool.commit_steer(2, prepared);
         let entries = events
@@ -1536,8 +1661,12 @@ mod steer_tests {
             .collect::<Vec<_>>();
         assert_eq!(entries.len(), 2);
         assert_eq!(entry_text(entries[0]), "first");
+        assert_eq!(entries[0].meta.parent_id.as_deref(), Some(init_id.as_str()));
         assert_eq!(entry_text(entries[1]), "steer");
-        assert_eq!(entries[1].meta.parent_id, entries[0].meta.id);
+        assert_eq!(
+            entries[1].meta.parent_id.as_deref(),
+            Some(tool_result_id.as_str())
+        );
         assert!(post_tool.turn.as_ref().unwrap().order.is_empty());
 
         // Case 2: anonymous focused segment (messageId: None).

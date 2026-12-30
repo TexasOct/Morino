@@ -13,10 +13,10 @@ use crate::connection::EVENT_BYTES;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Tool {
-    call: schema::ToolCall,
+    pub(super) call: schema::ToolCall,
     id: String,
     #[serde(default)]
-    turn_id: String,
+    pub(super) turn_id: String,
     name: String,
     guardian_review: bool,
     call_key: String,

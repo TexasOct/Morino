@@ -237,11 +237,19 @@ pub fn fit_menu_popup_style(
             .pb_safe_area_plus(px(space::MOBILE_SECTION_GAP));
     }
     let chrome = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
+    let solid = {
+        let vibrant = style::vibrancy_active();
+        move || !vibrant()
+    };
     style
         .modern_menu_card()
-        .border(px(0.5))
-        .border_color(style::surface_border())
-        .p(px(5.0))
+        .rounded(px(14.0))
+        .border_curve(BorderCurve::Continuous)
+        .border(px(0.0))
+        .style_when(solid, |s| {
+            s.border(px(0.5)).border_color(style::surface_border())
+        })
+        .p(px(6.0))
         .min_w(move || px(popup_width(min_width)))
         .max_w(move || px(popup_width(max_width)))
         .min_h(move || {

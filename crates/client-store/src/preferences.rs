@@ -30,7 +30,7 @@ use morino_api::{BackendId, DraftScope, WorkspaceKey, commands::CapturedRegistry
 use morino_domain::{
     SessionId,
     settings::{
-        appearance::{AppearancePreference, ThemePreset},
+        appearance::{AppearancePreference, ThemeIntensity, ThemePreset},
         file_tree::FileTreePreferences,
         fonts::FontPreferences,
         material::MaterialPreferences,
@@ -79,6 +79,7 @@ pub fn write_client_state_atomic(
 pub struct ClientPreferences {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
+    pub theme_intensity: ThemeIntensity,
     /// The persisted locale tag, or `None` for the System default.
     pub locale_override: Option<String>,
 }
@@ -92,8 +93,14 @@ impl ClientPreferences {
         Self {
             appearance,
             theme_preset,
+            theme_intensity: ThemeIntensity::default(),
             locale_override,
         }
+    }
+
+    pub fn with_theme_intensity(mut self, intensity: ThemeIntensity) -> Self {
+        self.theme_intensity = intensity;
+        self
     }
 }
 
@@ -278,7 +285,8 @@ impl ClientPreferenceStore {
             client.appearance,
             client.theme_preset,
             client.locale_override,
-        ))
+        )
+        .with_theme_intensity(client.theme_intensity))
     }
 
     /// Hydrate only from the validated addressed pair. Missing theme resources
@@ -462,6 +470,7 @@ impl ClientPreferenceStore {
             if let Some(preferences) = &update.preferences {
                 client.appearance = preferences.appearance;
                 client.theme_preset = preferences.theme_preset;
+                client.theme_intensity = preferences.theme_intensity;
                 client.locale_override = preferences.locale_override.clone();
             }
             if let Some(id) = &update.syntax_light {
@@ -499,6 +508,7 @@ impl ClientPreferenceStore {
         if let Some(preferences) = &update.preferences {
             client.appearance = preferences.appearance;
             client.theme_preset = preferences.theme_preset;
+            client.theme_intensity = preferences.theme_intensity;
             client.locale_override = preferences.locale_override.clone();
         }
         if let Some(id) = &update.syntax_light {

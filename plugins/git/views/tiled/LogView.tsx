@@ -1,4 +1,4 @@
-import { Button, GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, Select, Spinner, TYPE } from "@morino/kit";
+import { Button, GLASS_CLASS, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, MOTION_CLASS, Select, Spinner, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { computed, List, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Popover } from "nsh/base";
@@ -278,7 +278,11 @@ export function LogView(props: LogViewProps) {
                 </If>
               </View>
             }
-            popupClass={`w-[264px] rounded-[14px] border border-glass-edge bg-popover p-3.5 gap-3 shadow-lg ${MOTION_CLASS.menuPopup}`}
+            popupClass={`w-[264px] rounded-[14px] p-3.5 gap-3 ${MOTION_CLASS.menuPopup}`}
+            popupStyle={glassOverlayStyle("popover")}
+            popupMacos={glassPopupMacos()}
+            popupStartingClass={MOTION_CLASS.menuStartingDown}
+            popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
             <View class="flex-row items-center justify-between">
               <Text class={`${TYPE.secondary} font-semibold text-foreground`}>
@@ -432,7 +436,11 @@ export function LogView(props: LogViewProps) {
                 </Text>
               </View>
             }
-            popupClass={`w-[264px] rounded-[14px] border border-glass-edge bg-popover p-3.5 gap-2.5 shadow-lg ${MOTION_CLASS.menuPopup}`}
+            popupClass={`w-[264px] rounded-[14px] p-3.5 gap-2.5 ${MOTION_CLASS.menuPopup}`}
+            popupStyle={glassOverlayStyle("popover")}
+            popupMacos={glassPopupMacos()}
+            popupStartingClass={MOTION_CLASS.menuStartingDown}
+            popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
             <View class="flex-row items-center justify-between">
               <Text class={`${TYPE.secondary} font-semibold text-foreground`}>

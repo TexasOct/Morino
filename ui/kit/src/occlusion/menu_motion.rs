@@ -1,5 +1,8 @@
 //! Popup motion shares NSH's presence lifecycle and Reduced Motion handling.
-use nsh_base::{ContextMenuElement, ContextMenuEvents, MenuElement, MenuEvent, SelectElement};
+use nsh_base::{
+    ContextMenuElement, ContextMenuEvents, MenuElement, MenuEvent, PopoverElement, PopoverEvent,
+    SelectElement,
+};
 use nsh_core::{element::StyleRefinement, prelude::*};
 
 use crate::design::{dimension, motion::POPUP_TRAVEL, space};
@@ -61,6 +64,25 @@ pub fn context_menu(position: impl Fn(&ContextMenuEvents) + 'static) -> ContextM
                 side.set(Some(*placement));
             }
             position(event);
+        })
+        .child(reset_side_on_unmount(side))
+}
+
+/// Anchored popover with anchor-side 4pt travel + fade entrance/exit motion.
+pub fn popover() -> PopoverElement {
+    let side = signal(None);
+    nsh_base::popover()
+        .offset(Points(space::XS))
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+        .popup_class(ENTER)
+        .popup_starting_class(START)
+        .popup_starting_style(move |s| hidden(s, side))
+        .popup_ending_class(EXIT)
+        .popup_ending_style(move |s| hidden(s, side))
+        .on_position(move |event: &PopoverEvent| {
+            if let PopoverEvent::Position(placement, ..) = event {
+                side.set(Some(*placement));
+            }
         })
         .child(reset_side_on_unmount(side))
 }

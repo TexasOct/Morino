@@ -1,6 +1,8 @@
 import { TYPE } from "@morino/kit";
 import {
   Card,
+  glassOverlayStyle,
+  glassPopupMacos,
   Icon,
   MOTION_CLASS,
 } from "@morino/kit";
@@ -52,6 +54,8 @@ function PanePlaceholder(props: { leafId: string }) {
           </View>
         }
         popupClass={ADD_MENU_POPUP_CLASS}
+        popupStyle={glassOverlayStyle("menu")}
+        popupMacos={glassPopupMacos()}
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >

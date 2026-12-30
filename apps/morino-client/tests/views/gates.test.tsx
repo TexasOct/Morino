@@ -1,6 +1,6 @@
 import { test } from "nsh/test";
 import { platform } from "nsh";
-import { asIconName, canvasOpacity, CONTROL_SIZE, DESKTOP_TYPE, ICON_SIZE, isTouchCompact, MATERIAL, materialEnabled, MOBILE_TYPE, RESPONSIVE, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
+import { asIconName, canvasOpacity, CONTROL_SIZE, DESKTOP_TYPE, glassOverlayStyle, glassPopupMacos, ICON_SIZE, isOverlayGlassActive, isTouchCompact, MATERIAL, materialEnabled, MOBILE_TYPE, RESPONSIVE, setUnifiedOverlayGlass, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
 import { KitTokens } from "morino-ui-kit/native";
 import { MorinoOcclusion } from "morino-client/native";
 import { collectLeaves } from "@/surface/model";
@@ -152,6 +152,35 @@ test("material policy matches Rust floors and gating", () => {
   check(Math.abs(canvasOpacity(true, true) - MATERIAL.canvasOpacityDark) < 1e-6, "canvas vibrancy dark opacity");
   check(canvasOpacity(false, false) === 1, "canvas solid light opaque");
   check(canvasOpacity(false, true) === 1, "canvas solid dark opaque");
+});
+
+test("overlay glass helpers toggle cleanly and never shadow macOS 26+ glassEffect", () => {
+  const prev = isOverlayGlassActive();
+  try {
+    setUnifiedOverlayGlass(false);
+    check(!isOverlayGlassActive(), "overlay glass disabled");
+    const solidMenu = glassOverlayStyle("menu");
+    const solidDialog = glassOverlayStyle("dialog");
+    check(solidMenu.borderCurve === "continuous", "solid menu keeps continuous curve");
+    check(solidMenu.borderWidth === 0.5, "solid menu keeps hairline border");
+    check(solidDialog.borderWidth === 0.5, "solid dialog keeps hairline border");
+    check(glassPopupMacos() === undefined, "solid mode has no macos popup backdrop");
+
+    setUnifiedOverlayGlass(true);
+    check(isOverlayGlassActive(), "overlay glass enabled");
+    const glassMenu = glassOverlayStyle("menu");
+    const glassDialog = glassOverlayStyle("dialog");
+    check(glassMenu.borderCurve === "continuous", "glass menu keeps continuous curve");
+    check(glassDialog.borderCurve === "continuous", "glass dialog keeps continuous curve");
+    if (platform.os === "macos" && parseInt(platform.version, 10) >= 26) {
+      check(glassMenu.glassEffect === "regular", "macOS 26+ menu uses regular glassEffect");
+      check(glassDialog.glassEffect === "regular", "macOS 26+ dialog uses regular glassEffect");
+      check(glassMenu.borderWidth === 0 && glassDialog.borderWidth === 0, "macOS 26+ glass omits opaque border");
+      check(glassPopupMacos() === undefined, "macOS 26+ never sets popupMacos backdrop");
+    }
+  } finally {
+    setUnifiedOverlayGlass(prev);
+  }
 });
 
 test("kit typography classes, presets, and icons stay aligned with Rust exports", () => {

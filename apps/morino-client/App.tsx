@@ -6,6 +6,7 @@ import {
   MATERIAL,
   materialEnabled,
   registerModalOcclusionHandler,
+  setUnifiedOverlayGlass,
   shellOpacity,
   skyOpacity,
 } from "@morino/kit";
@@ -172,6 +173,11 @@ function ShellRoot() {
   effect(() => {
     const active = materialActive();
     applyWindowMaterial(active, active && materialHost() === "gpui" ? "window" : "none");
+    const prefs = getPreferences();
+    const overlayGlass = platform.os === "macos"
+      ? prefs.materialEnabled && !getSystemEnvironment().reduceTransparency
+      : prefs.materialEnabled;
+    queueMicrotask(() => setUnifiedOverlayGlass(overlayGlass));
   });
   let lastNotificationSeq = 0;
   effect(() => {

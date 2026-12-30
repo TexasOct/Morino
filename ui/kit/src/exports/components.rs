@@ -845,16 +845,30 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
         )
         .backdrop_style(|s| s.bg(style::modal_scrim()))
         .popup_style(|s| {
+            let vibrant = style::vibrancy_active();
+            let solid = {
+                let vibrant = vibrant.clone();
+                move || !vibrant()
+            };
             s.flex_col()
                 .w_full()
                 .max_h(percentage(0.82))
                 .rounded_t(px(shape::MOBILE_SHEET))
                 .rounded_b(px(0.0))
-                .border_t(px(1.0))
-                .border_color(style::line_border())
                 .border_curve(style::mobile_border_curve())
-                .bg(style::surface_fill(SurfaceRole::Modal))
+                .bg(style::glass_dialog_fill_or_solid())
                 .shadow(style::popover_shadows_for(dark()))
+                .style_when(solid, |s| {
+                    s.border_t(px(1.0)).border_color(style::line_border())
+                })
+                .style_when(vibrant, |s| {
+                    s.glass_effect(nsh_core::GlassEffect::Regular)
+                        .glass_tint_color(style::glass_overlay_tint(
+                            style::GlassOverlayToken::DialogTint,
+                        ))
+                        .backdrop_blur(px(24.0))
+                        .shadow(style::glass_popover_shadows_for(dark()))
+                })
                 .overflow_hidden()
         })
         .accessibility_label(move || Some(props.title.get()))

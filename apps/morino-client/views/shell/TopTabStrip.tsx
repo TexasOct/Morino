@@ -1,6 +1,6 @@
 import { TYPE } from "@morino/kit";
 import type { PanelInstance } from "@morino/sdk";
-import { GLASS_CLASS, glassLiftedShadow, glassShadow, LAYOUT, MOTION_CLASS, Icon, StatusDot, type IconName, type StatusTone } from "@morino/kit";
+import { GLASS_CLASS, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, LAYOUT, menuPopupClass, MOTION_CLASS, Icon, StatusDot, type IconName, type StatusTone } from "@morino/kit";
 import type { JSX } from "nsh";
 import { computed, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
@@ -91,7 +91,9 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
     <ContextMenu
       disabled={isSurfaceBlocked() || inlineEditorActive()}
       trigger={props.children}
-      popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+      popupClass={menuPopupClass("min-w-[176px]")}
+      popupStyle={glassOverlayStyle("menu")}
+      popupMacos={glassPopupMacos()}
       popupStartingClass={MOTION_CLASS.menuStartingDown}
       popupEndingClass={MOTION_CLASS.menuEndingDown}
     >
@@ -99,7 +101,7 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
         testID={`top-tab-menu-close-${props.panelId}`}
         disabled={isSurfaceBlocked()}
         onSelect={close}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="close" size={13} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-close-tab")}</Text>
@@ -115,7 +117,7 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
               }
               invokeRustTabMenuEntry(props.panelId, entry().id);
             }}
-            class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+            class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
           >
             <Icon
               name={asIconName(entry().icon)}
@@ -135,7 +137,7 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
               const renderCtx = ctx();
               if (renderCtx) entry().onSelect(renderCtx);
             }}
-            class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+            class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
           >
             <Icon
               name={asIconName(entry().icon)}
@@ -155,7 +157,7 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
               testID="top-tab-menu-split-horizontal"
               disabled={isSurfaceBlocked()}
               onSelect={() => { const leaf = getLeafForPanelId(props.panelId); if (leaf) void dispatch({ type: "SplitLeaf", leaf, axis: "horizontal" }); }}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name="columns-2" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-split-horizontal")}</Text>
@@ -164,7 +166,7 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
               testID="top-tab-menu-split-vertical"
               disabled={isSurfaceBlocked()}
               onSelect={() => { const leaf = getLeafForPanelId(props.panelId); if (leaf) void dispatch({ type: "SplitLeaf", leaf, axis: "vertical" }); }}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name="rows-2" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-split-vertical")}</Text>
@@ -179,7 +181,7 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
             const leaf = getLeafForPanelId(props.panelId);
             if (leaf) void dispatch({ type: "DetachLeafToStage", leaf });
           }}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="external-link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-detach-pane")}</Text>
@@ -404,7 +406,9 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
             />
           </View>
         }
-        popupClass={`min-w-[172px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+        popupClass={menuPopupClass("min-w-[172px]")}
+        popupStyle={glassOverlayStyle("menu")}
+        popupMacos={glassPopupMacos()}
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
@@ -417,7 +421,7 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
               await dispatch({ type: "FlipSplitAxis", index: 0 });
             })();
           }}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="columns-2" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-flip-split")}</Text>
@@ -435,7 +439,7 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
               });
             }
           }}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="replace" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-swap-panes")}</Text>
@@ -448,7 +452,7 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
               await dispatch({ type: "EqualizeSplits" });
             })();
           }}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="layout-dashboard" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-equalize-splits")}</Text>
@@ -461,7 +465,7 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
               void dispatch({ type: "DetachLeafToStage", leaf: activeLeaf() });
             }
           }}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="external-link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-detach-pane")}</Text>
@@ -472,7 +476,7 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
             {(panel) => (
               <MenuItem
                 onSelect={() => void dispatch({ type: "RestoreTucked", resource: panel().id })}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon name="panel-right-open" size={13} tintColor={token("icon")} />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{panel().title}</Text>
@@ -523,7 +527,9 @@ function TuckedStrip(props: { tabs: () => PanelInstance[] }) {
               <Text class={`${TYPE.secondary} text-foreground`}>{`+${overflow().length}`}</Text>
             </View>
           }
-          popupClass={`min-w-[168px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+          popupClass={menuPopupClass("min-w-[168px]")}
+          popupStyle={glassOverlayStyle("menu")}
+          popupMacos={glassPopupMacos()}
           popupStartingClass={MOTION_CLASS.menuStartingDown}
           popupEndingClass={MOTION_CLASS.menuEndingDown}
         >
@@ -531,7 +537,7 @@ function TuckedStrip(props: { tabs: () => PanelInstance[] }) {
             {(panel) => (
               <MenuItem
                 onSelect={() => void dispatch({ type: "RestoreTucked", resource: panel().id })}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon
                   name={panelIcon(panel())}
@@ -581,6 +587,8 @@ export function TopTabStrip() {
         </View>
       }
       popupClass={ADD_MENU_POPUP_CLASS}
+      popupStyle={glassOverlayStyle("menu")}
+      popupMacos={glassPopupMacos()}
       popupStartingClass={MOTION_CLASS.menuStartingDown}
       popupEndingClass={MOTION_CLASS.menuEndingDown}
     >

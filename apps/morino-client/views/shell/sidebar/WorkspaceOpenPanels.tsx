@@ -1,4 +1,4 @@
-import { asIconName, glassLiftedShadow, glassShadow, Icon, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { asIconName, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, MENU_CLASS, menuPopupClass, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelSidebarLeading, CorePanelSidebarStatus, MorinoCore } from "morino-client/native";
@@ -173,7 +173,9 @@ function WorkspacePanelRow(props: {
         </Text>
       </BaseButton>
         }
-        popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+        popupClass={menuPopupClass("min-w-[176px]")}
+        popupStyle={glassOverlayStyle("menu")}
+        popupMacos={glassPopupMacos()}
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
@@ -181,7 +183,7 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-close"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "ClosePanel", resource: panel().id })}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="close" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-close-tab")}</Text>
@@ -190,7 +192,7 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-close-others"
           disabled={isSurfaceBlocked() || leafTabs().length <= 1}
           onSelect={() => void dispatch({ type: "CloseOtherPanels", resource: panel().id })}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="circle-x" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-close-other-tabs")}</Text>
@@ -206,7 +208,7 @@ function WorkspacePanelRow(props: {
                 }
                 invokeRustTabMenuEntry(panel().id, entry().id);
               }}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name={asIconName(entry().icon)} size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{entry().label}</Text>
@@ -219,19 +221,19 @@ function WorkspacePanelRow(props: {
               testID={`sidebar-panel-menu-${entry().id}`}
               disabled={isSurfaceBlocked() || (entry().disabled?.() ?? false)}
               onSelect={() => entry().onSelect(renderCtx())}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name={asIconName(entry().icon)} size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{entry().label}</Text>
             </MenuItem>
           )}
         </Each>
-        <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
+        <MenuSeparator class={MENU_CLASS.separator} />
         <MenuItem
           testID="sidebar-panel-menu-split-horizontal"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.item().leafId, axis: "horizontal" })}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="columns-2" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-split-horizontal")}</Text>
@@ -240,7 +242,7 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-split-vertical"
           disabled={isSurfaceBlocked()}
           onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.item().leafId, axis: "vertical" })}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="rows-2" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-split-vertical")}</Text>
@@ -249,7 +251,7 @@ function WorkspacePanelRow(props: {
           testID="sidebar-panel-menu-detach"
           disabled={isSurfaceBlocked() || paneCount() <= 1}
           onSelect={() => void dispatch({ type: "DetachLeafToStage", leaf: props.item().leafId })}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="external-link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("workspace-detach-pane")}</Text>
@@ -297,6 +299,8 @@ export function WorkspaceOpenPanels() {
               </View>
             }
             popupClass={ADD_MENU_POPUP_CLASS}
+            popupStyle={glassOverlayStyle("menu")}
+            popupMacos={glassPopupMacos()}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >

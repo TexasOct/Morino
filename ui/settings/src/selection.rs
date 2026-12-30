@@ -4,7 +4,7 @@
 //! Every category keeps its own submission counter, admitted revision and
 //! feedback, so one category's write cannot clear or overwrite another's.
 use morino_domain::settings::{
-    appearance::{AppearancePreference, ThemePreset},
+    appearance::{AppearancePreference, ThemeIntensity, ThemePreset},
     fonts::FontTarget,
     locale::LocalePreference,
     material::MaterialIntensity,
@@ -107,6 +107,10 @@ impl Selection {
 
     pub fn select_preset(&mut self, value: ThemePreset, worker: Option<&Preferences>) {
         self.submit(SettingsIntent::ThemePreset(value), worker);
+    }
+
+    pub fn select_theme_intensity(&mut self, value: ThemeIntensity, worker: Option<&Preferences>) {
+        self.submit(SettingsIntent::ThemeIntensity(value), worker);
     }
 
     pub fn select_locale(&mut self, value: LocalePreference, worker: Option<&Preferences>) {
@@ -386,7 +390,7 @@ impl Selection {
 fn category_of(intent: &SettingsIntent) -> Category {
     match intent {
         SettingsIntent::Appearance(_) => Category::Appearance,
-        SettingsIntent::ThemePreset(_) => Category::Preset,
+        SettingsIntent::ThemePreset(_) | SettingsIntent::ThemeIntensity(_) => Category::Preset,
         SettingsIntent::MaterialEnabled(_)
         | SettingsIntent::MaterialIntensity(_)
         | SettingsIntent::ResetMaterials => Category::Materials,

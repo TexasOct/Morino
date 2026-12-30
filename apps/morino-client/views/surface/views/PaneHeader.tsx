@@ -1,7 +1,7 @@
 import { TYPE } from "@morino/kit";
 import type { JSX } from "nsh";
 import type { PanelInstance, PanelRenderContext, TabMenuEntry } from "@morino/sdk";
-import { Icon, LAYOUT, MOTION_CLASS, StatusDot, type IconName, type StatusTone } from "@morino/kit";
+import { glassOverlayStyle, glassPopupMacos, Icon, LAYOUT, MENU_CLASS, menuPopupClass, MOTION_CLASS, StatusDot, type IconName, type StatusTone } from "@morino/kit";
 import { computed, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelHeaderBadge, CorePanelHeaderLeading, CorePanelInlineEditor, CorePanelLeading } from "morino-client/native";
@@ -173,7 +173,9 @@ export function PaneHeader(props: {
                 </Text>
               </View>
             }
-            popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+            popupClass={menuPopupClass("min-w-[176px]")}
+            popupStyle={glassOverlayStyle("menu")}
+            popupMacos={glassPopupMacos()}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
@@ -181,7 +183,7 @@ export function PaneHeader(props: {
               testID="tab-menu-close"
               disabled={isSurfaceBlocked()}
               onSelect={() => void dispatch({ type: "ClosePanel", resource: props.panel.id })}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name="close" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-close-tab")}</Text>
@@ -190,7 +192,7 @@ export function PaneHeader(props: {
               testID="tab-menu-close-others"
               disabled={isSurfaceBlocked() || leafTabs().length <= 1}
               onSelect={() => void dispatch({ type: "CloseOtherPanels", resource: props.panel.id })}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name="circle-x" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-close-other-tabs")}</Text>
@@ -206,7 +208,7 @@ export function PaneHeader(props: {
                     }
                     invokeRustTabMenuEntry(props.panel.id, entry().id);
                   }}
-                  class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                  class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
                 >
                   <Icon
                     name={asIconName(entry().icon)}
@@ -223,7 +225,7 @@ export function PaneHeader(props: {
                   testID={`tab-menu-${entry().id}`}
                   disabled={isSurfaceBlocked() || (entry().disabled?.() ?? false)}
                   onSelect={() => entry().onSelect(props.ctx)}
-                  class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                  class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
                 >
                   <Icon
                     name={asIconName(entry().icon)}
@@ -234,12 +236,12 @@ export function PaneHeader(props: {
                 </MenuItem>
               )}
             </Each>
-            <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
+            <MenuSeparator class={MENU_CLASS.separator} />
             <MenuItem
               testID="tab-menu-split-horizontal"
               disabled={isSurfaceBlocked()}
               onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.leafId, axis: "horizontal" })}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name="columns-2" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-split-horizontal")}</Text>
@@ -248,7 +250,7 @@ export function PaneHeader(props: {
               testID="tab-menu-split-vertical"
               disabled={isSurfaceBlocked()}
               onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.leafId, axis: "vertical" })}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name="rows-2" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-split-vertical")}</Text>
@@ -257,7 +259,7 @@ export function PaneHeader(props: {
               testID="tab-menu-detach"
               disabled={isSurfaceBlocked() || paneCount() <= 1}
               onSelect={() => void dispatch({ type: "DetachLeafToStage", leaf: props.leafId })}
-              class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+              class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
             >
               <Icon name="external-link" size={13} tintColor={token("icon")} />
               <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-detach-pane")}</Text>
@@ -308,14 +310,16 @@ export function PaneHeader(props: {
                   <Icon name="columns-2" size={14} tintColor={token(splitHovered() ? "icon-active" : "icon")} />
                 </View>
               }
-              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+              popupClass={menuPopupClass("min-w-[176px]")}
+              popupStyle={glassOverlayStyle("menu")}
+              popupMacos={glassPopupMacos()}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
               <MenuItem
                 testID="pane-menu-split-horizontal"
                 onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.leafId, axis: "horizontal" })}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon name="columns-2" size={16} tintColor={token("icon")} />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-split-horizontal")}</Text>
@@ -323,7 +327,7 @@ export function PaneHeader(props: {
               <MenuItem
                 testID="pane-menu-split-vertical"
                 onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.leafId, axis: "vertical" })}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon name="rows-2" size={13} tintColor={token("icon")} />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-split-vertical")}</Text>
@@ -332,7 +336,7 @@ export function PaneHeader(props: {
                 testID="pane-menu-toggle-maximize"
                 disabled={isSurfaceBlocked() || (paneCount() <= 1 && !isMaximized())}
                 onSelect={() => void dispatch({ type: "ToggleMaximizeLeaf", leaf: props.leafId })}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon
                   name={isMaximized() ? "minimize" : "maximize"}
@@ -353,7 +357,7 @@ export function PaneHeader(props: {
                     await dispatch({ type: "EqualizeSplits" });
                   })();
                 }}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon name="layout-dashboard" size={13} tintColor={token("icon")} />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-equalize-splits")}</Text>
@@ -362,17 +366,17 @@ export function PaneHeader(props: {
                 testID="pane-menu-detach"
                 disabled={isSurfaceBlocked() || paneCount() <= 1 || leafTabs().length === 0}
                 onSelect={() => void dispatch({ type: "DetachLeafToStage", leaf: props.leafId })}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon name="external-link" size={13} tintColor={token("icon")} />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-detach-pane")}</Text>
               </MenuItem>
-              <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
+              <MenuSeparator class={MENU_CLASS.separator} />
               <MenuItem
                 testID="pane-menu-close-others"
                 disabled={isSurfaceBlocked() || leafTabs().length <= 1}
                 onSelect={() => void dispatch({ type: "CloseOtherPanels", resource: props.panel.id })}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon name="circle-x" size={13} tintColor={token("icon")} />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-close-other-tabs")}</Text>
@@ -381,7 +385,7 @@ export function PaneHeader(props: {
                 testID="pane-menu-close-leaf"
                 disabled={isSurfaceBlocked()}
                 onSelect={() => void dispatch({ type: "CloseLeaf", leaf: props.leafId })}
-                class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
               >
                 <Icon name="close" size={13} tintColor={token("icon")} />
                 <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{t("workspace-close-pane")}</Text>
@@ -403,7 +407,9 @@ export function PaneHeader(props: {
                   <Icon name="columns-2" size={14} tintColor={token(narrowHovered() ? "icon-active" : "icon")} />
                 </View>
               }
-              popupClass={`min-w-[168px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+              popupClass={menuPopupClass("min-w-[168px]")}
+              popupStyle={glassOverlayStyle("menu")}
+              popupMacos={glassPopupMacos()}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
@@ -414,7 +420,7 @@ export function PaneHeader(props: {
                     disabled={isSurfaceBlocked()}
                     checked={getFocusedLeafId() === leaf().id}
                     onSelect={() => void dispatch({ type: "FocusLeaf", leaf: leaf().id })}
-                    class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                    class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
                   >
                     <Icon
                       name={getFocusedLeafId() === leaf().id ? "check" : "columns-2"}

@@ -1,11 +1,11 @@
 //! App surfaces share the window's effective material mode, not its preference.
 
-use morino_domain::settings::material::MaterialIntensity;
+use morino_domain::settings::{appearance::ThemeIntensity, material::MaterialIntensity};
 use nsh_core::{element::AdaptiveColor, prelude::*};
 
 use crate::design::{
     surface::{FLOAT_SHADOW, POPOVER_SHADOW, SCRIM_DARK, SHADE_SHADOW},
-    surfaces::{Paint, SurfaceMode, SurfaceRole, palette, palette_for},
+    surfaces::{Paint, SurfaceMode, SurfaceRole, palette, palette_for_with_intensity},
 };
 
 pub fn canvas_opacity(mode: SurfaceMode, dark: bool) -> f32 {
@@ -252,7 +252,13 @@ fn resolved(
         let intensity = material.as_ref().map_or(0.72, |m| {
             crate::design::material::shell_tint(m.intensity.get())
         });
-        let pair = palette_for(super::preset::current_preset(), mode, role, intensity);
+        let pair = palette_for_with_intensity(
+            super::preset::current_preset(),
+            super::preset::current_intensity(),
+            mode,
+            role,
+            intensity,
+        );
         let [light, dark] = if border { pair.edge } else { pair.fill };
         let color = |mut paint: Paint, dark: bool| {
             if appkit_shell && mode == SurfaceMode::Vibrancy {
@@ -312,7 +318,10 @@ fn shell_sky_stop(
             SurfaceMode::Solid => 1.0,
             SurfaceMode::Vibrancy => crate::design::material::shell_opacity(intensity),
         };
-        let sp = crate::design::surface_palette(super::preset::current_preset());
+        let sp = crate::design::surface_palette_with_intensity(
+            super::preset::current_preset(),
+            super::preset::current_intensity(),
+        );
         let pair = match stop {
             SkyStop::Top => sp.sky_top,
             SkyStop::Bottom => sp.sky_warm,
@@ -327,6 +336,202 @@ fn shell_sky_stop(
                 alpha: dark_alpha * scale,
             }),
         )
+    }
+}
+
+pub fn glass_popover_shadows() -> [nsh_core::element::BoxShadow; 2] {
+    glass_popover_shadows_for(false)
+}
+
+pub fn glass_popover_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
+    use nsh_core::element::BoxShadow;
+    let (drop_rgb, drop_alpha, blur, y, spec_alpha) = if dark {
+        (SCRIM_DARK, 0.34, 24.0, 10.0, 0.095)
+    } else {
+        (POPOVER_SHADOW, 0.14, 22.0, 8.0, 0.88)
+    };
+    [
+        BoxShadow {
+            offset_y: px(y),
+            blur: px(blur),
+            color: hsla(Paint {
+                rgb: drop_rgb,
+                alpha: drop_alpha,
+            })
+            .into(),
+            ..Default::default()
+        },
+        BoxShadow {
+            offset_y: px(1.0),
+            blur: px(0.0),
+            inset: true,
+            color: hsla(Paint {
+                rgb: 0xffffff,
+                alpha: spec_alpha,
+            })
+            .into(),
+            ..Default::default()
+        },
+    ]
+}
+
+pub fn mix_rgb(rgb: u32, target: u32, weight: f32) -> u32 {
+    let w = weight.clamp(0.0, 1.0);
+    let mix = |shift: u32| -> u32 {
+        let a = ((rgb >> shift) & 0xff) as f32;
+        let b = ((target >> shift) & 0xff) as f32;
+        (a + (b - a) * w).round().clamp(0.0, 255.0) as u32
+    };
+    (mix(16) << 16) | (mix(8) << 8) | mix(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlassOverlayToken {
+    MenuTint,
+    MenuFill,
+    DialogTint,
+    DialogFill,
+    Fallback,
+}
+
+pub const GLASS_OVERLAY_TOKENS: [(&str, GlassOverlayToken); 5] = [
+    ("glass-menu-tint", GlassOverlayToken::MenuTint),
+    ("glass-menu-fill", GlassOverlayToken::MenuFill),
+    ("glass-dialog-tint", GlassOverlayToken::DialogTint),
+    ("glass-dialog-fill", GlassOverlayToken::DialogFill),
+    ("glass-overlay-fallback", GlassOverlayToken::Fallback),
+];
+
+pub fn glass_overlay_adaptive(
+    token: GlassOverlayToken,
+    preset: Option<morino_domain::settings::appearance::ThemePreset>,
+) -> AdaptiveColor {
+    glass_overlay_adaptive_with_intensity(token, preset, ThemeIntensity::default())
+}
+
+pub fn glass_overlay_adaptive_with_intensity(
+    token: GlassOverlayToken,
+    preset: Option<morino_domain::settings::appearance::ThemePreset>,
+    intensity: ThemeIntensity,
+) -> AdaptiveColor {
+    let chrome = super::preset::pair_with_intensity(crate::design::ColorRole::Chrome, preset, intensity);
+    let (light_rgb, light_alpha, dark_rgb, dark_alpha) = match token {
+        GlassOverlayToken::MenuTint => (
+            mix_rgb(chrome.light, 0xffffff, 0.35),
+            0.26,
+            chrome.dark,
+            0.54,
+        ),
+        GlassOverlayToken::MenuFill => (
+            mix_rgb(chrome.light, 0xffffff, 0.55),
+            0.26,
+            chrome.dark,
+            0.26,
+        ),
+        GlassOverlayToken::DialogTint => (
+            mix_rgb(chrome.light, 0xffffff, 0.40),
+            0.32,
+            chrome.dark,
+            0.60,
+        ),
+        GlassOverlayToken::DialogFill => (
+            mix_rgb(chrome.light, 0xffffff, 0.50),
+            0.52,
+            chrome.dark,
+            0.48,
+        ),
+        GlassOverlayToken::Fallback => (chrome.light, 0.76, chrome.dark, 0.74),
+    };
+    AdaptiveColor::new(
+        hsla(Paint {
+            rgb: light_rgb,
+            alpha: light_alpha,
+        }),
+        hsla(Paint {
+            rgb: dark_rgb,
+            alpha: dark_alpha,
+        }),
+    )
+}
+
+pub fn glass_overlay_color(token: GlassOverlayToken) -> impl Fn() -> AdaptiveColor + 'static {
+    move || {
+        glass_overlay_adaptive_with_intensity(
+            token,
+            super::preset::current_preset(),
+            super::preset::current_intensity(),
+        )
+    }
+}
+
+pub fn glass_overlay_tint(
+    token: GlassOverlayToken,
+) -> impl Fn() -> Option<AdaptiveColor> + 'static {
+    let vibrant = vibrancy_active();
+    move || {
+        vibrant().then(|| {
+            glass_overlay_adaptive_with_intensity(
+                token,
+                super::preset::current_preset(),
+                super::preset::current_intensity(),
+            )
+        })
+    }
+}
+
+pub fn glass_menu_fill_or_solid() -> impl Fn() -> AdaptiveColor + 'static {
+    let material = use_context::<ShellMaterial>();
+    move || {
+        let mode = material
+            .as_ref()
+            .map_or(SurfaceMode::Solid, |m| m.mode.get());
+        if mode == SurfaceMode::Vibrancy {
+            glass_overlay_adaptive_with_intensity(
+                GlassOverlayToken::MenuFill,
+                super::preset::current_preset(),
+                super::preset::current_intensity(),
+            )
+        } else {
+            let intensity = material.as_ref().map_or(0.72, |m| {
+                crate::design::material::shell_tint(m.intensity.get())
+            });
+            let pair = palette_for_with_intensity(
+                super::preset::current_preset(),
+                super::preset::current_intensity(),
+                SurfaceMode::Solid,
+                SurfaceRole::Popover,
+                intensity,
+            );
+            AdaptiveColor::new(hsla(pair.fill[0]), hsla(pair.fill[1]))
+        }
+    }
+}
+
+pub fn glass_dialog_fill_or_solid() -> impl Fn() -> AdaptiveColor + 'static {
+    let material = use_context::<ShellMaterial>();
+    move || {
+        let mode = material
+            .as_ref()
+            .map_or(SurfaceMode::Solid, |m| m.mode.get());
+        if mode == SurfaceMode::Vibrancy {
+            glass_overlay_adaptive_with_intensity(
+                GlassOverlayToken::DialogFill,
+                super::preset::current_preset(),
+                super::preset::current_intensity(),
+            )
+        } else {
+            let intensity = material.as_ref().map_or(0.72, |m| {
+                crate::design::material::shell_tint(m.intensity.get())
+            });
+            let pair = palette_for_with_intensity(
+                super::preset::current_preset(),
+                super::preset::current_intensity(),
+                SurfaceMode::Solid,
+                SurfaceRole::Modal,
+                intensity,
+            );
+            AdaptiveColor::new(hsla(pair.fill[0]), hsla(pair.fill[1]))
+        }
     }
 }
 

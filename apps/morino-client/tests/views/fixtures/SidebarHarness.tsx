@@ -128,6 +128,7 @@ function applyCustomFont() {
     inspectorShortcut: "cmd+shift+i",
     saveShortcut: "cmd+s",
     preset: "original",
+    themeIntensity: 5,
     locale: "en-US",
     materialEnabled: false,
     materialIntensity: 72,

@@ -1,5 +1,5 @@
 use morino_domain::settings::{
-    appearance::{AppearancePreference, ThemePreset},
+    appearance::{AppearancePreference, ThemeIntensity, ThemePreset},
     fonts::{FontPreferences, FontTarget},
     locale::LocalePreference,
     material::{MaterialIntensity, MaterialPreferences},
@@ -11,6 +11,7 @@ use morino_domain::settings::{
 pub struct SettingsPreferences {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
+    pub theme_intensity: ThemeIntensity,
     pub fonts: FontPreferences,
     pub shortcuts: ShortcutPreferences,
     pub materials: MaterialPreferences,
@@ -22,6 +23,7 @@ pub struct SettingsPreferences {
 pub enum SettingsIntent {
     Appearance(AppearancePreference),
     ThemePreset(ThemePreset),
+    ThemeIntensity(ThemeIntensity),
     Font(FontTarget, Option<String>),
     FontSize(FontTarget, Option<u8>),
     ResetFonts,
@@ -102,6 +104,7 @@ impl SettingsState {
 struct PendingOverrides {
     appearance: Option<AppearancePreference>,
     preset: Option<ThemePreset>,
+    theme_intensity: Option<ThemeIntensity>,
     fonts: [Option<Option<String>>; 4],
     font_sizes: [Option<Option<u8>>; 4],
     reset_terminal_line_height: bool,
@@ -117,6 +120,7 @@ impl PendingOverrides {
         match intent {
             SettingsIntent::Appearance(value) => self.appearance = Some(*value),
             SettingsIntent::ThemePreset(value) => self.preset = Some(*value),
+            SettingsIntent::ThemeIntensity(value) => self.theme_intensity = Some(*value),
             SettingsIntent::Font(target, _) => {
                 self.fonts[target.index()] =
                     Some(preferences.fonts.get(*target).map(str::to_owned));
@@ -163,6 +167,9 @@ impl PendingOverrides {
         if let Some(value) = self.preset {
             preferences.theme_preset = value;
         }
+        if let Some(value) = self.theme_intensity {
+            preferences.theme_intensity = value;
+        }
         if let Some(value) = self.material_enabled {
             preferences.materials.enabled = value;
         }
@@ -190,6 +197,7 @@ fn apply(preferences: &mut SettingsPreferences, intent: &SettingsIntent) {
     match intent {
         SettingsIntent::Appearance(value) => preferences.appearance = *value,
         SettingsIntent::ThemePreset(value) => preferences.theme_preset = *value,
+        SettingsIntent::ThemeIntensity(value) => preferences.theme_intensity = *value,
         SettingsIntent::Font(target, family) => preferences.fonts.set(*target, family.clone()),
         SettingsIntent::FontSize(target, size) => preferences.fonts.set_size(*target, *size),
         SettingsIntent::ResetFonts => preferences.fonts = FontPreferences::default(),

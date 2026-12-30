@@ -15,7 +15,6 @@ pub(crate) mod typography {
 
     #[cfg(test)]
     pub(crate) const SETTINGS_SEARCH: TypeRole = morino_ui_kit::style::typography::SEARCH_FIELD;
-    pub(crate) const SETTINGS_GROUP_TITLE: TypeRole = TypeRole::new(15.0, 21.0);
     pub(crate) const SETTINGS_TITLE: TypeRole = TypeRole::new(14.0, 20.0);
     pub(crate) const SETTINGS_NAV: TypeRole = TypeRole::new(13.5, 20.0);
     pub(crate) const SETTINGS_INTRO: TypeRole = TypeRole::new(11.5, 16.5);

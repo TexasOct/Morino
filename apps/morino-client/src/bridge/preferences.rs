@@ -5,7 +5,7 @@
 //! is only read for the pre-core bootstrap snapshot.
 
 use morino_domain::settings::{
-    appearance::{AppearancePreference, ThemePreset},
+    appearance::{AppearancePreference, ThemeIntensity, ThemePreset},
     fonts::FontTarget,
     locale::{LocalePreference, SupportedLocale},
     material::{MaterialIntensity, MaterialPreferences},
@@ -53,6 +53,8 @@ pub struct PreferencesSnapshot {
     pub save_shortcut: String,
     /// Active theme preset (`original`, `blue`, `indigo`, `violet`, `rose`, `amber`, `green`).
     pub preset: String,
+    /// Theme-color tint intensity level (`1`..=`9`, default `5`).
+    pub theme_intensity: u32,
     /// Locale preference (`system`, `en-US`, or `zh-CN`).
     pub locale: String,
     /// Whether window vibrancy material is enabled.
@@ -106,6 +108,8 @@ pub struct ThemeSnapshot {
 /// Reactive snapshot of the Settings navigation rail state consumed by the desktop titlebar.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct SettingsNavSnapshot {
+    /// Localized title of the collapsible navigation group containing the active category.
+    pub active_group: String,
     /// Localized title of the currently active Settings category.
     pub active_title: String,
     /// Whether the collapsible Settings search bar is currently open or non-empty.
@@ -146,6 +150,7 @@ impl MorinoPreferences {
         let core = ClientCore::ensure_for_tsx();
         if let Some(settings) = core.settings.clone() {
             let initial = SettingsNavSnapshot {
+                active_group: untracked(|| settings.active_group_title()),
                 active_title: untracked(|| settings.active_category_title()),
                 search_open: untracked(|| settings.is_search_active()),
             };
@@ -156,6 +161,7 @@ impl MorinoPreferences {
             if !already_started {
                 effect(move || {
                     let next = SettingsNavSnapshot {
+                        active_group: settings.active_group_title(),
                         active_title: settings.active_category_title(),
                         search_open: settings.is_search_active(),
                     };
@@ -192,7 +198,15 @@ impl MorinoPreferences {
 
     /// Projects the complete Rust theme token table for `preset` for NSH `setTheme`.
     pub fn theme_tokens(preset: String) -> ThemeSnapshot {
-        theme_snapshot(&preset)
+        theme_snapshot(&preset, ThemeIntensity::default())
+    }
+
+    /// Projects the complete Rust theme token table for `preset` modulated by `intensity` (`1..=9`).
+    pub fn theme_tokens_with_intensity(preset: String, intensity: u32) -> ThemeSnapshot {
+        theme_snapshot(
+            &preset,
+            ThemeIntensity::clamped(intensity.min(u8::MAX as u32) as u8),
+        )
     }
 
     /// Reads persisted preferences and applies both color scheme and Dia design tokens live.
@@ -204,7 +218,10 @@ impl MorinoPreferences {
             AppearancePreference::Light => Appearance::Light,
             AppearancePreference::Dark => Appearance::Dark,
         });
-        nsh_core::element::set_tokens(style::tokens_for_preset(Some(prefs.theme_preset)));
+        nsh_core::element::set_tokens(style::tokens_for_preset_with_intensity(
+            Some(prefs.theme_preset),
+            prefs.theme_intensity,
+        ));
         to_snapshot(&prefs)
     }
 
@@ -226,8 +243,25 @@ impl MorinoPreferences {
         let parsed = parse_preset(&preset);
         let (_core, settings) = settings_core();
         settings.select_preset(parsed);
-        nsh_core::element::set_tokens(style::tokens_for_preset(Some(parsed)));
-        to_snapshot(&settings.preference_snapshot())
+        let snapshot = settings.preference_snapshot();
+        nsh_core::element::set_tokens(style::tokens_for_preset_with_intensity(
+            Some(parsed),
+            snapshot.theme_intensity,
+        ));
+        to_snapshot(&snapshot)
+    }
+
+    /// Persists the theme tint intensity (`1..=9`) and updates live NSH design tokens.
+    pub fn set_theme_intensity(intensity: u32, _cx: &mut ModuleCx) -> PreferencesSnapshot {
+        let parsed = ThemeIntensity::clamped(intensity.min(u8::MAX as u32) as u8);
+        let (_core, settings) = settings_core();
+        settings.select_theme_intensity(parsed);
+        let snapshot = settings.preference_snapshot();
+        nsh_core::element::set_tokens(style::tokens_for_preset_with_intensity(
+            Some(snapshot.theme_preset),
+            parsed,
+        ));
+        to_snapshot(&snapshot)
     }
 
     /// Persists locale preference (`system`, `en-US`, or `zh-CN`) and refreshes `MorinoI18n`.
@@ -417,9 +451,9 @@ fn settings_core() -> (
     (core, fallback)
 }
 
-fn theme_snapshot(preset: &str) -> ThemeSnapshot {
+fn theme_snapshot(preset: &str, intensity: ThemeIntensity) -> ThemeSnapshot {
     let parsed = parse_preset(preset);
-    let colors = style::theme_css_vars(Some(parsed))
+    let colors = style::theme_css_vars_with_intensity(Some(parsed), intensity)
         .into_iter()
         .map(|(name, light, dark)| ThemeColorToken {
             name: name.to_owned(),
@@ -519,6 +553,7 @@ fn to_snapshot(prefs: &SettingsPreferences) -> PreferencesSnapshot {
         save_shortcut: binding(Shortcut::SaveActiveFile),
         appearance: appearance_tag(prefs.appearance).to_owned(),
         preset: preset_tag(prefs.theme_preset).to_owned(),
+        theme_intensity: u32::from(prefs.theme_intensity.level()),
         locale: locale_tag(prefs.locale_override.as_deref()),
         material_enabled: prefs.materials.enabled,
         material_intensity: u32::from(prefs.materials.intensity.percent()),
@@ -574,7 +609,7 @@ mod tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme.json");
         let raw = std::fs::read_to_string(path).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        let snapshot = theme_snapshot("original");
+        let snapshot = theme_snapshot("original", ThemeIntensity::default());
         let mut expected_light = BTreeMap::new();
         let mut expected_dark = BTreeMap::new();
         expected_light.insert("radius".to_owned(), snapshot.radius.clone());
@@ -601,7 +636,12 @@ mod tests {
                 "dark token {name}"
             );
         }
-        assert_ne!(theme_snapshot("blue").colors, snapshot.colors);
+        let blue_default = theme_snapshot("blue", ThemeIntensity::default());
+        assert_ne!(blue_default.colors, snapshot.colors);
+        assert_ne!(
+            theme_snapshot("blue", ThemeIntensity::new(9).unwrap()).colors,
+            blue_default.colors
+        );
         assert!(
             snapshot
                 .colors

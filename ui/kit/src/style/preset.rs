@@ -2,7 +2,7 @@
 //! bindings retain their native nodes when the selected palette changes.
 use std::rc::Rc;
 
-use morino_domain::settings::appearance::ThemePreset;
+use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
 use nsh_core::{
     element::{IntoReactive, Reactive},
     prelude::*,
@@ -11,14 +11,27 @@ use nsh_core::{
 use crate::design::{ColorPair, ColorRole};
 
 #[derive(Clone, Copy)]
-struct AccentPreset(Memo<ThemePreset>);
+struct AccentPreset {
+    preset: Memo<ThemePreset>,
+    intensity: Memo<ThemeIntensity>,
+}
 
 /// Install the effective preference for this owner and its descendants, and
 /// keep framework token controls on the same palette as explicit role colors.
 /// Call once at the shell root, before constructing any styled descendants.
 pub fn install_preset(preset: Memo<ThemePreset>) {
-    provide_context(AccentPreset(preset));
-    effect(move || nsh_core::element::set_tokens(super::tokens_for_preset(Some(preset.get()))));
+    install_preset_with_intensity(preset, computed(|| ThemeIntensity::default()));
+}
+
+/// Install both the theme preset and tint intensity level for this owner and its descendants.
+pub fn install_preset_with_intensity(preset: Memo<ThemePreset>, intensity: Memo<ThemeIntensity>) {
+    provide_context(AccentPreset { preset, intensity });
+    effect(move || {
+        nsh_core::element::set_tokens(super::tokens_for_preset_with_intensity(
+            Some(preset.get()),
+            intensity.get(),
+        ))
+    });
 }
 
 /// A semantic color binding, resolved against the nearest shell's preset.
@@ -39,17 +52,27 @@ impl RoleColor {
         self
     }
 
-    fn resolve(self, preset: Option<ThemePreset>) -> AdaptiveColor {
-        adaptive(self.role, preset, self.opacity)
+    fn resolve(self, preset: Option<ThemePreset>, intensity: ThemeIntensity) -> AdaptiveColor {
+        adaptive_with_intensity(self.role, preset, intensity, self.opacity)
     }
 }
 
+#[cfg(test)]
 pub(super) fn adaptive(
     role: ColorRole,
     preset: Option<ThemePreset>,
     opacity: f32,
 ) -> AdaptiveColor {
-    let pair = pair(role, preset);
+    adaptive_with_intensity(role, preset, ThemeIntensity::default(), opacity)
+}
+
+pub(super) fn adaptive_with_intensity(
+    role: ColorRole,
+    preset: Option<ThemePreset>,
+    intensity: ThemeIntensity,
+    opacity: f32,
+) -> AdaptiveColor {
+    let pair = pair_with_intensity(role, preset, intensity);
     let [light, dark] = crate::design::opacity(role);
     AdaptiveColor::new(
         nsh_core::color::rgb(pair.light)
@@ -64,8 +87,10 @@ pub(super) fn adaptive(
 impl IntoReactive<AdaptiveColor> for RoleColor {
     fn into_reactive(self) -> Reactive<AdaptiveColor> {
         match use_context::<AccentPreset>() {
-            Some(preset) => Reactive::Bound(Rc::new(move || self.resolve(Some(preset.0.get())))),
-            None => Reactive::Static(self.resolve(None)),
+            Some(ctx) => Reactive::Bound(Rc::new(move || {
+                self.resolve(Some(ctx.preset.get()), ctx.intensity.get())
+            })),
+            None => Reactive::Static(self.resolve(None, ThemeIntensity::default())),
         }
     }
 }
@@ -74,13 +99,21 @@ impl IntoReactive<AdaptiveColor> for RoleColor {
 // tracked evaluation on the engine; this is a snapshot only outside a binding.
 impl From<RoleColor> for AdaptiveColor {
     fn from(color: RoleColor) -> Self {
-        color.resolve(use_context::<AccentPreset>().map(|preset| preset.0.get()))
+        let ctx = use_context::<AccentPreset>();
+        color.resolve(
+            ctx.map(|c| c.preset.get()),
+            ctx.map_or_else(ThemeIntensity::default, |c| c.intensity.get()),
+        )
     }
 }
 
 pub(super) fn resolve_hex_rgba(role: ColorRole, alpha: f32) -> String {
-    let preset = use_context::<AccentPreset>().map(|preset| preset.0.get());
-    let pair = pair(role, preset);
+    let ctx = use_context::<AccentPreset>();
+    let pair = pair_with_intensity(
+        role,
+        ctx.map(|c| c.preset.get()),
+        ctx.map_or_else(ThemeIntensity::default, |c| c.intensity.get()),
+    );
     let rgb = if dark() { pair.dark } else { pair.light };
     let r = (rgb >> 16) & 0xff;
     let g = (rgb >> 8) & 0xff;
@@ -91,19 +124,32 @@ pub(super) fn resolve_hex_rgba(role: ColorRole, alpha: f32) -> String {
 }
 
 pub(super) fn current_preset() -> Option<ThemePreset> {
-    use_context::<AccentPreset>().map(|preset| preset.0.get())
+    use_context::<AccentPreset>().map(|ctx| ctx.preset.get())
+}
+
+pub(super) fn current_intensity() -> ThemeIntensity {
+    use_context::<AccentPreset>().map_or_else(ThemeIntensity::default, |ctx| ctx.intensity.get())
 }
 
 pub(crate) fn current_pair(role: ColorRole) -> ColorPair {
-    pair(role, current_preset())
+    pair_with_intensity(role, current_preset(), current_intensity())
 }
 
+#[cfg(test)]
 pub(super) fn pair(role: ColorRole, preset: Option<ThemePreset>) -> ColorPair {
+    pair_with_intensity(role, preset, ThemeIntensity::default())
+}
+
+pub(super) fn pair_with_intensity(
+    role: ColorRole,
+    preset: Option<ThemePreset>,
+    intensity: ThemeIntensity,
+) -> ColorPair {
     let fallback = crate::design::color(role);
     let Some(preset) = preset else {
         return fallback;
     };
-    let surfaces = crate::design::surface_palette(Some(preset));
+    let surfaces = crate::design::surface_palette_with_intensity(Some(preset), intensity);
     match role {
         ColorRole::Shell => return surfaces.shell,
         ColorRole::Pane => return surfaces.pane,

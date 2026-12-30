@@ -1,4 +1,4 @@
-import { ActionSheet, glassShadow, Icon, ICON_SIZE, ListRow, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
+import { ActionSheet, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, ICON_SIZE, ListRow, menuPopupClass, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type WorkspaceSummary } from "morino-client/native";
@@ -141,7 +141,7 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
         testID="sidebar-workspace-rename"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "rename-workspace", workspaceKey: ws().key, title: ws().title })}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="pencil" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-rename-workspace")}</Text>
@@ -154,7 +154,7 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
             if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });
           });
         }}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="inbox" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-archive-workspace")}</Text>
@@ -164,7 +164,7 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
         testID="sidebar-workspace-copy-path"
         disabled={isSurfaceBlocked()}
         onSelect={() => MorinoRuntime.copyText(ws().rootPath)}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="copy" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("common-copy-path")}</Text>
@@ -174,7 +174,7 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
           testID="sidebar-workspace-reveal"
           disabled={isSurfaceBlocked()}
           onSelect={() => MorinoRuntime.revealInFinder(ws().rootPath)}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="folder-open" size={14} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-open-project-folder")}</Text>
@@ -320,7 +320,9 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
             <ContextMenu
               disabled={isSurfaceBlocked()}
               trigger={renderWorkspaceButton()}
-              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+              popupClass={menuPopupClass("min-w-[176px]")}
+              popupStyle={glassOverlayStyle("menu")}
+              popupMacos={glassPopupMacos()}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
@@ -366,7 +368,9 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
                   <Icon name="dots" size={12} tintColor={token("icon")} />
                 </View>
               }
-              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+              popupClass={menuPopupClass("min-w-[176px]")}
+              popupStyle={glassOverlayStyle("menu")}
+              popupMacos={glassPopupMacos()}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >

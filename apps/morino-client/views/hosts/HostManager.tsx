@@ -1,4 +1,4 @@
-import { Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { GLASS_CLASS, glassOverlayStyle, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { effect, platform, safeArea, Scroll, Text, token, View } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog } from "nsh/base";
 import { MorinoHosts } from "morino-client/native";
@@ -224,10 +224,11 @@ export function HostManager() {
       }}
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/25" : "bg-black/45"}
+      style={glassOverlayStyle(isCompactLayout() ? "sheet" : "dialog")}
       class={
         isCompactLayout()
-          ? "mt-auto mx-0 flex-col w-full max-w-full h-[84%] max-h-[92%] overflow-hidden rounded-t-[24px] rounded-b-none border-t border-border/60 bg-popover shadow-xl"
-          : "m-auto flex-col w-[760px] max-w-full h-[560px] max-h-full overflow-hidden rounded-[18px] border border-border/60 bg-popover shadow-xl"
+          ? "mt-auto mx-0 flex-col w-full max-w-full h-[84%] max-h-[92%] overflow-hidden rounded-t-[24px] rounded-b-none"
+          : "m-auto flex-col w-[760px] max-w-full h-[560px] max-h-full overflow-hidden rounded-[18px]"
       }
     >
       <View class="relative flex-1 w-full h-full min-h-0">
@@ -240,21 +241,22 @@ export function HostManager() {
               style={{ paddingBottom: safeArea().bottom }}
             >
               <View class="items-center justify-center pt-2.5 pb-1 flex-none">
-                <View class="w-9 h-1 rounded-full bg-border/80" />
+                <View class="w-9 h-1 rounded-full bg-foreground/15" />
               </View>
-              <View class="flex-row flex-none items-center gap-2 px-4 pb-3 pt-1 border-b border-border/35">
+              <View class="flex-row flex-none items-center gap-2.5 px-4 pb-3 pt-1 border-b border-border/35">
                 <If when={page().kind !== "list"}>
                   <BaseButton
                     testID="host-subpage-back"
                     disabled={busy()}
                     accessibilityLabel={t("navigator-host-back")}
                     onPress={handleBackNavigation}
-                    class={`h-10 w-10 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
+                    class={`h-10 w-10 items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                    style={{ boxShadow: glassShadow() }}
                   >
                     <Icon name="chevron-left" size={18} tintColor={token("icon-active")} />
                   </BaseButton>
                 </If>
-                <Text class={`${TYPE.workspace} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
+                <Text class={`${TYPE.mobileBarTitle} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
                   {isSubdialogPage(page())
                     ? subdialogTitle(page())
                     : page().kind === "list"
@@ -267,7 +269,8 @@ export function HostManager() {
                     disabled={busy()}
                     accessibilityLabel={t("navigator-host-add")}
                     onPress={startClientPairing}
-                    class={`h-10 w-10 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
+                    class={`h-10 w-10 items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                    style={{ boxShadow: glassShadow() }}
                   >
                     <Icon name="plus" size={18} tintColor={token("icon-active")} />
                   </BaseButton>
@@ -277,12 +280,13 @@ export function HostManager() {
                   disabled={busy()}
                   accessibilityLabel={t("navigator-host-manager-close")}
                   onPress={closeAll}
-                  class={`h-10 w-10 items-center justify-center rounded-full bg-inset/80 hover:bg-hover ${MOTION_CLASS.iconButton}`}
+                  class={`h-10 w-10 items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
+                  style={{ boxShadow: glassShadow() }}
                 >
                   <Icon name="close" size={18} tintColor={token("icon")} />
                 </BaseButton>
               </View>
-              <Scroll class="flex-1 min-h-0" contentClass="flex-col p-4 gap-3">
+              <Scroll class="flex-1 min-h-0" contentClass="flex-col px-4 pt-3.5 pb-5 gap-4">
                 <If when={page().kind === "list"}>
                   <HostRail
                     snapshot={workspace}
@@ -400,7 +404,10 @@ export function HostManager() {
                   onPress={() => { if (!busy()) dismissSubdialog(); }}
                   class={`absolute inset-0 rounded-[18px] ${platform.desktop ? "bg-black/25" : "bg-black/45"}`}
                 />
-                <View class="relative w-[420px] max-w-[92%] max-h-[92%] flex-col rounded-[16px] border border-border/60 bg-popover p-[18px] shadow-xl gap-3">
+                <View
+                  class="relative w-[436px] max-w-[92%] max-h-[92%] flex-col rounded-[18px] p-[20px] gap-4"
+                  style={glassOverlayStyle("dialog")}
+                >
                   <View class="flex-row flex-none items-center justify-between gap-2">
                     <Text class={`${TYPE.heading} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
                       {subdialogTitle(page())}
@@ -415,7 +422,7 @@ export function HostManager() {
                       <Icon name="close" size={13} tintColor={token("icon")} />
                     </BaseButton>
                   </View>
-                  <Scroll class="min-h-0" contentClass="flex-col gap-3">
+                  <Scroll class="min-h-0" contentClass="flex-col gap-4">
                     {renderSubdialogContent(page())}
                   </Scroll>
                 </View>

@@ -685,6 +685,8 @@ pub struct TypographyTokens {
     pub heading: TypeMetric,
     /// Secondary caption metric.
     pub secondary: TypeMetric,
+    /// Titlebar breadcrumb metric.
+    pub breadcrumb: TypeMetric,
     /// Tab title metric.
     pub tab: TypeMetric,
     /// Sidebar workspace row metric.
@@ -1057,6 +1059,7 @@ impl KitTokens {
             body: metric(typography::BODY),
             heading: metric(typography::HEADING),
             secondary: metric(typography::SECONDARY),
+            breadcrumb: metric(typography::BREADCRUMB),
             tab: metric(typography::TAB),
             workspace: metric(typography::WORKSPACE),
             project_title: metric(typography::PROJECT_TITLE),

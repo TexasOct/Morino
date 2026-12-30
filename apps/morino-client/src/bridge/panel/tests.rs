@@ -588,3 +588,258 @@ fn main_page_navigation_on_select_dismisses_overlay_sidebar_when_compact() {
         );
     });
 }
+
+fn test_core_with_settings(
+    provider: Rc<dyn PanelProvider>,
+    settings: morino_ui_settings::view::panel::SettingsPanel,
+) -> Rc<ClientCore> {
+    use morino_domain::settings::locale::SupportedLocale;
+    use morino_i18n::I18n;
+    use morino_plugin_sdk::RustPluginRegistry;
+    use morino_ui_core::runtime::scope::SurfaceUpdates;
+    use morino_ui_surface::{
+        frame::{FrameServices, FrameState},
+        plugin::{HostSnapshot, PluginRegistry},
+    };
+    use morino_ui_workspace::snapshot::Snapshot;
+    use std::cell::RefCell;
+
+    let locale_cell = Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs)));
+    let locale = signal_with(locale_cell.clone(), SignalEquals::Never).read_only();
+    let host_ui = crate::core::client::HostUiSignals::new_headless();
+    let mut registry = PluginRegistry::new();
+    registry
+        .register_provider(provider)
+        .expect("unique test provider");
+    let mut snapshot = HostSnapshot::new(locale);
+    snapshot.compact = host_ui.compact;
+    snapshot.single_pane = host_ui.single_pane;
+    snapshot.keyboard_visible = host_ui.keyboard_visible;
+    snapshot.window_foreground = computed(move || host_ui.window_foreground.get());
+    let frame = Rc::new(RefCell::new(WorkspaceFrame::new(FrameState::new(
+        registry,
+        snapshot,
+        FrameServices::default(),
+        [0.0; 4],
+    ))));
+    Rc::new(ClientCore {
+        link: crate::core::client::ClientLink {
+            model: signal(Snapshot::connecting(1)),
+            connection: None,
+        },
+        surface: Rc::new(crate::core::surface::SurfaceCore::new(
+            frame,
+            locale_cell.clone(),
+        )),
+        updates: Rc::new(SurfaceUpdates::default()),
+        locale_cell,
+        settings: Some(settings),
+        updates_service: None,
+        presentation: None,
+        syntax: None,
+        rust_plugins: RustPluginRegistry::default(),
+        host_ui,
+        drag: crate::platform::host::Drag::headless(),
+        activity_mode: signal("foregroundActive".to_owned()),
+        occlusion: RefCell::new(None),
+        modal_lease: RefCell::new(None),
+        startup_effects_installed: std::cell::Cell::new(false),
+        _power_guard: RefCell::new(None),
+        bridge: crate::core::client::BridgeState::default(),
+        headless: true,
+    })
+}
+
+thread_local! {
+    static SETTINGS_PANEL_PROBE: std::cell::RefCell<
+        Option<morino_ui_settings::view::panel::SettingsPanel>
+    > = const { std::cell::RefCell::new(None) };
+}
+
+#[component]
+fn SettingsPanelHostProbe() -> impl IntoElement {
+    use morino_domain::settings::locale::SupportedLocale;
+    use morino_i18n::{I18n, message::UiValue};
+    use morino_ui_surface::plugin::PluginRegistry;
+    use std::cell::RefCell;
+
+    let catalog = Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs)));
+    let panel = morino_ui_settings::view::panel::SettingsPanel::new(Err("fixture".into()))
+        .with_app_version("0.1.0-test");
+    panel.set_copy(Rc::new(move |id, args| {
+        let mut i18n = catalog.borrow_mut();
+        let args = args
+            .iter()
+            .map(|(k, v)| (*k, UiValue::Text(v.clone())))
+            .collect::<Vec<_>>();
+        i18n.tr_ref(id, &args)
+    }));
+    let mut registry = PluginRegistry::new();
+    registry
+        .install(&morino_ui_settings::surface::SettingsPlugin::new(
+            panel.clone(),
+        ))
+        .unwrap();
+    let provider = registry
+        .provider(morino_ui_settings::surface::SETTINGS_KIND)
+        .unwrap()
+        .clone();
+    let core = test_core_with_settings(provider, panel.clone());
+    {
+        let mut frame = core.surface.frame.borrow_mut();
+        frame
+            .state_mut()
+            .open_panel(
+                SurfaceSlot::MainPage,
+                ResourceKey::new(morino_ui_settings::surface::SETTINGS_KIND, "main"),
+                morino_ui_surface::plugin::PlacementHint::ActivePane,
+            )
+            .unwrap();
+    }
+    TEST_CORE.with(|slot| *slot.borrow_mut() = Some(core.clone()));
+    SETTINGS_PANEL_PROBE.with(|slot| *slot.borrow_mut() = Some(panel));
+    install_shell_contexts(&core);
+    crate::core::client::ClientCore::set_current_for_test(Some(core));
+    view().flex_1().w_full().h_full().child(core_panel_host_view(
+        Prop::new(SharedString::from(
+            morino_ui_settings::surface::SETTINGS_KIND,
+        )),
+        Prop::new(SharedString::from("main")),
+    ))
+}
+
+#[test]
+fn settings_intensity_popover_stays_open_under_core_panel_host_on_preset_and_drag() {
+    use morino_domain::settings::appearance::ThemePreset;
+    use nsh_core::{
+        EventKind, EventPayload, MountItem, NodeId, PointerType, ROOT_ID, TouchEvent, TouchPhase,
+        TouchPoint, geometry::point,
+    };
+
+    let mut app = crate::harness::Harness::new(
+        &nsh_core::element::Root::new::<SettingsPanelHostProbe>(|| ()),
+        960.0,
+        720.0,
+    );
+    let panel = SETTINGS_PANEL_PROBE
+        .with(|slot| slot.borrow().clone())
+        .expect("settings panel probe");
+    let mut ids = app.ids.clone();
+    let mut overlay_id = None;
+    let mut removed = std::collections::HashSet::new();
+    let pump = |app: &mut crate::harness::Harness,
+                ids: &mut std::collections::HashMap<String, NodeId>,
+                overlay_id: &mut Option<NodeId>,
+                removed: &mut std::collections::HashSet<NodeId>| {
+        for _ in 0..12 {
+            let mut events = Vec::new();
+            app.core.take_events(&mut events);
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        app.core.component_layout(host, id, &listener, frame);
+                    }
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        app.core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+            app.core.run_component_tasks();
+            let Some(batch) = app.core.commit() else {
+                continue;
+            };
+            for item in batch.items {
+                match item {
+                    MountItem::Events { id, events }
+                        if id != ROOT_ID && events.contains(EventKind::PressOutside) =>
+                    {
+                        *overlay_id = Some(id);
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(test_id) = props.test_id {
+                            removed.remove(&id);
+                            ids.insert(test_id.to_string(), id);
+                        }
+                    }
+                    MountItem::Remove { id } => {
+                        removed.insert(id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+    pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
+
+    let violet = ids["settings-theme-preset-violet"];
+    assert!(app.core.component_event(violet, EventKind::Press, &EventPayload::None));
+    pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
+
+    assert_eq!(panel.preference_snapshot().theme_preset, ThemePreset::Violet);
+    let popover = ids["settings-theme-intensity-popover"];
+    let track = ids["settings-theme-intensity-track"];
+    let overlay = overlay_id.expect("popover overlay node created");
+    assert!(
+        !removed.contains(&popover),
+        "preset change must not close intensity popover"
+    );
+
+    let bounds = app.core.measure(track).expect("track measured");
+    let start_x = bounds.frame.size.width.0 * 0.5;
+    let end_x = bounds.frame.size.width.0 - 18.0;
+    let mid_y = bounds.frame.size.height.0 * 0.5;
+    let touch = |phase, x, timestamp| {
+        EventPayload::Touch(Box::new(TouchEvent {
+            phase,
+            timestamp,
+            points: vec![TouchPoint {
+                id: 1,
+                target: track,
+                path: if phase == TouchPhase::Start {
+                    vec![track, overlay, ROOT_ID]
+                } else {
+                    Vec::new()
+                },
+                page: point(bounds.page.x + px(x), bounds.page.y + px(mid_y)),
+                location: point(px(x), px(mid_y)),
+                changed: true,
+                pointer_type: PointerType::Mouse,
+                pressure: TouchPoint::default_pressure(phase, true),
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                coalesced: Vec::new(),
+                eraser: false,
+                barrel: false,
+            }],
+            modifiers: Default::default(),
+            activated: None,
+        }))
+    };
+    app.core
+        .component_event(ROOT_ID, EventKind::Touch, &touch(TouchPhase::Start, start_x, 10.0));
+    pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
+    app.core
+        .component_event(ROOT_ID, EventKind::Touch, &touch(TouchPhase::Move, end_x, 26.0));
+    pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
+    app.core
+        .component_event(ROOT_ID, EventKind::Touch, &touch(TouchPhase::End, end_x, 42.0));
+    pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
+
+    assert!(
+        panel.preference_snapshot().theme_intensity.level() > 5,
+        "drag must raise theme intensity"
+    );
+    assert!(
+        !removed.contains(&popover),
+        "dragging ruler under CorePanelHost must keep intensity popover open"
+    );
+    TEST_CORE.with(|slot| *slot.borrow_mut() = None);
+    SETTINGS_PANEL_PROBE.with(|slot| *slot.borrow_mut() = None);
+    crate::core::client::ClientCore::set_current_for_test(None);
+}

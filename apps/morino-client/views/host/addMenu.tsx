@@ -1,6 +1,6 @@
 import { computed, type JSX } from "nsh";
 import { Menu } from "nsh/base";
-import { MOTION_CLASS } from "@morino/kit";
+import { glassOverlayStyle, glassPopupMacos, MOTION_CLASS } from "@morino/kit";
 import type { AddMenuService } from "@morino/sdk";
 import { getAddMenuEntries } from "@/plugins/registry";
 import { getMergedAddMenuEntries } from "@/surface/store";
@@ -16,6 +16,8 @@ export function renderHostAddMenu(options: Parameters<AddMenuService["render"]>[
       offset={8}
       trigger={options.trigger}
       popupClass={ADD_MENU_POPUP_CLASS}
+      popupStyle={glassOverlayStyle("menu")}
+      popupMacos={glassPopupMacos()}
       popupStartingClass={MOTION_CLASS.menuStartingDown}
       popupEndingClass={MOTION_CLASS.menuEndingDown}
     >

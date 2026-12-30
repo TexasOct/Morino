@@ -54,7 +54,10 @@ fn install_core_preset() {
     if let Some(core) = ClientCore::current()
         && let Some(settings) = &core.settings
     {
-        morino_ui_kit::style::install_preset(settings.theme_preset());
+        morino_ui_kit::style::install_preset_with_intensity(
+            settings.theme_preset(),
+            settings.theme_intensity(),
+        );
     }
 }
 
@@ -78,7 +81,7 @@ fn install_shell_contexts(core: &Rc<ClientCore>) {
     provide_scope(UiScope::default());
     let _ = core.ensure_occlusion();
     if let Some(settings) = &core.settings {
-        style::install_preset(settings.theme_preset());
+        style::install_preset_with_intensity(settings.theme_preset(), settings.theme_intensity());
         if use_context::<style::FontSizes>().is_none() {
             crate::core::preferences::provide(settings);
         }
@@ -211,9 +214,14 @@ fn core_panel_host_view(kind: Prop<SharedString>, resource_key: Prop<SharedStrin
                 provider.clone()
             };
             if key_text.is_empty() {
-                let frame = core.surface.frame.borrow();
-                let host = frame.state().host_bridge();
-                return provider.mount_empty(host, 0).unwrap_or_else(unavailable);
+                // Mount untracked so synchronous reads inside a plugin view
+                // cannot subscribe CorePanelHost's dynamic region and trigger
+                // full-panel remounts.
+                return untracked(|| {
+                    let frame = core.surface.frame.borrow();
+                    let host = frame.state().host_bridge();
+                    provider.mount_empty(host, 0).unwrap_or_else(unavailable)
+                });
             }
             let descriptor = provider.descriptor();
             let resource = ResourceKey::new(descriptor.kind, key_text.to_string());
@@ -235,11 +243,16 @@ fn core_panel_host_view(kind: Prop<SharedString>, resource_key: Prop<SharedStrin
                     return view().flex_1().w_full().h_full().into_element();
                 }
             }
-            morino_ui_surface::frame::FrameState::mount_resource_in_boundary(
-                &core.surface.frame,
-                &resource,
-            )
-            .unwrap_or_else(unavailable)
+            // Mount untracked so synchronous reads inside a plugin view
+            // cannot subscribe CorePanelHost's dynamic region and trigger
+            // full-panel remounts.
+            untracked(|| {
+                morino_ui_surface::frame::FrameState::mount_resource_in_boundary(
+                    &core.surface.frame,
+                    &resource,
+                )
+                .unwrap_or_else(unavailable)
+            })
         }))
         .into_element()
 }

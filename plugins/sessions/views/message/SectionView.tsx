@@ -2,6 +2,8 @@ import {
   ActionSheet,
   Button,
   Dialog,
+  glassOverlayStyle,
+  glassPopupMacos,
   Icon,
   isTouchCompact,
   MOTION_CLASS,
@@ -165,7 +167,11 @@ export function UserAttachmentStrip(props: {
               placement="bottom"
               align="end"
               offset={6}
-              popupClass="w-[260px] rounded-[12px] border border-border/60 bg-popover shadow-md"
+              popupClass={`w-[260px] rounded-[14px] ${MOTION_CLASS.menuPopup}`}
+              popupStyle={glassOverlayStyle("popover")}
+              popupMacos={glassPopupMacos()}
+              popupStartingClass={MOTION_CLASS.menuStartingDown}
+              popupEndingClass={MOTION_CLASS.menuEndingDown}
               trigger={
                 <BaseButton
                   testID="session-attachment-stack"

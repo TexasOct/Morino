@@ -16,6 +16,7 @@ mod popup;
 
 pub(crate) use menu_motion::animated_select;
 pub use menu_motion::context_menu;
+pub use menu_motion::popover;
 pub use popup::{ExitState, Popup, PopupExit};
 
 #[derive(Clone, Copy)]

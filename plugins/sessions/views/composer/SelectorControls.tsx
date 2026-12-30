@@ -1,7 +1,8 @@
 import {
   AgentIcon,
   GLASS_CLASS,
-  glassLiftedShadow,
+  glassOverlayStyle,
+  glassPopupMacos,
   glassShadow,
   Icon,
   isTouchCompact,
@@ -265,10 +266,11 @@ function DesktopSettingPicker(props: {
       placement="top"
       align="start"
       offset={6}
-      popupClass={`${popupWidthClass()} rounded-[14px] border-[0.5px] border-glass-edge bg-popover p-[6px] shadow-xl ${MOTION_CLASS.menuPopup}`}
+      popupClass={`${popupWidthClass()} rounded-[14px] p-[6px] ${MOTION_CLASS.menuPopup}`}
       popupStartingClass={MOTION_CLASS.menuStartingUp}
       popupEndingClass={MOTION_CLASS.menuEndingUp}
-      popupStyle={{ boxShadow: glassLiftedShadow() }}
+      popupStyle={glassOverlayStyle("popover")}
+      popupMacos={glassPopupMacos()}
       trigger={
         <BaseButton
           testID={`session-picker-${props.slot}`}
@@ -914,11 +916,11 @@ function MobileChoiceList(props: {
             <View class="w-[36px] h-[4px] rounded-full bg-border" />
           }
           backdropClass="bg-black/40"
-          popupClass="flex-col w-full rounded-t-[24px] rounded-b-none border-t-[0.5px] border-glass-edge bg-popover overflow-hidden shadow-xl"
-          popupStyle={{
+          popupClass="flex-col w-full rounded-t-[24px] rounded-b-none overflow-hidden"
+          popupStyle={glassOverlayStyle("sheet", {
             height: sheetHeight(),
             maxHeight: keyboardFrame().height > 0 ? "92%" : "85%",
-          }}
+          })}
           accessibilityLabel={trSession("composer-agent-settings", undefined, props.host)}
           onOpenChange={(e) => {
             open.set(e.open);

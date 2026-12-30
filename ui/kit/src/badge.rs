@@ -45,7 +45,7 @@ pub fn chip(tone: BadgeTone) -> View {
         .px(px(space::XS))
         .py(px(space::XXS))
         .rounded(px(shape::CONTROL))
-        .bg(tone_bg(tone))
+        .bg(move || tone_bg(tone))
         .text_color(tone_ink(tone))
 }
 
@@ -190,7 +190,7 @@ pub fn pill(tone: BadgeTone) -> View {
         .px(px(space::MD))
         .py(px(space::XS))
         .rounded_full()
-        .bg(tone_bg(tone))
+        .bg(move || tone_bg(tone))
         .text_color(tone_ink(tone))
 }
 
@@ -223,7 +223,7 @@ pub fn icon_circle(icon_name: &str, tone: BadgeTone, size: f32, icon_size: f32) 
         .w(px(size))
         .h(px(size))
         .rounded_full()
-        .bg(tone_bg(tone))
+        .bg(move || tone_bg(tone))
         .child(
             style::icon(icon_name)
                 .w(px(icon_size))

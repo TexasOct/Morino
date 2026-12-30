@@ -1,4 +1,4 @@
-import { Badge, GLASS_CLASS, glassLiftedShadow, glassShadow, Icon, MOTION_CLASS, TYPE } from "@morino/kit";
+import { Badge, GLASS_CLASS, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
 import { colorScheme, platform, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -71,12 +71,16 @@ function RemoteRowMenu(props: {
           <Icon name="ellipsis" size={isCompactLayout() ? 16 : 13} tintColor={token("icon")} />
         </View>
       }
-      popupClass="min-w-[168px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg"
+      popupClass={menuPopupClass("min-w-[168px]")}
+      popupStyle={glassOverlayStyle("menu")}
+      popupMacos={glassPopupMacos()}
+      popupStartingClass={MOTION_CLASS.menuStartingDown}
+      popupEndingClass={MOTION_CLASS.menuEndingDown}
     >
       <If when={canPair()}>
         <MenuItem
           onSelect={() => props.onPair(target(), "list")}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-pair-new-device")}</Text>
@@ -86,7 +90,7 @@ function RemoteRowMenu(props: {
         <MenuItem
           disabled={props.blocked}
           onSelect={() => props.onConnect(props.profile.id)}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="link" size={13} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`}>
@@ -97,7 +101,7 @@ function RemoteRowMenu(props: {
       <MenuItem
         disabled={props.blocked}
         onSelect={() => props.onEdit(target(), props.profile)}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="pencil" size={13} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`}>{t("navigator-host-edit")}</Text>
@@ -106,7 +110,7 @@ function RemoteRowMenu(props: {
       <MenuItem
         disabled={props.blocked}
         onSelect={() => props.onRemove(props.profile)}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="trash" size={13} tintColor={token("destructive")} />
         <Text class={`${TYPE.menu} text-destructive`}>{t("navigator-host-delete")}</Text>

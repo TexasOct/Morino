@@ -9,7 +9,7 @@ use crate::{
     button::{ButtonSize, ButtonTone, icon_button, reactive_button},
     design::breakpoint,
     style::{
-        self, ColorRole, ModernStyled, SurfaceRole, dimension, motion, shape, space, typography,
+        self, ColorRole, ModernStyled, dimension, motion, shape, space, typography,
         weight,
     },
     viewport,
@@ -220,6 +220,8 @@ pub fn card(width: f32) -> View {
         .values(MotionChannel::TranslateY, [motion::DIALOG_ENTER_Y, 0.0])
         .values(MotionChannel::Scale, [motion::DIALOG_ENTER_SCALE, 1.0])
     });
+    let vibrant = style::vibrancy_active();
+    let vibrant_shadow = vibrant.clone();
     let mut surface = view()
         .relative()
         .flex_col()
@@ -228,8 +230,9 @@ pub fn card(width: f32) -> View {
         .max_h(percentage(1.0))
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .bg(style::surface_fill(SurfaceRole::Modal))
+        .bg(style::glass_dialog_fill_or_solid())
         .adaptive_rounded(shape::DIALOG, shape::MOBILE_DIALOG)
+        .border_curve(BorderCurve::Continuous)
         .style_when(style::is_mobile_layout, |s| {
             s.w_full()
                 .max_h(percentage(0.92))
@@ -253,6 +256,16 @@ pub fn card(width: f32) -> View {
         )
         .shadow(style::popover_shadows())
         .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
+        .style_when(vibrant, |s| {
+            s.glass_effect(nsh_core::GlassEffect::Regular)
+                .glass_tint_color(style::glass_overlay_tint(style::GlassOverlayToken::DialogTint))
+                .backdrop_blur(px(24.0))
+                .shadow(style::glass_popover_shadows())
+        })
+        .style_when(
+            move || vibrant_shadow() && dark(),
+            |s| s.shadow(style::glass_popover_shadows_for(true)),
+        )
         .overflow_hidden();
     if !reduce_motion() {
         surface = surface.bind_motion(&enter);

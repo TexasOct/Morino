@@ -1,8 +1,11 @@
 import {
   ActionSheet,
   GLASS_CLASS,
+  glassOverlayStyle,
+  glassPopupMacos,
   glassShadow,
   Icon,
+  menuPopupClass,
   MOTION_CLASS,
   StatusDot,
   TYPE,
@@ -249,7 +252,9 @@ export function HostPill() {
           {pillContent}
         </View>
       }
-      popupClass={`min-w-[236px] max-w-[300px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+      popupClass={menuPopupClass("min-w-[236px] max-w-[300px]")}
+      popupStyle={glassOverlayStyle("menu")}
+      popupMacos={glassPopupMacos()}
       popupStartingClass={MOTION_CLASS.menuStartingUp}
       popupEndingClass={MOTION_CLASS.menuEndingUp}
     >

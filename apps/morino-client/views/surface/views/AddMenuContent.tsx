@@ -1,5 +1,5 @@
 import type { PlacementHint } from "@morino/sdk";
-import { MOTION_CLASS, TYPE } from "@morino/kit";
+import { MENU_CLASS, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
 import { computed, Text, View } from "nsh";
 import { Button as BaseButton, MenuItem, MenuSeparator } from "nsh/base";
 import { dispatch } from "@/host/actions";
@@ -13,8 +13,8 @@ export interface AddMenuItem extends AddMenuIconEntry {
   disabled: boolean;
 }
 
-export const ADD_MENU_POPUP_CLASS = `min-w-[216px] max-w-[260px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`;
-export const MENU_SEPARATOR_CLASS = "my-[5px] mx-[6px] h-px bg-border/55";
+export const ADD_MENU_POPUP_CLASS = menuPopupClass("min-w-[216px] max-w-[260px]");
+export const MENU_SEPARATOR_CLASS = MENU_CLASS.separator;
 
 /** Muted non-interactive section heading placed below an inset menu divider. */
 export function MenuSectionHeader(props: { label: string }) {
@@ -51,7 +51,7 @@ export function AddMenuContent(props: {
         id: item().id,
         placement: props.placement,
       })}
-      class={`h-[30px] flex-row items-center gap-2 rounded-[7px] px-2.5 hover:bg-foreground/6 focus:bg-foreground/6 ${MOTION_CLASS.row}`}
+      class={`h-[30px] flex-row items-center gap-2 rounded-[8px] px-2.5 hover:bg-foreground/8 focus:bg-foreground/8 ${MOTION_CLASS.row}`}
     >
       <AddMenuItemIcon entry={item()} size={14} />
       <Text

@@ -1,4 +1,4 @@
-import { asIconName, BrandLogo, Card, glassLiftedShadow, Icon, LAYOUT, MOTION_CLASS, Spinner, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { asIconName, BrandLogo, Card, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, Icon, LAYOUT, menuPopupClass, MOTION_CLASS, Spinner, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { computed, platform, signal, Text, token, type PressEvent, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import {
@@ -166,7 +166,9 @@ function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
                     }}
                   />
                 }
-                popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+                popupClass={menuPopupClass("min-w-[176px]")}
+                popupStyle={glassOverlayStyle("menu")}
+                popupMacos={glassPopupMacos()}
                 popupStartingClass={MOTION_CLASS.menuStartingDown}
                 popupEndingClass={MOTION_CLASS.menuEndingDown}
               >
@@ -174,7 +176,7 @@ function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
                   testID="splitter-menu-flip"
                   disabled={isSurfaceBlocked()}
                   onSelect={() => void dispatch({ type: "FlipSplitAxis", index: splitIndex })}
-                  class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                  class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
                 >
                   <Icon name="refresh" size={13} tintColor={token("icon")} />
                   <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-flip-split")}</Text>
@@ -183,7 +185,7 @@ function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
                   testID="splitter-menu-swap"
                   disabled={isSurfaceBlocked()}
                   onSelect={() => void dispatch({ type: "SwapSplitChildren", index: splitIndex })}
-                  class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                  class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
                 >
                   <Icon name="replace" size={13} tintColor={token("icon")} />
                   <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-swap-panes")}</Text>
@@ -198,7 +200,7 @@ function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
                       await dispatch({ type: "EqualizeSplits" });
                     })();
                   }}
-                  class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+                  class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
                 >
                   <Icon name="layout-dashboard" size={13} tintColor={token("icon")} />
                   <Text class={`${TYPE.menu} text-popover-foreground`}>{t("workspace-equalize-splits")}</Text>

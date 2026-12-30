@@ -72,6 +72,16 @@ impl Page {
             self.caption()
         }
     }
+    pub(super) fn group_caption(self) -> morino_i18n::message::MessageRef {
+        match self {
+            Self::Appearance | Self::Fonts | Self::Syntax => {
+                crate::i18n::SettingsMessage::SettingsInterface.into()
+            }
+            Self::Shortcuts | Self::Language | Self::About => {
+                crate::i18n::SettingsMessage::SettingsPreferences.into()
+            }
+        }
+    }
     pub(super) fn description(self) -> Option<morino_i18n::message::MessageRef> {
         match self {
             Self::Appearance => Some(crate::i18n::SettingsMessage::SettingsAppearanceHint.into()),
@@ -90,7 +100,7 @@ pub(in crate::view) fn mobile_pruned() -> bool {
         || (use_context::<style::MobileSurface>().is_some_and(|surface| surface.0.get())
             && style::is_touch_device())
 }
-const SOLID_ONLY: bool = cfg!(any(target_os = "ios", target_os = "android"));
+pub(super) const SOLID_ONLY: bool = cfg!(any(target_os = "ios", target_os = "android"));
 
 #[cfg(test)]
 fn sections(solid_only: bool) -> impl Iterator<Item = Section> {
@@ -602,40 +612,24 @@ pub(super) fn anchor(panel: &SettingsPanel, section: Section, content: impl Into
         .child({
             let mut body = view().flex_col().min_w(px(0.0));
             if is_first {
-                body = body.child(category_heading(panel, page));
+                body = body.child(category_header(panel, page));
             }
-            body.child(card)
+            body = body.child(card);
+            if is_last && page != Page::About {
+                body = body.child(mobile_reset_footer(panel, page));
+            }
+            body
         })
 }
 
-fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
+fn category_header(panel: &SettingsPanel, page: Page) -> impl IntoElement {
     let copy = panel.copy;
     let blocked = panel.interaction_blocked();
     let reset = panel.clone();
     let modified = panel.page_is_modified(page);
     let caption = move || page.caption_for(mobile_pruned());
-    let mut heading_text = view()
-        .flex_col()
-        .items_start()
-        .flex_1()
-        .min_w(px(0.0))
-        .gap(px(2.0))
-        .child(
-            text(move || copy.text(caption()))
-                .modern_type(crate::style::typography::SETTINGS_GROUP_TITLE)
-                .font_weight(weight::STRONG)
-                .text_color(style::color(ColorRole::Text))
-                .text_left(),
-        );
-    if let Some(desc) = page.description() {
-        heading_text = heading_text.child(
-            text(move || copy.text(desc))
-                .modern_type(crate::style::typography::SETTINGS_INTRO)
-                .text_color(style::color(ColorRole::Quiet))
-                .text_left(),
-        );
-    }
-    view()
+    let has_description = page.description().is_some();
+    let mut row = view()
         .flex_row()
         .items_center()
         .flex_wrap()
@@ -643,43 +637,145 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         .pt(px(space::XS))
         .pb(px(10.0))
         .px(px(4.0))
-        .child(heading_text)
-        .child((page != Page::About).then(|| {
-            labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
-                .min_h(px(26.0))
-                .rounded_full()
-                .px(px(10.0))
-                .style_when(compact, |s| s.min_h(px(36.0)).px(px(12.0)))
-                .hit_slop(nsh_core::EdgeInsets {
-                    top: px(4.0),
-                    right: px(2.0),
-                    bottom: px(4.0),
-                    left: px(2.0),
-                })
-                .text_color(style::color(ColorRole::Quiet))
-                .style_when(move || !modified.get(), |s| s.hidden())
-                .disabled_style(|s| s.opacity(1.0))
-                .disabled(move || blocked.get())
-                .accessibility_label(move || {
-                    Some(
-                        format!(
-                            "{} · {}",
-                            copy.text(crate::i18n::SettingsMessage::SettingsResetGroup),
-                            copy.text(caption())
+        .style_when(
+            move || !has_description && (compact() || page == Page::About || !modified.get()),
+            |s| s.hidden(),
+        );
+    row = if has_description {
+        row.justify_between()
+    } else {
+        row.justify_end()
+    };
+    if let Some(desc) = page.description() {
+        row = row.child(
+            text(move || copy.text(desc))
+                .flex_1()
+                .min_w(px(0.0))
+                .modern_type(typography::BODY_SMALL)
+                .style_when(compact, |s| s.modern_type(typography::MOBILE_META))
+                .text_color(style::color(ColorRole::Muted))
+                .text_left(),
+        );
+    }
+    if page != Page::About {
+        row = row.child(when(
+            move || !compact(),
+            move || {
+                let reset = reset.clone();
+                labeled_button(ButtonTone::Surface, ButtonSize::Compact, "undo-2")
+                    .test_id(format!("settings-reset-{page:?}").to_lowercase().as_str())
+                    .min_h(px(28.0))
+                    .rounded_full()
+                    .px(px(12.0))
+                    .gap(px(6.0))
+                    .border(px(0.5))
+                    .border_color(style::surface_border())
+                    .bg(style::wash_surface())
+                    .shadow(style::glass_pill_shadows())
+                    .style_when(dark, |s| s.shadow(style::glass_pill_shadows_for(true)))
+                    .text_color(style::color(ColorRole::Muted))
+                    .hover(|s| {
+                        s.bg(style::hover_surface())
+                            .text_color(style::color(ColorRole::Text))
+                    })
+                    .active(|s| {
+                        s.bg(style::raised_surface())
+                            .text_color(style::color(ColorRole::Text))
+                    })
+                    .style_when(move || !modified.get(), |s| s.hidden())
+                    .disabled_style(|s| s.opacity(1.0))
+                    .disabled(move || blocked.get())
+                    .accessibility_label(move || {
+                        Some(
+                            format!(
+                                "{} · {}",
+                                copy.text(crate::i18n::SettingsMessage::SettingsResetGroup),
+                                copy.text(caption())
+                            )
+                            .into(),
                         )
-                        .into(),
+                    })
+                    .on_press(move || {
+                        if !blocked.get() {
+                            reset.reset_category(page);
+                        }
+                    })
+                    .child(
+                        text(move || copy.text(crate::i18n::SettingsMessage::SettingsResetGroup))
+                            .modern_type(typography::SMALL)
+                            .font_weight(weight::MEDIUM),
                     )
-                })
-                .on_press(move || {
-                    if !blocked.get() {
-                        reset.reset_category(page);
-                    }
-                })
-                .child(
-                    text(move || copy.text(crate::i18n::SettingsMessage::SettingsResetGroup))
-                        .modern_type(crate::style::typography::SETTINGS_NOTE),
-                )
-        }))
+            },
+        ));
+    }
+    row
+}
+
+fn mobile_reset_footer(panel: &SettingsPanel, page: Page) -> impl IntoElement {
+    let copy = panel.copy;
+    let blocked = panel.interaction_blocked();
+    let reset = panel.clone();
+    let modified = panel.page_is_modified(page);
+    let caption = move || page.caption_for(mobile_pruned());
+    when(compact, move || {
+        let reset = reset.clone();
+        view()
+            .w_full()
+            .pt(px(space::MOBILE_SECTION_GAP))
+            .style_when(move || !modified.get(), |s| s.hidden())
+            .child(style::press_feedback(
+                nsh_base::button()
+                    .test_id(format!("settings-reset-{page:?}").to_lowercase().as_str())
+                    .w_full()
+                    .min_h(move || px(style::mobile_touch_target()))
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(space::MOBILE_META_GAP))
+                    .px(px(space::MOBILE_PAGE_X))
+                    .rounded(px(MOBILE_CARD))
+                    .border_curve(style::mobile_border_curve())
+                    .border(px(0.5))
+                    .border_color(style::surface_border())
+                    .bg(style::surface_fill(style::SurfaceRole::Card))
+                    .text_color(style::color(ColorRole::Text))
+                    .hover(|s| s.bg(style::hover_surface()))
+                    .active(|s| s.bg(style::raised_surface()))
+                    .focus_visible(|s| s.bg(style::focus_surface()))
+                    .disabled_style(|s| s.opacity(1.0))
+                    .disabled(move || blocked.get())
+                    .accessibility_label(move || {
+                        Some(
+                            format!(
+                                "{} · {}",
+                                copy.text(crate::i18n::SettingsMessage::SettingsResetGroup),
+                                copy.text(caption())
+                            )
+                            .into(),
+                        )
+                    })
+                    .on_press(move || {
+                        if !blocked.get() {
+                            reset.reset_category(page);
+                        }
+                    })
+                    .child(
+                        style::icon("undo-2")
+                            .w(px(dimension::MOBILE_ICON_SM))
+                            .h(px(dimension::MOBILE_ICON_SM))
+                            .flex_none()
+                            .text_color(style::color(ColorRole::Muted))
+                            .accessibility_elements_hidden(true),
+                    )
+                    .child(
+                        text(move || copy.text(crate::i18n::SettingsMessage::SettingsResetGroup))
+                            .modern_type(typography::MOBILE_SEGMENT)
+                            .font_weight(weight::MEDIUM)
+                            .text_color(style::color(ColorRole::Text)),
+                    ),
+                motion::ROW_PRESS_SCALE,
+            ))
+    })
 }
 
 pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {

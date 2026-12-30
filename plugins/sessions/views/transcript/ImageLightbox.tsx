@@ -1,4 +1,4 @@
-import { IconButton, TYPE } from "@morino/kit";
+import { glassOverlayStyle, IconButton, TYPE } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { Image, Text, View } from "nsh";
 import { trCommon } from "../state/i18n";
@@ -33,7 +33,8 @@ export function ImageLightbox(props: { host?: HostContext }) {
           onPress={closeImageLightbox}
         />
         <View
-          class="relative w-full max-w-[960px] max-h-[90%] flex-col overflow-hidden rounded-[16px] border border-border/50 bg-popover shadow-lg"
+          class="relative w-full max-w-[960px] max-h-[90%] flex-col overflow-hidden rounded-[16px]"
+          style={glassOverlayStyle("dialog")}
         >
           <View class="flex-row items-center justify-between gap-3 border-b border-border/45 px-4 py-2.5">
             <Text

@@ -1,4 +1,4 @@
-import { isTouchCompact, TYPE } from "./tokens";
+import { glassOverlayStyle, isTouchCompact, TYPE } from "./tokens";
 import type { JSX } from "nsh";
 import { effect, platform, Text, View, windowSize } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
@@ -52,16 +52,17 @@ export function Dialog(props: {
       accessibilityLabel={props.title}
       accessibilityDescription={props.description}
       animation="fade"
-      backdropClass={platform.desktop ? "bg-black/20" : "bg-black/40"}
-      style={
+      backdropClass={platform.desktop ? "bg-black/22" : "bg-black/42"}
+      style={glassOverlayStyle(
+        "dialog",
         compact()
           ? {
               width: Math.min(420, Math.max(280, windowSize().width - 32)),
               maxHeight: Math.round(windowSize().height * 0.88),
             }
-          : undefined
-      }
-      class={`m-auto w-[420px] max-w-full gap-4 border border-border/70 bg-popover shadow-lg transition duration-200 ease-out ${
+          : undefined,
+      )}
+      class={`m-auto w-[420px] max-w-full gap-4 transition duration-200 ease-out ${
         compact() ? "rounded-[20px] p-4" : "rounded-[16px] p-5"
       } ${props.class ?? ""}`}
     >

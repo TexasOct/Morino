@@ -618,6 +618,7 @@ impl Preferences {
                 let snapshot = SettingsPreferences {
                     appearance: document.appearance,
                     theme_preset: document.theme_preset,
+                    theme_intensity: document.theme_intensity,
                     locale_override: document.locale_override,
                     fonts: document.fonts,
                     shortcuts: document.shortcuts,
@@ -966,7 +967,8 @@ impl Preferences {
                     value.appearance,
                     value.theme_preset,
                     value.locale_override.clone(),
-                ),
+                )
+                .with_theme_intensity(value.theme_intensity),
             })
             .map_err(|e| e.to_string())
     }
@@ -1457,6 +1459,7 @@ mod tests {
             Update::Loaded(SettingsPreferences {
                 appearance: document.appearance,
                 theme_preset: document.theme_preset,
+                theme_intensity: document.theme_intensity,
                 locale_override: document.locale_override,
                 fonts: document.fonts,
                 shortcuts: document.shortcuts,

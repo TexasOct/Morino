@@ -475,9 +475,88 @@ pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalet
     }
 }
 
+/// Resolves the coherent surface palette for `preset` modulated by `intensity` (`1..=9`).
+///
+/// Level `5` matches [`surface_palette`] bit-for-bit, and `Original` stays neutral across levels.
+pub(crate) const fn surface_palette_with_intensity(
+    preset: Option<ThemePreset>,
+    intensity: morino_domain::settings::appearance::ThemeIntensity,
+) -> SurfacePalette {
+    let base = surface_palette(preset);
+    let level = intensity.level();
+    if level == morino_domain::settings::appearance::ThemeIntensity::DEFAULT_LEVEL {
+        return base;
+    }
+    match preset {
+        Some(ThemePreset::Original) | None => return base,
+        Some(_) => {}
+    }
+    const SURFACE_FACTORS: [i32; 9] = [200, 400, 600, 800, 1000, 1240, 1480, 1720, 1960];
+    const CANVAS_FACTORS: [i32; 9] = [200, 400, 600, 800, 1000, 1160, 1320, 1480, 1620];
+    const MESSAGE_FACTORS: [i32; 9] = [250, 450, 650, 820, 1000, 1140, 1280, 1400, 1500];
+    let idx = (level - 1) as usize;
+    let s = SURFACE_FACTORS[idx];
+    let c = CANVAS_FACTORS[idx];
+    let m = MESSAGE_FACTORS[idx];
+    let neutral = surface_palette(Some(ThemePreset::Original));
+    SurfacePalette {
+        sky_top: tint_pair(neutral.sky_top, base.sky_top, s),
+        shell: tint_pair(neutral.shell, base.shell, s),
+        sky_warm: tint_pair(neutral.sky_warm, base.sky_warm, s),
+        pane: tint_pair(neutral.pane, base.pane, c),
+        pane_vib: tint_pair(neutral.pane_vib, base.pane_vib, c),
+        chrome: tint_pair(neutral.chrome, base.chrome, s),
+        tool_group: tint_pair(neutral.tool_group, base.tool_group, s),
+        card: tint_pair(neutral.card, base.card, s),
+        inset: tint_pair(neutral.inset, base.inset, s),
+        hover: tint_pair(neutral.hover, base.hover, s),
+        raised: tint_pair(neutral.raised, base.raised, s),
+        selected_row: tint_pair(neutral.selected_row, base.selected_row, s),
+        input_active: tint_pair(neutral.input_active, base.input_active, c),
+        input_inactive: tint_pair(neutral.input_inactive, base.input_inactive, c),
+        composer_border: tint_pair(neutral.composer_border, base.composer_border, s),
+        window_edge: tint_pair(neutral.window_edge, base.window_edge, s),
+        user_message: tint_pair(neutral.user_message, base.user_message, m),
+        ink: tint_pair(neutral.ink, base.ink, c),
+    }
+}
+
+const fn tint_channel(neutral: u32, base: u32, milli: i32) -> u32 {
+    let n = neutral as i32;
+    let b = base as i32;
+    let delta = (b - n) * milli;
+    let rounded = if delta >= 0 {
+        (delta + 500) / 1000
+    } else {
+        (delta - 500) / 1000
+    };
+    let v = n + rounded;
+    if v < 0 {
+        0
+    } else if v > 255 {
+        255
+    } else {
+        v as u32
+    }
+}
+
+const fn tint_rgb(neutral: u32, base: u32, milli: i32) -> u32 {
+    let r = tint_channel((neutral >> 16) & 0xff, (base >> 16) & 0xff, milli);
+    let g = tint_channel((neutral >> 8) & 0xff, (base >> 8) & 0xff, milli);
+    let b = tint_channel(neutral & 0xff, base & 0xff, milli);
+    (r << 16) | (g << 8) | b
+}
+
+const fn tint_pair(neutral: ColorPair, base: ColorPair, milli: i32) -> ColorPair {
+    ColorPair {
+        light: tint_rgb(neutral.light, base.light, milli),
+        dark: tint_rgb(neutral.dark, base.dark, milli),
+    }
+}
+
 /// Shell, canvas, card and floating-panel paints, independent of interaction ink.
 pub mod surfaces {
-    use morino_domain::settings::appearance::ThemePreset;
+    use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
 
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub enum SurfaceMode {
@@ -524,11 +603,27 @@ pub mod surfaces {
         role: SurfaceRole,
         tint: f32,
     ) -> Palette {
+        palette_for_with_intensity(
+            preset,
+            ThemeIntensity::clamped(ThemeIntensity::DEFAULT_LEVEL),
+            mode,
+            role,
+            tint,
+        )
+    }
+
+    pub(crate) const fn palette_for_with_intensity(
+        preset: Option<ThemePreset>,
+        intensity: ThemeIntensity,
+        mode: SurfaceMode,
+        role: SurfaceRole,
+        tint: f32,
+    ) -> Palette {
         use SurfaceMode::{Solid, Vibrancy};
         use SurfaceRole::{
             Canvas, Card, DialogField, InputActive, InputInactive, Modal, Popover, Shell, ToolGroup,
         };
-        let p = super::surface_palette(preset);
+        let p = super::surface_palette_with_intensity(preset, intensity);
         let (light, dark) = match (mode, role) {
             (Solid, Shell) => (paint(p.shell.light, 1.0), paint(p.shell.dark, 1.0)),
             (Solid, Canvas) => (paint(p.pane.light, 1.0), paint(p.pane.dark, 1.0)),
@@ -934,8 +1029,8 @@ pub mod typography {
         line_height: 22.0,
     };
     pub const BREADCRUMB: TypeRole = TypeRole {
-        size: 12.6,
-        line_height: 18.0,
+        size: 13.5,
+        line_height: 20.0,
     };
     pub const WORKSPACE: TypeRole = TypeRole {
         size: 13.05,
@@ -1758,6 +1853,67 @@ mod tests {
         assert!(space::MOBILE_INLINE_GAP < space::MOBILE_META_GAP);
         assert!(space::MOBILE_ROW_INSET_Y < space::MOBILE_ROW_INSET_X);
         assert_eq!(space::MOBILE_ACTION_GAP, space::XS);
+    }
+
+    #[test]
+    fn surface_palette_intensity_preserves_default_softens_low_and_enriches_high() {
+        use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
+
+        use super::{surface_palette, surface_palette_with_intensity};
+
+        fn rgb_dist(a: u32, b: u32) -> i32 {
+            let ch = |x: u32, s: u32| ((x >> s) & 0xff) as i32;
+            (ch(a, 16) - ch(b, 16)).abs()
+                + (ch(a, 8) - ch(b, 8)).abs()
+                + (ch(a, 0) - ch(b, 0)).abs()
+        }
+
+        let neutral = surface_palette(Some(ThemePreset::Original));
+        for level in ThemeIntensity::MIN..=ThemeIntensity::MAX {
+            let orig = surface_palette_with_intensity(
+                Some(ThemePreset::Original),
+                ThemeIntensity::new(level).unwrap(),
+            );
+            assert_eq!(orig, neutral, "Original stays invariant at level {level}");
+        }
+
+        for preset in [
+            ThemePreset::Blue,
+            ThemePreset::Indigo,
+            ThemePreset::Violet,
+            ThemePreset::Rose,
+            ThemePreset::Amber,
+            ThemePreset::Green,
+        ] {
+            let base = surface_palette(Some(preset));
+            let at_default =
+                surface_palette_with_intensity(Some(preset), ThemeIntensity::default());
+            assert_eq!(at_default, base, "{preset:?} level 5 must match baseline");
+
+            let low = surface_palette_with_intensity(Some(preset), ThemeIntensity::new(1).unwrap());
+            let high =
+                surface_palette_with_intensity(Some(preset), ThemeIntensity::new(9).unwrap());
+            assert!(
+                rgb_dist(low.shell.light, neutral.shell.light)
+                    < rgb_dist(base.shell.light, neutral.shell.light),
+                "{preset:?} level 1 light shell should be closer to neutral"
+            );
+            assert!(
+                rgb_dist(low.shell.dark, neutral.shell.dark)
+                    < rgb_dist(base.shell.dark, neutral.shell.dark),
+                "{preset:?} level 1 dark shell should be closer to neutral"
+            );
+            assert!(
+                rgb_dist(high.shell.light, neutral.shell.light)
+                    > rgb_dist(base.shell.light, neutral.shell.light),
+                "{preset:?} level 9 light shell should be richer than baseline"
+            );
+            assert!(
+                rgb_dist(high.shell.dark, neutral.shell.dark)
+                    > rgb_dist(base.shell.dark, neutral.shell.dark),
+                "{preset:?} level 9 dark shell should be richer than baseline"
+            );
+        }
     }
 
     #[test]

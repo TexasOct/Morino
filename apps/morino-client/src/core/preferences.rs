@@ -118,7 +118,7 @@ pub(crate) fn install(
     });
     let version = crate::updates::bundled_app_version();
     let settings = SettingsPanel::new(preferences).with_app_version(version);
-    style::install_preset(settings.theme_preset());
+    style::install_preset_with_intensity(settings.theme_preset(), settings.theme_intensity());
     #[cfg(target_os = "macos")]
     crate::platform::os::prime_font_catalog(settings.clone());
     let preference = settings.locale_preference();

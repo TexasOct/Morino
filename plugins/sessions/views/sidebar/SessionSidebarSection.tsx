@@ -1,9 +1,13 @@
 import {
   AgentIcon,
+  glassOverlayStyle,
+  glassPopupMacos,
   Icon,
   ICON_SIZE,
   IconButton,
   isTouchCompact,
+  MENU_CLASS,
+  menuPopupClass,
   MOTION_CLASS,
   StatusDot,
   TYPE,
@@ -67,6 +71,11 @@ function SessionRowItem(props: {
   return (
     <ContextMenu
       disabled={!props.row().canRename}
+      popupClass={menuPopupClass("min-w-[168px]")}
+      popupStyle={glassOverlayStyle("menu")}
+      popupMacos={glassPopupMacos()}
+      popupStartingClass={MOTION_CLASS.menuStartingDown}
+      popupEndingClass={MOTION_CLASS.menuEndingDown}
       trigger={
         <BaseButton
           testID={`sessions-sidebar-row-${props.row().resourceKey}`}
@@ -133,6 +142,7 @@ function SessionRowItem(props: {
     >
       <MenuItem
         disabled={!props.row().canRename}
+        class={MENU_CLASS.item}
         onSelect={() => {
           openSessionRename(props.row().sessionKeyJson, props.row().title, props.host);
         }}

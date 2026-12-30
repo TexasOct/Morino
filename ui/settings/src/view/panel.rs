@@ -6,7 +6,7 @@ use std::{
 };
 
 use morino_domain::settings::{
-    appearance::{AppearancePreference, ThemePreset},
+    appearance::{AppearancePreference, ThemeIntensity, ThemePreset},
     fonts::{FontPreferences, FontTarget, TerminalLineHeight},
     locale::LocalePreference,
     material::{MaterialIntensity, MaterialPreferences},
@@ -375,6 +375,11 @@ impl SettingsPanel {
             .with(|selection| selection.select_preset(value, self.worker.as_deref()));
         self.publish();
     }
+    pub(super) fn choose_theme_intensity(&self, value: ThemeIntensity) {
+        self.selection
+            .with(|selection| selection.select_theme_intensity(value, self.worker.as_deref()));
+        self.publish();
+    }
     pub(super) fn choose_material_enabled(&self, enabled: bool) {
         self.selection
             .with(|selection| selection.select_material_enabled(enabled, self.worker.as_deref()));
@@ -424,6 +429,11 @@ impl SettingsPanel {
     pub fn theme_preset(&self) -> Memo<ThemePreset> {
         let feedback = self.feedback;
         computed(move || feedback.get().preferences.theme_preset)
+    }
+
+    pub fn theme_intensity(&self) -> Memo<ThemeIntensity> {
+        let feedback = self.feedback;
+        computed(move || feedback.get().preferences.theme_intensity)
     }
     /// None until local or online hydration; other intents are not locale authority.
     /// Persisted language interpretation stays with the existing typed locale policy.
@@ -615,6 +625,11 @@ impl SettingsPanel {
         self.choose_preset(value);
     }
 
+    /// Applies one theme tint intensity (`1..=9`) through the shared preference writer.
+    pub fn select_theme_intensity(&self, value: ThemeIntensity) {
+        self.choose_theme_intensity(value);
+    }
+
     /// Applies one locale preference through the shared preference writer.
     pub fn select_locale(&self, value: LocalePreference) {
         self.choose_locale(value);
@@ -695,6 +710,9 @@ impl SettingsPanel {
                 .get()
                 .caption_for(super::navigation::mobile_pruned()),
         )
+    }
+    pub fn active_group_title(&self) -> String {
+        self.copy.text(self.page.get().group_caption())
     }
     pub(crate) fn interaction_blocked(&self) -> Memo<bool> {
         let composing = self.composing;
@@ -785,7 +803,10 @@ impl SettingsPanel {
                 Page::Appearance => {
                     prefs.appearance != AppearancePreference::default()
                         || prefs.theme_preset != ThemePreset::default()
-                        || prefs.materials != MaterialPreferences::default()
+                        || prefs.theme_intensity != ThemeIntensity::default()
+                        || (!super::navigation::SOLID_ONLY
+                            && !super::navigation::mobile_pruned()
+                            && prefs.materials != MaterialPreferences::default())
                 }
                 Page::Fonts => prefs.fonts != FontPreferences::default(),
                 Page::Syntax => prefs.syntax != SyntaxThemePreferences::default(),
@@ -800,6 +821,7 @@ impl SettingsPanel {
             Page::Appearance => {
                 self.choose(AppearancePreference::default());
                 self.choose_preset(ThemePreset::default());
+                self.choose_theme_intensity(ThemeIntensity::default());
                 self.selection
                     .with(|selection| selection.reset_materials(self.worker.as_deref()));
                 self.publish();
@@ -2843,6 +2865,7 @@ mod tests {
         let local = SettingsPreferences {
             appearance: AppearancePreference::Dark,
             theme_preset: ThemePreset::Amber,
+            theme_intensity: ThemeIntensity::default(),
             locale_override: Some("zh-CN".into()),
             shortcuts: Default::default(),
             fonts: FontPreferences {

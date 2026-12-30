@@ -9,6 +9,7 @@ applyPreferencesSnapshot({
   inspectorShortcut: "cmd+shift+i",
   saveShortcut: "cmd+s",
   preset: "blue",
+  themeIntensity: 5,
   locale: "system",
   materialEnabled: false,
   materialIntensity: 72,

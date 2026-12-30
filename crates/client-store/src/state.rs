@@ -16,7 +16,7 @@ use morino_api::{BackendId, WorkspaceKey};
 use morino_domain::{
     SessionId,
     settings::{
-        appearance::{AppearancePreference, ThemePreset},
+        appearance::{AppearancePreference, ThemeIntensity, ThemePreset},
         file_tree::FileTreePreferences,
         fonts::FontPreferences,
         material::MaterialPreferences,
@@ -193,6 +193,8 @@ pub struct ClientStateV4 {
     pub generation: String,
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
+    #[serde(default)]
+    pub theme_intensity: ThemeIntensity,
     pub locale_override: Option<String>,
     pub syntax_themes: SyntaxThemePreferences,
     pub fonts: FontPreferences,
@@ -212,6 +214,7 @@ impl ClientStateV4 {
             generation,
             appearance: AppearancePreference::System,
             theme_preset: ThemePreset::default(),
+            theme_intensity: ThemeIntensity::default(),
             locale_override: None,
             syntax_themes: SyntaxThemePreferences::default(),
             fonts: Default::default(),
@@ -478,5 +481,22 @@ mod tests {
             );
         }
         assert_eq!(projection.validate(), Ok(()));
+    }
+
+    #[test]
+    fn client_state_defaults_missing_theme_intensity_and_roundtrips() {
+        let backend_id = BackendId::parse("local").unwrap();
+        let state = ClientStateV4::new("gen-1".into(), backend_id);
+        assert_eq!(state.theme_intensity.level(), 5);
+        let mut legacy = serde_json::to_value(&state).unwrap();
+        legacy.as_object_mut().unwrap().remove("themeIntensity");
+        let decoded: ClientStateV4 = serde_json::from_value(legacy).unwrap();
+        assert_eq!(decoded.theme_intensity.level(), 5);
+
+        let mut updated = state;
+        updated.theme_intensity = ThemeIntensity::new(8).unwrap();
+        let roundtrip: ClientStateV4 =
+            serde_json::from_value(serde_json::to_value(&updated).unwrap()).unwrap();
+        assert_eq!(roundtrip.theme_intensity.level(), 8);
     }
 }

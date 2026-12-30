@@ -227,7 +227,7 @@ pub(crate) fn apply_tone(btn: ButtonElement, tone: ButtonTone) -> ButtonElement 
 
 fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32) -> ButtonElement {
     let base = focus_fill(btn)
-        .bg(tone_bg(tone, false))
+        .bg(move || tone_bg(tone, false))
         .text_color(tone_ink(tone, false));
 
     let base = match tone {
@@ -239,13 +239,13 @@ fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32)
         ButtonTone::Danger => base.hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.76)),
         ButtonTone::DangerSoft => base
             .hover(|s| {
-                s.bg(tone_bg(ButtonTone::DangerSoft, true))
+                s.bg(move || tone_bg(ButtonTone::DangerSoft, true))
                     .text_color(tone_ink(ButtonTone::DangerSoft, true))
             })
             .active(|s| s.opacity(state::DIALOG_PRESSED_OPACITY)),
         ButtonTone::Primary => base
             .hover(|s| {
-                s.bg(tone_bg(ButtonTone::Primary, true))
+                s.bg(move || tone_bg(ButtonTone::Primary, true))
                     .text_color(tone_ink(ButtonTone::Primary, true))
             })
             .active(|s| {
@@ -254,7 +254,7 @@ fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32)
             }),
         ButtonTone::Glass => base
             .hover(|s| {
-                s.bg(tone_bg(ButtonTone::Glass, true))
+                s.bg(move || tone_bg(ButtonTone::Glass, true))
                     .text_color(tone_ink(ButtonTone::Glass, true))
             })
             .active(|s| s.bg(style::neutral(surface::GLASS_ACTIVE))),
@@ -262,7 +262,10 @@ fn apply_tone_with_scale(btn: ButtonElement, tone: ButtonTone, press_scale: f32)
             .hover(|s| s.bg(style::wash_surface()))
             .active(|s| s.bg(style::color(ColorRole::Raised))),
         _ => base
-            .hover(move |s| s.bg(tone_bg(tone, true)).text_color(tone_ink(tone, true)))
+            .hover(move |s| {
+                s.bg(move || tone_bg(tone, true))
+                    .text_color(tone_ink(tone, true))
+            })
             .active(|s| s.bg(style::raised_surface())),
     };
 

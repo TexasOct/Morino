@@ -1,4 +1,4 @@
-import { Button, Dialog, GLASS_CLASS, glassShadow, Icon, isTouchCompact, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { Button, Dialog, GLASS_CLASS, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, isTouchCompact, menuPopupClass, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { cleanup, colorScheme, computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { MorinoRuntime, type HostSummary } from "morino-client/native";
@@ -346,7 +346,9 @@ function AddProjectHostPicker() {
             <Icon name="chevron-down" size={11} tintColor={token("icon")} />
           </View>
         }
-        popupClass={`min-w-[220px] max-w-[290px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+        popupClass={menuPopupClass("min-w-[220px] max-w-[290px]")}
+        popupStyle={glassOverlayStyle("menu")}
+        popupMacos={glassPopupMacos()}
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >

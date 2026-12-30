@@ -29,6 +29,7 @@ export const locales = signal<LocaleEntry[]>(MorinoI18n.supportedLocales());
 export const localeVersion = signal(0);
 
 const fallbackSettingsNav: Accessor<SettingsNavSnapshot> = () => ({
+  activeGroup: "",
   activeTitle: "",
   searchOpen: false,
 });
@@ -109,6 +110,7 @@ export function applyRustTheme(next: PreferencesSnapshot) {
   const uiStack = (next.uiFontStack || next.uiFontFamily || "system-ui").trim() || "system-ui";
   const key = [
     next.preset,
+    String(next.themeIntensity ?? 5),
     uiStack,
     String(next.uiFontScale ?? 1),
     next.fileFontFamily,
@@ -116,7 +118,7 @@ export function applyRustTheme(next: PreferencesSnapshot) {
     next.terminalFontFamily,
   ].join("|");
   if (key === appliedThemeKey) return;
-  const snapshot = MorinoPreferences.themeTokens(next.preset);
+  const snapshot = MorinoPreferences.themeTokensWithIntensity(next.preset, next.themeIntensity ?? 5);
   const light: Record<string, string> = { radius: snapshot.radius };
   const dark: Record<string, string> = { radius: snapshot.radius };
   for (const color of snapshot.colors) {

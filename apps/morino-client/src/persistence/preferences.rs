@@ -47,6 +47,7 @@ pub fn load_local_preferences(directory: &Path) -> Result<SettingsPreferences, S
         document.map_or_else(Default::default, |document| SettingsPreferences {
             appearance: document.appearance,
             theme_preset: document.theme_preset,
+            theme_intensity: document.theme_intensity,
             locale_override: document.locale_override,
             fonts: document.fonts,
             shortcuts: document.shortcuts,

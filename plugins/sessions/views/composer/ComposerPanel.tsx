@@ -1,6 +1,7 @@
 import {
   GLASS_CLASS,
   glassLiftedShadow,
+  glassOverlayStyle,
   glassShadow,
   Icon,
   isTouchCompact,
@@ -475,7 +476,8 @@ export function ComposerPanel(props: {
             grabberClass="w-full pt-2 pb-1 items-center justify-center"
             grabberContent={<View class="w-[36px] h-[4px] rounded-full bg-border" />}
             backdropClass="bg-black/40"
-            popupClass="flex-col w-full rounded-t-[24px] rounded-b-none border-t-[0.5px] border-glass-edge bg-popover overflow-hidden shadow-xl"
+            popupClass="flex-col w-full rounded-t-[24px] rounded-b-none overflow-hidden"
+            popupStyle={glassOverlayStyle("sheet")}
             accessibilityLabel={trSession("composer-attachment-sheet-title", undefined, props.host)}
             onOpenChange={(e) => attachSheetOpen.set(e.open)}
           >

@@ -658,15 +658,24 @@ fn card_recipes_resolve_material_and_appearance_in_all_four_quadrants() {
                 let actual = &styles[&ids[name]];
                 assert_eq!(actual.border_radius.0, shape::CARD);
                 assert!(!actual.borders.is_visible());
-                let intensity = crate::design::material::shell_tint(Default::default());
-                let paint =
-                    crate::design::surfaces::palette(mode, role, intensity).fill[usize::from(dark)];
-                assert_eq!(
-                    actual.background_color,
+                let expected_bg = if mode == SurfaceMode::Vibrancy
+                    && matches!(name, "menu-recipe" | "overlay-recipe")
+                {
+                    assert_eq!(actual.glass_effect, nsh_core::GlassEffect::Regular);
+                    assert!(actual.continuous_corners);
+                    let glass = glass_overlay_adaptive(GlassOverlayToken::MenuFill, None);
+                    if dark { glass.dark } else { glass.light }.into()
+                } else {
+                    let intensity = crate::design::material::shell_tint(Default::default());
+                    let paint = crate::design::surfaces::palette(mode, role, intensity).fill
+                        [usize::from(dark)];
                     nsh_core::color::rgb(paint.rgb)
                         .to_hsla()
                         .alpha(paint.alpha)
-                        .into(),
+                        .into()
+                };
+                assert_eq!(
+                    actual.background_color, expected_bg,
                     "{name}: {mode:?}, dark={dark}"
                 );
             }
@@ -1174,7 +1183,8 @@ fn ios_shapes_use_larger_continuous_radii_without_changing_desktop() {
                 "{idiom:?} {id} radius mismatch"
             );
             assert_eq!(
-                style.continuous_corners, continuous,
+                style.continuous_corners,
+                continuous || id == "shape-dialog",
                 "{idiom:?} {id} continuous_corners mismatch"
             );
         }

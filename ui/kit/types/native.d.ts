@@ -395,6 +395,8 @@ declare module "morino-ui-kit/native" {
     heading: TypeMetric;
     /** Secondary caption metric. */
     secondary: TypeMetric;
+    /** Titlebar breadcrumb metric. */
+    breadcrumb: TypeMetric;
     /** Tab title metric. */
     tab: TypeMetric;
     /** Sidebar workspace row metric. */

@@ -1,6 +1,8 @@
 import {
   BrandLogo,
   GLASS_CLASS,
+  glassOverlayStyle,
+  glassPopupMacos,
   glassShadow,
   Icon,
   LAYOUT,
@@ -176,19 +178,26 @@ export function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMi
           <View
             testID="titlebar-settings-breadcrumb"
             desktop={{ windowDrag: true }}
-            class="flex-row items-center gap-1.5 pl-0.5 min-w-0"
+            class="flex-row items-center gap-2 pl-1 min-w-0"
           >
             <Text
-              class={`${TYPE.secondary} text-muted-foreground`}
-              style={uiTypeStyle("secondary", { fontWeight: 500 })}
+              testID="titlebar-settings-breadcrumb-group"
+              class={`${TYPE.breadcrumb} text-muted-foreground`}
+              style={uiTypeStyle("breadcrumb", { fontWeight: 500 })}
             >
-              {t("settings-title")}
+              {settingsNavState().activeGroup || t("settings-title")}
             </Text>
             <If when={settingsNavState().activeTitle.length > 0}>
-              <Text class={`${TYPE.secondary} text-muted-foreground/45`}>/</Text>
               <Text
-                class={`${TYPE.secondary} text-foreground truncate`}
-                style={uiTypeStyle("secondary", { fontWeight: 560, numberOfLines: 1 })}
+                class={`${TYPE.breadcrumb} text-muted-foreground/45`}
+                style={uiTypeStyle("breadcrumb", { fontWeight: 400 })}
+              >
+                /
+              </Text>
+              <Text
+                testID="titlebar-settings-breadcrumb-active"
+                class={`${TYPE.breadcrumb} text-foreground truncate`}
+                style={uiTypeStyle("breadcrumb", { fontWeight: 600, numberOfLines: 1 })}
               >
                 {settingsNavState().activeTitle}
               </Text>
@@ -244,6 +253,8 @@ export function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMi
               </View>
             }
             popupClass={ADD_MENU_POPUP_CLASS}
+            popupStyle={glassOverlayStyle("menu")}
+            popupMacos={glassPopupMacos()}
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >

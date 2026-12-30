@@ -16,7 +16,7 @@ import {
   type ThemePresetId,
   type ThemePresetMeta,
 } from "morino-ui-kit/native";
-import { platform, token, windowSize, type BoxShadowLayer } from "nsh";
+import { colorScheme, platform, signal, token, windowSize, type BoxShadowLayer, type MacOSProps, type ViewStyle } from "nsh";
 
 export type {
   AppearanceMode,
@@ -138,6 +138,7 @@ export const DESKTOP_TYPE = {
   body: "text-[14.5px] leading-[23.2px]",
   heading: "text-[15px] leading-[22px]",
   secondary: "text-[11px] leading-[16px]",
+  breadcrumb: "text-[13.5px] leading-[20px]",
   tab: "text-[12.3px] leading-[18px]",
   workspace: "text-[13.05px] leading-[17.6175px]",
   projectTitle: "text-[13.5px] leading-[18px]",
@@ -163,6 +164,7 @@ export const MOBILE_TYPE: Record<keyof typeof DESKTOP_TYPE, string> = {
   body: "text-[16px] leading-[24px]",
   heading: "text-[18px] leading-[24px]",
   secondary: "text-[13.5px] leading-[18px]",
+  breadcrumb: "text-[15px] leading-[21px]",
   tab: "text-[14px] leading-[20px]",
   workspace: "text-[15px] leading-[20px]",
   projectTitle: "text-[15.5px] leading-[21px]",
@@ -218,14 +220,177 @@ export function glassShadow(): BoxShadowLayer[] {
 
 /** Unified floating menu / select popup and item Tailwind classes (concentric 14 - 6 = 8px). */
 export const MENU_CLASS = {
-  popup: "rounded-[14px] border-[0.5px] border-border/60 bg-popover p-[6px] shadow-lg",
+  popup: "rounded-[14px] p-[6px] gap-[2px]",
   list: "gap-[2px]",
   search:
-    "h-[30px] w-full rounded-[8px] border-[0.5px] border-border/45 bg-foreground/5 px-2.5 mb-[4px] text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:border-border/80 focus:bg-inset",
-  item: "group flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] text-[12.9px] leading-[18px] text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6",
-  itemSelected: "bg-selected-row text-foreground font-medium",
-  separator: "my-1 mx-1.5 h-px bg-border/60",
+    "h-[30px] w-full rounded-[8px] border-[0.5px] border-glass-edge bg-foreground/6 px-2.5 mb-[4px] text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:border-border/80 focus:bg-foreground/9",
+  item: "group flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] text-[12.9px] leading-[18px] text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/8 focus:bg-foreground/8",
+  itemSelected: "bg-foreground/10 text-foreground font-medium",
+  separator: "my-[4px] mx-[6px] h-px bg-foreground/10",
 } as const;
+
+export type GlassOverlayKind = "menu" | "popover" | "dialog" | "sheet";
+
+const overlayGlassState = signal(true);
+
+/** Updates the reactive overlay Liquid Glass flag from shell material preferences. */
+export function setUnifiedOverlayGlass(active: boolean): void {
+  if (overlayGlassState() !== active) {
+    overlayGlassState.set(active);
+  }
+}
+
+/** Whether floating overlays (menus, popovers, selects, dialogs, sheets) should use Liquid Glass. */
+export function isOverlayGlassActive(): boolean {
+  return overlayGlassState();
+}
+
+const IS_MAC = platform.os === "macos";
+const MAC_MAJOR = IS_MAC ? parseInt(platform.version, 10) : 0;
+const IS_MAC_LIQUID_GLASS = IS_MAC && MAC_MAJOR >= 26;
+const IS_PRE_LIQUID_MAC = IS_MAC && MAC_MAJOR > 0 && MAC_MAJOR < 26;
+const IS_IOS_LIQUID_GLASS = platform.os === "ios" && parseFloat(platform.version) >= 26;
+const IS_IOS_LEGACY = platform.os === "ios" && !IS_IOS_LIQUID_GLASS;
+const IS_ANDROID_GLASS = platform.os === "android" && Number(platform.version) >= 33;
+const IS_OPAQUE_OVERLAY_OS =
+  platform.os === "linux" ||
+  platform.os === "windows" ||
+  (platform.os === "android" && !IS_ANDROID_GLASS);
+
+/** Soft single-layer lift plus top specular sheen tuned for floating glass surfaces. */
+export function glassOverlayShadow(kind: GlassOverlayKind = "menu"): BoxShadowLayer[] {
+  const dark = colorScheme() === "dark";
+  const isLarge = kind === "dialog" || kind === "sheet";
+  const dropColor = dark
+    ? isLarge
+      ? "rgba(0, 0, 0, 0.44)"
+      : "rgba(0, 0, 0, 0.34)"
+    : isLarge
+      ? "rgba(24, 30, 44, 0.18)"
+      : "rgba(24, 30, 44, 0.14)";
+  return [
+    {
+      x: 0,
+      y: isLarge ? 14 : 8,
+      blur: isLarge ? 36 : 22,
+      spread: 0,
+      color: dropColor,
+    },
+    { x: 0, y: 1, blur: 0, spread: 0, color: token("glass-specular"), inset: true },
+  ];
+}
+
+/** Cross-platform Liquid Glass surface style for menus, popovers, selects, dialogs, and sheets. */
+export function glassOverlayStyle(kind: GlassOverlayKind = "menu", extra?: ViewStyle): ViewStyle {
+  const isLarge = kind === "dialog" || kind === "sheet";
+  if (!isOverlayGlassActive() || IS_OPAQUE_OVERLAY_OS) {
+    return {
+      borderCurve: "continuous",
+      backgroundColor: token("popover"),
+      borderWidth: 0.5,
+      borderColor: token("border"),
+      boxShadow: glassOverlayShadow(kind),
+      ...extra,
+    };
+  }
+  if (IS_IOS_LIQUID_GLASS) {
+    return {
+      borderCurve: "continuous",
+      backgroundColor: "transparent",
+      borderWidth: 0,
+      boxShadow: "none",
+      glassEffect: "regular",
+      backdropFilter: "blur(20px)",
+      ...extra,
+    };
+  }
+  if (IS_MAC_LIQUID_GLASS) {
+    return {
+      borderCurve: "continuous",
+      glassEffect: "regular",
+      glassTintColor: token(isLarge ? "glass-dialog-tint" : "glass-menu-tint"),
+      backgroundColor: token(isLarge ? "glass-dialog-fill" : "glass-menu-fill"),
+      borderWidth: 0,
+      boxShadow: glassOverlayShadow(kind),
+      ...extra,
+    };
+  }
+  if (IS_PRE_LIQUID_MAC) {
+    if (isLarge) {
+      return {
+        borderCurve: "continuous",
+        backdropFilter: "blur(24px) saturate(1.6)",
+        backgroundColor: token("glass-overlay-fallback"),
+        borderWidth: 0.5,
+        borderColor: token("glass-edge"),
+        boxShadow: glassOverlayShadow(kind),
+        ...extra,
+      };
+    }
+    return {
+      borderCurve: "continuous",
+      backgroundColor: token("glass-overlay-fallback"),
+      borderWidth: 0.5,
+      borderColor: token("glass-edge"),
+      boxShadow: glassOverlayShadow(kind),
+      ...extra,
+    };
+  }
+  if (IS_IOS_LEGACY) {
+    return {
+      borderCurve: "continuous",
+      backdropFilter: "blur(20px)",
+      backgroundColor: token("glass-overlay-fallback"),
+      borderWidth: 0.5,
+      borderColor: token("glass-edge"),
+      boxShadow: glassOverlayShadow(kind),
+      ...extra,
+    };
+  }
+  if (IS_ANDROID_GLASS) {
+    return {
+      borderCurve: "continuous",
+      glassEffect: "regular",
+      glassTintColor: token(isLarge ? "glass-dialog-tint" : "glass-menu-tint"),
+      backdropFilter: "blur(24px)",
+      backgroundColor: token(isLarge ? "glass-dialog-fill" : "glass-menu-fill"),
+      borderWidth: 0.5,
+      borderColor: token("glass-edge"),
+      boxShadow: glassOverlayShadow(kind),
+      ...extra,
+    };
+  }
+  return {
+    borderCurve: "continuous",
+    backgroundColor: token("popover"),
+    borderWidth: 0.5,
+    borderColor: token("border"),
+    boxShadow: glassOverlayShadow(kind),
+    ...extra,
+  };
+}
+
+/**
+ * Behind-window menu material for macOS 14–15 only.
+ * Never returns a backdrop on macOS 26+, where `macos.backdrop` overrides `glassEffect`.
+ */
+export function glassPopupMacos(): MacOSProps | undefined {
+  if (!isOverlayGlassActive() || !IS_PRE_LIQUID_MAC) {
+    return undefined;
+  }
+  return {
+    backdrop: {
+      material: "menu",
+      blending: "behindWindow",
+      state: "active",
+    },
+  };
+}
+
+/** Composes width/extra classes with the unified Liquid Glass menu geometry and transition. */
+export function menuPopupClass(extra?: string): string {
+  return `${extra ? `${extra} ` : ""}${MENU_CLASS.popup} ${MOTION_CLASS.menuPopup}`;
+}
 
 /** Grounding drop shadow plus inner top-edge specular sheen for lifted active pills. */
 export function glassLiftedShadow(): BoxShadowLayer[] {

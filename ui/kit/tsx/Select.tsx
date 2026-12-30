@@ -1,9 +1,12 @@
 import { Icon } from "morino-ui-kit/native";
 import {
   GLASS_CLASS,
+  glassOverlayStyle,
+  glassPopupMacos,
   glassShadow,
   isTouchCompact,
   MENU_CLASS,
+  menuPopupClass,
   MOTION_CLASS,
   TYPE,
 } from "./tokens";
@@ -52,21 +55,23 @@ export function Select(props: {
       }}
       popupClass={
         isTouchCompact()
-          ? `w-full rounded-t-[24px] rounded-b-none border-t border-border/70 bg-popover pt-3 px-4 pb-5 shadow-xl ${MOTION_CLASS.selectPopup}`
-          : `${isPill() ? "min-w-[168px]" : "min-w-[180px]"} ${MENU_CLASS.popup} ${MOTION_CLASS.selectPopup}`
+          ? `w-full rounded-t-[24px] rounded-b-none pt-3 px-4 pb-5 ${MOTION_CLASS.selectPopup}`
+          : menuPopupClass(isPill() ? "min-w-[168px]" : "min-w-[180px]")
       }
+      popupStyle={glassOverlayStyle(isTouchCompact() ? "sheet" : "menu")}
+      popupMacos={isTouchCompact() ? undefined : glassPopupMacos()}
       popupStartingClass={MOTION_CLASS.selectStarting}
       popupEndingClass={MOTION_CLASS.selectEnding}
       searchClass={
         isTouchCompact()
-          ? "min-h-[44px] w-full rounded-[12px] border border-border/70 bg-inset px-3 mb-1 text-[16px] leading-[22px] text-foreground placeholder:text-muted-foreground outline-none focus:border-border/80 focus:bg-composer"
+          ? "min-h-[44px] w-full rounded-[12px] border-[0.5px] border-glass-edge bg-foreground/6 px-3 mb-1 text-[16px] leading-[22px] text-foreground placeholder:text-muted-foreground outline-none focus:border-border/80 focus:bg-foreground/9"
           : MENU_CLASS.search
       }
       listClass={isTouchCompact() ? "gap-[4px] max-h-[360px]" : `${MENU_CLASS.list} max-h-[260px]`}
       itemClass={
         isTouchCompact()
-          ? `group min-h-[44px] rounded-[12px] px-3 py-2.5 ${TYPE.mobileUi} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:text-foreground selected:font-medium`
-          : `group rounded-[8px] px-2.5 py-[6.5px] ${TYPE.pickerOption} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:text-foreground selected:font-medium`
+          ? `group min-h-[44px] rounded-[12px] px-3 py-2.5 ${TYPE.mobileUi} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/8 focus:bg-foreground/8 selected:bg-foreground/10 selected:text-foreground selected:font-medium`
+          : `group rounded-[8px] px-2.5 py-[6.5px] ${TYPE.pickerOption} text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/8 focus:bg-foreground/8 selected:bg-foreground/10 selected:text-foreground selected:font-medium`
       }
       renderItem={(item) => (
         <View class="flex-row items-center gap-2 w-full">

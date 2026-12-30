@@ -1,6 +1,7 @@
 import {
   GLASS_CLASS,
-  glassLiftedShadow,
+  glassOverlayStyle,
+  glassPopupMacos,
   glassShadow,
   Icon,
   isTouchCompact,
@@ -78,10 +79,11 @@ export function ContextMeter(props: {
         placement="top"
         align="end"
         offset={6}
-        popupClass={`w-[252px] rounded-[14px] border-[0.5px] border-glass-edge bg-popover p-3 ${MOTION_CLASS.menuPopup}`}
+        popupClass={`w-[252px] rounded-[14px] p-3 ${MOTION_CLASS.menuPopup}`}
         popupStartingClass={MOTION_CLASS.menuStartingUp}
         popupEndingClass={MOTION_CLASS.menuEndingUp}
-        popupStyle={{ boxShadow: glassLiftedShadow() }}
+        popupStyle={glassOverlayStyle("popover")}
+        popupMacos={glassPopupMacos()}
         trigger={
           <BaseButton
             testID="session-context-meter"

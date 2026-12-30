@@ -315,3 +315,136 @@ fn local_startup_answer_barrier_waits_for_queued_tokens_without_a_seeded_host() 
         nsh_core::Color::from(expected_accent.light)
     );
 }
+
+#[test]
+fn eager_tone_buttons_and_chips_stay_mounted_and_recolor_on_preset_and_intensity_changes() {
+    use std::cell::Cell;
+
+    use morino_domain::settings::appearance::ThemeIntensity;
+
+    use crate::{
+        badge::{self, BadgeTone},
+        button::{self, ButtonSize, ButtonTone},
+    };
+
+    thread_local! {
+        static MOUNTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[component]
+    fn EagerToneFixture() -> impl IntoElement {
+        let selected = signal(ThemePreset::Original);
+        let intensity = signal(ThemeIntensity::default());
+        install_preset_with_intensity(
+            computed(move || selected.get()),
+            computed(move || intensity.get()),
+        );
+        view()
+            .flex_col()
+            .child(dynamic(move || {
+                MOUNTS.with(|count| count.set(count.get() + 1));
+                untracked(|| {
+                    view()
+                        .child(
+                            button::labeled_button(
+                                ButtonTone::AccentSoft,
+                                ButtonSize::Medium,
+                                "refresh-cw",
+                            )
+                            .test_id("tone-button")
+                            .child(text("Retry")),
+                        )
+                        .child(
+                            badge::chip(BadgeTone::Accent)
+                                .test_id("tone-chip")
+                                .child(text("Tag")),
+                        )
+                })
+            }))
+            .child(
+                nsh_base::button()
+                    .test_id("pick-violet")
+                    .on_press(move || selected.set(ThemePreset::Violet)),
+            )
+            .child(
+                nsh_base::button()
+                    .test_id("pick-intensity-9")
+                    .on_press(move || intensity.set(ThemeIntensity::new(9).unwrap())),
+            )
+    }
+
+    MOUNTS.with(|count| count.set(0));
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(600.0), Points(400.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_appearance(nsh_core::platform::Appearance::Light);
+    core.set_tokens(tokens_for_preset_with_intensity(
+        Some(ThemePreset::Original),
+        ThemeIntensity::default(),
+    ));
+    core.mount_root(&Root::new::<EagerToneFixture>(|| ()));
+
+    let mut ids = HashMap::new();
+    let mut styles = HashMap::new();
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 ids: &mut HashMap<String, NodeId>,
+                 styles: &mut HashMap<NodeId, ViewStyle>| {
+        for _ in 0..4 {
+            core.run_component_tasks();
+            let Some(batch) = core.commit() else { continue };
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(test_id) = props.test_id {
+                            ids.insert(test_id.to_string(), id);
+                        }
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, *style);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+    drain(&mut core, &mut ids, &mut styles);
+    assert_eq!(MOUNTS.with(Cell::get), 1);
+
+    let button_id = ids["tone-button"];
+    let chip_id = ids["tone-chip"];
+    let initial_button_bg = styles[&button_id].background_color;
+    let initial_chip_bg = styles[&chip_id].background_color;
+
+    assert!(core.component_event(
+        ids["pick-violet"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    drain(&mut core, &mut ids, &mut styles);
+    assert_eq!(
+        MOUNTS.with(Cell::get),
+        1,
+        "preset change must not rerun dynamic around eager-toned controls"
+    );
+    assert_ne!(styles[&button_id].background_color, initial_button_bg);
+    assert_ne!(styles[&chip_id].background_color, initial_chip_bg);
+    let violet_button_bg = styles[&button_id].background_color;
+
+    assert!(core.component_event(
+        ids["pick-intensity-9"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    drain(&mut core, &mut ids, &mut styles);
+    assert_eq!(
+        MOUNTS.with(Cell::get),
+        1,
+        "intensity change must not rerun dynamic around eager-toned controls"
+    );
+    assert_eq!(
+        styles[&button_id].background_color, violet_button_bg,
+        "accent-soft tint tracks preset without remounting"
+    );
+}

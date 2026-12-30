@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use morino_domain::settings::appearance::ThemePreset;
+use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
 use nsh_base::{ButtonElement, MenuItemElement, SelectElement, SelectEntry, Theme};
 
 use crate::{
@@ -39,16 +39,19 @@ use nsh_core::{
     element::{ImageSrc, Svg, Tokens, linked_signal, svg},
     prelude::*,
 };
-pub use preset::{RoleColor, install_preset};
+pub use preset::{RoleColor, install_preset, install_preset_with_intensity};
+pub use crate::occlusion::popover as animated_popover;
 pub use progress::progress_ring;
 pub use resize_edge::canvas_resize_edge;
 pub use surfaces::{
-    appkit_shell_fill, canvas_opacity, canvas_shadows, canvas_shadows_for, composer_shadows,
-    composer_shadows_for, current_canvas_opacity, drag_ghost_shadows, drag_ghost_shadows_for,
-    glass_lifted_shadows, glass_lifted_shadows_for, glass_pill_shadows, glass_pill_shadows_for,
-    install_canvas_opacity, install_surface_mode, popover_shadows, popover_shadows_for,
-    selected_row_shadows, selected_row_shadows_for, shell_sky_bottom, shell_sky_top, surface_edge,
-    surface_fill, vibrancy_active,
+    GLASS_OVERLAY_TOKENS, GlassOverlayToken, appkit_shell_fill, canvas_opacity, canvas_shadows,
+    canvas_shadows_for, composer_shadows, composer_shadows_for, current_canvas_opacity,
+    drag_ghost_shadows, drag_ghost_shadows_for, glass_dialog_fill_or_solid, glass_lifted_shadows,
+    glass_lifted_shadows_for, glass_menu_fill_or_solid, glass_overlay_adaptive,
+    glass_overlay_adaptive_with_intensity, glass_overlay_color, glass_overlay_tint, glass_pill_shadows, glass_pill_shadows_for,
+    glass_popover_shadows, glass_popover_shadows_for, install_canvas_opacity, install_surface_mode,
+    mix_rgb, popover_shadows, popover_shadows_for, selected_row_shadows, selected_row_shadows_for,
+    shell_sky_bottom, shell_sky_top, surface_edge, surface_fill, vibrancy_active,
 };
 
 pub use crate::design::{
@@ -456,9 +459,19 @@ const GIT_THEME_TOKENS: [(&str, u32, u32); 11] = [
 ];
 
 pub fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
+    tokens_for_preset_with_intensity(preset, ThemeIntensity::default())
+}
+
+pub fn tokens_for_preset_with_intensity(
+    preset: Option<ThemePreset>,
+    intensity: ThemeIntensity,
+) -> Tokens {
     let mut theme = Theme::default();
     for (name, role) in THEME_COLOR_TOKENS {
-        theme.set_color(name, preset::adaptive(role, preset, 1.0));
+        theme.set_color(
+            name,
+            preset::adaptive_with_intensity(role, preset, intensity, 1.0),
+        );
     }
     for (name, l_rgb, l_alpha, d_rgb, d_alpha) in GLASS_THEME_TOKENS {
         theme.set_color(
@@ -467,6 +480,12 @@ pub fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
                 nsh_core::color::rgb(l_rgb).to_hsla().alpha(l_alpha),
                 nsh_core::color::rgb(d_rgb).to_hsla().alpha(d_alpha),
             ),
+        );
+    }
+    for (name, kind) in GLASS_OVERLAY_TOKENS {
+        theme.set_color(
+            name,
+            glass_overlay_adaptive_with_intensity(kind, preset, intensity),
         );
     }
     for (name, l_rgb, d_rgb) in GIT_THEME_TOKENS {
@@ -485,11 +504,19 @@ pub fn tokens_for_preset(preset: Option<ThemePreset>) -> Tokens {
 /// CSS color values for every semantic theme token, in NSH's `#rrggbbaa` form.
 /// Light and dark are rendered from the same Rust palette the Rust host uses.
 pub fn theme_css_vars(preset: Option<ThemePreset>) -> Vec<(&'static str, String, String)> {
-    let tokens = tokens_for_preset(preset);
+    theme_css_vars_with_intensity(preset, ThemeIntensity::default())
+}
+
+pub fn theme_css_vars_with_intensity(
+    preset: Option<ThemePreset>,
+    intensity: ThemeIntensity,
+) -> Vec<(&'static str, String, String)> {
+    let tokens = tokens_for_preset_with_intensity(preset, intensity);
     THEME_COLOR_TOKENS
         .iter()
         .map(|(name, _)| *name)
         .chain(GLASS_THEME_TOKENS.iter().map(|(name, _, _, _, _)| *name))
+        .chain(GLASS_OVERLAY_TOKENS.iter().map(|(name, _)| *name))
         .chain(GIT_THEME_TOKENS.iter().map(|(name, _, _)| *name))
         .filter_map(|name| {
             tokens
@@ -698,13 +725,27 @@ pub trait ModernStyled: Styled + Sized {
             .p(px(dimension::COMPOSER_POPUP_INSET))
     }
 
-    /// A floating surface; translucency follows the window, elevation does not.
+    /// A floating surface; uses Liquid Glass when vibrancy is active and crisp
+    /// opaque popover fill in Solid / Reduce Transparency mode.
     fn modern_popover(self) -> Self {
-        self.bg(surface_fill(SurfaceRole::Popover))
+        let vibrant = vibrancy_active();
+        let vibrant_shadow = vibrant.clone();
+        self.bg(glass_menu_fill_or_solid())
             .text_color(color(ColorRole::Text))
             .adaptive_rounded(shape::CARD, shape::MOBILE_CARD)
+            .border_curve(BorderCurve::Continuous)
             .shadow(popover_shadows())
             .style_when(dark, |s| s.shadow(popover_shadows_for(true)))
+            .style_when(vibrant, |s| {
+                s.glass_effect(nsh_core::GlassEffect::Regular)
+                    .glass_tint_color(glass_overlay_tint(GlassOverlayToken::MenuTint))
+                    .backdrop_blur(px(24.0))
+                    .shadow(glass_popover_shadows())
+            })
+            .style_when(
+                move || vibrant_shadow() && dark(),
+                |s| s.shadow(glass_popover_shadows_for(true)),
+            )
     }
     /// An inset surface inside a pane (code, tool payloads, fields).
     fn modern_inset(self) -> Self {
@@ -1043,11 +1084,16 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
         .offset(px(6.0))
         .backdrop_style(|s| s.bg(modal_scrim()))
         .popup_style(move |s| {
+            let vibrant = vibrancy_active();
+            let solid = {
+                let vibrant = vibrant.clone();
+                move || !vibrant()
+            };
             if is_sheet_menu() {
                 return s
                     .w_full()
                     .min_w(px(0.0))
-                    .bg(surface_fill(SurfaceRole::Modal))
+                    .bg(glass_dialog_fill_or_solid())
                     .text_color(color(ColorRole::Text))
                     .shadow(popover_shadows_for(dark()))
                     .rounded_t(px(shape::MOBILE_SHEET))
@@ -1056,12 +1102,21 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
                     .pt(px(space::MOBILE_SECTION_GAP))
                     .px(px(space::MOBILE_PAGE_X))
                     .pb_safe_area_plus(px(space::LG))
-                    .gap(px(space::MOBILE_LIST_GAP));
+                    .gap(px(space::MOBILE_LIST_GAP))
+                    .style_when(vibrant, |s| {
+                        s.glass_effect(nsh_core::GlassEffect::Regular)
+                            .glass_tint_color(glass_overlay_tint(GlassOverlayToken::DialogTint))
+                            .backdrop_blur(px(24.0))
+                            .shadow(glass_popover_shadows_for(dark()))
+                    });
             }
             s.modern_menu_card()
                 .rounded(px(14.0))
-                .border(px(0.5))
-                .border_color(surface_border())
+                .border_curve(BorderCurve::Continuous)
+                .border(px(0.0))
+                .style_when(solid, |s| {
+                    s.border(px(0.5)).border_color(surface_border())
+                })
                 .w(px(popup_width))
                 .max_w(percentage(0.9))
                 .p(px(6.0))

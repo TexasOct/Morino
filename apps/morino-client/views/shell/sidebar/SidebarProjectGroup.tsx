@@ -1,4 +1,4 @@
-import { ActionSheet, Icon, ICON_SIZE, ListRow, MOTION_CLASS, TYPE } from "@morino/kit";
+import { ActionSheet, glassOverlayStyle, glassPopupMacos, Icon, ICON_SIZE, ListRow, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
 import { reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type ProjectSummary } from "morino-client/native";
@@ -37,7 +37,7 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-new-workspace"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "create-workspace", projectId: project().id, title: "" })}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="plus" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-new-workspace")}</Text>
@@ -46,7 +46,7 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-rename"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "rename-project", projectId: project().id, title: project().title })}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="pencil" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-rename-project")}</Text>
@@ -55,7 +55,7 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-remove"
         disabled={isSurfaceBlocked() || !hostOnline()}
         onSelect={() => openProjectActionDialog({ kind: "remove-project", projectId: project().id, title: project().title })}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="trash" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-remove-project")}</Text>
@@ -65,7 +65,7 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
         testID="sidebar-project-copy-path"
         disabled={isSurfaceBlocked()}
         onSelect={() => MorinoRuntime.copyText(projectPath(project()))}
-        class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+        class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="copy" size={14} tintColor={token("icon")} />
         <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("common-copy-path")}</Text>
@@ -75,7 +75,7 @@ function ProjectRowMenuItems(props: { project: () => ProjectSummary }) {
           testID="sidebar-project-reveal"
           disabled={isSurfaceBlocked()}
           onSelect={() => MorinoRuntime.revealInFinder(projectPath(project()))}
-          class="flex-row items-center gap-2 rounded-[7px] px-2.5 py-[6px] hover:bg-foreground/6 focus:bg-foreground/6"
+          class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
         >
           <Icon name="folder-open" size={14} tintColor={token("icon")} />
           <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu")}>{t("navigator-open-project-folder")}</Text>
@@ -181,7 +181,9 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
             <ContextMenu
               disabled={isSurfaceBlocked()}
               trigger={renderHeaderButton()}
-              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+              popupClass={menuPopupClass("min-w-[176px]")}
+              popupStyle={glassOverlayStyle("menu")}
+              popupMacos={glassPopupMacos()}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
@@ -239,7 +241,9 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
                   <Icon name="dots" size={12} tintColor={token("icon")} />
                 </View>
               }
-              popupClass={`min-w-[176px] rounded-[12px] border border-border/70 bg-popover p-[5px] gap-[2px] shadow-lg ${MOTION_CLASS.menuPopup}`}
+              popupClass={menuPopupClass("min-w-[176px]")}
+              popupStyle={glassOverlayStyle("menu")}
+              popupMacos={glassPopupMacos()}
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >

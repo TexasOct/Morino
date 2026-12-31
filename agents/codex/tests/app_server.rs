@@ -715,19 +715,38 @@ fn subagents_observation_refresh_inspect_and_disconnect_verified_by_formal_oracl
     host.send(&session, prompt()).unwrap();
     let events = wait(&mut host, &wake, settled);
     let mut last_snapshot = None;
+    let mut liveness_events = Vec::new();
     for env in &events {
-        if let AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) =
-            &env.kind
-        {
-            oracle.record_observation(obs).unwrap();
-            if let ObservationEvent::Snapshot(Some(snap)) = obs {
-                last_snapshot = Some(snap.clone());
+        match &env.kind {
+            AgentEvent::Session(SessionEvent::Subagents(SubagentEvent::Observation(obs))) => {
+                oracle.record_observation(obs).unwrap();
+                if let ObservationEvent::Snapshot(Some(snap)) = obs {
+                    last_snapshot = Some(snap.clone());
+                }
             }
+            AgentEvent::Session(SessionEvent::SessionLiveness(liveness)) => {
+                liveness_events.push(*liveness);
+            }
+            _ => {}
         }
     }
     let snap = last_snapshot.expect("expected live codex subagent snapshot");
     assert_eq!(snap.roots.len(), 1);
     assert_eq!(snap.roots[0].identity.run_id, "sub-thread-1");
+    assert_eq!(
+        liveness_events,
+        vec![
+            morino_domain::session::subagents::SessionLiveness {
+                active: true,
+                subagents_registered: true,
+            },
+            morino_domain::session::subagents::SessionLiveness {
+                active: false,
+                subagents_registered: true,
+            },
+        ],
+        "expected Codex subagent active/idle SessionLiveness transitions"
+    );
 
     let refresh_receipt = host.subagents().unwrap().refresh(&session);
     oracle

@@ -445,7 +445,6 @@ impl ConversationState {
             self.session_liveness,
             self.subagent_status_uncertain,
             self.subagents.as_ref(),
-            &self.subagent_observation,
         )
     }
 
@@ -458,7 +457,6 @@ impl ConversationState {
     pub fn requires_close_confirmation(&self) -> bool {
         self.session_liveness
             .is_some_and(|liveness| liveness.active)
-            || read::has_active_observed_subagents(&self.subagent_observation)
             || self
                 .subagents
                 .as_ref()

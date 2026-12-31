@@ -157,7 +157,7 @@ fn a_malformed_status_keeps_unknown_work_live_until_it_is_reconciled() {
 }
 
 #[test]
-fn active_observed_subagents_retain_parent_until_completed_or_disconnected() {
+fn observed_subagents_require_explicit_liveness_to_retain_parent() {
     use crate::session::projection::ConversationSnapshot;
 
     let mut state = ConversationState::default();
@@ -185,52 +185,24 @@ fn active_observed_subagents_retain_parent_until_completed_or_disconnected() {
     }))
     .unwrap();
     state.apply(SessionEvent::Subagents(SubagentEvent::Observation(
-        observation::ObservationEvent::Snapshot(Some(Box::new(active_obs.clone()))),
-    )));
-    assert!(state.has_retained_extension_work());
-    assert!(state.requires_close_confirmation());
-    assert!(ConversationSnapshot::from(&state).has_retained_extension_work());
-
-    let mut completed_obs = active_obs;
-    completed_obs.revision = 2;
-    completed_obs.active_executions = 0;
-    completed_obs.roots[0].state = SubagentState::Complete;
-    state.apply(SessionEvent::Subagents(SubagentEvent::Observation(
-        observation::ObservationEvent::Snapshot(Some(Box::new(completed_obs))),
+        observation::ObservationEvent::Snapshot(Some(Box::new(active_obs))),
     )));
     assert!(!state.has_retained_extension_work());
     assert!(!state.requires_close_confirmation());
     assert!(!ConversationSnapshot::from(&state).has_retained_extension_work());
 
-    let mut active_again: observation::ObservationSnapshot = serde_json::from_value(json!({
-        "kind": observation::OBSERVATION_KIND,
-        "version": 1,
-        "ownerSessionUuid": "owner",
-        "epoch": "codex:owner:1",
-        "revision": 3,
-        "coverage": { "complete": true, "modes": [], "limitations": [] },
-        "roots": [{
-            "identity": {
-                "ownerSessionUuid": "owner",
-                "providerId": "codex",
-                "runId": "child-2",
-                "nodeId": "child-2"
-            },
-            "kind": "agent",
-            "label": "Godel",
-            "state": "running",
-            "children": []
-        }],
-        "activeExecutions": 1,
-        "omitted": { "roots": 0, "nodes": 0, "history": 0 }
-    }))
-    .unwrap();
-    active_again.revision = 3;
-    state.apply(SessionEvent::Subagents(SubagentEvent::Observation(
-        observation::ObservationEvent::Snapshot(Some(Box::new(active_again))),
-    )));
+    state.apply(SessionEvent::SessionLiveness(SessionLiveness {
+        active: true,
+        subagents_registered: true,
+    }));
     assert!(state.has_retained_extension_work());
-    state.subagent_observation.disconnect();
+    assert!(state.requires_close_confirmation());
+    assert!(ConversationSnapshot::from(&state).has_retained_extension_work());
+
+    state.apply(SessionEvent::SessionLiveness(SessionLiveness {
+        active: false,
+        subagents_registered: true,
+    }));
     assert!(!state.has_retained_extension_work());
     assert!(!state.requires_close_confirmation());
     assert!(!ConversationSnapshot::from(&state).has_retained_extension_work());

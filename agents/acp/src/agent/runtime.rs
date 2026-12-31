@@ -123,6 +123,7 @@ struct Run {
     published_queue_state: Option<QueueState>,
     subagent_revision: u64,
     subagent_observed: bool,
+    subagent_liveness_active: Option<bool>,
     subagent_flush_scheduled: Arc<AtomicBool>,
     product_key: String,
 }
@@ -216,11 +217,25 @@ impl Run {
                 freshness,
             );
         if let Some(snapshot) = snapshot {
+            let active =
+                freshness != ObservationFreshness::Disconnected && snapshot.active_executions > 0;
             self.subagent_revision = next_rev;
             self.subagent_observed = true;
             if self.queue.len() + 2 <= CAPACITY {
                 self.emit(AgentEvent::Session(SessionEvent::Subagents(
                     SubagentEvent::Observation(ObservationEvent::Snapshot(Some(snapshot))),
+                )));
+            }
+            if self.subagent_liveness_active != Some(active)
+                && (active || self.subagent_liveness_active.is_some())
+                && self.queue.len() + 2 <= CAPACITY
+            {
+                self.subagent_liveness_active = Some(active);
+                self.emit(AgentEvent::Session(SessionEvent::SessionLiveness(
+                    morino_domain::session::subagents::SessionLiveness {
+                        active,
+                        subagents_registered: true,
+                    },
                 )));
             }
         }
@@ -1493,6 +1508,7 @@ impl SessionHost {
             published_queue_state: None,
             subagent_revision: 0,
             subagent_observed: false,
+            subagent_liveness_active: None,
             subagent_flush_scheduled: Arc::new(AtomicBool::new(false)),
             product_key: self.catalog.product_key().to_owned(),
         };

@@ -256,6 +256,17 @@ fn prepare_shutdown(
             ));
         }
     }
+    if worker.subagent_liveness_active == Some(true) {
+        worker.subagent_liveness_active = Some(false);
+        let _ = worker.emitter.event(AgentEvent::Session(
+            SessionEvent::SessionLiveness(
+                morino_domain::session::subagents::SessionLiveness {
+                    active: false,
+                    subagents_registered: true,
+                },
+            ),
+        ));
+    }
     worker.pending.clear();
     worker.pending_subagent_refresh.clear();
     worker.pending_subagent_inspect.clear();
@@ -662,6 +673,7 @@ pub(super) fn spawn(
         catalog_pending: HashMap::new(),
         subagents: crate::subagents::Tracker::default(),
         subagent_revision: 0,
+        subagent_liveness_active: None,
         pending_subagent_refresh: HashMap::new(),
         pending_subagent_inspect: HashMap::new(),
         replies: receive_replies,
@@ -797,6 +809,7 @@ struct Worker {
     catalog_pending: HashMap<String, (Instant, mpsc::SyncSender<Result<Value, String>>)>,
     subagents: crate::subagents::Tracker,
     subagent_revision: u64,
+    subagent_liveness_active: Option<bool>,
     pending_subagent_refresh: HashMap<String, (Instant, Completion)>,
     pending_subagent_inspect: HashMap<
         String,
@@ -2234,6 +2247,9 @@ impl Worker {
         let next_rev = self.subagent_revision.saturating_add(1);
         let epoch = crate::subagents::epoch(&owner, self.emitter.generation());
         if let Some(snapshot) = self.subagents.snapshot(&owner, &epoch, next_rev, freshness) {
+            let active = freshness
+                != morino_domain::session::subagents::observation::ObservationFreshness::Disconnected
+                && snapshot.active_executions > 0;
             self.subagent_revision = next_rev;
             let _ = self.emitter.event(AgentEvent::Session(
                 SessionEvent::Subagents(
@@ -2244,6 +2260,19 @@ impl Worker {
                     ),
                 ),
             ));
+            if self.subagent_liveness_active != Some(active)
+                && (active || self.subagent_liveness_active.is_some())
+            {
+                self.subagent_liveness_active = Some(active);
+                let _ = self.emitter.event(AgentEvent::Session(
+                    SessionEvent::SessionLiveness(
+                        morino_domain::session::subagents::SessionLiveness {
+                            active,
+                            subagents_registered: true,
+                        },
+                    ),
+                ));
+            }
         }
     }
     fn expire_subagent_requests(&mut self, now: Instant) {

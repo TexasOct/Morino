@@ -81,6 +81,7 @@ pub enum ColorRole {
     OnAccent,
     Selection,
     SelectionBorder,
+    TextSelection,
     Focus,
     Success,
     SuccessSurface,
@@ -147,6 +148,7 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::OnAccent => (0xffffff, 0x0f1f2b),
         ColorRole::Selection => (0xe2eff9, 0x2a4559),
         ColorRole::SelectionBorder => (0x94c2e0, 0x4b7491),
+        ColorRole::TextSelection => (0x2f7cf6, 0x5ea2ff),
         ColorRole::Focus => (0x096a9b, 0x56aaff),
         ColorRole::Success => (0x1a7f49, 0x45c985),
         ColorRole::SuccessSurface => (0xe3f3ea, 0x1e3a2f),
@@ -200,6 +202,7 @@ pub const fn opacity(role: ColorRole) -> [f32; 2] {
         ColorRole::UserMessageBorder => [0.08, 0.12],
         ColorRole::SecondaryControl => [1.0, 0.90],
         ColorRole::AttachmentRemove => [0.84, 0.84],
+        ColorRole::TextSelection => [0.18, 0.26],
         _ => [1.0, 1.0],
     }
 }

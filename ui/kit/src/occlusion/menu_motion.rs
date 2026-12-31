@@ -36,6 +36,7 @@ pub(super) fn menu(position: impl Fn(&MenuEvent) + 'static) -> MenuElement {
         .offset(Points(space::XS))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_class(ENTER)
+        .popup_macos(crate::style::macos_popup_backdrop)
         .popup_starting_class(START)
         .popup_starting_style(move |s| hidden(s, side))
         .popup_ending_class(EXIT)
@@ -55,6 +56,7 @@ pub fn context_menu(position: impl Fn(&ContextMenuEvents) + 'static) -> ContextM
         .offset(Points(2.0))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_class(ENTER)
+        .popup_macos(crate::style::macos_popup_backdrop)
         .popup_starting_class(START)
         .popup_starting_style(move |s| hidden(s, side))
         .popup_ending_class(EXIT)
@@ -75,6 +77,7 @@ pub fn popover() -> PopoverElement {
         .offset(Points(space::XS))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_class(ENTER)
+        .popup_macos(crate::style::macos_popup_backdrop)
         .popup_starting_class(START)
         .popup_starting_style(move |s| hidden(s, side))
         .popup_ending_class(EXIT)
@@ -92,6 +95,7 @@ pub fn popover() -> PopoverElement {
 pub(crate) fn animated_select() -> SelectElement {
     nsh_base::select()
         .popup_class("transition-opacity duration-150 ease-out")
+        .popup_macos(crate::style::macos_popup_backdrop)
         .popup_starting_class("opacity-0 transition-none")
         .popup_ending_class("opacity-0 duration-100 ease-in")
 }

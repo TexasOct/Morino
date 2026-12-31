@@ -1,7 +1,19 @@
-import { Icon, isTouchCompact, MOTION_CLASS, scaleUiFont, Spinner, TYPE } from "@morino/kit";
+import {
+  Icon,
+  isTouchCompact,
+  MOTION_CLASS,
+  scaleUiFont,
+  scaleUiRole,
+  Spinner,
+  TYPE,
+  unifiedUiFontScale,
+  unifiedUiFontStack,
+  type IconName,
+} from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
+import { SmoothText } from "morino-ui-text/native";
 import { cleanup, effect, reduceMotion, Scroll, signal, Text, token, untracked, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Button as BaseButton, Tooltip } from "nsh/base";
 import { trSession } from "../state/i18n";
 import {
   dispatchSessionCommand,
@@ -23,9 +35,107 @@ import { SectionView, UserAttachmentStrip } from "./SectionView";
 import {
   MESSAGE_STYLE,
   MOBILE_STREAM_TYPO,
-  mobilePillHitSlop,
+  mobileIconHitSlop,
   mobileTouchRowMinHeight,
 } from "./styles";
+
+/** Animated icon-only action button for failed/unknown user message delivery controls. */
+function DeliveryIconButton(props: {
+  testID: string;
+  icon: IconName;
+  label: string;
+  tone: "primary" | "neutral" | "danger";
+  spinOnPress?: boolean;
+  onPress: () => void;
+}) {
+  const spinTurns = signal(0);
+  const hovered = signal(false);
+
+  const toneButtonClass = () => {
+    switch (props.tone) {
+      case "primary":
+        return "bg-primary/10 hover:bg-primary/18 active:bg-primary/26";
+      case "danger":
+        return "hover:bg-destructive/12 active:bg-destructive/20";
+      default:
+        return "hover:bg-foreground/8 active:bg-foreground/14";
+    }
+  };
+
+  const iconTint = () => {
+    switch (props.tone) {
+      case "primary":
+        return token("primary");
+      case "danger":
+        return token("destructive");
+      default:
+        return token("icon-active");
+    }
+  };
+
+  const iconOpacityClass = () => {
+    if (props.tone === "primary") return "opacity-100";
+    if (isTouchCompact()) return props.tone === "danger" ? "opacity-85" : "opacity-90";
+    return `${
+      props.tone === "danger" ? "opacity-70" : "opacity-75"
+    } group-hover/delivery-btn:opacity-100 group-focus-visible/delivery-btn:opacity-100 transition-opacity duration-[130ms] ease-out motion-reduce:transition-none`;
+  };
+
+  const handlePress = () => {
+    if (props.spinOnPress && !reduceMotion()) {
+      spinTurns.update((n) => n + 1);
+    }
+    props.onPress();
+  };
+
+  return (
+    <BaseButton
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      hitSlop={mobileIconHitSlop(36)}
+      tooltip={
+        isTouchCompact() ? undefined : (
+          <Tooltip
+            class="rounded-[10px] border border-border/70 bg-popover px-2 py-1 shadow-md"
+            startingClass="opacity-0 transition-none"
+            endingClass="opacity-0 duration-100 ease-in"
+          >
+            <Text class={`${TYPE.secondary} text-popover-foreground`} style={scaleUiRole("secondary")}>
+              {props.label}
+            </Text>
+          </Tooltip>
+        )
+      }
+      onMouseEnter={props.spinOnPress ? () => hovered.set(true) : undefined}
+      onMouseLeave={props.spinOnPress ? () => hovered.set(false) : undefined}
+      onPress={handlePress}
+      class={`group/delivery-btn flex-none items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring transition-[background-color,transform,opacity] duration-[150ms] ease-out hover:scale-[1.06] active:scale-[0.92] motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100 ${toneButtonClass()} ${
+        isTouchCompact() ? "w-[36px] h-[36px]" : "w-[26px] h-[26px]"
+      }`}
+    >
+      <View
+        class="items-center justify-center"
+        style={
+          props.spinOnPress && !reduceMotion()
+            ? {
+                transform: [{ rotate: `${spinTurns() * 360 + (hovered() ? 35 : 0)}deg` }],
+                transitionProperty: "transform",
+                transitionDuration: hovered() && spinTurns() === 0 ? "180ms" : "320ms",
+                transitionTimingFunction: "ease-out",
+              }
+            : undefined
+        }
+      >
+        <Icon
+          name={props.icon}
+          size={isTouchCompact() ? 16 : 13}
+          tintColor={iconTint()}
+          class={iconOpacityClass()}
+        />
+      </View>
+    </BaseButton>
+  );
+}
 
 /** Right-aligned user prompt bubble with optional attachments, optimistic delivery state, and actions. */
 export function UserMessageRow(props: {
@@ -186,26 +296,24 @@ export function UserMessageRow(props: {
         measured.set({ id, sig, height });
       }}
     >
-      <View selectable class="min-w-0 max-w-full flex-col gap-2">
-        <Each of={textSections()} key={(s) => s.key}>
-          {(s) => (
-            <Text
-              class={
-                isTouchCompact()
-                  ? "min-w-0 max-w-full text-[14px] leading-[20px] text-foreground"
-                  : "min-w-0 max-w-full text-[13.5px] leading-[21.6px] text-foreground"
-              }
-              style={scaleUiFont(
-                isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.size : 13.5,
-                isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.lineHeight : 21.6,
-                { fontWeight: 480 },
-              )}
-            >
-              {s().text}
-            </Text>
-          )}
-        </Each>
-      </View>
+      <SmoothText
+        text={textSections().map((s) => s.text).join("\n\n")}
+        textClass={
+          isTouchCompact()
+            ? "min-w-0 max-w-full text-[14px] leading-[20px] text-foreground"
+            : "min-w-0 max-w-full text-[13.5px] leading-[21.6px] text-foreground"
+        }
+        fontSize={
+          (isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.size : 13.5) *
+          unifiedUiFontScale()
+        }
+        lineHeight={
+          (isTouchCompact() ? MOBILE_STREAM_TYPO.userBubble.lineHeight : 21.6) *
+          unifiedUiFontScale()
+        }
+        fontFamily={unifiedUiFontStack()}
+        fontWeight={480}
+      />
     </View>
   );
 
@@ -299,107 +407,62 @@ export function UserMessageRow(props: {
       <If when={isFailed() || isUnknown()}>
         <View
           testID={`session-user-delivery-${props.row().id}`}
-          class="flex-row flex-wrap items-center justify-end gap-2 pt-0.5"
+          class="flex-row items-center justify-end gap-1.5 pt-0.5"
         >
-          <View class="flex-row items-center gap-1">
+          <View class="flex-row items-center gap-1 min-w-0">
             <Icon
               name="alert-circle"
-              size={14}
+              size={isTouchCompact() ? 14 : 13}
               tintColor={token(isFailed() ? "status-error" : "status-warning")}
             />
             <Text
-              class={`${TYPE.secondary} ${isFailed() ? "text-status-error" : "text-status-warning"}`}
+              testID={`session-user-delivery-label-${props.row().id}`}
+              class={`${TYPE.secondary} truncate ${isFailed() ? "text-status-error" : "text-status-warning"}`}
+              style={{ numberOfLines: 1 }}
             >
-              {props.row().deliveryError ||
-                trSession(
-                  isFailed() ? "session-message-failed" : "session-message-unknown-outcome",
-                  undefined,
-                  props.host,
-                )}
+              {trSession(
+                isFailed() ? "session-message-failed" : "session-message-unknown-outcome",
+                undefined,
+                props.host,
+              )}
             </Text>
           </View>
-          <View class={`flex-row items-center ${isTouchCompact() ? "gap-2" : "gap-1.5"}`}>
+          <View class={`flex-row items-center flex-none ${isTouchCompact() ? "gap-1.5" : "gap-1"}`}>
             <If when={isFailed() && Boolean(clientMessageId())}>
-              <BaseButton
+              <DeliveryIconButton
                 testID={`session-local-retry-${props.row().id}`}
-                hitSlop={mobilePillHitSlop(36)}
-                accessibilityLabel={trSession("session-message-retry", undefined, props.host)}
+                icon="refresh-cw"
+                tone="primary"
+                spinOnPress
+                label={trSession("session-message-retry", undefined, props.host)}
                 onPress={retryAction}
-                class={`items-center justify-center bg-primary/14 hover:bg-primary/20 active:bg-primary/25 ${
-                  isTouchCompact()
-                    ? "min-h-[36px] rounded-[10px] px-3.5"
-                    : "h-[26px] rounded-[8px] px-2.5"
-                } ${MOTION_CLASS.button}`}
-              >
-                <Text
-                  class={`${
-                    isTouchCompact() ? "text-[13.5px] leading-[18px]" : TYPE.secondary
-                  } font-medium text-primary`}
-                >
-                  {trSession("session-message-retry", undefined, props.host)}
-                </Text>
-              </BaseButton>
-              <BaseButton
+              />
+              <DeliveryIconButton
                 testID={`session-local-edit-${props.row().id}`}
-                hitSlop={mobilePillHitSlop(36)}
-                accessibilityLabel={trSession("session-message-edit", undefined, props.host)}
+                icon="pencil"
+                tone="neutral"
+                label={trSession("session-message-edit", undefined, props.host)}
                 onPress={editAction}
-                class={`items-center justify-center bg-foreground/7 hover:bg-foreground/12 active:bg-foreground/16 ${
-                  isTouchCompact()
-                    ? "min-h-[36px] rounded-[10px] px-3.5"
-                    : "h-[26px] rounded-[8px] px-2.5"
-                } ${MOTION_CLASS.button}`}
-              >
-                <Text
-                  class={`${
-                    isTouchCompact() ? "text-[13.5px] leading-[18px]" : TYPE.secondary
-                  } font-medium text-foreground`}
-                >
-                  {trSession("session-message-edit", undefined, props.host)}
-                </Text>
-              </BaseButton>
+              />
             </If>
             <If when={isUnknown() && Boolean(clientMessageId())}>
-              <BaseButton
+              <DeliveryIconButton
                 testID={`session-local-resend-${props.row().id}`}
-                hitSlop={mobilePillHitSlop(36)}
-                accessibilityLabel={trSession("session-message-resend", undefined, props.host)}
+                icon="refresh-cw"
+                tone="primary"
+                spinOnPress
+                label={trSession("session-message-resend", undefined, props.host)}
                 onPress={retryAction}
-                class={`items-center justify-center bg-primary/14 hover:bg-primary/20 active:bg-primary/25 ${
-                  isTouchCompact()
-                    ? "min-h-[36px] rounded-[10px] px-3.5"
-                    : "h-[26px] rounded-[8px] px-2.5"
-                } ${MOTION_CLASS.button}`}
-              >
-                <Text
-                  class={`${
-                    isTouchCompact() ? "text-[13.5px] leading-[18px]" : TYPE.secondary
-                  } font-medium text-primary`}
-                >
-                  {trSession("session-message-resend", undefined, props.host)}
-                </Text>
-              </BaseButton>
+              />
             </If>
             <If when={Boolean(clientMessageId())}>
-              <BaseButton
+              <DeliveryIconButton
                 testID={`session-local-dismiss-${props.row().id}`}
-                hitSlop={mobilePillHitSlop(36)}
-                accessibilityLabel={trSession("session-message-dismiss", undefined, props.host)}
+                icon="trash"
+                tone="danger"
+                label={trSession("session-message-dismiss", undefined, props.host)}
                 onPress={dismissAction}
-                class={`items-center justify-center hover:bg-foreground/8 active:bg-foreground/12 ${
-                  isTouchCompact()
-                    ? "min-h-[36px] rounded-[10px] px-3.5"
-                    : "h-[26px] rounded-[8px] px-2.5"
-                } ${MOTION_CLASS.button}`}
-              >
-                <Text
-                  class={`${
-                    isTouchCompact() ? "text-[13.5px] leading-[18px]" : TYPE.secondary
-                  } text-muted-foreground`}
-                >
-                  {trSession("session-message-dismiss", undefined, props.host)}
-                </Text>
-              </BaseButton>
+              />
             </If>
           </View>
         </View>

@@ -1,6 +1,6 @@
 import { TYPE } from "@morino/kit";
 import type { PanelInstance } from "@morino/sdk";
-import { GLASS_CLASS, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, LAYOUT, MenuGlassPrimer, menuPopupClass, MOTION_CLASS, Icon, StatusDot, type IconName, type StatusTone } from "@morino/kit";
+import { GLASS_CLASS, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, LAYOUT, menuPopupClass, MOTION_CLASS, Icon, StatusDot, type IconName, type StatusTone } from "@morino/kit";
 import type { JSX } from "nsh";
 import { computed, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
@@ -97,7 +97,6 @@ function TabContextMenu(props: { panelId: string; split: boolean; children?: JSX
       popupStartingClass={MOTION_CLASS.menuStartingDown}
       popupEndingClass={MOTION_CLASS.menuEndingDown}
     >
-      <MenuGlassPrimer />
       <MenuItem
         testID={`top-tab-menu-close-${props.panelId}`}
         disabled={isSurfaceBlocked()}
@@ -415,7 +414,6 @@ function SplitGroupStage(props: { spec: () => TopStageSpec }) {
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
-        <MenuGlassPrimer />
         <MenuItem
           testID="group-menu-flip"
           disabled={isSurfaceBlocked() || leaves().length <= 1}
@@ -539,7 +537,6 @@ function TuckedStrip(props: { tabs: () => PanelInstance[] }) {
           popupStartingClass={MOTION_CLASS.menuStartingDown}
           popupEndingClass={MOTION_CLASS.menuEndingDown}
         >
-          <MenuGlassPrimer />
           <Each of={overflow()} key={(panel) => panel.id}>
             {(panel) => (
               <MenuItem

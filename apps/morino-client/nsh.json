@@ -33,6 +33,7 @@
   "rust": [
     ".",
     "../../ui/kit",
+    "../../ui/text",
     "../../plugins/plugin-sdk",
     "../../plugins/browser",
     "../../plugins/git",

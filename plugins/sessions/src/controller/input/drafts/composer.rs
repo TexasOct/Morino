@@ -1066,9 +1066,9 @@ impl Composers {
                         }
                     }
                     Err(error) => (
-                        LocalDeliveryState::Failed(UiText::verbatim(
-                            crate::controller::error_copy::user_facing_error_summary(&error),
-                        )),
+                        LocalDeliveryState::Failed(
+                            crate::controller::error_copy::user_facing_error_ui_text(&error),
+                        ),
                         None,
                         false,
                     ),
@@ -1277,9 +1277,9 @@ impl Composers {
             }
             Err(error) => {
                 entry.handle = None;
-                entry.state = LocalDeliveryState::Failed(UiText::verbatim(
-                    crate::controller::error_copy::user_facing_error_summary(&error),
-                ));
+                entry.state = LocalDeliveryState::Failed(
+                    crate::controller::error_copy::user_facing_error_ui_text(&error),
+                );
             }
         }
         Ok(())
@@ -1435,9 +1435,9 @@ impl Composers {
                 }
                 Err(error) => {
                     let mut failed = entry;
-                    failed.state = LocalDeliveryState::Failed(UiText::verbatim(
-                        crate::controller::error_copy::user_facing_error_summary(&error),
-                    ));
+                    failed.state = LocalDeliveryState::Failed(
+                        crate::controller::error_copy::user_facing_error_ui_text(&error),
+                    );
                     state.outbox.insert(index, failed);
                 }
             }
@@ -1472,9 +1472,9 @@ impl Composers {
             }
             Err(error) => {
                 entry.handle = None;
-                entry.state = LocalDeliveryState::Failed(UiText::verbatim(
-                    crate::controller::error_copy::user_facing_error_summary(&error),
-                ));
+                entry.state = LocalDeliveryState::Failed(
+                    crate::controller::error_copy::user_facing_error_ui_text(&error),
+                );
             }
         }
         true
@@ -2200,16 +2200,11 @@ fn poll_outbox_entry(
         Ok(RequestPoll::Pending) => return false,
         Err(error) if error.code == ErrorCode::Busy => return false,
         Ok(RequestPoll::Ready(result)) => result,
-        Err(error) => {
+        Err(_error) => {
             entry.handle = None;
-            entry.state = LocalDeliveryState::UnknownOutcome(
-                UiText::from_ref(crate::i18n::SessionsMessage::ComposerReceiptUnreadable).with_arg(
-                    "reason",
-                    UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
-                        &error,
-                    )),
-                ),
-            );
+            entry.state = LocalDeliveryState::UnknownOutcome(UiText::from_ref(
+                crate::i18n::SessionsMessage::SessionMessageUnknownOutcome,
+            ));
             if let Some(receipt) = entry.first_prompt_receipt.take() {
                 *receipt.lock().unwrap_or_else(|e| e.into_inner()) = Some(false);
             }
@@ -2242,7 +2237,7 @@ fn poll_outbox_entry(
         }
         Ok(_) => {
             entry.state = LocalDeliveryState::UnknownOutcome(UiText::from_ref(
-                crate::i18n::SessionsMessage::ComposerReceiptUnexpected,
+                crate::i18n::SessionsMessage::SessionMessageUnknownOutcome,
             ));
             if let Some(first_receipt) = entry.first_prompt_receipt.take() {
                 *first_receipt.lock().unwrap_or_else(|e| e.into_inner()) = Some(false);
@@ -2257,18 +2252,13 @@ fn poll_outbox_entry(
                     | ErrorCode::SynchronizationFailed
                     | ErrorCode::WorkerFailed
             );
-            let reason = UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
-                &error,
-            ));
             entry.state = if unknown {
-                LocalDeliveryState::UnknownOutcome(
-                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerDeliveryUnknown)
-                        .with_arg("reason", reason),
-                )
+                LocalDeliveryState::UnknownOutcome(UiText::from_ref(
+                    crate::i18n::SessionsMessage::SessionMessageUnknownOutcome,
+                ))
             } else {
                 LocalDeliveryState::Failed(
-                    UiText::from_ref(crate::i18n::SessionsMessage::ComposerDeliveryRefused)
-                        .with_arg("reason", reason),
+                    crate::controller::error_copy::user_facing_error_ui_text(&error),
                 )
             };
             if let Some(first_receipt) = entry.first_prompt_receipt.take() {

@@ -1,5 +1,5 @@
 import type { PlacementHint } from "@morino/sdk";
-import { MENU_CLASS, MenuGlassPrimer, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
+import { MENU_CLASS, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
 import { computed, Text, View } from "nsh";
 import { Button as BaseButton, MenuItem, MenuSeparator } from "nsh/base";
 import { dispatch } from "@/host/actions";
@@ -51,7 +51,7 @@ export function AddMenuContent(props: {
         id: item().id,
         placement: props.placement,
       })}
-      class={`h-[30px] flex-row items-center gap-2 rounded-[8px] px-2.5 hover:bg-foreground/8 focus:bg-foreground/8 ${MOTION_CLASS.row}`}
+      class="h-[30px] flex-row items-center gap-2 rounded-[8px] px-2.5 transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/8 focus:bg-foreground/8"
     >
       <AddMenuItemIcon entry={item()} size={14} />
       <Text
@@ -65,7 +65,6 @@ export function AddMenuContent(props: {
 
   return (
     <>
-      <MenuGlassPrimer />
       <Each of={primary()} key={(item) => item.id}>{(item) => renderItem(item)}</Each>
       <If when={profiles().length > 0}>
         <MenuSeparator class={MENU_SEPARATOR_CLASS} />

@@ -1,4 +1,4 @@
-import { Badge, GLASS_CLASS, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, MenuGlassPrimer, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
+import { Badge, GLASS_CLASS, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
 import { colorScheme, platform, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -77,7 +77,6 @@ function RemoteRowMenu(props: {
       popupStartingClass={MOTION_CLASS.menuStartingDown}
       popupEndingClass={MOTION_CLASS.menuEndingDown}
     >
-      <MenuGlassPrimer />
       <If when={canPair()}>
         <MenuItem
           onSelect={() => props.onPair(target(), "list")}

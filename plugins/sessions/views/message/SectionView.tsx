@@ -14,10 +14,15 @@ import {
   scaleMonoFont,
   scaleUiFont,
   TYPE,
+  unifiedMonoFontScale,
+  unifiedMonoFontStack,
+  unifiedUiFontScale,
+  unifiedUiFontStack,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
+import { SmoothMarkdown, SmoothText } from "morino-ui-text/native";
 import { effect, Image, safeArea, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
-import { Button as BaseButton, Popover, Sheet, TextView } from "nsh/base";
+import { Button as BaseButton, Popover, Sheet } from "nsh/base";
 import { trCommon, trSession } from "../state/i18n";
 import {
   dispatchSessionCommand,
@@ -34,8 +39,6 @@ import {
   type ParamPrimitiveKind,
 } from "./params";
 import {
-  markdownClasses,
-  markdownStyles,
   MESSAGE_STYLE,
   MOBILE_STREAM_TYPO,
   mobileIconHitSlop,
@@ -279,14 +282,14 @@ export function UserAttachmentStrip(props: {
               class="max-h-[420px] w-full rounded-[10px] border border-border/45 bg-inset"
               contentClass="p-3"
             >
-              <View selectable>
-                <Text
-                  class={`${TYPE.small} text-foreground font-mono`}
-                  style={scaleMonoFont(12, 18)}
-                >
-                  {selectedFile()?.text ?? ""}
-                </Text>
-              </View>
+              <SmoothText
+                text={selectedFile()?.text ?? ""}
+                textClass={`${TYPE.small} text-foreground font-mono`}
+                mono
+                fontSize={12 * unifiedMonoFontScale()}
+                lineHeight={18 * unifiedMonoFontScale()}
+                fontFamily={unifiedMonoFontStack()}
+              />
             </Scroll>
           </Dialog>
         }
@@ -359,14 +362,14 @@ export function UserAttachmentStrip(props: {
               fadingEdgeLength={{ start: 8, end: 8 }}
             >
               <View class="w-full rounded-[14px] border border-border/45 bg-inset p-3.5">
-                <View selectable>
-                  <Text
-                    class="text-[13px] leading-[20px] text-foreground font-mono"
-                    style={scaleMonoFont(13, 20)}
-                  >
-                    {selectedFile()?.text ?? ""}
-                  </Text>
-                </View>
+                <SmoothText
+                  text={selectedFile()?.text ?? ""}
+                  textClass="text-[13px] leading-[20px] text-foreground font-mono"
+                  mono
+                  fontSize={13 * unifiedMonoFontScale()}
+                  lineHeight={20 * unifiedMonoFontScale()}
+                  fontFamily={unifiedMonoFontStack()}
+                />
               </View>
             </Scroll>
           </View>
@@ -535,20 +538,21 @@ export function CodeSectionCard(props: {
               class="w-full min-w-0 overflow-hidden"
               contentClass={props.inSheet ? "p-3.5" : isTouchCompact() ? "p-2.5" : "p-3"}
             >
-              <View selectable>
-                <Text
-                  class={`${
-                    props.inSheet
-                      ? "text-[13px] leading-[20px]"
-                      : isTouchCompact()
-                        ? "text-[12px] leading-[18px]"
-                        : "text-[12.5px] leading-[19px]"
-                  } text-foreground font-mono`}
-                  style={scaleMonoFont(monoMetric().size, monoMetric().lineHeight)}
-                >
-                  {displayedCode()}
-                </Text>
-              </View>
+              <SmoothText
+                text={displayedCode()}
+                textClass={`${
+                  props.inSheet
+                    ? "text-[13px] leading-[20px]"
+                    : isTouchCompact()
+                      ? "text-[12px] leading-[18px]"
+                      : "text-[12.5px] leading-[19px]"
+                } text-foreground font-mono`}
+                mono
+                shrinkWrap
+                fontSize={monoMetric().size * unifiedMonoFontScale()}
+                lineHeight={monoMetric().lineHeight * unifiedMonoFontScale()}
+                fontFamily={unifiedMonoFontStack()}
+              />
             </Scroll>
             <If when={canCap()}>
               <BaseButton
@@ -613,18 +617,17 @@ export function CodeSectionCard(props: {
                       >
                         {item().key}
                       </Text>
-                      <View selectable class="flex-1 min-w-0 overflow-hidden">
-                        <Text
-                          class={`w-full min-w-0 font-mono ${paramValueToneClass(item().primitiveKind)} ${
+                      <View class="flex-1 min-w-0 overflow-hidden">
+                        <SmoothText
+                          text={item().value}
+                          textClass={`w-full min-w-0 font-mono ${paramValueToneClass(item().primitiveKind)} ${
                             props.inSheet ? "text-[13px] leading-[19px]" : "text-[12px] leading-[18px]"
                           }`}
-                          style={scaleMonoFont(
-                            props.inSheet ? 13 : 12,
-                            props.inSheet ? 19 : 18,
-                          )}
-                        >
-                          {item().value}
-                        </Text>
+                          mono
+                          fontSize={(props.inSheet ? 13 : 12) * unifiedMonoFontScale()}
+                          lineHeight={(props.inSheet ? 19 : 18) * unifiedMonoFontScale()}
+                          fontFamily={unifiedMonoFontStack()}
+                        />
                       </View>
                     </View>
                   }
@@ -663,19 +666,17 @@ export function CodeSectionCard(props: {
                       class="w-full min-w-0 overflow-hidden rounded-[8px] border border-border/35 bg-inset"
                       contentClass="p-2"
                     >
-                      <View selectable>
-                        <Text
-                          class={`font-mono text-foreground ${
-                            props.inSheet ? "text-[12.5px] leading-[19px]" : "text-[12px] leading-[18px]"
-                          }`}
-                          style={scaleMonoFont(
-                            props.inSheet ? 12.5 : 12,
-                            props.inSheet ? 19 : 18,
-                          )}
-                        >
-                          {item().value}
-                        </Text>
-                      </View>
+                      <SmoothText
+                        text={item().value}
+                        textClass={`font-mono text-foreground ${
+                          props.inSheet ? "text-[12.5px] leading-[19px]" : "text-[12px] leading-[18px]"
+                        }`}
+                        mono
+                        shrinkWrap
+                        fontSize={(props.inSheet ? 12.5 : 12) * unifiedMonoFontScale()}
+                        lineHeight={19 * unifiedMonoFontScale()}
+                        fontFamily={unifiedMonoFontStack()}
+                      />
                     </Scroll>
                   </View>
                 </If>
@@ -705,27 +706,30 @@ export function SectionView(props: {
   return (
     <View class={props.inSheet ? "w-full min-w-0" : "w-full min-w-0 overflow-hidden"}>
       <If when={props.section().kind === "markdown"}>
-        <TextView
+        <SmoothMarkdown
           markdown={props.section().text}
-          options={{ streaming: props.section().streaming }}
-          classes={markdownClasses(props.compact, isTouchCompact())}
-          styles={markdownStyles(props.compact, isTouchCompact())}
-          tableScrollbar
+          streaming={props.section().streaming}
+          compact={props.compact}
           selectable
-          codeBlockActions={
+          tableScrollbar
+          copyCodeLabel={
             props.compact
-              ? []
-              : [{ id: "copy", label: trSession("session-copy-code", undefined, props.host) }]
+              ? undefined
+              : trSession("session-copy-code", undefined, props.host)
           }
-          onLinkPress={(e) => handleMarkdownLink(e.url, props.host)}
+          uiFontFamily={unifiedUiFontStack()}
+          monoFontFamily={unifiedMonoFontStack()}
+          fontScale={unifiedUiFontScale()}
+          onLinkPress={(e) => handleMarkdownLink(e.value.url, props.host)}
           onImagePress={(e) => {
             openImageLightbox({
               sessionKeyJson: props.sessionKeyJson(),
               sectionKey: props.section().key,
-              label: e.image.alt || "Image",
-              src: e.image.src,
+              label: e.value.alt || "Image",
+              src: e.value.src,
             });
           }}
+          onCopyCode={(e) => props.host?.daemon.copyText(e.value.code)}
         />
       </If>
       <If when={props.section().kind === "code" || props.section().kind === "terminal"}>
@@ -738,27 +742,34 @@ export function SectionView(props: {
         />
       </If>
       <If when={props.section().kind === "plain" && !props.section().hasImage && !props.section().file}>
-        <View selectable class="w-full min-w-0 overflow-hidden">
-          <Text
-            class={
+        <View class="w-full min-w-0 overflow-hidden">
+          <SmoothText
+            text={props.section().text}
+            textClass={
               props.compact
                 ? `${TYPE.bodySmall} w-full min-w-0 text-muted-foreground`
                 : `${TYPE.body} w-full min-w-0 text-foreground`
             }
-            style={
-              props.compact
-                ? scaleUiFont(
-                    isTouchCompact() ? MOBILE_STREAM_TYPO.plainCompact.size : 13,
-                    isTouchCompact() ? MOBILE_STREAM_TYPO.plainCompact.lineHeight : 18,
-                  )
-                : scaleUiFont(
-                    isTouchCompact() ? MOBILE_STREAM_TYPO.body.size : 14.5,
-                    isTouchCompact() ? MOBILE_STREAM_TYPO.body.lineHeight : 23.2,
-                  )
+            fontSize={
+              (props.compact
+                ? isTouchCompact()
+                  ? MOBILE_STREAM_TYPO.plainCompact.size
+                  : 13
+                : isTouchCompact()
+                  ? MOBILE_STREAM_TYPO.body.size
+                  : 14.5) * unifiedUiFontScale()
             }
-          >
-            {props.section().text}
-          </Text>
+            lineHeight={
+              (props.compact
+                ? isTouchCompact()
+                  ? MOBILE_STREAM_TYPO.plainCompact.lineHeight
+                  : 18
+                : isTouchCompact()
+                  ? MOBILE_STREAM_TYPO.body.lineHeight
+                  : 23.2) * unifiedUiFontScale()
+            }
+            fontFamily={unifiedUiFontStack()}
+          />
         </View>
       </If>
     </View>

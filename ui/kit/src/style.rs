@@ -241,6 +241,36 @@ pub fn line_border() -> AdaptiveColor {
     translucent(surface::LINE[0], surface::LINE[1])
 }
 
+/// Hairline `glass-edge` border for macOS floating popup panels.
+pub(crate) fn glass_edge_border() -> AdaptiveColor {
+    AdaptiveColor::new(
+        nsh_core::color::rgb(0x18181c)
+            .to_hsla()
+            .alpha(0x24 as f32 / 255.0),
+        nsh_core::color::rgb(0xffffff)
+            .to_hsla()
+            .alpha(0x22 as f32 / 255.0),
+    )
+}
+
+/// Active behind-window macOS menu material for floating `NshPopupPanel` overlays
+/// (`Menu`, `ContextMenu`, `Popover`, `Select`). Overrides `NSGlassEffectView` on
+/// macOS so child panels never flash inactive grey across key-window transitions.
+pub(crate) fn macos_popup_backdrop() -> nsh_core::MacOsViewProps {
+    if nsh_core::prelude::os() == nsh_core::platform::Os::MacOs
+        && !is_sheet_menu()
+        && vibrancy_active()()
+    {
+        let mut backdrop = nsh_core::MacOsBackdrop::default();
+        backdrop.material = nsh_core::MacOsBackdropMaterial::Menu;
+        backdrop.blending = nsh_core::MacOsBackdropBlending::BehindWindow;
+        backdrop.state = nsh_core::MacOsBackdropState::Active;
+        nsh_core::MacOsViewProps::default().backdrop(backdrop)
+    } else {
+        nsh_core::MacOsViewProps::default()
+    }
+}
+
 /// Preserve the header layout without painting a separator.
 pub fn divider() -> View {
     view().w_full().flex_none().h(px(dimension::BORDER))
@@ -342,6 +372,22 @@ pub fn selection_surface() -> RoleColor {
     tint(ColorRole::Accent, SELECTION_FILL_ALPHA)
 }
 
+/// App-wide translucent text selection highlight color (solid handles derived by NSH).
+pub fn text_selection() -> RoleColor {
+    color(ColorRole::TextSelection)
+}
+
+/// Resolved HSLA text selection highlight for immediate `Canvas` painting.
+pub fn text_selection_hsla() -> nsh_core::color::Hsla {
+    let adaptive = preset::adaptive_with_intensity(
+        ColorRole::TextSelection,
+        preset::current_preset(),
+        preset::current_intensity(),
+        1.0,
+    );
+    if dark() { adaptive.dark } else { adaptive.light }
+}
+
 /// Host indicator dot color by daemon index (`--h1`..`--h4`).
 pub fn host_dot_color(index: usize) -> AdaptiveColor {
     let pair = crate::design::surface::host_color(index);
@@ -357,7 +403,7 @@ pub fn tokens() -> Tokens {
 }
 
 /// Semantic color role bindings exposed as NSH theme tokens.
-const THEME_COLOR_TOKENS: [(&str, ColorRole); 44] = [
+const THEME_COLOR_TOKENS: [(&str, ColorRole); 45] = [
     ("background", ColorRole::Shell),
     ("foreground", ColorRole::Text),
     ("card", ColorRole::Pane),
@@ -379,7 +425,8 @@ const THEME_COLOR_TOKENS: [(&str, ColorRole); 44] = [
     ("border", ColorRole::Border),
     ("input", ColorRole::InputBorder),
     ("ring", ColorRole::Focus),
-    ("selection", ColorRole::Selection),
+    ("selection", ColorRole::TextSelection),
+    ("text-selection", ColorRole::TextSelection),
     ("sidebar", ColorRole::Shell),
     ("sidebar-foreground", ColorRole::Text),
     ("sidebar-primary", ColorRole::Accent),
@@ -1114,6 +1161,10 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
                 .border(px(0.0))
+                .style_when(
+                    move || nsh_core::prelude::os() == nsh_core::platform::Os::MacOs && vibrant(),
+                    |s| s.border(px(0.5)).border_color(glass_edge_border()),
+                )
                 .style_when(solid, |s| {
                     s.border(px(0.5)).border_color(surface_border())
                 })
@@ -2241,5 +2292,22 @@ mod theme_css_tests {
         );
         let blue = theme_css_vars(Some(ThemePreset::Blue));
         assert_ne!(original, blue);
+        let original_text_sel = original
+            .iter()
+            .find(|(name, _, _)| *name == "text-selection")
+            .expect("text-selection token");
+        let original_sel = original
+            .iter()
+            .find(|(name, _, _)| *name == "selection")
+            .expect("selection token");
+        assert_eq!(original_text_sel.1, "#2f7cf62e");
+        assert_eq!(original_text_sel.2, "#5ea2ff42");
+        assert_eq!(original_sel.1, original_text_sel.1);
+        assert_eq!(original_sel.2, original_text_sel.2);
+        let blue_text_sel = blue
+            .iter()
+            .find(|(name, _, _)| *name == "text-selection")
+            .expect("blue text-selection token");
+        assert_ne!(original_text_sel, blue_text_sel);
     }
 }

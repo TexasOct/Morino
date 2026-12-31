@@ -45,7 +45,6 @@ export {
 export { Collapsible, type CollapsibleProps } from "./Collapsible";
 export { ColorPicker, ColorSwatch, type HostColorPickerProps } from "./ColorPicker";
 export { Dialog, registerModalOcclusionHandler, useModalOcclusion } from "./Dialog";
-export { MenuGlassPrimer } from "./MenuGlassPrimer";
 export { SegmentedControl, type SegmentedControlProps, type SegmentedItem } from "./SegmentedControl";
 export { Select } from "./Select";
 export { createSheetTransition, type SheetTransition } from "./sheet";

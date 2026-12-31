@@ -1,4 +1,4 @@
-import { asIconName, BrandLogo, Card, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, Icon, LAYOUT, MenuGlassPrimer, menuPopupClass, MOTION_CLASS, Spinner, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { asIconName, BrandLogo, Card, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, Icon, LAYOUT, menuPopupClass, MOTION_CLASS, Spinner, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { computed, platform, signal, Text, token, type PressEvent, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import {
@@ -172,7 +172,6 @@ function TilingTreeView(props: { node: () => TilingNode; index?: number }) {
                 popupStartingClass={MOTION_CLASS.menuStartingDown}
                 popupEndingClass={MOTION_CLASS.menuEndingDown}
               >
-                <MenuGlassPrimer />
                 <MenuItem
                   testID="splitter-menu-flip"
                   disabled={isSurfaceBlocked()}

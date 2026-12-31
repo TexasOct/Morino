@@ -125,6 +125,7 @@ export function uiInputStyle(role: keyof typeof TYPO, extra?: InputStyle): Input
     ...uiTypeStyle(role),
     placeholderColor: token("muted-foreground"),
     caretColor: token("primary"),
+    selectionColor: token("text-selection"),
     ...extra,
   };
 }

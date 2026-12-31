@@ -17,11 +17,18 @@ use morino_ui_kit::{
     button::{ButtonSize, ButtonTone},
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
-use morino_ui_text::image::{ImageLabels, ImageRequest};
+use morino_ui_text::{
+    image::{ImageLabels, ImageRequest},
+    selection_shape::{
+        SelectionRect, SelectionShapeConfig, SmoothSelectionAnimator, build_selection_outlines,
+        paint_selection_outlines,
+    },
+};
 use nsh_base::{
     ButtonElement,
-    editor::{EditorApi, EditorEvent, editor},
+    editor::{EditorApi, EditorEvent, EditorPosition, EditorRange, EditorSelection, EditorStyles, editor},
 };
+use nsh_core::element::{Style, StyleRefinement};
 
 use crate::{
     editor::{DocumentView, Editor, EditorAction, EditorIntent, EditorView},
@@ -926,21 +933,134 @@ fn loaded_document_surface(
                 )
         })
         .child({
-            let editor = editor();
-            let editor = if let Some(reference) = editor_ref {
-                editor.component_ref(&reference)
-            } else {
-                editor
+            let active_editor_ref = editor_ref.unwrap_or_else(component_ref::<nsh_base::editor::Editor>);
+            let editor = editor().component_ref(&active_editor_ref);
+            let selection_animator = Rc::new(RefCell::new(SmoothSelectionAnimator::default()));
+            let selection_paint_rev = signal(0u64);
+            let selection_scroll_x = Rc::new(Cell::new(0.0f32));
+            let selection_clip_left = Rc::new(Cell::new(0.0f32));
+            let selection_viewport = Rc::new(Cell::new(Size::new(px(0.0), px(0.0))));
+            let selection_last_tick = Rc::new(Cell::new(std::time::Instant::now()));
+
+            let sync_selection = {
+                let animator = selection_animator.clone();
+                let scroll_x = selection_scroll_x.clone();
+                let clip_left = selection_clip_left.clone();
+                let last_tick = selection_last_tick.clone();
+                move |animate: bool| {
+                    let rects = active_editor_ref
+                        .api::<EditorApi>()
+                        .map(|api| {
+                            if let Some(origin) = api
+                                .range_bounds(EditorRange::new(
+                                    EditorPosition::new(0, 0),
+                                    EditorPosition::new(0, 0),
+                                ))
+                                .first()
+                            {
+                                let edge = (origin.bounds.origin.x.0 + scroll_x.get()
+                                    - SelectionShapeConfig::EDITOR.pad_x)
+                                    .max(0.0);
+                                clip_left.set(edge);
+                            }
+                            let mut out = Vec::new();
+                            for sel in api.selections() {
+                                if sel.anchor == sel.head {
+                                    continue;
+                                }
+                                let (start, end) = if sel.anchor <= sel.head {
+                                    (sel.anchor, sel.head)
+                                } else {
+                                    (sel.head, sel.anchor)
+                                };
+                                for b in api.range_bounds(EditorRange::new(start, end)) {
+                                    out.push(SelectionRect::from_bounds(b.bounds));
+                                }
+                            }
+                            out
+                        })
+                        .unwrap_or_default();
+                    let animate_now = animate && !reduce_motion();
+                    if animate_now {
+                        last_tick.set(std::time::Instant::now());
+                    }
+                    animator.borrow_mut().set_target(rects, animate_now);
+                    if let Some(rev) = selection_paint_rev.try_get() {
+                        selection_paint_rev.try_set(rev.wrapping_add(1));
+                    }
+                }
             };
+
+            {
+                let animator = selection_animator.clone();
+                let last_tick = selection_last_tick.clone();
+                let owner = Owner::current();
+                set_interval(Duration::from_millis(16), move || {
+                    if !owner.is_live() || !animator.borrow().is_animating() {
+                        return;
+                    }
+                    let now = std::time::Instant::now();
+                    let dt = now.duration_since(last_tick.get()).as_secs_f32();
+                    last_tick.set(now);
+                    if animator.borrow_mut().step(dt)
+                        && let Some(rev) = selection_paint_rev.try_get()
+                    {
+                        selection_paint_rev.try_set(rev.wrapping_add(1));
+                    }
+                });
+            }
+
+            let selection_canvas = {
+                let animator = selection_animator.clone();
+                let clip_left = selection_clip_left.clone();
+                let viewport = selection_viewport.clone();
+                canvas(move || {
+                    selection_paint_rev.get();
+                    let rects = animator.borrow().current_rects();
+                    let outlines = build_selection_outlines(&rects, SelectionShapeConfig::EDITOR);
+                    let fill = style::text_selection_hsla();
+                    let vp = viewport.get();
+                    let left = clip_left.get();
+                    let clip = (vp.width.0 > left && vp.height.0 > 0.0).then(|| {
+                        Bounds::new(
+                            Point::new(px(left), px(0.0)),
+                            Size::new(px((vp.width.0 - left).max(0.0)), vp.height),
+                        )
+                    });
+                    paint_selection_outlines(Painter::new(), &outlines, fill, clip)
+                })
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::None)
+            };
+
             let scroll_state = view_state.clone();
             let scroll_ready = source_ready.clone();
+            let scroll_sync = sync_selection.clone();
+            let scroll_x = selection_scroll_x.clone();
+            let select_sync = sync_selection.clone();
+            let layout_sync = sync_selection;
+            let layout_viewport = selection_viewport;
             let source = editor
+                .styles(|| {
+                    let mut styles = EditorStyles::default();
+                    styles.selection = Some(
+                        Style::from(StyleRefinement::default().bg(AdaptiveColor::TRANSPARENT))
+                            .into(),
+                    );
+                    styles
+                })
+                .on_selection_change(move |_selections: &Vec<EditorSelection>| {
+                    select_sync(true);
+                })
                 .on_scroll(move |event: &EditorEvent| {
                     if !scroll_ready.get() {
                         return;
                     }
                     if let EditorEvent::Scroll(offset, _, _) = event {
+                        scroll_x.set(offset.x.0);
                         scroll_state.set_source_scroll(ScrollOffset::new(offset.x.0, offset.y.0));
+                        scroll_sync(false);
                     }
                 })
                 .on_focus(move || {
@@ -1013,20 +1133,28 @@ fn loaded_document_surface(
                 .pl(px(FILE_MODE_INSET_X))
                 .pr(px(FILE_SOURCE_END));
             view()
+                .relative()
+                .overflow_hidden()
                 .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .style_when(move || showing_preview.get(), |style| style.hidden())
                 .on_layout(move |bounds: &Bounds<Points>| {
+                    layout_viewport.set(bounds.size);
                     let ready = bounds.size.width.0 > 0.0 && bounds.size.height.0 > 0.0;
                     if ready {
                         // The nested editor receives its viewport layout later in this batch.
-                        after_answer(move || source_laid_out.set(true));
+                        let layout_sync = layout_sync.clone();
+                        after_answer(move || {
+                            source_laid_out.set(true);
+                            layout_sync(false);
+                        });
                     } else {
                         source_laid_out.set(false);
                     }
                 })
+                .child(selection_canvas)
                 .child(source)
         })
         .children((!modern).then(|| {

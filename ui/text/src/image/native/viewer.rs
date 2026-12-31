@@ -393,7 +393,6 @@ fn build_overlay(
                         .top(move || px(geometry.get().origin().1))
                         .w(move || px(geometry.get().size().0))
                         .h(move || px(geometry.get().size().1))
-                        .rounded(px(4.0))
                         .shadow_lg()
                         .object_fit(ResizeMode::Contain)
                         .on_load(

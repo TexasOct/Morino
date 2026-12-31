@@ -76,6 +76,7 @@ function LabeledInput(props: {
           ...(props.mono ? MONO_STYLE : {}),
           placeholderColor: token("muted-foreground"),
           caretColor: token("primary"),
+          selectionColor: token("text-selection"),
         }}
       />
       <If when={Boolean(props.hint)}>

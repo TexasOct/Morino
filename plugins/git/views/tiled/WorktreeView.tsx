@@ -462,7 +462,7 @@ export function WorktreeFilesRail(props: WorktreeViewProps) {
               placeholder={tr(props.host, "git-filter-files")}
               onChange={({ value }) => fileQuery.set(value)}
               class="h-[26px] w-full rounded-[7px] bg-inset pl-6 pr-6 text-[11.5px] text-foreground placeholder:text-muted-foreground border border-border/45"
-              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+              style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
             />
             <View
               class="absolute left-2 top-0 bottom-0 justify-center"

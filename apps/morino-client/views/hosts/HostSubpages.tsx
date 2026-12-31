@@ -586,7 +586,7 @@ export function DirectConfigSubpage(props: {
             placeholder={t("navigator-transport-advertise-placeholder")}
             onChange={({ value }) => draftAdvertise.set(value)}
             class={`w-full rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground placeholder:text-muted-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-            style={{ ...MONO_STYLE, placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+            style={{ ...MONO_STYLE, placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
           />
           <Text class={`${TYPE.caption} text-muted-foreground`}>
             {managedByEnv()

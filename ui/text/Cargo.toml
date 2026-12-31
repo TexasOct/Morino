@@ -10,7 +10,7 @@ markdown.workspace      = true
 morino-sync.workspace   = true
 morino-ui-kit.workspace = true
 nsh-base                = { workspace = true, features = ["highlight"] }
-nsh-core.workspace      = true
+nsh-core                = { workspace = true, features = ["svg"] }
 
 [dev-dependencies]
 tokio.workspace = true

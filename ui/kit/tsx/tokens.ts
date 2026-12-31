@@ -310,12 +310,22 @@ export function glassOverlayStyle(kind: GlassOverlayKind = "menu", extra?: ViewS
     };
   }
   if (IS_MAC_LIQUID_GLASS) {
+    if (isLarge) {
+      return {
+        borderCurve: "continuous",
+        glassEffect: "regular",
+        glassTintColor: token("glass-dialog-tint"),
+        backgroundColor: token("glass-dialog-fill"),
+        borderWidth: 0,
+        boxShadow: glassOverlayShadow(kind),
+        ...extra,
+      };
+    }
     return {
       borderCurve: "continuous",
-      glassEffect: "regular",
-      glassTintColor: token(isLarge ? "glass-dialog-tint" : "glass-menu-tint"),
-      backgroundColor: token(isLarge ? "glass-dialog-fill" : "glass-menu-fill"),
-      borderWidth: 0,
+      backgroundColor: token("glass-menu-tint"),
+      borderWidth: 0.5,
+      borderColor: token("glass-edge"),
       boxShadow: glassOverlayShadow(kind),
       ...extra,
     };
@@ -376,11 +386,12 @@ export function glassOverlayStyle(kind: GlassOverlayKind = "menu", extra?: ViewS
 }
 
 /**
- * Behind-window menu material for macOS 14–15 only.
- * Never returns a backdrop on macOS 26+, where `macos.backdrop` overrides `glassEffect`.
+ * Behind-window menu material for all macOS versions (including macOS 26+).
+ * Floating `NshPopupPanel` overlays use active-locked `NSVisualEffectView` so
+ * child-window key transitions never flash inactive grey.
  */
 export function glassPopupMacos(): MacOSProps | undefined {
-  if (!isOverlayGlassActive() || !IS_PRE_LIQUID_MAC) {
+  if (!isOverlayGlassActive() || !IS_MAC) {
     return undefined;
   }
   return {

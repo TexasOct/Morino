@@ -1,4 +1,4 @@
-import { Button, Dialog, GLASS_CLASS, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, isTouchCompact, MenuGlassPrimer, menuPopupClass, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
+import { Button, Dialog, GLASS_CLASS, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, isTouchCompact, menuPopupClass, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
 import { cleanup, colorScheme, computed, effect, platform, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { MorinoRuntime, type HostSummary } from "morino-client/native";
@@ -352,7 +352,6 @@ function AddProjectHostPicker() {
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
-        <MenuGlassPrimer />
         <Each of={hosts()} key={(host) => host.key}>
           {(host) => {
             const selected = () => effectiveHostKey() === host().key;

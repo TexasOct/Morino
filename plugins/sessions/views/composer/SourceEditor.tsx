@@ -607,6 +607,7 @@ export function SourceEditor(props: {
           ...scaleUiFont(isTouchCompact() ? 16 : 14.5, isTouchCompact() ? 24 : 22),
           placeholderColor: token("muted-foreground"),
           caretColor: token("foreground"),
+          selectionColor: token("text-selection"),
         }}
         class={`w-full bg-transparent ${
           isTouchCompact() ? TYPE.mobileBody : "text-[14.5px] leading-[22px]"

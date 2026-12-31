@@ -6,7 +6,6 @@ import {
   glassPopupMacos,
   glassShadow,
   Icon,
-  MenuGlassPrimer,
   menuPopupClass,
   MOTION_CLASS,
   StatusDot,
@@ -265,7 +264,6 @@ export function HostPill() {
       popupStartingClass={MOTION_CLASS.menuStartingUp}
       popupEndingClass={MOTION_CLASS.menuEndingUp}
     >
-      <MenuGlassPrimer />
       <View class="px-[10px] pt-[5px] pb-[6px]">
         <Text
           class={`${TYPE.secondary} font-medium text-muted-foreground`}

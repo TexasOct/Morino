@@ -11,12 +11,21 @@ const TINY_PNG =
 const splitPanes = signal(false);
 
 const lastNavAction = signal("none");
+const lastLocalAction = signal("none");
 const mock = createMockSessions();
 const baseDispatch = mock.adapter.dispatch;
 mock.adapter.dispatch = (raw) => {
-  const cmd = JSON.parse(raw) as { type?: string; action?: string };
+  const cmd = JSON.parse(raw) as { type?: string; action?: string; clientMessageId?: string };
   if (cmd.type === "navigateMessages" && cmd.action) {
     lastNavAction.set(`nav:${cmd.action}`);
+  }
+  if (
+    (cmd.type === "retryLocalMessage" ||
+      cmd.type === "editLocalMessage" ||
+      cmd.type === "dismissLocalMessage") &&
+    cmd.clientMessageId
+  ) {
+    lastLocalAction.set(`${cmd.type}:${cmd.clientMessageId}`);
   }
   return baseDispatch(raw);
 };
@@ -556,7 +565,7 @@ mock.setSession({
       replyCopyText: null,
       replyTimestamp: null,
       deliveryState: "failed",
-      deliveryError: "Connection lost",
+      deliveryError: "Delivery refused. Draft retained. The agent disconnected. Reconnect or try again.",
       clientMessageId: "local-fail-1",
       localCreatedAtMs: 1000,
       sections: [
@@ -601,7 +610,7 @@ mock.setSession({
       replyCopyText: null,
       replyTimestamp: null,
       deliveryState: "unknown",
-      deliveryError: "Delivery uncertain",
+      deliveryError: "Delivery outcome unknown. Draft retained; do not resend. Could not confirm whether the previous action ran.",
       clientMessageId: "local-unknown-1",
       localCreatedAtMs: 1001,
       sections: [
@@ -782,6 +791,7 @@ function TranscriptFixture() {
     <View class="flex-1 flex-col bg-pane">
       <View class="flex-row items-center gap-2 px-2 py-1 border-b border-border/30">
         <Text testID="transcript-last-nav">{lastNavAction()}</Text>
+        <Text testID="transcript-last-local-action">{lastLocalAction()}</Text>
         <BaseButton testID="transcript-add-overflow" onPress={addOverflowRows}>
           <Text>Overflow</Text>
         </BaseButton>

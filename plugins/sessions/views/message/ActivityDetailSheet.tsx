@@ -10,10 +10,15 @@ import {
   scaleUiFont,
   scaleUiRole,
   TYPE,
+  unifiedMonoFontScale,
+  unifiedMonoFontStack,
+  unifiedUiFontScale,
+  unifiedUiFontStack,
   WaveDots,
   type IconName,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
+import { SmoothText } from "morino-ui-text/native";
 import { context, safeArea, Scroll, Text, token, View, windowSize } from "nsh";
 import { Button as BaseButton, Sheet } from "nsh/base";
 import { trSession } from "../state/i18n";
@@ -359,22 +364,32 @@ export function ActivityDetailSheet(props: {
                 class="w-full min-w-0 flex-row items-start gap-2 rounded-[14px] border-[0.5px] border-glass-edge bg-card/90 px-[12px] py-[10px]"
                 style={{ boxShadow: glassShadow() }}
               >
-                <View selectable class="flex-1 min-w-0 overflow-hidden">
-                  <Text
+                <View class="flex-1 min-w-0 overflow-hidden">
+                  <SmoothText
                     testID="session-activity-sheet-summary"
-                    class={
+                    text={currentRow()?.summary ?? ""}
+                    mono={Boolean(visual()?.summaryMono)}
+                    textClass={
                       visual()?.summaryMono
                         ? "w-full min-w-0 font-mono text-[13px] leading-[19.5px] text-foreground"
                         : "w-full min-w-0 text-[14px] leading-[20.5px] text-foreground"
                     }
-                    style={
+                    fontSize={
                       visual()?.summaryMono
-                        ? scaleMonoFont(13, 19.5)
-                        : scaleUiFont(14, 20.5)
+                        ? 13 * unifiedMonoFontScale()
+                        : 14 * unifiedUiFontScale()
                     }
-                  >
-                    {currentRow()?.summary ?? ""}
-                  </Text>
+                    lineHeight={
+                      visual()?.summaryMono
+                        ? 19.5 * unifiedMonoFontScale()
+                        : 20.5 * unifiedUiFontScale()
+                    }
+                    fontFamily={
+                      visual()?.summaryMono
+                        ? unifiedMonoFontStack()
+                        : unifiedUiFontStack()
+                    }
+                  />
                 </View>
                 <If when={Boolean(props.host)}>
                   <CopyIconButton

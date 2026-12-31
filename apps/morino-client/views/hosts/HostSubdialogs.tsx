@@ -731,7 +731,7 @@ export function PairClientDialogBody(props: {
                 }
               }}
               class={`w-full rounded-[11px] border border-input bg-composer px-3 font-mono ${TYPE.small} text-foreground placeholder:text-muted-foreground ${compact() ? "h-11" : "h-9"}`}
-              style={{ ...monoStyle(), placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+              style={{ ...monoStyle(), placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
             />
             <If when={linkPreview() !== null}>
               <View class="flex-row items-center gap-1.5 pt-0.5">
@@ -777,7 +777,7 @@ export function PairClientDialogBody(props: {
                     placeholder="host.example.com:47879"
                     onChange={({ value }) => remoteAddress.set(value)}
                     class={`w-full rounded-[11px] border border-input bg-composer px-3 font-mono ${TYPE.small} text-foreground placeholder:text-muted-foreground ${compact() ? "h-11" : "h-9"}`}
-                    style={{ ...monoStyle(), placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+                    style={{ ...monoStyle(), placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
                   />
                 </View>
               }
@@ -1113,7 +1113,7 @@ export function EditProfileDialogBody(props: {
           disabled={props.busy() || !props.canEditName}
           onChange={({ value }) => name.set(value)}
           class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
-          style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+          style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
         />
       </View>
 
@@ -1393,7 +1393,7 @@ export function RenameDialogBody(props: {
           disabled={props.busy()}
           onChange={({ value }) => name.set(value)}
           class={`rounded-[10px] border border-input bg-composer px-3 ${isCompactLayout() ? "h-11" : "h-9"} ${TYPE.bodySmall} text-foreground placeholder:text-muted-foreground`}
-          style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+          style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
         />
       </View>
       <View class="flex-row justify-end gap-2 pt-1">

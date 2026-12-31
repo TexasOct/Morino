@@ -1096,6 +1096,7 @@ pub fn Field(props: FieldProps, cx: Scope<FieldEvent>) -> impl IntoElement {
                 })
                 .bg(style::color(ColorRole::Composer))
                 .text_color(style::color(ColorRole::Text))
+                .selection_color(style::text_selection_hsla)
                 .placeholder_color(crate::input::placeholder_quiet)
                 .modern_type(typography::BODY_SMALL)
                 .style_when(is_touch_compact, |s| s.modern_type(typography::MOBILE_UI))

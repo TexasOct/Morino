@@ -182,6 +182,19 @@ pub(super) fn pair_with_intensity(
             };
         }
         ColorRole::Selection => (palette.light[3], palette.dark[4]),
+        ColorRole::TextSelection => {
+            return if preset == ThemePreset::Original {
+                ColorPair {
+                    light: 0x2f7cf6,
+                    dark: 0x5ea2ff,
+                }
+            } else {
+                ColorPair {
+                    light: rgb(palette.light[0]),
+                    dark: rgb(palette.dark[0]),
+                }
+            };
+        }
         _ => return fallback,
     };
     ColorPair {

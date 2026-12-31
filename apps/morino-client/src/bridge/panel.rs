@@ -142,6 +142,7 @@ pub fn CoreSurfaceMaterial(props: CoreSurfaceMaterialProps) -> impl IntoElement 
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
+        .selection_color(morino_ui_kit::style::text_selection_hsla)
         .modern_type(typography::UI)
         .font_family(move || {
             ui_family

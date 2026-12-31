@@ -205,7 +205,7 @@ export function LogView(props: LogViewProps) {
               patchFilter({ search: value.slice(0, 256) || null })
             }
             class="h-[28px] w-full rounded-full bg-inset pl-7 pr-6 text-[12px] text-foreground placeholder:text-muted-foreground border border-border/55"
-            style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+            style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
           />
           <View class="absolute left-2.5 top-0 bottom-0 justify-center" style={{ pointerEvents: "none" }}>
             <Icon name="search" size={12} tintColor={token("icon")} />
@@ -388,7 +388,7 @@ export function LogView(props: LogViewProps) {
                     scheduleDateFilter();
                   }}
                   class="h-[30px] w-full rounded-[8px] bg-inset px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground border border-border/55"
-                  style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+                  style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
                 />
               </View>
               <View class="flex-col gap-1">
@@ -403,7 +403,7 @@ export function LogView(props: LogViewProps) {
                     scheduleDateFilter();
                   }}
                   class="h-[30px] w-full rounded-[8px] bg-inset px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground border border-border/55"
-                  style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+                  style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
                 />
               </View>
             </View>
@@ -466,7 +466,7 @@ export function LogView(props: LogViewProps) {
                 placeholder="src/ or README.md"
                 onChange={({ value }) => schedulePathFilter(value)}
                 class="h-[30px] w-full rounded-[8px] bg-inset pl-7 pr-2.5 text-[12px] text-foreground placeholder:text-muted-foreground border border-border/55"
-                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+                style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
               />
               <View
                 class="absolute left-2.5 top-0 bottom-0 justify-center"

@@ -223,7 +223,7 @@ function ShellRoot() {
       )}
     >
       <View
-        class="relative flex-1 flex-col min-w-0 min-h-0 font-sans"
+        class="relative flex-1 flex-col min-w-0 min-h-0 font-sans selection:bg-text-selection"
         style={{ paddingTop: platform.desktop ? 0 : safeArea().top }}
       >
         <CoreSurfacePump />

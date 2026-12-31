@@ -590,8 +590,58 @@ test("split panes share a single fullscreen image lightbox overlay", async () =>
     );
   }
   await app.waitFor("diagram.png");
+  await app.waitFor("id:session-lightbox-scroll");
+  await app.waitFor("id:session-lightbox-image-frame");
+  await app.waitFor("id:session-lightbox-image");
+  await app.waitFor("id:session-lightbox-zoom-reset");
   await app.waitFor("id:session-lightbox-copy");
   await app.waitFor("id:session-lightbox-close");
+
+  const readZoomLabel = () => app.texts("id:session-lightbox-zoom-reset").join("");
+  if (readZoomLabel() !== "100%") {
+    throw new Error(`expected initial zoom 100%, got "${readZoomLabel()}"`);
+  }
+
+  await app.press("id:session-lightbox-zoom-in");
+  await app.waitUntil(() => readZoomLabel() === "125%");
+
+  await app.wheel("id:session-lightbox-image-frame", { x: 0, y: -120 });
+  await app.waitUntil(() => {
+    const pct = Number.parseInt(readZoomLabel().replace("%", ""), 10);
+    return Number.isFinite(pct) && pct > 125;
+  });
+
+  await app.press("id:session-lightbox-zoom-reset");
+  await app.waitUntil(() => readZoomLabel() === "100%");
+
+  await app.press("id:session-lightbox-zoom-out");
+  await app.waitUntil(() => readZoomLabel() === "80%");
+
+  await app.press("id:session-lightbox-close");
+  await app.waitUntil(() => app.count("id:session-image-lightbox") === 0);
+
+  await app.press("id:session-attachment-1:1:none:0:2 >> nth=0");
+  await app.waitFor("id:session-image-lightbox");
+  await app.waitUntil(() => readZoomLabel() === "100%");
+  await app.press("id:session-lightbox-close");
+  await app.waitUntil(() => app.count("id:session-image-lightbox") === 0);
+});
+
+test("mobile iOS image lightbox mounts zoomable scroll stage without desktop zoom bar", async () => {
+  const app = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+  });
+  await app.waitFor("id:session-transcript-list");
+  await app.press("id:session-attachment-1:1:none:0:2");
+  await app.waitFor("id:session-image-lightbox");
+  await app.waitFor("id:session-lightbox-scroll");
+  await app.waitFor("id:session-lightbox-image-frame");
+  await app.waitFor("id:session-lightbox-image");
+  if (app.shows("id:session-lightbox-zoom-reset")) {
+    throw new Error("expected mobile zoom reset pill to stay hidden at 100%");
+  }
   await app.press("id:session-lightbox-close");
   await app.waitUntil(() => app.count("id:session-image-lightbox") === 0);
 });
@@ -771,5 +821,132 @@ test("group item headers, expanded prose, code cards, markdown, and nested rows 
     const node = findById(sheetTree, id);
     if (!node) throw new Error(`mobile-sheet: missing ${id}`);
     assertContained(node, sheetLeft, sheetRight, `mobile-sheet:${id}`, new Set(), true);
+  }
+});
+
+test("failed and unknown user messages show concise status and icon-only animated actions", async () => {
+  type TreeNode = ReturnType<Awaited<ReturnType<typeof open>>["layoutTree"]>[number];
+  const findById = (nodes: TreeNode[], testID: string): TreeNode | null => {
+    for (const node of nodes) {
+      if (node.testID === testID) return node;
+      const hit = findById(node.children, testID);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const collectTexts = (node: TreeNode, out: TreeNode[] = []): TreeNode[] => {
+    if (node.type === "text") out.push(node);
+    for (const child of node.children) collectTexts(child, out);
+    return out;
+  };
+
+  for (const config of [
+    { platform: "macos" as const, width: 900, height: 720 },
+    { platform: "ios" as const, width: 390, height: 844 },
+  ]) {
+    const app = await open("./fixtures/SessionsTranscriptHarness.tsx", config);
+    await app.waitFor("id:session-transcript-list");
+    await app.waitFor("id:session-user-delivery-1:90");
+    await app.waitFor("id:session-user-delivery-1:91");
+
+    const label = `${config.platform}`;
+    const tree = app.layoutTree();
+    const failBar = findById(tree, "session-user-delivery-1:90");
+    const unknownBar = findById(tree, "session-user-delivery-1:91");
+    if (!failBar) throw new Error(`${label}: missing session-user-delivery-1:90`);
+    if (!unknownBar) throw new Error(`${label}: missing session-user-delivery-1:91`);
+
+    const failLabelTexts = app.texts("id:session-user-delivery-label-1:90");
+    const unknownLabelTexts = app.texts("id:session-user-delivery-label-1:91");
+    if (failLabelTexts.length !== 1 || failLabelTexts[0] !== "Failed to send") {
+      throw new Error(`${label}: expected concise failed label, got ${JSON.stringify(failLabelTexts)}`);
+    }
+    if (unknownLabelTexts.length !== 1 || unknownLabelTexts[0] !== "Delivery uncertain") {
+      throw new Error(`${label}: expected concise unknown label, got ${JSON.stringify(unknownLabelTexts)}`);
+    }
+
+    const failTexts = app.texts("id:session-user-delivery-1:90");
+    const unknownTexts = app.texts("id:session-user-delivery-1:91");
+    for (const forbidden of ["Delivery refused", "Draft retained", "agent disconnected", "Retry", "Edit", "Dismiss"]) {
+      if (failTexts.some((t) => t.includes(forbidden))) {
+        throw new Error(`${label}: unexpected verbose/button text "${forbidden}" in failed bar: ${JSON.stringify(failTexts)}`);
+      }
+    }
+    for (const forbidden of ["check history", "do not resend", "Draft retained", "Resend", "Dismiss"]) {
+      if (unknownTexts.some((t) => t.includes(forbidden))) {
+        throw new Error(`${label}: unexpected verbose/button text "${forbidden}" in unknown bar: ${JSON.stringify(unknownTexts)}`);
+      }
+    }
+
+    for (const btnId of [
+      "session-local-retry-1:90",
+      "session-local-edit-1:90",
+      "session-local-dismiss-1:90",
+      "session-local-resend-1:91",
+      "session-local-dismiss-1:91",
+    ]) {
+      const btn = findById(tree, btnId);
+      if (!btn) throw new Error(`${label}: missing action button ${btnId}`);
+      const btnTexts = collectTexts(btn);
+      if (btnTexts.length !== 0) {
+        throw new Error(`${label}: expected icon-only button ${btnId}, found ${btnTexts.length} text node(s)`);
+      }
+      const renderedTexts = app.texts(`id:${btnId}`).filter((t) => t.trim().length > 0);
+      if (renderedTexts.length !== 0) {
+        throw new Error(`${label}: expected icon-only button ${btnId}, found texts: ${JSON.stringify(renderedTexts)}`);
+      }
+    }
+
+    await app.press("id:session-local-retry-1:90");
+    await app.waitFor("retryLocalMessage:local-fail-1");
+    await app.press("id:session-local-edit-1:90");
+    await app.waitFor("editLocalMessage:local-fail-1");
+    await app.press("id:session-local-dismiss-1:90");
+    await app.waitFor("dismissLocalMessage:local-fail-1");
+    await app.press("id:session-local-resend-1:91");
+    await app.waitFor("retryLocalMessage:local-unknown-1");
+    await app.press("id:session-local-dismiss-1:91");
+    await app.waitFor("dismissLocalMessage:local-unknown-1");
+  }
+});
+
+test("chat markdown and user bubbles render smooth-selection canvas layers", async () => {
+  type TreeNode = ReturnType<Awaited<ReturnType<typeof open>>["layoutTree"]>[number];
+  const findById = (nodes: TreeNode[], testID: string): TreeNode | null => {
+    for (const node of nodes) {
+      if (node.testID === testID) return node;
+      const hit = findById(node.children, testID);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const countType = (node: TreeNode, target: string): number =>
+    (node.type === target ? 1 : 0) +
+    node.children.reduce((sum, child) => sum + countType(child, target), 0);
+
+  const app = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 1180,
+    height: 760,
+    platform: "macos",
+  });
+  await app.waitFor("id:session-transcript-list");
+  const tree = await app.layoutTree();
+  const userContent = findById(tree, "session-user-content-1:1");
+  if (!userContent) {
+    throw new Error("missing user content container session-user-content-1:1");
+  }
+  if (countType(userContent, "canvas") < 1 || countType(userContent, "text") < 1) {
+    throw new Error(
+      `expected smooth-selection canvas alongside text in user bubble, got canvas=${countType(userContent, "canvas")} text=${countType(userContent, "text")}`,
+    );
+  }
+  const transcript = findById(tree, "session-transcript-list");
+  if (!transcript) {
+    throw new Error("missing session-transcript-list");
+  }
+  if (countType(transcript, "canvas") < 2) {
+    throw new Error(
+      `expected smooth-selection canvases across assistant markdown and user bubble, got ${countType(transcript, "canvas")}`,
+    );
   }
 });

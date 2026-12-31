@@ -154,7 +154,7 @@ test("material policy matches Rust floors and gating", () => {
   check(canvasOpacity(false, true) === 1, "canvas solid dark opaque");
 });
 
-test("overlay glass helpers toggle cleanly and never shadow macOS 26+ glassEffect", () => {
+test("overlay glass helpers toggle cleanly and lock macOS popups to active menu backdrop", () => {
   const prev = isOverlayGlassActive();
   try {
     setUnifiedOverlayGlass(false);
@@ -169,14 +169,22 @@ test("overlay glass helpers toggle cleanly and never shadow macOS 26+ glassEffec
     setUnifiedOverlayGlass(true);
     check(isOverlayGlassActive(), "overlay glass enabled");
     const glassMenu = glassOverlayStyle("menu");
+    const glassPopover = glassOverlayStyle("popover");
     const glassDialog = glassOverlayStyle("dialog");
     check(glassMenu.borderCurve === "continuous", "glass menu keeps continuous curve");
     check(glassDialog.borderCurve === "continuous", "glass dialog keeps continuous curve");
     if (platform.os === "macos" && parseInt(platform.version, 10) >= 26) {
-      check(glassMenu.glassEffect === "regular", "macOS 26+ menu uses regular glassEffect");
-      check(glassDialog.glassEffect === "regular", "macOS 26+ dialog uses regular glassEffect");
-      check(glassMenu.borderWidth === 0 && glassDialog.borderWidth === 0, "macOS 26+ glass omits opaque border");
-      check(glassPopupMacos() === undefined, "macOS 26+ never sets popupMacos backdrop");
+      check(glassDialog.glassEffect === "regular", "macOS 26+ dialog keeps regular glassEffect");
+      check(glassDialog.borderWidth === 0, "macOS 26+ dialog glass omits opaque border");
+      check(glassMenu.glassEffect === undefined, "macOS 26+ menu avoids key-coupled glassEffect");
+      check(glassMenu.borderWidth === 0.5, "macOS 26+ menu keeps hairline glass-edge border");
+      check(glassPopover.glassEffect === undefined, "macOS 26+ popover avoids key-coupled glassEffect");
+      check(glassPopover.borderWidth === 0.5, "macOS 26+ popover keeps hairline glass-edge border");
+      const backdrop = glassPopupMacos()?.backdrop;
+      check(
+        backdrop?.material === "menu" && backdrop?.blending === "behindWindow" && backdrop?.state === "active",
+        "macOS 26+ floating popups lock active behind-window menu backdrop",
+      );
     }
   } finally {
     setUnifiedOverlayGlass(prev);

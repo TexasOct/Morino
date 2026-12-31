@@ -60,6 +60,7 @@ morino-ui-settings.workspace  = true
 morino-ui-surface.workspace   = true
 morino-ui-syntax.workspace    = true
 morino-ui-terminal.workspace  = true
+morino-ui-text.workspace      = true
 morino-ui-workspace.workspace = true
 morino-wire.workspace         = true
 
@@ -188,4 +189,3 @@ morino-ui-files          = { workspace = true, features = ["test-support"] }
 morino-ui-git            = { workspace = true, features = ["test-support"] }
 morino-ui-sessions       = { workspace = true, features = ["test-support"] }
 morino-ui-terminal       = { workspace = true, features = ["test-support"] }
-morino-ui-text.workspace = true

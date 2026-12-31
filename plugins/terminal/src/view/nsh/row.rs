@@ -711,12 +711,11 @@ pub(super) fn render_row(
     if segments.is_empty() {
         children.push(text("").select_text().into_element());
     } else {
-        let selection_bg = to_hsla_alpha(palette.selection, 0.72);
         children.extend(segments.into_iter().enumerate().map(|(i, segment)| {
             let (x, spacing) = (segment.x, segment.spacing);
             segment_view(segment.runs)
                 .select_text()
-                .selection_color(selection_bg)
+                .selection_color(morino_ui_kit::style::text_selection_hsla)
                 .whitespace_nowrap()
                 .when(i > 0, |t| t.continues_text(true))
                 .absolute()

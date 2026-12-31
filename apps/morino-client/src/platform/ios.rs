@@ -10,6 +10,7 @@ pub(crate) fn run() {
     nsh_platform_ios::set_ui_sets(vec![
         nsh_base::registry(),
         morino_ui_kit::__nsh_native_module(),
+        morino_ui_text::__nsh_native_module(),
         crate::__nsh_native_module(),
     ]);
     nsh_platform_ios::set_components(crate::__nsh_native_components_ios);

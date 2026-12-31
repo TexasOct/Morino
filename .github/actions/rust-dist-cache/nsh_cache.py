@@ -18,12 +18,18 @@ import importlib.util
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
+
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback
+    tomllib = None
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
 RESOLVE_NSH_VERSION_PATH = (
@@ -55,6 +61,7 @@ def _load_resolve_nsh_version():
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Failed to load {RESOLVE_NSH_VERSION_PATH}")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module.resolve_nsh_version
 
@@ -173,7 +180,15 @@ def resolve_cache_config(
 
     metadata = json.loads(
         _run_stdout(
-            ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+            [
+                "cargo",
+                "metadata",
+                "--no-deps",
+                "--format-version",
+                "1",
+                "--locked",
+                "--offline",
+            ],
             cwd=repo_root,
         )
     )
@@ -199,29 +214,297 @@ def resolve_cache_config(
     }
 
 
-def _extract_kept_package(pkg: dict) -> KeptPackage:
-    name = str(pkg["name"])
-    version = str(pkg["version"])
-    targets = pkg.get("targets", ())
-    target_names = frozenset(
-        str(t["name"]) for t in targets if isinstance(t, dict) and t.get("name")
-    )
-    has_build_script = any(
-        "custom-build" in (t.get("kind") or ()) for t in targets if isinstance(t, dict)
-    )
-    return KeptPackage(
-        name=name,
-        version=version,
-        target_names=target_names,
-        manifest_path=str(pkg.get("manifest_path", "")),
-        keep_src=name.endswith("-sys") or has_build_script,
-    )
+_TOML_STRING_RE = re.compile(r'"((?:[^"\\]|\\.)*)"|\'([^\']*)\'')
 
 
-def collect_kept_packages(repo_root: Path) -> list[KeptPackage]:
+def _strip_toml_comment(line: str) -> str:
+    in_double = False
+    in_single = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_double:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+            elif ch == "'":
+                in_single = True
+            elif ch == "#":
+                return line[:idx]
+    return line
+
+
+def _parse_toml_string(raw: str) -> str | None:
+    match = _TOML_STRING_RE.fullmatch(raw.strip())
+    if not match:
+        return None
+    double_val, single_val = match.groups()
+    if single_val is not None:
+        return single_val
+    return bytes(double_val, "utf-8").decode("unicode_escape")
+
+
+def _parse_lockfile_packages_fallback(text: str) -> list[dict[str, str | None]]:
+    packages: list[dict[str, str | None]] = []
+    current: dict[str, str | None] | None = None
+    in_package = False
+
+    def flush() -> None:
+        nonlocal current
+        if current is not None and current.get("name") and current.get("version"):
+            packages.append(current)
+        current = None
+
+    for raw_line in text.splitlines():
+        line = _strip_toml_comment(raw_line).strip()
+        if not line:
+            continue
+        if line == "[[package]]":
+            flush()
+            current = {"name": None, "version": None, "source": None}
+            in_package = True
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            flush()
+            in_package = False
+            continue
+        if not in_package or current is None or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key in ("name", "version", "source"):
+            parsed = _parse_toml_string(value)
+            if parsed is not None:
+                current[key] = parsed
+    flush()
+    return packages
+
+
+def _parse_lockfile_packages(lock_path: Path) -> list[dict[str, str | None]]:
+    if tomllib is not None:
+        with lock_path.open("rb") as fh:
+            data = tomllib.load(fh)
+        result: list[dict[str, str | None]] = []
+        for entry in data.get("package", ()):
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name")
+            version = entry.get("version")
+            if not name or not version:
+                continue
+            source = entry.get("source")
+            result.append(
+                {
+                    "name": str(name),
+                    "version": str(version),
+                    "source": str(source) if source is not None else None,
+                }
+            )
+        return result
+    return _parse_lockfile_packages_fallback(lock_path.read_text(encoding="utf-8"))
+
+
+def _parse_manifest_fallback(text: str) -> dict[str, object]:
+    data: dict[str, object] = {"package": {}, "lib": {}, "bin": []}
+    section: str | None = None
+    current_bin: dict[str, object] | None = None
+
+    for raw_line in text.splitlines():
+        line = _strip_toml_comment(raw_line).strip()
+        if not line:
+            continue
+        if line == "[[bin]]":
+            section = "bin"
+            current_bin = {}
+            data["bin"].append(current_bin)  # type: ignore[union-attr]
+            continue
+        if line.startswith("[[") and line.endswith("]]"):
+            section = None
+            current_bin = None
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            header = line[1:-1].strip()
+            section = header if header in ("package", "lib") else None
+            current_bin = None
+            continue
+        if section is None or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        val_stripped = value.strip()
+        if section == "package" and key in ("name", "version", "build"):
+            pkg = data["package"]
+            if key == "build" and val_stripped in ("true", "false"):
+                pkg[key] = val_stripped == "true"  # type: ignore[index]
+            else:
+                parsed = _parse_toml_string(val_stripped)
+                if parsed is not None:
+                    pkg[key] = parsed  # type: ignore[index]
+        elif section == "lib" and key == "name":
+            parsed = _parse_toml_string(val_stripped)
+            if parsed is not None:
+                data["lib"][key] = parsed  # type: ignore[index]
+        elif section == "bin" and key == "name" and current_bin is not None:
+            parsed = _parse_toml_string(val_stripped)
+            if parsed is not None:
+                current_bin[key] = parsed
+    return data
+
+
+def _load_manifest_data(manifest_path: Path) -> dict[str, object]:
+    if tomllib is not None:
+        with manifest_path.open("rb") as fh:
+            data = tomllib.load(fh)
+        return data if isinstance(data, dict) else {}
+    return _parse_manifest_fallback(manifest_path.read_text(encoding="utf-8"))
+
+
+def _inspect_manifest_data(
+    data: dict[str, object], manifest_path: Path, pkg_name: str
+) -> tuple[frozenset[str], bool]:
+    target_names: set[str] = {pkg_name}
+    lib = data.get("lib")
+    if isinstance(lib, dict):
+        lib_name = lib.get("name")
+        if isinstance(lib_name, str) and lib_name:
+            target_names.add(lib_name)
+    bins = data.get("bin")
+    if isinstance(bins, list):
+        for entry in bins:
+            if isinstance(entry, dict):
+                bin_name = entry.get("name")
+                if isinstance(bin_name, str) and bin_name:
+                    target_names.add(bin_name)
+    pkg = data.get("package")
+    build = pkg.get("build") if isinstance(pkg, dict) else None
+    if build is False:
+        has_build_script = False
+    elif isinstance(build, str):
+        has_build_script = bool(build.strip())
+    elif build is True or build is None:
+        has_build_script = (manifest_path.parent / "build.rs").is_file()
+    else:
+        has_build_script = False
+    return frozenset(target_names), has_build_script
+
+
+def _inspect_package_manifest(manifest_path: Path, pkg_name: str) -> tuple[frozenset[str], bool]:
+    try:
+        data = _load_manifest_data(manifest_path)
+    except (OSError, ValueError):
+        return frozenset({pkg_name}), (manifest_path.parent / "build.rs").is_file()
+    return _inspect_manifest_data(data, manifest_path, pkg_name)
+
+
+def _index_registry_sources(cargo_home: Path) -> dict[str, Path]:
+    index: dict[str, Path] = {}
+    src_root = cargo_home / "registry" / "src"
+    if not src_root.is_dir():
+        return index
+    for registry_dir in sorted(src_root.iterdir()):
+        if not registry_dir.is_dir() or registry_dir.is_symlink():
+            continue
+        for pkg_dir in sorted(registry_dir.iterdir()):
+            if not pkg_dir.is_dir() or pkg_dir.is_symlink():
+                continue
+            manifest = pkg_dir / "Cargo.toml"
+            if manifest.is_file():
+                index.setdefault(pkg_dir.name, manifest.resolve())
+    return index
+
+
+def _iter_git_manifests(rev_dir: Path) -> Iterable[Path]:
+    skip_dirs = frozenset({".git", "target", "tests", "examples", "benches", "fixtures"})
+    root_manifest = rev_dir / "Cargo.toml"
+    if root_manifest.is_file():
+        yield root_manifest
+    for dirpath, dirnames, filenames in os.walk(rev_dir):
+        rel = Path(dirpath).relative_to(rev_dir)
+        depth = len(rel.parts)
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in skip_dirs and not (Path(dirpath) / d).is_symlink()
+        )
+        if depth >= 3:
+            dirnames[:] = []
+        if depth == 0:
+            continue
+        if "Cargo.toml" in filenames:
+            yield Path(dirpath) / "Cargo.toml"
+
+
+def _index_git_sources(cargo_home: Path) -> dict[str, list[tuple[str, str | None, Path]]]:
+    index: dict[str, list[tuple[str, str | None, Path]]] = {}
+    checkouts_root = cargo_home / "git" / "checkouts"
+    if not checkouts_root.is_dir():
+        return index
+    for repo_dir in sorted(checkouts_root.iterdir()):
+        if not repo_dir.is_dir() or repo_dir.is_symlink():
+            continue
+        for rev_dir in sorted(repo_dir.iterdir()):
+            if not rev_dir.is_dir() or rev_dir.is_symlink():
+                continue
+            for manifest in _iter_git_manifests(rev_dir):
+                try:
+                    data = _load_manifest_data(manifest)
+                except (OSError, ValueError):
+                    continue
+                pkg = data.get("package")
+                if not isinstance(pkg, dict):
+                    continue
+                pkg_name = pkg.get("name")
+                if not isinstance(pkg_name, str) or not pkg_name:
+                    continue
+                pkg_version = pkg.get("version")
+                version_str = str(pkg_version) if isinstance(pkg_version, str) else None
+                index.setdefault(pkg_name, []).append(
+                    (rev_dir.name, version_str, manifest.resolve())
+                )
+    return index
+
+
+def _find_git_manifest(
+    git_index: dict[str, list[tuple[str, str | None, Path]]],
+    name: str,
+    version: str,
+    source: str,
+) -> Path | None:
+    candidates = git_index.get(name)
+    if not candidates:
+        return None
+    rev = source.rsplit("#", 1)[1] if "#" in source else ""
+    matching_rev = [entry for entry in candidates if not rev or rev.startswith(entry[0])]
+    pool = matching_rev or candidates
+    for _, ver, path in pool:
+        if ver == version:
+            return path
+    return pool[0][2] if matching_rev else None
+
+
+def collect_kept_packages(repo_root: Path, cargo_home: Path | None = None) -> list[KeptPackage]:
     repo_root = repo_root.resolve()
+    resolved_cargo_home = (cargo_home or _default_cargo_home(Path.home())).resolve()
     root_meta = json.loads(
-        _run_stdout(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=repo_root)
+        _run_stdout(
+            [
+                "cargo",
+                "metadata",
+                "--no-deps",
+                "--format-version",
+                "1",
+                "--locked",
+                "--offline",
+            ],
+            cwd=repo_root,
+        )
     )
     root_members = set(root_meta.get("workspace_members", ()))
     root_member_names = {
@@ -230,55 +513,61 @@ def collect_kept_packages(repo_root: Path) -> list[KeptPackage]:
         if pkg.get("id") in root_members
     }
 
-    kept_by_key: dict[tuple[str, str, str], KeptPackage] = {}
+    registry_index = _index_registry_sources(resolved_cargo_home)
+    git_index = _index_git_sources(resolved_cargo_home)
+    kept_by_key: dict[tuple[str, str], KeptPackage] = {}
 
-    def record(pkg: dict) -> None:
-        item = _extract_kept_package(pkg)
-        key = (item.name, item.version, item.manifest_path)
-        prev = kept_by_key.get(key)
-        if prev is None:
-            kept_by_key[key] = item
-        else:
-            kept_by_key[key] = KeptPackage(
-                name=item.name,
-                version=item.version,
-                target_names=prev.target_names | item.target_names,
-                manifest_path=item.manifest_path,
-                keep_src=prev.keep_src or item.keep_src,
-            )
+    lockfiles = [repo_root / "Cargo.lock"]
+    lockfiles.extend(repo_root / rel / "Cargo.lock" for rel in NSH_WORKSPACES)
 
-    for pkg in root_meta.get("packages", ()):
-        if pkg.get("id") not in root_members:
-            record(pkg)
-
-    for rel in NSH_WORKSPACES:
-        manifest = repo_root / rel / "Cargo.toml"
-        if not manifest.is_file():
+    for lockfile in lockfiles:
+        if not lockfile.is_file():
             continue
-        meta = json.loads(
-            _run_stdout(
-                [
-                    "cargo",
-                    "metadata",
-                    "--manifest-path",
-                    str(manifest),
-                    "--format-version",
-                    "1",
-                    "--offline",
-                ],
-                cwd=repo_root,
-            )
-        )
-        ws_members = set(meta.get("workspace_members", ()))
-        for pkg in meta.get("packages", ()):
-            if pkg.get("id") in ws_members:
+        for entry in _parse_lockfile_packages(lockfile):
+            name = entry["name"]
+            version = entry["version"]
+            source = entry["source"]
+            if not name or not version or not source:
                 continue
-            name = str(pkg.get("name", ""))
             if name in root_member_names or name.startswith("nsh-app-"):
                 continue
-            if pkg.get("source") is None:
-                continue
-            record(pkg)
+
+            manifest: Path | None = None
+            if source.startswith("registry+"):
+                manifest = registry_index.get(f"{name}-{version}")
+            elif source.startswith("git+"):
+                manifest = _find_git_manifest(git_index, name, version, source)
+
+            if manifest is not None:
+                target_names, has_build_script = _inspect_package_manifest(manifest, name)
+                item = KeptPackage(
+                    name=name,
+                    version=version,
+                    target_names=target_names,
+                    manifest_path=str(manifest),
+                    keep_src=name.endswith("-sys") or has_build_script,
+                )
+            else:
+                item = KeptPackage(
+                    name=name,
+                    version=version,
+                    target_names=frozenset({name}),
+                    manifest_path="",
+                    keep_src=name.endswith("-sys"),
+                )
+
+            key = (item.name, item.version)
+            prev = kept_by_key.get(key)
+            if prev is None:
+                kept_by_key[key] = item
+            else:
+                kept_by_key[key] = KeptPackage(
+                    name=item.name,
+                    version=item.version,
+                    target_names=prev.target_names | item.target_names,
+                    manifest_path=prev.manifest_path or item.manifest_path,
+                    keep_src=prev.keep_src or item.keep_src,
+                )
 
     return sorted(kept_by_key.values(), key=lambda p: (p.name, p.version, p.manifest_path))
 
@@ -449,7 +738,7 @@ def prune_caches(
     resolved_cargo_home = (cargo_home or _default_cargo_home(resolved_home)).resolve()
     resolved_os = os_name or platform.system()
 
-    packages = collect_kept_packages(repo_root)
+    packages = collect_kept_packages(repo_root, cargo_home=resolved_cargo_home)
     keep_pkg: set[str] = set()
     for pkg in packages:
         for raw_name in (pkg.name, *pkg.target_names):

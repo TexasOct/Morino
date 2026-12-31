@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ SCRIPT_PATH = (
 SPEC = importlib.util.spec_from_file_location("nsh_cache", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 nsh_cache = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = nsh_cache
 SPEC.loader.exec_module(nsh_cache)
 
 
@@ -120,7 +122,6 @@ class NshCacheTests(unittest.TestCase):
             home = Path(tmp).resolve() / "home"
             cargo_home = home / ".cargo"
             self._make_repo(root)
-            _write(root / "apps/morino-client/.nsh/rust/Cargo.toml", "[workspace]\n")
 
             root_meta = {
                 "workspace_members": ["ws-client", "ws-kit"],
@@ -141,97 +142,117 @@ class NshCacheTests(unittest.TestCase):
                         "source": None,
                         "targets": [{"name": "morino_ui_kit", "kind": ["lib"]}],
                     },
-                    {
-                        "id": "ext-serde",
-                        "name": "serde",
-                        "version": "1.0.0",
-                        "manifest_path": str(cargo_home / "registry/src/idx/serde-1.0.0/Cargo.toml"),
-                        "source": "registry+https://github.com/rust-lang/crates.io-index",
-                        "targets": [{"name": "serde", "kind": ["lib"]}],
-                    },
-                    {
-                        "id": "ext-libz",
-                        "name": "libz-sys",
-                        "version": "1.1.0",
-                        "manifest_path": str(cargo_home / "registry/src/idx/libz-sys-1.1.0/Cargo.toml"),
-                        "source": "registry+https://github.com/rust-lang/crates.io-index",
-                        "targets": [
-                            {"name": "z", "kind": ["lib"]},
-                            {"name": "build-script-build", "kind": ["custom-build"]},
-                        ],
-                    },
-                    {
-                        "id": "ext-git",
-                        "name": "custom-git",
-                        "version": "0.1.0",
-                        "manifest_path": str(
-                            cargo_home / "git/checkouts/custom-abc/1234567/Cargo.toml"
-                        ),
-                        "source": "git+https://example.com/custom.git",
-                        "targets": [{"name": "custom_git", "kind": ["lib"]}],
-                    },
                 ],
             }
-            nsh_meta = {
-                "workspace_members": ["nsh-wrapper"],
-                "packages": [
-                    {
-                        "id": "nsh-wrapper",
-                        "name": "nsh-app-morino-client-bb3cac70-android",
-                        "version": "0.0.0",
-                        "manifest_path": str(root / "apps/morino-client/.nsh/rust/android/Cargo.toml"),
-                        "source": None,
-                        "targets": [{"name": "nsh-app-morino-client-bb3cac70-android", "kind": ["cdylib"]}],
-                    },
-                    {
-                        "id": "nsh-wrapper-dup",
-                        "name": "nsh-app-morino-client-bb3cac70-helper",
-                        "version": "0.0.0",
-                        "manifest_path": str(root / "apps/morino-client/.nsh/rust/helper/Cargo.toml"),
-                        "source": "path+local",
-                        "targets": [{"name": "nsh-app-morino-client-bb3cac70-helper", "kind": ["lib"]}],
-                    },
-                    {
-                        "id": "ext-quickjs",
-                        "name": "quickjs-jit-sys",
-                        "version": "0.2.0",
-                        "manifest_path": str(
-                            cargo_home / "registry/src/idx/quickjs-jit-sys-0.2.0/Cargo.toml"
-                        ),
-                        "source": "registry+https://github.com/rust-lang/crates.io-index",
-                        "targets": [
-                            {"name": "quickjs_jit_sys", "kind": ["lib"]},
-                            {"name": "build-script-build", "kind": ["custom-build"]},
-                        ],
-                    },
-                    {
-                        "id": "ext-nsh-js",
-                        "name": "nsh-js",
-                        "version": "0.11.1",
-                        "manifest_path": str(cargo_home / "registry/src/idx/nsh-js-0.11.1/Cargo.toml"),
-                        "source": "registry+https://github.com/rust-lang/crates.io-index",
-                        "targets": [{"name": "nsh_js", "kind": ["lib"]}],
-                    },
-                    {
-                        "id": "ext-nsh-android",
-                        "name": "nsh-platform-android",
-                        "version": "0.11.1",
-                        "manifest_path": str(
-                            cargo_home / "registry/src/idx/nsh-platform-android-0.11.1/Cargo.toml"
-                        ),
-                        "source": "registry+https://github.com/rust-lang/crates.io-index",
-                        "targets": [{"name": "nsh_platform_android", "kind": ["lib"]}],
-                    },
-                    {
-                        "id": "ws-kit-reexport",
-                        "name": "morino-ui-kit",
-                        "version": "0.1.0",
-                        "manifest_path": str(root / "ui/kit/Cargo.toml"),
-                        "source": "path+local",
-                        "targets": [{"name": "morino_ui_kit", "kind": ["lib"]}],
-                    },
-                ],
-            }
+
+            _write(
+                root / "Cargo.lock",
+                """# root lock
+version = 4
+
+[[package]]
+name = "morino-client"
+version = "0.1.0"
+
+[[package]]
+name = "morino-ui-kit"
+version = "0.1.0"
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "libz-sys"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "custom-git"
+version = "0.1.0"
+source = "git+https://example.com/custom.git#1234567890abcdef"
+""",
+            )
+            _write(
+                root / "apps/morino-client/.nsh/rust/Cargo.lock",
+                """version = 4
+
+[[package]]
+name = "nsh-app-morino-client-bb3cac70-android"
+version = "0.0.0"
+
+[[package]]
+name = "nsh-app-morino-client-bb3cac70-helper"
+version = "0.0.0"
+source = "path+local"
+
+[[package]]
+name = "morino-ui-kit"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "quickjs-jit-sys"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "nsh-js"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "nsh-platform-android"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+""",
+            )
+            _write(
+                root / "apps/morino-client/.nsh/rust-describe/Cargo.lock",
+                """version = 4
+
+[[package]]
+name = "cairo-rs"
+version = "0.22.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "core-foundation"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+""",
+            )
+
+            _write(
+                cargo_home / "registry/src/idx/serde-1.0.0/Cargo.toml",
+                '[package]\nname = "serde"\nversion = "1.0.0"\n',
+            )
+            _write(
+                cargo_home / "registry/src/idx/libz-sys-1.1.0/Cargo.toml",
+                '[package]\nname = "libz-sys"\nversion = "1.1.0"\n\n[lib]\nname = "z"\n',
+            )
+            _write(cargo_home / "registry/src/idx/libz-sys-1.1.0/build.rs", "fn main() {}\n")
+            _write(
+                cargo_home / "registry/src/idx/quickjs-jit-sys-0.2.0/Cargo.toml",
+                '[package]\nname = "quickjs-jit-sys"\nversion = "0.2.0"\n',
+            )
+            _write(
+                cargo_home / "registry/src/idx/quickjs-jit-sys-0.2.0/build.rs",
+                "fn main() {}\n",
+            )
+            _write(
+                cargo_home / "registry/src/idx/nsh-js-0.11.1/Cargo.toml",
+                '[package]\nname = "nsh-js"\nversion = "0.11.1"\n',
+            )
+            _write(
+                cargo_home / "registry/src/idx/nsh-platform-android-0.11.1/Cargo.toml",
+                '[package]\nname = "nsh-platform-android"\nversion = "0.11.1"\n',
+            )
+            _write(
+                cargo_home / "git/checkouts/custom-abc/1234567/Cargo.toml",
+                '[package]\nname = "custom-git"\nversion = "0.1.0"\n',
+            )
 
             target = root / "target"
             prof = target / "aarch64-linux-android/runner"
@@ -242,6 +263,8 @@ class NshCacheTests(unittest.TestCase):
                 prof / "deps/libnsh_platform_android-abcd1234.rlib",
                 prof / "deps/libquickjs_jit_sys-abcd1234.a",
                 prof / "deps/libz-abcd1234.rlib",
+                prof / "deps/libcairo_rs-abcd1234.rlib",
+                prof / "deps/libcore_foundation-abcd1234.rlib",
                 prof / "deps/serde",  # Cargo bare-name build-dir layout
                 prof / "build/quickjs-jit-sys-abcd1234/output",
                 prof / "build/libz-sys-abcd1234/output",
@@ -254,6 +277,8 @@ class NshCacheTests(unittest.TestCase):
                 cargo_home / "registry/cache/idx/nsh-js-0.11.1.crate",
                 cargo_home / "registry/cache/idx/nsh-platform-android-0.11.1.crate",
                 cargo_home / "registry/cache/idx/quickjs-jit-sys-0.2.0.crate",
+                cargo_home / "registry/cache/idx/cairo-rs-0.22.11.crate",
+                cargo_home / "registry/cache/idx/core-foundation-0.10.1.crate",
                 cargo_home / "registry/index/idx/.cache/s/e/serde",
                 cargo_home / "git/db/custom-abc/HEAD",
                 cargo_home / "git/checkouts/custom-abc/1234567/Cargo.toml",
@@ -285,11 +310,16 @@ class NshCacheTests(unittest.TestCase):
                 home / "Library/Caches/nsh/updates/pending",
             ]
             for path in keep_entries + drop_entries:
-                _write(path, "data")
+                if not path.exists():
+                    _write(path, "data")
+
+            calls: list[list[str]] = []
 
             def fake_stdout(cmd, cwd=None):
-                if "--manifest-path" in cmd:
-                    return json.dumps(nsh_meta)
+                calls.append(cmd)
+                self.assertNotIn("--manifest-path", cmd)
+                self.assertIn("--no-deps", cmd)
+                self.assertIn("--offline", cmd)
                 return json.dumps(root_meta)
 
             with patch.object(nsh_cache, "_run_stdout", side_effect=fake_stdout):
@@ -301,12 +331,116 @@ class NshCacheTests(unittest.TestCase):
                     env={},
                 )
 
-            self.assertEqual(summary["kept_packages"], 6)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(summary["kept_packages"], 8)
             self.assertEqual(summary["kept_src_packages"], 2)
             for path in keep_entries:
                 self.assertTrue(path.exists(), f"expected kept path to exist: {path}")
             for path in drop_entries:
                 self.assertFalse(path.exists(), f"expected stale path to be pruned: {path}")
+
+    def test_toml_fallback_matches_lockfile_and_manifest_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            lock = _write(
+                root / "Cargo.lock",
+                """# comment
+version = 4
+
+[[package]]
+name = "alpha"
+version = "1.2.3"
+source = "registry+https://example.com/index" # inline comment
+
+[[package]]
+name = "local-only"
+version = "0.1.0"
+
+[[package]]
+name = "beta"
+version = "0.4.0"
+source = 'git+https://example.com/beta.git?rev=abc#abcdef1234'
+
+[metadata]
+checksum = "ignore-me"
+""",
+            )
+            manifest_auto = _write(
+                root / "auto/Cargo.toml",
+                '[package]\nname = "alpha"\nversion = "1.2.3"\n\n[lib]\nname = "alpha_lib"\n\n[[bin]]\nname = "alpha-cli"\n',
+            )
+            _write(root / "auto/build.rs", "fn main() {}\n")
+            manifest_disabled = _write(
+                root / "disabled/Cargo.toml",
+                '[package]\nname = "beta"\nversion = "0.4.0"\nbuild = false # skip\n',
+            )
+            _write(root / "disabled/build.rs", "fn main() {}\n")
+            manifest_custom = _write(
+                root / "custom/Cargo.toml",
+                '[package]\nname = "gamma"\nversion = "0.5.0"\nbuild = "gen.rs"\n',
+            )
+
+            expected_lock = [
+                {
+                    "name": "alpha",
+                    "version": "1.2.3",
+                    "source": "registry+https://example.com/index",
+                },
+                {"name": "local-only", "version": "0.1.0", "source": None},
+                {
+                    "name": "beta",
+                    "version": "0.4.0",
+                    "source": "git+https://example.com/beta.git?rev=abc#abcdef1234",
+                },
+            ]
+            fallback_lock = nsh_cache._parse_lockfile_packages_fallback(
+                lock.read_text(encoding="utf-8")
+            )
+            self.assertEqual(fallback_lock, expected_lock)
+            self.assertEqual(
+                nsh_cache._inspect_manifest_data(
+                    nsh_cache._parse_manifest_fallback(manifest_auto.read_text(encoding="utf-8")),
+                    manifest_auto,
+                    "alpha",
+                ),
+                (frozenset({"alpha", "alpha_lib", "alpha-cli"}), True),
+            )
+            self.assertEqual(
+                nsh_cache._inspect_manifest_data(
+                    nsh_cache._parse_manifest_fallback(
+                        manifest_disabled.read_text(encoding="utf-8")
+                    ),
+                    manifest_disabled,
+                    "beta",
+                ),
+                (frozenset({"beta"}), False),
+            )
+            self.assertEqual(
+                nsh_cache._inspect_manifest_data(
+                    nsh_cache._parse_manifest_fallback(
+                        manifest_custom.read_text(encoding="utf-8")
+                    ),
+                    manifest_custom,
+                    "gamma",
+                ),
+                (frozenset({"gamma"}), True),
+            )
+
+            if nsh_cache.tomllib is not None:
+                self.assertEqual(nsh_cache._parse_lockfile_packages(lock), expected_lock)
+                for path, name in (
+                    (manifest_auto, "alpha"),
+                    (manifest_disabled, "beta"),
+                    (manifest_custom, "gamma"),
+                ):
+                    self.assertEqual(
+                        nsh_cache._inspect_package_manifest(path, name),
+                        nsh_cache._inspect_manifest_data(
+                            nsh_cache._parse_manifest_fallback(path.read_text(encoding="utf-8")),
+                            path,
+                            name,
+                        ),
+                    )
 
 
 if __name__ == "__main__":

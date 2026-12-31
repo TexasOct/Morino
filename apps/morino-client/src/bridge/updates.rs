@@ -49,26 +49,69 @@ fn checkpoint_before_update_install() {
 
 #[cfg(target_os = "macos")]
 fn install_release(updates: &Updates, id: crate::updates::ReleaseId) -> bool {
-    updates.mark_opening(id);
+    if !updates.mark_opening(id) {
+        return false;
+    }
     checkpoint_before_update_install();
-    let Ok(staged) = updates.stage_for_install(id) else {
-        updates.restore_ready_or_failed(id, true);
-        return false;
-    };
-    crate::core::install_exit::begin_install();
-    if crate::core::install_exit::commit_staged_update(staged).is_err() {
-        updates.restore_ready_or_failed(id, true);
-        return false;
-    }
-    let outcome = super::desktop::MorinoHost::finish_update();
-    let ok = matches!(
-        outcome.status,
-        super::desktop::UpdateRestartStatus::Restarting
-    );
-    if !ok {
-        updates.restore_ready_or_failed(id, false);
-    }
-    ok
+    let updates = updates.clone();
+    nsh_core::element::Owner::detached().run(|| {
+        spawn(async move {
+            let stage_updates = updates.clone();
+            let staged = match crate::async_runtime::spawn_blocking(move || {
+                stage_updates.stage_for_install(id)
+            })
+            .await
+            {
+                Ok(Ok(staged)) => staged,
+                Ok(Err(err)) => {
+                    crate::logging::update_install_failed("stage");
+                    eprintln!("OTA stage failed: {err}");
+                    updates.restore_ready_or_failed(id, true);
+                    return;
+                }
+                Err(err) => {
+                    crate::logging::update_install_failed("stage_worker");
+                    eprintln!("OTA stage worker failed: {err}");
+                    updates.restore_ready_or_failed(id, true);
+                    return;
+                }
+            };
+            crate::core::install_exit::begin_install();
+            match crate::async_runtime::spawn_blocking(move || {
+                crate::core::install_exit::commit_staged_update(staged)
+            })
+            .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(failure)) => {
+                    crate::logging::update_install_failed(failure.stage);
+                    eprintln!("OTA commit failed ({}): {}", failure.stage, failure.message);
+                    updates.restore_ready_or_failed(id, true);
+                    return;
+                }
+                Err(err) => {
+                    crate::core::install_exit::reset_install_state();
+                    crate::logging::update_install_failed("commit_worker");
+                    eprintln!("OTA commit worker failed: {err}");
+                    updates.restore_ready_or_failed(id, true);
+                    return;
+                }
+            }
+            let outcome = super::desktop::MorinoHost::finish_update();
+            if !matches!(
+                outcome.status,
+                super::desktop::UpdateRestartStatus::Restarting
+            ) {
+                crate::logging::update_install_failed("restart");
+                eprintln!(
+                    "OTA restart dispatch failed: {}",
+                    outcome.detail.as_deref().unwrap_or("unknown error")
+                );
+                updates.restore_ready_or_failed(id, false);
+            }
+        });
+    });
+    true
 }
 
 fn install_release_action(updates: &Rc<Updates>) -> Option<Rc<dyn Fn(crate::updates::ReleaseId)>> {

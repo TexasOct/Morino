@@ -481,9 +481,388 @@ fn opening_and_restore_transition_from_ready_only() {
         .snapshot
         .send_modify(|s| s.status = Status::Ready(candidate));
 
-    updates.mark_opening(id);
+    assert!(updates.mark_opening(id));
+    assert!(!updates.mark_opening(id));
     assert!(matches!(updates.snapshot().status, Status::Opening(c) if c.id == id));
 
     updates.restore_ready_or_failed(id, true);
     assert!(matches!(updates.snapshot().status, Status::DownloadFailed(c) if c.id == id));
+}
+
+fn make_signed_macos_bundle(parent: &Path, id: &str, version: &str) -> (PathBuf, PathBuf, Vec<u8>) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let bundle = parent.join("Morino.app");
+    let exe = bundle.join("Contents/MacOS/Morino");
+    let resources = bundle.join("Contents/Resources/nsh");
+    let assets = resources.join("assets");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::create_dir_all(&assets).unwrap();
+    fs::copy("/usr/bin/true", &exe).unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        bundle.join("Contents/Info.plist"),
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Morino</string>
+<key>CFBundleIdentifier</key><string>{id}</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>{version}</string>
+</dict></plist>"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        resources.join("app.json"),
+        serde_json::json!({ "id": id, "version": "0.1.0", "name": "Morino" }).to_string(),
+    )
+    .unwrap();
+    let updater_raw = serde_json::to_vec(&serde_json::json!({
+        "id": id,
+        "version": version,
+        "name": "Morino",
+        "github": GITHUB_REPO,
+        "channels": { "nightly": NIGHTLY_MANIFEST_URL },
+        "publicKey": PUBLIC_A,
+    }))
+    .unwrap();
+    fs::write(assets.join(nsh_updater::CONFIG_ASSET), &updater_raw).unwrap();
+    let status = std::process::Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-", "--timestamp=none"])
+        .arg(&bundle)
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "codesign failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    (bundle, exe, updater_raw)
+}
+
+fn tar_gz_bundle(bundle: &Path, archive: &Path) -> Vec<u8> {
+    let parent = bundle.parent().unwrap();
+    let name = bundle.file_name().unwrap();
+    let output = std::process::Command::new("/usr/bin/tar")
+        .env("COPYFILE_DISABLE", "1")
+        .args(["-czf"])
+        .arg(archive)
+        .args(["-C"])
+        .arg(parent)
+        .arg(name)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "tar failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::read(archive).unwrap()
+}
+
+fn signed_manifest_for(
+    id: &str,
+    version: &str,
+    url: &str,
+    sha256: &str,
+    size: u64,
+) -> (Vec<u8>, Vec<u8>) {
+    let raw = serde_json::to_vec(&serde_json::json!({
+        "id": id,
+        "version": version,
+        "platforms": {
+            "macos-aarch64": {
+                "url": url,
+                "sha256": sha256,
+                "size": size
+            }
+        }
+    }))
+    .unwrap();
+    let sig = nsh_updater::sign(SECRET_A, &raw).unwrap().into_bytes();
+    (raw, sig)
+}
+
+fn bundled_updater_version(bundle: &Path) -> String {
+    let bytes =
+        fs::read(bundle.join("Contents/Resources/nsh/assets").join(nsh_updater::CONFIG_ASSET))
+            .unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    parsed["version"].as_str().unwrap().to_owned()
+}
+
+fn updater_leftovers(dir: &Path) -> Vec<String> {
+    let mut left: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".nsh-updater"))
+        .collect();
+    left.sort();
+    left
+}
+
+#[test]
+fn mark_opening_then_stage_for_install_replaces_signed_macos_bundle() {
+    let dir = TempDir::new().unwrap();
+    let install_dir = dir.path().join("installed");
+    let build_dir = dir.path().join("build");
+    let downloads_dir = dir.path().join("downloads");
+    let id = "app.morino.ui";
+    let (v1_bundle, v1_exe, v1_raw) = make_signed_macos_bundle(&install_dir, id, "0.1.0");
+    let (v2_bundle, _, _) = make_signed_macos_bundle(&build_dir, id, "0.2.0");
+    let archive_bytes = tar_gz_bundle(&v2_bundle, &dir.path().join("v2.tar.gz"));
+    let sha = nsh_updater::sha256(&archive_bytes);
+    let size = archive_bytes.len() as u64;
+    let (manifest, sig) = signed_manifest_for(
+        id,
+        "0.2.0",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        &sha,
+        size,
+    );
+    let (base, _) = parse_bundled_updater_config(&v1_raw).unwrap();
+    let installed_exe = v1_exe.clone();
+    let updates = Updates::from_runtime(Some(RuntimeConfig {
+        base,
+        raw_bytes: v1_raw,
+        extra_keys: vec![],
+        platform: "macos-aarch64".into(),
+        downloads_dir: downloads_dir.clone(),
+        channel_file: None,
+        fetch: Box::new(move |url, _| {
+            if url.ends_with(".sig") {
+                Ok(sig.clone())
+            } else {
+                Ok(manifest.clone())
+            }
+        }),
+        download_file: Box::new(move |_, dest, expected_sha, _, _, _| {
+            assert_eq!(nsh_updater::sha256(&archive_bytes), expected_sha);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, &archive_bytes).map_err(|_| transport::DownloadError::Failed)
+        }),
+        fetch_patch: Box::new(|_, _, _, _, _| Err(transport::DownloadError::Failed)),
+        installation: Box::new(move |app_id, raw| {
+            nsh_updater::install::Installation::of(&installed_exe, app_id, raw)
+        }),
+        now: Box::new(|| Utc.with_ymd_and_hms(2026, 12, 31, 12, 0, 0).unwrap()),
+    }));
+
+    let fetched = updates.fetch(false).unwrap();
+    let candidate = fetched.0.clone().unwrap();
+    let release_id = candidate.id;
+    updates.finish(Ok(fetched), true);
+    let cancel = Arc::new(AtomicBool::new(false));
+    updates.0.snapshot.send_modify(|s| {
+        s.status = Status::Downloading(candidate.clone(), DownloadProgress::default());
+    });
+    let downloaded = updates
+        .perform_download(&candidate, &downloads_dir, &cancel)
+        .unwrap();
+    updates.finish_download(candidate, cancel, Ok(Ok(downloaded)));
+    assert!(matches!(updates.snapshot().status, Status::Ready(_)));
+
+    assert!(updates.mark_opening(release_id));
+    assert!(!updates.mark_opening(release_id));
+    let staged = updates
+        .stage_for_install(release_id)
+        .expect("opening candidate must stage");
+    staged.finish().expect("staged bundle must finish");
+
+    assert_eq!(bundled_updater_version(&v1_bundle), "0.2.0");
+    let verify = std::process::Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(&v1_bundle)
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "codesign verify failed: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    assert_eq!(updater_leftovers(&install_dir), Vec::<String>::new());
+}
+
+#[test]
+fn stage_for_install_rejects_tampered_signed_bundle_and_keeps_installed_app() {
+    let dir = TempDir::new().unwrap();
+    let install_dir = dir.path().join("installed");
+    let build_dir = dir.path().join("build");
+    let downloads_dir = dir.path().join("downloads");
+    let id = "app.morino.ui";
+    let (v1_bundle, v1_exe, v1_raw) = make_signed_macos_bundle(&install_dir, id, "0.1.0");
+    let (v2_bundle, _, _) = make_signed_macos_bundle(&build_dir, id, "0.2.0");
+    // Tamper with sealed content after signing so codesign refuses staging.
+    fs::write(
+        v2_bundle
+            .join("Contents/Resources/nsh/assets")
+            .join(nsh_updater::CONFIG_ASSET),
+        serde_json::json!({
+            "id": id,
+            "version": "0.3.0",
+            "name": "Morino",
+            "github": GITHUB_REPO,
+            "channels": { "nightly": NIGHTLY_MANIFEST_URL },
+            "publicKey": PUBLIC_A,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let archive_bytes = tar_gz_bundle(&v2_bundle, &dir.path().join("v2-tampered.tar.gz"));
+    let sha = nsh_updater::sha256(&archive_bytes);
+    let size = archive_bytes.len() as u64;
+    let (manifest, sig) = signed_manifest_for(
+        id,
+        "0.2.0",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        &sha,
+        size,
+    );
+    let (base, _) = parse_bundled_updater_config(&v1_raw).unwrap();
+    let installed_exe = v1_exe.clone();
+    let updates = Updates::from_runtime(Some(RuntimeConfig {
+        base,
+        raw_bytes: v1_raw,
+        extra_keys: vec![],
+        platform: "macos-aarch64".into(),
+        downloads_dir: downloads_dir.clone(),
+        channel_file: None,
+        fetch: Box::new(move |url, _| {
+            if url.ends_with(".sig") {
+                Ok(sig.clone())
+            } else {
+                Ok(manifest.clone())
+            }
+        }),
+        download_file: Box::new(move |_, dest, _, _, _, _| {
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, &archive_bytes).map_err(|_| transport::DownloadError::Failed)
+        }),
+        fetch_patch: Box::new(|_, _, _, _, _| Err(transport::DownloadError::Failed)),
+        installation: Box::new(move |app_id, raw| {
+            nsh_updater::install::Installation::of(&installed_exe, app_id, raw)
+        }),
+        now: Box::new(|| Utc.with_ymd_and_hms(2026, 12, 31, 12, 0, 0).unwrap()),
+    }));
+
+    let fetched = updates.fetch(false).unwrap();
+    let candidate = fetched.0.clone().unwrap();
+    let release_id = candidate.id;
+    updates.finish(Ok(fetched), true);
+    let cancel = Arc::new(AtomicBool::new(false));
+    updates.0.snapshot.send_modify(|s| {
+        s.status = Status::Downloading(candidate.clone(), DownloadProgress::default());
+    });
+    let downloaded = updates
+        .perform_download(&candidate, &downloads_dir, &cancel)
+        .unwrap();
+    updates.finish_download(candidate, cancel, Ok(Ok(downloaded)));
+
+    assert!(updates.mark_opening(release_id));
+    let err = updates
+        .stage_for_install(release_id)
+        .expect_err("tampered bundle must be rejected");
+    assert!(err.contains("code signature"), "{err}");
+    updates.restore_ready_or_failed(release_id, true);
+    assert!(matches!(
+        updates.snapshot().status,
+        Status::DownloadFailed(c) if c.id == release_id
+    ));
+    assert_eq!(bundled_updater_version(&v1_bundle), "0.1.0");
+    assert_eq!(updater_leftovers(&install_dir), Vec::<String>::new());
+}
+
+#[test]
+fn perform_download_reuses_verified_cached_archive_and_recovers_from_corrupt_cache() {
+    use std::sync::atomic::AtomicUsize;
+
+    let dir = TempDir::new().unwrap();
+    let downloads_dir = dir.path().join("downloads");
+    fs::create_dir_all(&downloads_dir).unwrap();
+    let payload = b"verified-archive-bytes";
+    let sha = nsh_updater::sha256(payload);
+    let (raw, sig) = signed_manifest(
+        SECRET_A,
+        "0.2.0",
+        "https://github.com/TexasOct/Morino/releases/download/v0.2.0/Morino-0.2.0-macos-aarch64.tar.gz",
+        &sha,
+        payload.len() as u64,
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_cb = Arc::clone(&calls);
+    let mut base = nsh_updater::Config::default();
+    base.id = "app.morino.client".into();
+    base.version = "0.1.0".into();
+    base.name = Some("Morino".into());
+    base.github = Some(GITHUB_REPO.into());
+    base.public_key = Some(PUBLIC_A.into());
+    base.validate().unwrap();
+    let raw_bytes = serde_json::to_vec(&base).unwrap();
+    let app_root = dir.path().join("Morino.app");
+    let exe = app_root.join("Contents/MacOS/Morino");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, b"bin").unwrap();
+
+    let updates = Updates::from_runtime(Some(RuntimeConfig {
+        base,
+        raw_bytes,
+        extra_keys: vec![],
+        platform: "macos-aarch64".into(),
+        downloads_dir: downloads_dir.clone(),
+        channel_file: None,
+        fetch: Box::new(move |url, _| {
+            if url.ends_with(".sig") {
+                Ok(sig.clone())
+            } else {
+                Ok(raw.clone())
+            }
+        }),
+        download_file: Box::new(move |_, dest, expected_sha, expected, _, on_progress| {
+            calls_cb.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(nsh_updater::sha256(payload), expected_sha);
+            fs::write(dest, payload).map_err(|_| transport::DownloadError::Failed)?;
+            on_progress(DownloadProgress {
+                downloaded: payload.len() as u64,
+                total: expected,
+            });
+            Ok(())
+        }),
+        fetch_patch: Box::new(|_, _, _, _, _| Err(transport::DownloadError::Failed)),
+        installation: Box::new(move |_, _| {
+            nsh_updater::install::Installation::directory(&app_root, &exe)
+        }),
+        now: Box::new(|| Utc.with_ymd_and_hms(2026, 12, 31, 12, 0, 0).unwrap()),
+    }));
+
+    let candidate = updates.fetch(false).unwrap().0.unwrap();
+    let cached = downloads_dir.join(format!("{}.tar.gz", hex_id(&candidate.id)));
+    fs::write(&cached, payload).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    updates.0.snapshot.send_modify(|s| {
+        s.status = Status::Downloading(candidate.clone(), DownloadProgress::default());
+    });
+    let out = updates
+        .perform_download(&candidate, &downloads_dir, &cancel)
+        .unwrap();
+    assert_eq!(out, cached);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(
+        updates.snapshot().status,
+        Status::Downloading(c, p)
+            if c.id == candidate.id
+                && p == DownloadProgress {
+                    downloaded: payload.len() as u64,
+                    total: Some(payload.len() as u64),
+                }
+    ));
+
+    fs::write(&cached, b"corrupt").unwrap();
+    let out2 = updates
+        .perform_download(&candidate, &downloads_dir, &cancel)
+        .unwrap();
+    assert_eq!(out2, cached);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fs::read(&cached).unwrap(), payload);
 }

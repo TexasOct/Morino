@@ -36,6 +36,7 @@ fn lifecycle_events_encode_without_invalid_fields() {
         "checkpoint",
         "swap",
         "commit_worker",
+        "restart",
     ] {
         update_install_failed(stage);
     }

@@ -217,6 +217,7 @@ static UPDATE_INSTALL_FAILED: EventSpec = EventSpec::new(
             "checkpoint",
             "swap",
             "commit_worker",
+            "restart",
         ]),
     )],
 );
@@ -434,7 +435,7 @@ pub(crate) fn ui_feedback(level: FeedbackLevel, queued: bool) {
     });
 }
 
-#[cfg(test)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn update_install_failed(stage: &'static str) {
     emit(&UPDATE_INSTALL_FAILED, |fields| {
         fields.label("stage", stage);

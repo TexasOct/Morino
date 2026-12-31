@@ -5,6 +5,7 @@ use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use std::{
     fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -391,21 +392,27 @@ impl Updates {
         }
     }
 
-    pub(crate) fn mark_opening(&self, id: ReleaseId) {
+    pub(crate) fn mark_opening(&self, id: ReleaseId) -> bool {
         #[cfg(not(target_os = "macos"))]
-        let _ = id;
+        {
+            let _ = id;
+            false
+        }
         #[cfg(target_os = "macos")]
         {
+            let mut transitioned = false;
             self.0.snapshot.send_if_modified(|s| {
                 if let Status::Ready(c) = &s.status
                     && c.id == id
                 {
                     s.status = Status::Opening(c.clone());
+                    transitioned = true;
                     true
                 } else {
                     false
                 }
             });
+            transitioned
         }
     }
 
@@ -465,7 +472,10 @@ impl Updates {
         };
         let path = {
             let admission = self.0.admission.lock().unwrap();
-            let valid = matches!(&self.0.snapshot.borrow().status, Status::Ready(c) if c.id == id);
+            let valid = matches!(
+                &self.0.snapshot.borrow().status,
+                Status::Ready(c) | Status::Opening(c) if c.id == id
+            );
             if !valid {
                 return Err("update package is not ready".into());
             }
@@ -684,11 +694,30 @@ impl Updates {
             .sha256
             .as_deref()
             .ok_or(transport::DownloadError::Failed)?;
+        let dest = downloads_dir.join(format!("{}.tar.gz", hex_id(&candidate.id)));
+        if dest.is_file() {
+            match verify_cached_archive(&dest, sha256, candidate.available.size, cancel) {
+                Ok(verified_size) => {
+                    report(DownloadProgress {
+                        downloaded: verified_size,
+                        total: candidate
+                            .available
+                            .size
+                            .filter(|&n| n > 0)
+                            .or(Some(verified_size)),
+                    });
+                    return Ok(dest);
+                }
+                Err(transport::DownloadError::Cancelled) => {
+                    return Err(transport::DownloadError::Cancelled);
+                }
+                Err(transport::DownloadError::Failed) => {}
+            }
+        }
         report(DownloadProgress {
             downloaded: 0,
             total: candidate.available.size.filter(|&n| n > 0),
         });
-        let dest = downloads_dir.join(format!("{}.tar.gz", hex_id(&candidate.id)));
         (runtime.download_file)(
             &candidate.available.url,
             &dest,
@@ -748,6 +777,41 @@ impl Updates {
             }
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn verify_cached_archive(
+    path: &Path,
+    sha256: &str,
+    expected_size: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<u64, transport::DownloadError> {
+    let mut file = File::open(path).map_err(|_| transport::DownloadError::Failed)?;
+    let mut verifier = nsh_updater::Download::new(sha256, expected_size);
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0_u64;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(transport::DownloadError::Cancelled);
+        }
+        let read = file
+            .read(&mut buffer)
+            .map_err(|_| transport::DownloadError::Failed)?;
+        if read == 0 {
+            break;
+        }
+        verifier
+            .update(&buffer[..read])
+            .map_err(|_| transport::DownloadError::Failed)?;
+        total = total.saturating_add(read as u64);
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(transport::DownloadError::Cancelled);
+    }
+    verifier
+        .finish()
+        .map_err(|_| transport::DownloadError::Failed)?;
+    Ok(total)
 }
 
 #[cfg(target_os = "macos")]

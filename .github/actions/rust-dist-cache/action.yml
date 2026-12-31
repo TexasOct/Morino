@@ -16,14 +16,39 @@ inputs:
 
 outputs:
   cache-hit:
-    description: Exact cache key hit from Swatinem/rust-cache
-    value: ${{ steps.rust-cache.outputs.cache-hit }}
+    description: Exact cache key hit
+    value: ${{ endsWith(inputs.scope, '-nsh') && steps.restore-nsh.outputs.cache-hit || steps.rust-cache.outputs.cache-hit }}
+  cache-key:
+    description: Resolved primary cache key for -nsh scopes
+    value: ${{ steps.resolve-nsh.outputs.cache-key }}
+  cache-paths:
+    description: Resolved newline-separated cache paths for -nsh scopes
+    value: ${{ steps.resolve-nsh.outputs.cache-paths }}
 
 runs:
   using: composite
   steps:
+    - name: Resolve NSH and Cargo cache configuration
+      id: resolve-nsh
+      if: ${{ endsWith(inputs.scope, '-nsh') }}
+      shell: bash
+      run: |
+        python3 -B "${{ github.action_path }}/nsh_cache.py" resolve \
+          --scope "${{ inputs.scope }}" \
+          --prefix "${{ inputs.prefix }}" \
+          --github-output "$GITHUB_OUTPUT" \
+          --github-env "$GITHUB_ENV"
+    - name: Restore NSH and Cargo cache
+      id: restore-nsh
+      if: ${{ endsWith(inputs.scope, '-nsh') }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.resolve-nsh.outputs.cache-key }}
+        restore-keys: ${{ steps.resolve-nsh.outputs.restore-key }}
+        path: ${{ steps.resolve-nsh.outputs.cache-paths }}
     - name: Restore Rust dependency cache
       id: rust-cache
+      if: ${{ !endsWith(inputs.scope, '-nsh') }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         prefix-key: ${{ inputs.prefix }}

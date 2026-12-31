@@ -21,8 +21,20 @@ runs:
         NSH_EXPECTED_VERSION: ${{ steps.resolve.outputs.version }}
         NSH_VERSION: v${{ steps.resolve.outputs.version }}
       run: |
-        curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/install.sh" | NSH_VERSION="${NSH_VERSION}" sh
+        mkdir -p "$HOME/.local/bin"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        if [ -x "$HOME/.nsh/bin/nsh" ]; then
+          ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+          reported=$("$HOME/.local/bin/nsh" --version 2>/dev/null || true)
+          case "$reported" in
+            "nsh ${NSH_EXPECTED_VERSION}" | "nsh ${NSH_EXPECTED_VERSION} "*)
+              echo "Reusing cached ${reported} from $HOME/.nsh"
+              exit 0
+              ;;
+          esac
+          rm -rf "$HOME/.nsh"
+        fi
+        curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/install.sh" | NSH_VERSION="${NSH_VERSION}" sh
         reported=$("$HOME/.local/bin/nsh" --version)
         echo "$reported"
         case "$reported" in

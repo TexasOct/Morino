@@ -9,6 +9,7 @@ on:
       - 'Cargo.toml'
       - '**/Cargo.toml'
       - 'apps/morino-client/nsh.json'
+      - 'ui/kit/fonts.json'
       - 'rust-toolchain.toml'
       - '.cargo/config.toml'
       - '.github/actions/rust-dist-cache/**'
@@ -16,6 +17,7 @@ on:
       - '.github/workflows/cache-warmup.yml'
       - '.github/workflows/warmup_deps.py'
       - '.github/workflows/test_warmup_deps.py'
+      - '.github/workflows/test_nsh_cache.py'
   schedule:
     # Refresh GitHub Actions cache lastAccessedAt before the 7-day eviction window.
     - cron: '0 3 */5 * *'
@@ -65,7 +67,7 @@ jobs:
           save: 'true'
       - name: Warmup helper tests
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 -B -m unittest discover -s .github/workflows -p 'test_warmup_deps.py' -v
+        run: python3 -B -m unittest discover -s .github/workflows -p 'test_*.py' -v
       - name: Compile third-party dist dependencies
         if: steps.cache.outputs.cache-hit != 'true'
         run: python3 -B .github/workflows/warmup_deps.py --scope dist-macos-arm64-nsh
@@ -83,6 +85,15 @@ jobs:
           rm -rf "$out"
           nsh package --target macos apps/morino-client --out "$out" --id app.morino.ui
           rm -rf "$out"
+      - name: Prune NSH and Cargo caches
+        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
+      - name: Save NSH and Cargo cache
+        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.cache.outputs.cache-key }}
+          path: ${{ steps.cache.outputs.cache-paths }}
 
   linux-x64:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-x64'
@@ -106,7 +117,7 @@ jobs:
           save: 'true'
       - name: Warmup helper tests
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 -B -m unittest discover -s .github/workflows -p 'test_warmup_deps.py' -v
+        run: python3 -B -m unittest discover -s .github/workflows -p 'test_*.py' -v
       - name: Linux native build dependencies
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -138,7 +149,7 @@ jobs:
           save: 'true'
       - name: Warmup helper tests
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 -B -m unittest discover -s .github/workflows -p 'test_warmup_deps.py' -v
+        run: python3 -B -m unittest discover -s .github/workflows -p 'test_*.py' -v
       - name: Compile third-party dist dependencies
         if: steps.cache.outputs.cache-hit != 'true'
         run: python3 -B .github/workflows/warmup_deps.py --scope dist-linux-arm64-daemon
@@ -191,6 +202,15 @@ jobs:
           rm -rf "$out"
           nsh package --target android --format apk --abi arm64-v8a apps/morino-client --out "$out" --id app.morino.client
           rm -rf "$out"
+      - name: Prune NSH and Cargo caches
+        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
+      - name: Save NSH and Cargo cache
+        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.cache.outputs.cache-key }}
+          path: ${{ steps.cache.outputs.cache-paths }}
 
   ios-arm64:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios-arm64'
@@ -227,3 +247,12 @@ jobs:
           rm -rf "$out"
           nsh package --target ios apps/morino-client --out "$out" --id app.morino.client
           rm -rf "$out"
+      - name: Prune NSH and Cargo caches
+        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
+      - name: Save NSH and Cargo cache
+        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.cache.outputs.cache-key }}
+          path: ${{ steps.cache.outputs.cache-paths }}

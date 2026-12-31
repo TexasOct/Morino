@@ -329,6 +329,7 @@ class ReleaseGates(unittest.TestCase):
             self.assertEqual(extract_cache_uses(warmup_jobs[job_name]), [(scope, "true")])
 
         self.assertIn("'.github/actions/setup-nsh/**'", warmup_text)
+        self.assertIn("'ui/kit/fonts.json'", warmup_text)
         android_warmup = warmup_jobs["android-arm64"]
         self.assertIn("runs-on: ubuntu-24.04", android_warmup)
         self.assertIn("ndk;29.0.14206865", android_warmup)
@@ -353,6 +354,23 @@ class ReleaseGates(unittest.TestCase):
         ):
             self.assertIn(env_line, ios_warmup)
         self.assertIn("nsh package --target ios apps/morino-client", ios_warmup)
+
+        for nsh_job in ("macos-arm64", "android-arm64", "ios-arm64"):
+            self.assertIn("nsh_cache.py prune", warmup_jobs[nsh_job])
+            self.assertIn("uses: actions/cache/save@", warmup_jobs[nsh_job])
+
+        cache_action = (
+            workflows.parent / "actions" / "rust-dist-cache" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("nsh_cache.py\" resolve", cache_action)
+        self.assertIn("uses: actions/cache/restore@", cache_action)
+        self.assertIn("Swatinem/rust-cache@", cache_action)
+
+        setup_nsh = (
+            workflows.parent / "actions" / "setup-nsh" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Reusing cached", setup_nsh)
+        self.assertIn("$HOME/.nsh/bin/nsh", setup_nsh)
 
         release_jobs = parse_jobs(workflows / "release.yml")
         expected_release = {

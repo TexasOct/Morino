@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+"""Resolve cache keys/paths and prune retained Cargo + NSH caches for CI.
+
+NSH generates separate Cargo workspaces under `apps/morino-client/.nsh/rust`
+and `apps/morino-client/.nsh/rust-describe` whose runner crates (for example
+`nsh-js`, `nsh-platform-android`, `nsh-ios-host`, and `quickjs-jit-sys`) are
+absent from the repository root `Cargo.lock`. Pruning against the union of
+the root workspace and generated NSH workspaces keeps all third-party runner
+artifacts while stripping workspace crates, wrapper binaries, and transient
+NSH session files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
+RESOLVE_NSH_VERSION_PATH = (
+    Path(__file__).resolve().parents[1] / "setup-nsh" / "resolve_version.py"
+)
+NSH_WORKSPACES = (
+    Path("apps/morino-client/.nsh/rust"),
+    Path("apps/morino-client/.nsh/rust-describe"),
+)
+TARGET_STRIP_ROOT_DIRS = frozenset({"distribution", "prebuilt", "standalone"})
+TARGET_KEEP_PROFILE_DIRS = frozenset({"build", ".fingerprint", "deps"})
+NSH_TOOL_CACHE_TRANSIENT_DIRS = frozenset({"dev-sessions", "updates"})
+CACHE_PATHS_DELIMITER = "EOF_NSH_CACHE_PATHS"
+
+
+@dataclass(frozen=True)
+class KeptPackage:
+    name: str
+    version: str
+    target_names: frozenset[str]
+    manifest_path: str
+    keep_src: bool
+
+
+def _load_resolve_nsh_version():
+    spec = importlib.util.spec_from_file_location(
+        "morino_resolve_nsh_version", RESOLVE_NSH_VERSION_PATH
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Failed to load {RESOLVE_NSH_VERSION_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.resolve_nsh_version
+
+
+def _run_stdout(cmd: list[str], *, cwd: Path | None = None) -> str:
+    return subprocess.check_output(cmd, cwd=cwd, text=True)
+
+
+def _sha256_short(chunks: Iterable[bytes]) -> str:
+    hasher = hashlib.sha256()
+    for chunk in chunks:
+        hasher.update(chunk)
+    return hasher.hexdigest()[:8]
+
+
+def _default_cargo_home(home: Path) -> Path:
+    return Path(os.environ.get("CARGO_HOME") or (home / ".cargo"))
+
+
+def _nsh_tool_cache_dir(home: Path, os_name: str, env: dict[str, str] | None = None) -> Path:
+    source_env = os.environ if env is None else env
+    if os_name == "Darwin":
+        return home / "Library" / "Caches" / "nsh"
+    xdg = source_env.get("XDG_CACHE_HOME")
+    base = Path(xdg) if xdg else (home / ".cache")
+    return base / "nsh"
+
+
+def _font_cache_dir(home: Path, env: dict[str, str] | None = None) -> Path:
+    source_env = os.environ if env is None else env
+    xdg = source_env.get("XDG_CACHE_HOME")
+    base = Path(xdg) if xdg else (home / ".cache")
+    return base / "morino" / "fonts"
+
+
+def _compute_cache_paths(
+    repo_root: Path,
+    cargo_home: Path,
+    home: Path,
+    os_name: str,
+    env: dict[str, str] | None = None,
+) -> list[str]:
+    paths = [
+        cargo_home / "registry",
+        cargo_home / "git",
+        repo_root / "target",
+        repo_root / NSH_WORKSPACES[0] / "Cargo.lock",
+        repo_root / NSH_WORKSPACES[1] / "Cargo.lock",
+        home / ".nsh",
+        _nsh_tool_cache_dir(home, os_name, env),
+        _font_cache_dir(home, env),
+    ]
+    return [str(p) for p in paths]
+
+
+def _collect_dep_files(repo_root: Path, metadata: dict) -> list[Path]:
+    files: set[Path] = set()
+    for rel in (
+        "Cargo.lock",
+        "Cargo.toml",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        "apps/morino-client/nsh.json",
+        "ui/kit/fonts.json",
+        ".github/actions/rust-dist-cache/nsh_cache.py",
+    ):
+        candidate = repo_root / rel
+        if candidate.is_file():
+            files.add(candidate.resolve())
+
+    member_ids = set(metadata.get("workspace_members", ()))
+    for pkg in metadata.get("packages", ()):
+        if pkg.get("id") in member_ids:
+            manifest = Path(pkg["manifest_path"]).resolve()
+            if manifest.is_file():
+                files.add(manifest)
+
+    return sorted(files, key=lambda p: p.relative_to(repo_root.resolve()).as_posix())
+
+
+def resolve_cache_config(
+    *,
+    scope: str,
+    prefix: str,
+    repo_root: Path,
+    cargo_home: Path | None = None,
+    home: Path | None = None,
+    os_name: str | None = None,
+    arch: str | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, object]:
+    repo_root = repo_root.resolve()
+    source_env = os.environ if env is None else env
+    resolved_home = (home or Path.home()).resolve()
+    resolved_cargo_home = (cargo_home or _default_cargo_home(resolved_home)).resolve()
+    resolved_os = os_name or platform.system()
+    resolved_arch = arch or platform.machine()
+
+    resolve_nsh_version = _load_resolve_nsh_version()
+    nsh_version = resolve_nsh_version(repo_root)
+    rustc_vv = _run_stdout(["rustc", "-Vv"]).strip()
+    cargo_v = _run_stdout(["cargo", "-V"]).strip()
+    deployment_target = source_env.get("MACOSX_DEPLOYMENT_TARGET", "")
+
+    env_hash = _sha256_short(
+        [
+            (
+                f"rustc={rustc_vv}\n"
+                f"cargo={cargo_v}\n"
+                f"nsh={nsh_version}\n"
+                f"MACOSX_DEPLOYMENT_TARGET={deployment_target}\n"
+                "runner-lto=thin;runner-cgu=4\n"
+            ).encode("utf-8")
+        ]
+    )
+
+    metadata = json.loads(
+        _run_stdout(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+            cwd=repo_root,
+        )
+    )
+    dep_chunks: list[bytes] = []
+    for path in _collect_dep_files(repo_root, metadata):
+        rel = path.relative_to(repo_root).as_posix()
+        dep_chunks.append(rel.encode("utf-8"))
+        dep_chunks.append(b"\0")
+        dep_chunks.append(path.read_bytes())
+        dep_chunks.append(b"\0")
+    deps_hash = _sha256_short(dep_chunks)
+
+    restore_key = f"{prefix}-nsh2-{scope}-{resolved_os}-{resolved_arch}-{env_hash}-"
+    cache_key = f"{restore_key}{deps_hash}"
+    cache_paths = _compute_cache_paths(
+        repo_root, resolved_cargo_home, resolved_home, resolved_os, source_env
+    )
+    return {
+        "cache_key": cache_key,
+        "restore_key": restore_key,
+        "cache_paths": cache_paths,
+        "nsh_version": nsh_version,
+    }
+
+
+def _extract_kept_package(pkg: dict) -> KeptPackage:
+    name = str(pkg["name"])
+    version = str(pkg["version"])
+    targets = pkg.get("targets", ())
+    target_names = frozenset(
+        str(t["name"]) for t in targets if isinstance(t, dict) and t.get("name")
+    )
+    has_build_script = any(
+        "custom-build" in (t.get("kind") or ()) for t in targets if isinstance(t, dict)
+    )
+    return KeptPackage(
+        name=name,
+        version=version,
+        target_names=target_names,
+        manifest_path=str(pkg.get("manifest_path", "")),
+        keep_src=name.endswith("-sys") or has_build_script,
+    )
+
+
+def collect_kept_packages(repo_root: Path) -> list[KeptPackage]:
+    repo_root = repo_root.resolve()
+    root_meta = json.loads(
+        _run_stdout(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=repo_root)
+    )
+    root_members = set(root_meta.get("workspace_members", ()))
+    root_member_names = {
+        str(pkg["name"])
+        for pkg in root_meta.get("packages", ())
+        if pkg.get("id") in root_members
+    }
+
+    kept_by_key: dict[tuple[str, str, str], KeptPackage] = {}
+
+    def record(pkg: dict) -> None:
+        item = _extract_kept_package(pkg)
+        key = (item.name, item.version, item.manifest_path)
+        prev = kept_by_key.get(key)
+        if prev is None:
+            kept_by_key[key] = item
+        else:
+            kept_by_key[key] = KeptPackage(
+                name=item.name,
+                version=item.version,
+                target_names=prev.target_names | item.target_names,
+                manifest_path=item.manifest_path,
+                keep_src=prev.keep_src or item.keep_src,
+            )
+
+    for pkg in root_meta.get("packages", ()):
+        if pkg.get("id") not in root_members:
+            record(pkg)
+
+    for rel in NSH_WORKSPACES:
+        manifest = repo_root / rel / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        meta = json.loads(
+            _run_stdout(
+                [
+                    "cargo",
+                    "metadata",
+                    "--manifest-path",
+                    str(manifest),
+                    "--format-version",
+                    "1",
+                    "--offline",
+                ],
+                cwd=repo_root,
+            )
+        )
+        ws_members = set(meta.get("workspace_members", ()))
+        for pkg in meta.get("packages", ()):
+            if pkg.get("id") in ws_members:
+                continue
+            name = str(pkg.get("name", ""))
+            if name in root_member_names or name.startswith("nsh-app-"):
+                continue
+            if pkg.get("source") is None:
+                continue
+            record(pkg)
+
+    return sorted(kept_by_key.values(), key=lambda p: (p.name, p.version, p.manifest_path))
+
+
+def _remove_entry(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def _matches_keep(entry_name: str, keep: set[str]) -> bool:
+    if entry_name in keep:
+        return True
+    if "-" in entry_name:
+        stem = entry_name.rsplit("-", 1)[0]
+        if stem in keep:
+            return True
+    return False
+
+
+def _rm_except(directory: Path, keep: set[str], *, use_keep_match: bool = False) -> None:
+    if not directory.is_dir():
+        return
+    for entry in list(directory.iterdir()):
+        matched = _matches_keep(entry.name, keep) if use_keep_match else (entry.name in keep)
+        if not matched:
+            _remove_entry(entry)
+
+
+def _clean_profile_dir(profile_dir: Path, keep_pkg: set[str], keep_deps: set[str]) -> None:
+    if profile_dir.name == "tests":
+        for sub in ("target", "trybuild"):
+            sub_dir = profile_dir / sub
+            if sub_dir.is_dir():
+                _clean_target_tree(sub_dir, keep_pkg, keep_deps, is_root=False)
+        _rm_except(profile_dir, {"target", "trybuild"})
+        return
+
+    _rm_except(profile_dir, set(TARGET_KEEP_PROFILE_DIRS))
+    _rm_except(profile_dir / "build", keep_pkg, use_keep_match=True)
+    _rm_except(profile_dir / ".fingerprint", keep_pkg, use_keep_match=True)
+    _rm_except(profile_dir / "deps", keep_deps, use_keep_match=True)
+
+
+def _is_profile_dir(directory: Path) -> bool:
+    return directory.name == "tests" or any(
+        (directory / marker).is_dir() for marker in TARGET_KEEP_PROFILE_DIRS
+    )
+
+
+def _clean_target_tree(
+    target_dir: Path, keep_pkg: set[str], keep_deps: set[str], *, is_root: bool
+) -> None:
+    if not target_dir.is_dir():
+        return
+    for entry in list(target_dir.iterdir()):
+        if entry.is_dir() and not entry.is_symlink():
+            if is_root and entry.name in TARGET_STRIP_ROOT_DIRS:
+                _remove_entry(entry)
+                continue
+            if _is_profile_dir(entry):
+                _clean_profile_dir(entry, keep_pkg, keep_deps)
+            else:
+                _clean_target_tree(entry, keep_pkg, keep_deps, is_root=False)
+        elif entry.name != "CACHEDIR.TAG":
+            _remove_entry(entry)
+
+
+def _clean_registry_index_cache(cache_dir: Path, keep_names: set[str]) -> bool:
+    is_empty = True
+    for entry in list(cache_dir.iterdir()):
+        if entry.is_dir() and not entry.is_symlink():
+            if _clean_registry_index_cache(entry, keep_names):
+                _remove_entry(entry)
+            else:
+                is_empty = False
+        elif entry.name in keep_names:
+            is_empty = False
+        else:
+            _remove_entry(entry)
+    return is_empty
+
+
+def _clean_registry(cargo_home: Path, packages: list[KeptPackage]) -> None:
+    credentials = cargo_home / "credentials.toml"
+    if credentials.exists() or credentials.is_symlink():
+        _remove_entry(credentials)
+
+    keep_names = {pkg.name for pkg in packages}
+    index_root = cargo_home / "registry" / "index"
+    if index_root.is_dir():
+        for entry in list(index_root.iterdir()):
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            cache_dir = entry / ".cache"
+            if (entry / ".git").exists():
+                if cache_dir.exists():
+                    _remove_entry(cache_dir)
+            elif cache_dir.is_dir():
+                if _clean_registry_index_cache(cache_dir, keep_names):
+                    _remove_entry(cache_dir)
+
+    keep_src = {f"{pkg.name}-{pkg.version}" for pkg in packages if pkg.keep_src}
+    src_root = cargo_home / "registry" / "src"
+    if src_root.is_dir():
+        for entry in list(src_root.iterdir()):
+            if entry.is_dir() and not entry.is_symlink():
+                _rm_except(entry, keep_src)
+
+    keep_crates = {f"{pkg.name}-{pkg.version}.crate" for pkg in packages}
+    cache_root = cargo_home / "registry" / "cache"
+    if cache_root.is_dir():
+        for entry in list(cache_root.iterdir()):
+            if entry.is_dir() and not entry.is_symlink():
+                _rm_except(entry, keep_crates)
+
+
+def _clean_git(cargo_home: Path, packages: list[KeptPackage]) -> None:
+    checkouts_root = (cargo_home / "git" / "checkouts").resolve()
+    db_root = cargo_home / "git" / "db"
+    kept_repos: dict[str, set[str]] = {}
+    prefix = f"{checkouts_root}{os.sep}"
+    for pkg in packages:
+        if not pkg.manifest_path:
+            continue
+        manifest = Path(pkg.manifest_path)
+        manifest_str = str(manifest.resolve()) if manifest.exists() else pkg.manifest_path
+        if not manifest_str.startswith(prefix):
+            continue
+        parts = manifest_str[len(prefix) :].split(os.sep)
+        if len(parts) >= 2:
+            kept_repos.setdefault(parts[0], set()).add(parts[1])
+
+    if db_root.is_dir():
+        _rm_except(db_root, set(kept_repos))
+
+    if checkouts_root.is_dir():
+        for repo_dir in list(checkouts_root.iterdir()):
+            refs = kept_repos.get(repo_dir.name)
+            if not refs:
+                _remove_entry(repo_dir)
+                continue
+            if repo_dir.is_dir() and not repo_dir.is_symlink():
+                _rm_except(repo_dir, refs)
+
+
+def _clean_nsh_tool_cache(home: Path, os_name: str, env: dict[str, str] | None = None) -> None:
+    tool_cache = _nsh_tool_cache_dir(home, os_name, env)
+    if not tool_cache.is_dir():
+        return
+    for name in NSH_TOOL_CACHE_TRANSIENT_DIRS:
+        candidate = tool_cache / name
+        if candidate.exists() or candidate.is_symlink():
+            _remove_entry(candidate)
+
+
+def prune_caches(
+    *,
+    repo_root: Path,
+    cargo_home: Path | None = None,
+    home: Path | None = None,
+    os_name: str | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, int]:
+    repo_root = repo_root.resolve()
+    resolved_home = (home or Path.home()).resolve()
+    resolved_cargo_home = (cargo_home or _default_cargo_home(resolved_home)).resolve()
+    resolved_os = os_name or platform.system()
+
+    packages = collect_kept_packages(repo_root)
+    keep_pkg: set[str] = set()
+    for pkg in packages:
+        for raw_name in (pkg.name, *pkg.target_names):
+            keep_pkg.add(raw_name)
+            keep_pkg.add(raw_name.replace("-", "_"))
+    keep_deps: set[str] = set()
+    for name in keep_pkg:
+        keep_deps.add(name)
+        keep_deps.add(f"lib{name}")
+
+    _clean_target_tree(repo_root / "target", keep_pkg, keep_deps, is_root=True)
+    _clean_registry(resolved_cargo_home, packages)
+    _clean_git(resolved_cargo_home, packages)
+    _clean_nsh_tool_cache(resolved_home, resolved_os, env)
+    return {
+        "kept_packages": len(packages),
+        "kept_src_packages": sum(1 for pkg in packages if pkg.keep_src),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    resolve_parser = subparsers.add_parser("resolve", help="Compute NSH cache key and paths")
+    resolve_parser.add_argument("--scope", required=True)
+    resolve_parser.add_argument("--prefix", required=True)
+    resolve_parser.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    resolve_parser.add_argument("--cargo-home", type=Path, default=None)
+    resolve_parser.add_argument("--home", type=Path, default=None)
+    resolve_parser.add_argument("--github-output", type=Path, default=None)
+    resolve_parser.add_argument("--github-env", type=Path, default=None)
+
+    prune_parser = subparsers.add_parser(
+        "prune", help="Prune target, Cargo, and NSH caches against root + NSH workspaces"
+    )
+    prune_parser.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    prune_parser.add_argument("--cargo-home", type=Path, default=None)
+    prune_parser.add_argument("--home", type=Path, default=None)
+
+    args = parser.parse_args(argv)
+    if args.command == "resolve":
+        result = resolve_cache_config(
+            scope=args.scope,
+            prefix=args.prefix,
+            repo_root=args.repo_root,
+            cargo_home=args.cargo_home,
+            home=args.home,
+        )
+        if args.github_env is not None:
+            with args.github_env.open("a", encoding="utf-8") as fh:
+                fh.write("CARGO_INCREMENTAL=0\n")
+        if args.github_output is not None:
+            with args.github_output.open("a", encoding="utf-8") as fh:
+                fh.write(f"cache-key={result['cache_key']}\n")
+                fh.write(f"restore-key={result['restore_key']}\n")
+                fh.write(f"cache-paths<<{CACHE_PATHS_DELIMITER}\n")
+                for line in result["cache_paths"]:
+                    fh.write(f"{line}\n")
+                fh.write(f"{CACHE_PATHS_DELIMITER}\n")
+        else:
+            print(json.dumps(result, indent=2))
+        return 0
+
+    summary = prune_caches(
+        repo_root=args.repo_root,
+        cargo_home=args.cargo_home,
+        home=args.home,
+    )
+    print(json.dumps(summary))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

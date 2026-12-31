@@ -1853,7 +1853,7 @@ surfaces = ["ui-rust"]
 targets  = ["L1/i18n/lib"]
 
 [[rules]]
-globs    = ["ui/kit/src/**", "ui/kit/build.rs", "ui/kit/Cargo.toml"]
+globs    = ["ui/kit/src/**", "ui/kit/fonts.json", "ui/kit/build.rs", "ui/kit/Cargo.toml"]
 name     = "ui-kit-src"
 surfaces = ["ui-rust"]
 targets  = ["L1/ui-kit/lib"]

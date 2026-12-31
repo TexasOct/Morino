@@ -4885,11 +4885,14 @@ dependencies = [
 name = "morino-ui-kit"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "morino-domain",
  "nsh-base",
  "nsh-core",
  "serde",
  "serde_json",
+ "sha2",
+ "ureq",
 ]
 
 [[package]]

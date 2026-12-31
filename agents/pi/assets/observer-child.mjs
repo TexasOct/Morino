@@ -77,19 +77,115 @@ export default function childObserver(pi, grant) {
     capture,
     messageSequence = 0,
     assistantKey;
-  let state = "paused",
+  let state = "queued",
     live = new Map(),
     history,
     label,
+    promptText,
+    startedAt,
+    endedAt,
+    turnCount = 0,
+    toolCount = 0,
     omitted = false,
     writer;
   const lost = new Map(),
     completedTools = new Map(),
     activeTools = new Map();
-  const displayText = (value) =>
-    typeof value === "string"
-      ? [...value.trim().split(/\r?\n/, 1)[0]].slice(0, 160).join("")
-      : undefined;
+  const displayText = (value, maxChars = 160) => {
+    if (typeof value !== "string") return undefined;
+    const first = value.trim().split(/\r?\n/, 1)[0]?.trim();
+    if (!first) return undefined;
+    const chars = [...first];
+    if (chars.length <= maxChars) return first;
+    return `${chars.slice(0, Math.max(1, maxChars - 1)).join("").trimEnd()}…`;
+  };
+  const parseMachineSessionName = (value) => {
+    if (typeof value !== "string") return { machine: false, role: undefined };
+    const trimmed = value.trim();
+    if (!trimmed) return { machine: false, role: undefined };
+    let match = trimmed.match(
+      /^subagent-([a-z0-9._-]+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-[a-z0-9._-]+)?$/i,
+    );
+    if (match) return { machine: true, role: match[1] };
+    match = trimmed.match(
+      /^subagent-([a-z0-9._-]+)-[0-9a-f]{8,}(?:-[a-z0-9._-]+)?$/i,
+    );
+    if (match) return { machine: true, role: match[1] };
+    if (
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed) ||
+      /^(?:run|agent|session|thread|child|task)[-_][0-9a-f]{6,}$/i.test(trimmed)
+    ) {
+      return { machine: true, role: undefined };
+    }
+    return { machine: false, role: undefined };
+  };
+  const extractPromptTitle = (text) => {
+    if (typeof text !== "string") return undefined;
+    for (const raw of text.split(/\r?\n/)) {
+      const trimmed = raw.trim();
+      if (!trimmed || /^<[a-zA-Z0-9_:-]+>$/.test(trimmed)) continue;
+      const cleaned = trimmed
+        .replace(/^(?:#{1,6}|>|[-*+])\s+/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (cleaned) return displayText(cleaned, 80);
+    }
+    return undefined;
+  };
+  const resolveLabel = (sessionName, rawPrompt, fallback) => {
+    const parsed = parseMachineSessionName(sessionName);
+    const humanName = !parsed.machine ? displayText(sessionName, 160) : undefined;
+    if (humanName) return humanName;
+    const excerpt = extractPromptTitle(rawPrompt);
+    const role = parsed.role;
+    if (role && excerpt) {
+      if (excerpt.toLowerCase().startsWith(role.toLowerCase())) {
+        return displayText(excerpt, 80);
+      }
+      return displayText(`${role}: ${excerpt}`, 80);
+    }
+    if (excerpt) return displayText(excerpt, 80);
+    if (role) return displayText(role, 80);
+    return fallback;
+  };
+  const classifyTerminalState = (extraMessages) => {
+    let lastAssistant;
+    if (Array.isArray(extraMessages)) {
+      for (let index = extraMessages.length - 1; index >= 0; index--) {
+        if (extraMessages[index]?.role === "assistant") {
+          lastAssistant = extraMessages[index];
+          break;
+        }
+      }
+    }
+    if (!lastAssistant && Array.isArray(history?.entries)) {
+      for (let index = history.entries.length - 1; index >= 0; index--) {
+        const entry = history.entries[index];
+        if (entry?.type === "message" && entry.message?.role === "assistant") {
+          lastAssistant = entry.message;
+          break;
+        }
+      }
+    }
+    if (!lastAssistant) return undefined;
+    if (
+      lastAssistant.stopReason === "error" ||
+      (typeof lastAssistant.errorMessage === "string" &&
+        lastAssistant.errorMessage.trim().length > 0)
+    ) {
+      return "failed";
+    }
+    if (lastAssistant.stopReason === "aborted") {
+      return "stopped";
+    }
+    if (
+      lastAssistant.stopReason !== "toolUse" &&
+      lastAssistant.stopReason !== "pending"
+    ) {
+      return "complete";
+    }
+    return undefined;
+  };
   const loss = (key, canonicalId) => {
     if (lost.has(key) || lost.size < 200) lost.set(key, canonicalId);
     else omitted = true;
@@ -110,11 +206,11 @@ export default function childObserver(pi, grant) {
     const prompt = entries.find(
       (entry) => entry.type === "message" && entry.message?.role === "user",
     )?.message.content;
-    const promptText = typeof prompt === "string" ? prompt : prompt
+    const extracted = typeof prompt === "string" ? prompt : prompt
       ?.filter((block) => block.type === "text")
       .map((block) => block.text).join("\n");
-    label = displayText(current.sessionManager.getSessionName?.()) ||
-      displayText(promptText) || label;
+    if (extracted && extracted.trim()) promptText = extracted;
+    label = resolveLabel(current.sessionManager.getSessionName?.(), promptText, label);
     const selected = [];
     let size = 0,
       earlier = false;
@@ -173,8 +269,12 @@ export default function childObserver(pi, grant) {
       sessionId: current.sessionManager.getSessionId(),
       sequence: ++sequence,
       state,
-      label: displayText(current.sessionManager.getSessionName?.()) || label,
+      label: resolveLabel(current.sessionManager.getSessionName?.(), promptText, label),
       currentTool: [...activeTools.values()].at(-1),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(endedAt !== undefined ? { endedAt } : {}),
+      turnCount,
+      toolCount,
       metadata: runtimeMetadata(),
       history,
       messages: [...live.values()],
@@ -264,6 +364,14 @@ export default function childObserver(pi, grant) {
     clearTimeout(timer);
     timer = undefined;
     if (current) {
+      activeTools.clear();
+      try {
+        snapshotHistory();
+      } catch {}
+      if (state === "running" || state === "queued") {
+        state = classifyTerminalState() ?? "stopped";
+        endedAt ??= Date.now();
+      }
       try {
         flush();
       } catch {}
@@ -287,7 +395,12 @@ export default function childObserver(pi, grant) {
     messageSequence = 0;
     assistantKey = undefined;
     label = undefined;
-    state = "paused";
+    promptText = undefined;
+    state = "queued";
+    startedAt = Date.now();
+    endedAt = undefined;
+    turnCount = 0;
+    toolCount = 0;
     omitted = false;
     lost.clear();
     completedTools.clear();
@@ -309,6 +422,8 @@ export default function childObserver(pi, grant) {
   on("agent_start", () => {
     if (current) {
       state = "running";
+      startedAt ??= Date.now();
+      endedAt = undefined;
       snapshotHistory();
       schedule();
     }
@@ -320,6 +435,7 @@ export default function childObserver(pi, grant) {
       // User message_end precedes persistence. At assistant start its prompt
       // is committed, while this assistant has not entered history yet. Later
       // frame sends must not publish it again without a turn_end receipt.
+      if (state === "queued") state = "running";
       snapshotHistory();
       assistantKey = `assistant:${++messageSequence}`;
       schedule();
@@ -341,6 +457,8 @@ export default function childObserver(pi, grant) {
   });
   on("tool_execution_start", (event) => {
     if (!current) return;
+    if (state === "queued") state = "running";
+    toolCount += 1;
     activeTools.set(event.toolCallId, displayText(event.toolName));
     schedule();
   });
@@ -370,6 +488,7 @@ export default function childObserver(pi, grant) {
   });
   on("turn_end", (event) => {
     if (!current) return;
+    turnCount += 1;
     // Public persistence receipts, never text/time/object matching. Use the
     // actual committed envelope, including changes made by other extensions.
     const committed = new Map(
@@ -399,11 +518,27 @@ export default function childObserver(pi, grant) {
     snapshotHistory();
     schedule();
   });
+  on("agent_end", (event) => {
+    if (!current) return;
+    if (event?.willRetry === true) {
+      state = "running";
+      schedule();
+      return;
+    }
+    activeTools.clear();
+    snapshotHistory();
+    state = classifyTerminalState(event?.messages) ?? "complete";
+    endedAt = Date.now();
+    flush();
+  });
   on("agent_settled", () => {
     if (current) {
-      state = "paused";
       activeTools.clear();
       snapshotHistory();
+      const classified = classifyTerminalState();
+      if (classified) state = classified;
+      else if (state === "running" || state === "queued") state = "complete";
+      endedAt ??= Date.now();
       flush();
     }
   });

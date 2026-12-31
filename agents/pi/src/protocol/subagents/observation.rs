@@ -557,6 +557,16 @@ pub fn has_inspection_command(data: &Value) -> Result<bool, String> {
     super::has_extension_command(data, "morino-subagents-inspect")
 }
 
+pub fn uninspect_command(request_id: &str) -> Result<Value, String> {
+    if !super::request_id_valid(request_id) {
+        return Err("invalid observation unsubscribe request".into());
+    }
+    Ok(serde_json::json!({
+        "type": "prompt",
+        "message": format!("/morino-subagents-uninspect {request_id}")
+    }))
+}
+
 pub fn new_inspection_request(
     target: ObservationTarget,
     limit: usize,

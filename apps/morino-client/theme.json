@@ -1,5 +1,9 @@
 {
   "cssVars": {
+    "theme": {
+      "font-sans": "\"Inter Variable\", \"Noto Sans SC\", system-ui, sans-serif",
+      "font-mono": "\"Maple Mono NL CN\", \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace"
+    },
     "light": {
       "radius": "8px",
       "background": "#ebebedff",

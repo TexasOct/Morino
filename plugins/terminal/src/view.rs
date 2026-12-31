@@ -12,11 +12,12 @@ use std::{
 
 use morino_domain::settings::fonts::TerminalLineHeight;
 use morino_ui_kit::{
-    design::{FeedbackLevel, typography::CODE},
+    design::{FeedbackLevel, typography::TERMINAL},
     file_links::FileOpenSink,
 };
 mod body;
 mod emulator;
+pub mod glyphs;
 pub mod links;
 pub mod mailbox;
 mod mounts;
@@ -88,7 +89,7 @@ pub struct TerminalFont {
 
 impl TerminalFont {
     fn effective_size(&self) -> f64 {
-        let default = f64::from(CODE.size);
+        let default = f64::from(TERMINAL.size);
         morino_domain::settings::fonts::terminal_font_size(self.size.unwrap_or(default), default)
     }
 }

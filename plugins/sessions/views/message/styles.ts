@@ -389,7 +389,7 @@ const DESKTOP_READING_CLASSES: TextViewClasses = {
   codeBlock: "w-full min-w-0 my-[8px] rounded-[12px] overflow-hidden border border-border/60 bg-card",
   codeBlockScroll: "w-full min-w-0",
   codeBlockCode: "text-[13px] leading-[20px] text-foreground px-[12px] py-[8px]",
-  table: "text-[14.5px] leading-[23.2px] w-full min-w-0 my-[8px]",
+  table: "text-[14.5px] leading-[23.2px] w-full min-w-0 overflow-hidden my-[8px]",
   tableScroll: "w-full min-w-0",
   tableGrid: "rounded-[8px] overflow-hidden border border-border",
   tableHead: "bg-foreground/6",
@@ -418,7 +418,7 @@ const MOBILE_READING_CLASSES: TextViewClasses = {
   codeBlock: "w-full min-w-0 my-[6px] rounded-[10px] overflow-hidden border border-border/60 bg-card",
   codeBlockScroll: "w-full min-w-0",
   codeBlockCode: "text-[12px] leading-[18px] text-foreground px-[10px] py-[7px]",
-  table: "text-[14px] leading-[21px] w-full min-w-0 my-[6px]",
+  table: "text-[14px] leading-[21px] w-full min-w-0 overflow-hidden my-[6px]",
   tableScroll: "w-full min-w-0",
   tableGrid: "rounded-[8px] overflow-hidden border border-border",
   tableHead: "bg-foreground/6",
@@ -429,8 +429,8 @@ const MOBILE_READING_CLASSES: TextViewClasses = {
 };
 
 const COMPACT_READING_CLASSES: TextViewClasses = {
-  root: "w-full min-w-0 gap-[4px] text-[12.5px] leading-[19px] text-foreground",
-  paragraph: "mb-[4px]",
+  root: "w-full min-w-0 overflow-hidden gap-[4px] text-[12.5px] leading-[19px] text-foreground",
+  paragraph: "w-full min-w-0 mb-[4px]",
   heading: "font-semibold text-foreground",
   heading1: "text-[13px] leading-[19px] font-semibold m-0",
   heading2: "text-[13px] leading-[19px] font-semibold m-0",
@@ -442,11 +442,13 @@ const COMPACT_READING_CLASSES: TextViewClasses = {
   code: "text-[12.5px] leading-[19px] bg-transparent px-0 py-0",
   link: "text-primary underline decoration-solid decoration-primary/40 hover:decoration-primary/85",
   underline: "underline decoration-solid decoration-foreground/35",
-  blockquote: "pl-[8px] text-muted-foreground",
-  codeBlock: "w-full min-w-0 my-0 rounded-none border-0 bg-transparent",
+  blockquote: "w-full min-w-0 pl-[8px] text-muted-foreground",
+  listItem: "w-full min-w-0",
+  listItemContent: "flex-1 min-w-0",
+  codeBlock: "w-full min-w-0 overflow-hidden my-0 rounded-none border-0 bg-transparent",
   codeBlockScroll: "w-full min-w-0",
   codeBlockCode: "text-[12.5px] leading-[19px] text-foreground p-0",
-  table: "text-[12.5px] leading-[19px] w-full min-w-0 my-[4px]",
+  table: "text-[12.5px] leading-[19px] w-full min-w-0 overflow-hidden my-[4px]",
   tableScroll: "w-full min-w-0",
   tableGrid: "rounded-[8px] overflow-hidden border border-border",
   tableHead: "bg-foreground/6",
@@ -457,8 +459,8 @@ const COMPACT_READING_CLASSES: TextViewClasses = {
 };
 
 const MOBILE_COMPACT_READING_CLASSES: TextViewClasses = {
-  root: "w-full min-w-0 gap-[3px] text-[11.5px] leading-[17px] text-foreground",
-  paragraph: "mb-[3px]",
+  root: "w-full min-w-0 overflow-hidden gap-[3px] text-[11.5px] leading-[17px] text-foreground",
+  paragraph: "w-full min-w-0 mb-[3px]",
   heading: "font-semibold text-foreground",
   heading1: "text-[12px] leading-[17px] font-semibold m-0",
   heading2: "text-[12px] leading-[17px] font-semibold m-0",
@@ -470,11 +472,13 @@ const MOBILE_COMPACT_READING_CLASSES: TextViewClasses = {
   code: "text-[11.5px] leading-[17px] bg-transparent px-0 py-0",
   link: "text-primary underline decoration-solid decoration-primary/40 hover:decoration-primary/85",
   underline: "underline decoration-solid decoration-foreground/35",
-  blockquote: "pl-[8px] text-muted-foreground",
-  codeBlock: "w-full min-w-0 my-0 rounded-none border-0 bg-transparent",
+  blockquote: "w-full min-w-0 pl-[8px] text-muted-foreground",
+  listItem: "w-full min-w-0",
+  listItemContent: "flex-1 min-w-0",
+  codeBlock: "w-full min-w-0 overflow-hidden my-0 rounded-none border-0 bg-transparent",
   codeBlockScroll: "w-full min-w-0",
   codeBlockCode: "text-[11.5px] leading-[17px] text-foreground p-0",
-  table: "text-[11.5px] leading-[17px] w-full min-w-0 my-[4px]",
+  table: "text-[11.5px] leading-[17px] w-full min-w-0 overflow-hidden my-[4px]",
   tableScroll: "w-full min-w-0",
   tableGrid: "rounded-[8px] overflow-hidden border border-border",
   tableHead: "bg-foreground/6",
@@ -494,7 +498,7 @@ export function markdownClasses(compact: boolean, mobile: boolean): TextViewClas
 export function proseUnderlineStyle(fontSize: number, scale: number) {
   return {
     textDecorationThickness: Math.max(1, Math.round(fontSize * 0.075 * scale * 2) / 2),
-    textUnderlineOffset: Math.max(1.5, Math.round(fontSize * 0.17 * scale * 2) / 2),
+    textUnderlineOffset: Math.max(1.5, Math.round(fontSize * 0.11 * scale * 2) / 2),
   };
 }
 

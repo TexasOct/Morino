@@ -1,4 +1,4 @@
-import { asIconName, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, MENU_CLASS, menuPopupClass, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
+import { asIconName, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, MENU_CLASS, MenuGlassPrimer, menuPopupClass, MOTION, MOTION_CLASS, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelSidebarLeading, CorePanelSidebarStatus, MorinoCore } from "morino-client/native";
@@ -179,6 +179,7 @@ function WorkspacePanelRow(props: {
         popupStartingClass={MOTION_CLASS.menuStartingDown}
         popupEndingClass={MOTION_CLASS.menuEndingDown}
       >
+        <MenuGlassPrimer />
         <MenuItem
           testID="sidebar-panel-menu-close"
           disabled={isSurfaceBlocked()}

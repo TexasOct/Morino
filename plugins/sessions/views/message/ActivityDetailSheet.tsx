@@ -196,7 +196,7 @@ export function ActivityDetailSheet(props: {
           </If>
         </View>
         <If when={hasSections}>
-          <View class="flex-col gap-2">
+          <View class="w-full min-w-0 flex-col gap-2">
             <Each of={orderDetailSections(child.sections, sectionLabels())} key={(s) => s.key}>
               {(section) => (
                 <SectionView
@@ -253,7 +253,7 @@ export function ActivityDetailSheet(props: {
               <View class="flex-1 min-w-0 flex-col gap-[3px]">
                 <Text
                   testID="session-activity-sheet-title"
-                  class={`${TYPE.mobileBarTitle} font-semibold text-foreground truncate`}
+                  class={`${TYPE.mobileBarTitle} w-full min-w-0 font-semibold text-foreground truncate`}
                   style={scaleUiRole("mobileBarTitle", { numberOfLines: 1 })}
                 >
                   {currentRow()?.title || trSession("session-kind-tool", undefined, props.host)}
@@ -359,13 +359,13 @@ export function ActivityDetailSheet(props: {
                 class="w-full min-w-0 flex-row items-start gap-2 rounded-[14px] border-[0.5px] border-glass-edge bg-card/90 px-[12px] py-[10px]"
                 style={{ boxShadow: glassShadow() }}
               >
-                <View selectable class="flex-1 min-w-0">
+                <View selectable class="flex-1 min-w-0 overflow-hidden">
                   <Text
                     testID="session-activity-sheet-summary"
                     class={
                       visual()?.summaryMono
-                        ? "font-mono text-[13px] leading-[19.5px] text-foreground"
-                        : "text-[14px] leading-[20.5px] text-foreground"
+                        ? "w-full min-w-0 font-mono text-[13px] leading-[19.5px] text-foreground"
+                        : "w-full min-w-0 text-[14px] leading-[20.5px] text-foreground"
                     }
                     style={
                       visual()?.summaryMono

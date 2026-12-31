@@ -1,4 +1,4 @@
-import { Button, GLASS_CLASS, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, MOTION_CLASS, Select, Spinner, TYPE } from "@morino/kit";
+import { Button, GLASS_CLASS, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, MOTION_CLASS, Select, Spinner, TYPE, unifiedMonoFontStack } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { computed, List, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Popover } from "nsh/base";
@@ -642,7 +642,7 @@ export function LogView(props: LogViewProps) {
                         </Text>
                         <Text
                           class={`${TYPE.caption} text-muted-foreground flex-none`}
-                          style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
+                          style={{ fontFamily: unifiedMonoFontStack(), fontVariant: ["tabular-nums"] }}
                         >
                           {row().commit.shortOid}
                         </Text>
@@ -692,7 +692,7 @@ export function LogView(props: LogViewProps) {
                   <If when={showHashColumn()}>
                     <Text
                       class={`w-[72px] flex-none ${TYPE.caption} text-muted-foreground text-right`}
-                      style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
+                      style={{ fontFamily: unifiedMonoFontStack(), fontVariant: ["tabular-nums"] }}
                     >
                       {row().commit.shortOid}
                     </Text>

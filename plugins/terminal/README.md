@@ -45,11 +45,17 @@ Business view: [代码与终端](../../docs/business/code-and-terminal.md#终端
 
 ## In-tree grid (both hosts)
 
-The terminal renders with NSH's own `Terminal` component (nsh-base), fed from the
-daemon's byte journal. The component owns keyboard bindings, IME composition,
-selection and copy, cursor drawing, resize settling and the virtualized
-scrollback; `view/emulator.rs` adapts `alacritty_terminal` to it, and the
-controller keeps its own parse for status, title, links, images and OSC 52.
+The default grid (`view/nsh.rs` + `view/nsh/` + `view/glyphs.rs`) renders
+directly with `nsh_core` primitives fed from the daemon's byte journal:
+`view/emulator.rs` adapts `alacritty_terminal`, plain text rows stay pure
+selectable text, and rows with backgrounds, geometric Powerline / shade / block
+/ box-drawing glyphs, underlines (including SGR 58 color and curly/double/dotted/
+dashed variants), strikethrough, or the cursor layer a single pixel-snapped
+vector `canvas` underneath selectable text runs (keeping geometric characters
+invisible in text so drag selection and copy preserve the exact Unicode stream).
+DECSCUSR cursor shapes (`Block`, `Beam`, `Underline`, `HollowBlock`) and WCAG
+block-cursor contrast inversion are rendered directly. The controller keeps its
+own parse for status, title, links, images and OSC 52.
 
 ```sh
 cargo run --locked --bin morino                                  # in-tree grid
@@ -58,9 +64,9 @@ MORINO_TERMINAL_GRID=native cargo run --locked --bin morino     # native AppKit 
 ```
 
 The in-tree grid is the default. Settings → Fonts → Terminal sets the font
-family and size (8–32 pt, default 13 pt). The client-local
+family and size (8–32 pt, default 14 pt). The client-local
 `client-state-v4.json` also accepts `fonts.terminalLineHeightScale`: edit it
-with the client closed, then reopen the client. It defaults to `1.20`; set it to
+with the client closed, then reopen the client. It defaults to `1.10`; set it to
 `1.30` to try more vertical room for text. The value is
 clamped to `1.0–1.5` in `0.05` steps. Each font's ascent plus descent, not
 a fixed multiple of its point size, defines its `1.0` height.
@@ -75,7 +81,7 @@ the PTY. When no agent was admitted, an attributed OSC program report supplies
 the same light and text until its process disappears; there is no separate
 status row. Kitty and iTerm2 images render from the decoded image
 store under the glyphs; their placement uses screen coordinates, so they do not
-follow the component's local scrollback while it is scrolled (needs the scroll
+follow the grid's local scrollback while it is scrolled (needs the scroll
 offset API noted below).
 
 With the terminal focused, Cmd+V pastes clipboard images as bounded temporary
@@ -86,29 +92,21 @@ primary screen and its scrollback locally in either grid. It does not write to
 the PTY or reset its modes, and leaves a foreground application's alternate
 screen intact.
 
-### P0 backlog (needs an NSH capability check first)
+### P0 backlog
 
-These iTerm2-parity items are blocked by the current `nsh-base Terminal` /
-`nsh-core` API surface, not by the emulator:
+Remaining iTerm2-parity items:
 
-- **SGR 58 underline color** — `TerminalStyle` has no underline-color field.
-  Check whether a new upstream field is acceptable.
-- **DECSCUSR cursor shapes** (bar/underline) — the component draws one fixed
-  block and sets its geometry inline, so `cursor_class`/`cursor_style` cannot
-  change the shape. Check for a cursor-shape prop or a way to override width and
-  height from `cursor_style`.
 - **Right/middle mouse press** — `nsh-core` exposes only a left press-down
   listener; a report needs a per-button press event.
 - **Shift lets local selection through** while a program tracks the mouse —
   requires per-event `pointer_events` switching, or a hit test that can decline
   a specific press.
-- **Resize reflow / scroll position** — alacritty does not reflow; the component
-  exposes neither its scroll offset nor a scroll-to. Check for
-  `TerminalApi::scroll_offset()`/`scroll_to()` before attempting images, OSC 8
-  hit testing or reflow.
-- **Select all / copy the selection (Cmd+A, Cmd+C)** — `TerminalApi` only returns
-  the whole buffer (`text()`); the selection lives inside the component. Check for
-  a selection accessor or select-all action before adding app bindings.
+- **Resize reflow / scroll position** — alacritty does not reflow; the list
+  exposes no synchronous scroll offset binding for image/link tracking while
+  scrolled back.
+- **Select all / copy the selection (Cmd+A, Cmd+C)** — copy of dragged
+  selection is handled by the platform selectable area; explicit Cmd+A
+  selection over scrollback still needs an action seam.
 
 ## Verify
 

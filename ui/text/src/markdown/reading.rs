@@ -26,7 +26,7 @@ fn prose_underline_thickness(size: f32) -> f32 {
 }
 
 fn prose_underline_offset(size: f32) -> f32 {
-    ((size * 0.17 * 2.0).round() / 2.0).max(1.5)
+    ((size * 0.11 * 2.0).round() / 2.0).max(1.5)
 }
 
 fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
@@ -207,13 +207,13 @@ mod tests {
     #[test]
     fn prose_underline_scales_with_font_size() {
         assert_eq!(prose_underline_thickness(14.5), 1.0);
-        assert_eq!(prose_underline_offset(14.5), 2.5);
+        assert_eq!(prose_underline_offset(14.5), 1.5);
         assert_eq!(prose_underline_thickness(14.0), 1.0);
-        assert_eq!(prose_underline_offset(14.0), 2.5);
+        assert_eq!(prose_underline_offset(14.0), 1.5);
         assert_eq!(prose_underline_thickness(12.5), 1.0);
-        assert_eq!(prose_underline_offset(12.5), 2.0);
+        assert_eq!(prose_underline_offset(12.5), 1.5);
         assert_eq!(prose_underline_thickness(20.0), 1.5);
-        assert_eq!(prose_underline_offset(20.0), 3.5);
+        assert_eq!(prose_underline_offset(20.0), 2.0);
     }
 
     #[test]

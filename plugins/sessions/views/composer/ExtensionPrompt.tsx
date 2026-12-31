@@ -123,7 +123,7 @@ export function ExtensionPrompt(props: {
                       isSelected()
                         ? "bg-selected-row border-glass-edge"
                         : "bg-inset/60 border-transparent hover:bg-foreground/6"
-                    } ${!currentExt()?.enabled ? "opacity-45" : "opacity-100"}`}
+                    }`}
                     style={isSelected() ? { boxShadow: glassShadow() } : undefined}
                   >
                     <Text
@@ -182,9 +182,7 @@ export function ExtensionPrompt(props: {
               accessibilityLabel={trSession("session-decline", undefined, props.host)}
               disabled={!currentExt()?.enabled}
               onPress={() => respond("cancel")}
-              class={`flex-none flex-row items-center justify-center px-3 ${GLASS_CLASS.pill} ${MOTION_CLASS.button} ${pillHeight()} ${
-                !currentExt()?.enabled ? "opacity-45" : "opacity-100"
-              }`}
+              class={`flex-none flex-row items-center justify-center px-3 ${GLASS_CLASS.pill} ${MOTION_CLASS.button} ${pillHeight()}`}
               style={{ boxShadow: glassShadow() }}
             >
               <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
@@ -197,9 +195,7 @@ export function ExtensionPrompt(props: {
                 accessibilityLabel={trSession("session-submit", undefined, props.host)}
                 disabled={!currentExt()?.enabled}
                 onPress={() => respond("confirm", undefined, true)}
-                class={`flex-none flex-row items-center justify-center rounded-full bg-primary px-3.5 ${MOTION_CLASS.button} ${pillHeight()} ${
-                  !currentExt()?.enabled ? "opacity-45" : "opacity-100"
-                }`}
+                class={`flex-none flex-row items-center justify-center rounded-full bg-primary px-3.5 ${MOTION_CLASS.button} ${pillHeight()}`}
               >
                 <Text class={`${TYPE.secondary} font-medium text-primary-foreground`} style={scaleUiRole("secondary")}>
                   {trSession("session-submit", undefined, props.host)}
@@ -212,9 +208,7 @@ export function ExtensionPrompt(props: {
                 accessibilityLabel={trSession("session-submit", undefined, props.host)}
                 disabled={!currentExt()?.enabled}
                 onPress={() => respond("text", draftValue())}
-                class={`flex-none flex-row items-center justify-center rounded-full bg-primary px-3.5 ${MOTION_CLASS.button} ${pillHeight()} ${
-                  !currentExt()?.enabled ? "opacity-45" : "opacity-100"
-                }`}
+                class={`flex-none flex-row items-center justify-center rounded-full bg-primary px-3.5 ${MOTION_CLASS.button} ${pillHeight()}`}
               >
                 <Text class={`${TYPE.secondary} font-medium text-primary-foreground`} style={scaleUiRole("secondary")}>
                   {trSession("session-submit", undefined, props.host)}

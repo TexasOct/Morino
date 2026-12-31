@@ -200,6 +200,11 @@ impl SessionRow {
         row.completion = Default::default();
         row.subagents.connected = false;
         row.subagents.inspection.enabled = false;
+        row.subagents.inspection.in_flight = false;
+        for inspection in &mut row.subagents.inspections {
+            inspection.enabled = false;
+            inspection.in_flight = false;
+        }
         let settings = Arc::make_mut(&mut row.session_settings);
         settings.enabled = false;
         settings.connect = None;

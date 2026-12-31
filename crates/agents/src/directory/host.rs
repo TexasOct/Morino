@@ -633,4 +633,11 @@ impl SubagentObserver for DirectoryHost {
             })?
             .steer(id, request)
     }
+    fn unsubscribe(&mut self, id: &SessionId, request_id: &str) {
+        if let Ok(runtime) = self.selected(id)
+            && let Some(port) = runtime.subagents()
+        {
+            port.unsubscribe(id, request_id);
+        }
+    }
 }

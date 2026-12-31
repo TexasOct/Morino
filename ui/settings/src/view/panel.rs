@@ -17,7 +17,7 @@ use morino_i18n::message::MessageId;
 use morino_ui_kit::{
     self as ui_kit,
     button::{ButtonSize, ButtonTone},
-    design::{FeedbackLevel, motion, typography::CODE},
+    design::{FeedbackLevel, motion, typography::TERMINAL},
     style::{self, ColorRole, ModernStyled, shape, space},
 };
 use morino_ui_surface::plugin::ClientPreferencesService;
@@ -80,6 +80,8 @@ impl Feedback {
         }
     }
 
+    /// Retry is only offered after a category's save actually failed. Fresh
+    /// choices save automatically, and an in-flight flush already owns Retry.
     pub(super) fn can_save(&self) -> bool {
         self.loaded
             && [
@@ -93,7 +95,7 @@ impl Feedback {
                 &self.syntax_dark,
             ]
             .into_iter()
-            .any(|category| category.unsaved && !category.flushing)
+            .any(|category| category.unsaved && category.error.is_some() && !category.flushing)
     }
 }
 
@@ -509,19 +511,12 @@ impl SettingsPanel {
     pub fn font_family(&self, target: FontTarget) -> Memo<String> {
         let feedback = self.feedback;
         computed(move || {
-            let fallback = match target {
-                FontTarget::File | FontTarget::Terminal => "monospace",
-                FontTarget::Unified | FontTarget::Ui => "system-ui",
-            };
-            feedback
-                .get()
-                .preferences
-                .fonts
-                .resolve(target)
-                .map_or_else(
-                    || fallback.to_owned(),
-                    |family| format!("{family}, {fallback}"),
-                )
+            let state = feedback.get();
+            let resolved = state.preferences.fonts.resolve(target);
+            match target {
+                FontTarget::File | FontTarget::Terminal => ui_kit::fonts::mono_font_stack(resolved),
+                FontTarget::Unified | FontTarget::Ui => ui_kit::fonts::ui_font_stack(resolved),
+            }
         })
     }
     /// Live terminal typography in points and relative line-height ticks.
@@ -530,7 +525,7 @@ impl SettingsPanel {
         computed(move || {
             let fonts = feedback.get().preferences.fonts;
             (
-                fonts.terminal_size(CODE.size as u8),
+                fonts.terminal_size(TERMINAL.size as u8),
                 fonts.terminal_line_height_scale,
             )
         })
@@ -577,11 +572,11 @@ impl SettingsPanel {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             ClientPreferencesService {
-                ui_font_family: computed(|| "system-ui".to_owned()),
+                ui_font_family: computed(|| ui_kit::fonts::DEFAULT_UI_FONT_STACK.to_owned()),
                 resolved_ui_font_family: computed(|| None),
-                editor_font_family: computed(|| ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
-                mono_font_family: computed(|| ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
-                mono_typography: computed(|| (13, TerminalLineHeight::default())),
+                editor_font_family: computed(|| ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()),
+                mono_font_family: computed(|| ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()),
+                mono_typography: computed(|| (TERMINAL.size as u8, TerminalLineHeight::default())),
                 shortcuts: computed(ShortcutPreferences::default),
             }
         }
@@ -2732,6 +2727,36 @@ mod tests {
         SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
     }
     #[test]
+    fn retry_save_button_stays_hidden_during_ordinary_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("client-state-v4.json");
+        let store = store(&path);
+        let worker_store = store.clone();
+        let worker = Preferences::start(move || Ok(worker_store)).unwrap();
+        let mut ui = Ui::new(Ok(worker));
+        ui.poll_until(|view| view.loaded);
+        let hidden = |ui: &Ui| {
+            ui.core
+                .measure(ui.target("Retry save"))
+                .unwrap()
+                .frame
+                .size
+                .height
+                .0
+                == 0.0
+        };
+        assert!(hidden(&ui));
+        ui.engine(|panel| panel.choose(AppearancePreference::Light));
+        let pending = ui.engine(|panel| panel.feedback.get());
+        assert!(pending.appearance.unsaved && pending.appearance.error.is_none());
+        assert!(!pending.can_save(), "ordinary save must not offer Retry");
+        assert!(hidden(&ui));
+        ui.poll_until(|view| view.loaded && !view.appearance.unsaved);
+        assert!(!ui.engine(|panel| panel.feedback.get().can_save()));
+        assert!(hidden(&ui));
+    }
+
+    #[test]
     fn unified_save_retries_original_submission_without_early_success() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("client-state-v4.json");
@@ -2903,15 +2928,12 @@ mod tests {
                 Some(LocalePreference::from_persisted(Some("zh-CN")))
             );
             for target in [FontTarget::Ui, FontTarget::File, FontTarget::Terminal] {
-                let fallback = if target == FontTarget::Ui {
-                    "system-ui"
+                let expected_stack = if target == FontTarget::Ui {
+                    ui_kit::fonts::ui_font_stack(Some("Local Family"))
                 } else {
-                    "monospace"
+                    ui_kit::fonts::mono_font_stack(Some("Local Family"))
                 };
-                assert_eq!(
-                    panel.font_family(target).get(),
-                    format!("Local Family, {fallback}")
-                );
+                assert_eq!(panel.font_family(target).get(), expected_stack);
             }
             assert_eq!(panel.material_preferences().get(), expected.materials);
             assert_eq!(panel.syntax_themes().get(), expected.syntax);
@@ -3011,7 +3033,7 @@ mod tests {
                 .any(|label| label.as_str() == "Enter a family name"),
             "font picker should omit the custom-entry option"
         );
-        ui.press("System default");
+        ui.press("Morino default");
         assert_eq!(
             ui.engine(|panel| panel
                 .feedback
@@ -3173,9 +3195,9 @@ mod tests {
         let plus = "Increase terminal font size";
         let input = ui.target(size());
         let effective = |ui: &mut Ui| ui.engine(|panel| panel.terminal_typography().get().0);
-        assert_eq!(effective(&mut ui), 13);
-        ui.press(plus);
         assert_eq!(effective(&mut ui), 14);
+        ui.press(plus);
+        assert_eq!(effective(&mut ui), 15);
         let edit = |ui: &mut Ui, value: &str, event| {
             let payload = EventPayload::Text {
                 text: value.into(),

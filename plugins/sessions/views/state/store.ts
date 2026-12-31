@@ -1,9 +1,11 @@
 import type { HostContext } from "@morino/sdk";
 import { MorinoSessions } from "morino-ui-sessions/native";
 import { cleanup, computed, effect, signal, type Accessor } from "nsh";
+import { clearSubagentArchiveCache } from "../header/subagents";
 import {
   emptyDraftSnapshot,
   emptySessionSnapshot,
+  emptySubagentSnapshot,
   emptyWorkspaceSessionsSnapshot,
   type ActionResultDto,
   type DraftEmptySnapshotDto,
@@ -14,6 +16,7 @@ import {
   type SessionsBridgeAdapter,
   type SessionTranscriptDeltaDto,
   type SubagentHeaderSummaryDto,
+  type SubagentPanelSnapshotDto,
   type TranscriptRowDto,
   type VcsSummaryDto,
   type WorkspaceSessionsSnapshotDto,
@@ -67,6 +70,17 @@ const defaultAdapter: SessionsBridgeAdapter = {
     MorinoSessions.sessionHeader(sessionKeyJson) as VcsSummaryDto | null,
   sessionSubagents: (sessionKeyJson) =>
     MorinoSessions.sessionSubagents(sessionKeyJson) as SubagentHeaderSummaryDto | null,
+  subagentSnapshot: (subagentKeyJson) => {
+    const native = MorinoSessions as unknown as {
+      subagentSnapshot(key: string): SubagentPanelSnapshotDto;
+    };
+    const snap = native.subagentSnapshot(subagentKeyJson);
+    if (snap.parentSessionKeyJson === "" && subagentKeyJson.trim().startsWith("{")) {
+      flushSessionsBridge();
+      return native.subagentSnapshot(subagentKeyJson);
+    }
+    return snap;
+  },
   openSession: (sessionKeyJson) => {
     const reader = MorinoSessions.openSession(sessionKeyJson);
     flushSessionsBridge();
@@ -93,6 +107,7 @@ const MAX_MEDIA_CACHE_ITEM_BYTES = MAX_MEDIA_CACHE_BYTES / 2;
 const MAX_DISCLOSURE_SESSIONS = 32;
 const MAX_DISCLOSURES_PER_SESSION = 512;
 const MAX_EMPTY_DRAFT_WORKSPACES = 32;
+const MAX_SUBAGENT_DRAFTS = 64;
 
 interface MediaCacheEntry {
   value: string | null;
@@ -211,8 +226,11 @@ const MAX_SESSION_TITLE_BYTES = 232;
 const renameFormState = signal<LocalRenameForm | null>(null);
 const emptyDraftTexts = new Map<string, string>();
 const emptyDraftRev = signal(0);
+const subagentSteerDrafts = new Map<string, string>();
+const subagentSteerDraftRev = signal(0);
 
-function utf8ByteLength(text: string): number {
+/** Counts UTF-8 encoded bytes for a string without relying on TextEncoder globals. */
+export function utf8ByteLength(text: string): number {
   let bytes = 0;
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
@@ -243,9 +261,12 @@ export function setSessionsBridgeAdapter(adapter: SessionsBridgeAdapter | null) 
   imageCache.clear();
   attachmentCache.clear();
   emptyDraftTexts.clear();
+  subagentSteerDrafts.clear();
+  clearSubagentArchiveCache();
   renameFormState.set(null);
   lightboxState.set(null);
   emptyDraftRev.update((n) => n + 1);
+  subagentSteerDraftRev.update((n) => n + 1);
   disclosureVersion.update((n) => n + 1);
   bumpLocal();
 }
@@ -400,6 +421,74 @@ export function resourceKeyToSessionJson(resourceKey: string): string | null {
     : resourceKey;
   const trimmed = raw.trim();
   return trimmed.startsWith("{") && trimmed.endsWith("}") ? trimmed : null;
+}
+
+/** Extracts the serialized `SubagentPanelKey` JSON from a `subagent:{...}` resource key. */
+export function resourceKeyToSubagentJson(resourceKey: string): string | null {
+  const raw = resourceKey.startsWith("subagent:")
+    ? resourceKey.slice("subagent:".length)
+    : resourceKey;
+  const trimmed = raw.trim();
+  return trimmed.startsWith("{") && trimmed.endsWith("}") ? trimmed : null;
+}
+
+/** Reads the local TSX steer draft text for a subagent panel without hitting Rust. */
+export function getSubagentSteerDraft(subagentKeyJson: string | null): string {
+  subagentSteerDraftRev();
+  if (!subagentKeyJson) return "";
+  return subagentSteerDrafts.get(subagentKeyJson) ?? "";
+}
+
+/** Persists the local TSX steer draft text for a subagent panel (LRU-bounded). */
+export function setSubagentSteerDraft(subagentKeyJson: string, text: string) {
+  if (text.length === 0) {
+    if (subagentSteerDrafts.delete(subagentKeyJson)) {
+      subagentSteerDraftRev.update((n) => n + 1);
+    }
+    return;
+  }
+  const existing = subagentSteerDrafts.get(subagentKeyJson);
+  if (existing === text) {
+    subagentSteerDrafts.delete(subagentKeyJson);
+    subagentSteerDrafts.set(subagentKeyJson, text);
+    return;
+  }
+  if (existing !== undefined) {
+    subagentSteerDrafts.delete(subagentKeyJson);
+  } else if (subagentSteerDrafts.size >= MAX_SUBAGENT_DRAFTS) {
+    const oldest = subagentSteerDrafts.keys().next().value;
+    if (oldest !== undefined) subagentSteerDrafts.delete(oldest);
+  }
+  subagentSteerDrafts.set(subagentKeyJson, text);
+  subagentSteerDraftRev.update((n) => n + 1);
+}
+
+/** Clears the local TSX steer draft text after a confirmed dispatch. */
+export function clearSubagentSteerDraft(subagentKeyJson: string) {
+  if (subagentSteerDrafts.delete(subagentKeyJson)) {
+    subagentSteerDraftRev.update((n) => n + 1);
+  }
+}
+
+/** Subscribes reactively to one subagent tiling panel snapshot. */
+export function useSubagentSnapshot(
+  subagentKeyJson: () => string | null,
+): Accessor<SubagentPanelSnapshotDto> {
+  return computed(() => {
+    const adapter = getSessionsBridge();
+    adapter.subscribe();
+    localRev();
+    const key = subagentKeyJson();
+    if (!key) return emptySubagentSnapshot("");
+    try {
+      if (typeof adapter.subagentSnapshot !== "function") {
+        return emptySubagentSnapshot(key);
+      }
+      return adapter.subagentSnapshot(key);
+    } catch {
+      return emptySubagentSnapshot(key);
+    }
+  });
 }
 
 /** Keeps a `session_reading` demand token active while a TSX session surface is mounted. */

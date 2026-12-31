@@ -204,15 +204,20 @@ test("ui font stack, mono stack, and uiTypeStyle scale reactively with preferenc
     uiFontScale: 16 / 14,
     uiFontSize: 16,
     terminalFontFamily: "JetBrains Mono",
+    terminalFontStack: "\"JetBrains Mono\", \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace",
     terminalFontSize: 13,
     fileFontFamily: "Fira Code",
+    fileFontStack: "\"Fira Code\", \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace",
     fileFontSize: 13,
     lineHeightScale: 1.2,
     syntaxLight: "",
     syntaxDark: "",
   });
   check(uiFontStack() === "Inter, system-ui", "uiFontStack uses resolved stack");
-  check(monoFontStack() === "Fira Code, monospace", "monoFontStack appends generic monospace");
+  check(
+    monoFontStack() === "\"Fira Code\", \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace",
+    "monoFontStack uses resolved file stack",
+  );
   check(Math.abs(uiFontScale() - 16 / 14) < 1e-6, "uiFontScale reflects custom UI font size");
   const platformScale = platform.desktop ? 1 : 1.15;
   const wsStyle = uiTypeStyle("workspace", { fontWeight: 520 });
@@ -243,8 +248,10 @@ test("ui font stack, mono stack, and uiTypeStyle scale reactively with preferenc
     uiFontScale: 1,
     uiFontSize: 14,
     terminalFontFamily: "Hack Nerd Font Mono",
+    terminalFontStack: "\"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace",
     terminalFontSize: 12,
     fileFontFamily: "Hack Nerd Font Mono",
+    fileFontStack: "\"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace",
     fileFontSize: 12,
     lineHeightScale: 1.2,
     syntaxLight: "",

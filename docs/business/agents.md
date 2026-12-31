@@ -169,6 +169,12 @@ bundle 文件名：
 对应命令：`InspectSubagentObservation`、`RefreshSubagentObservation`、
 `SteerSubagentObservation`、`CancelSubagentInspection`，都带 `RuntimeLease`。它们不经过普通
 派发，而是在原始请求完成时由保留的回执准入（普通 `command` 路径只会返回 `Unsupported`）。
+子代理消息流采用**订阅一次、增量推送、关面板退订**模型：客户端面板按 `(subagentKey, targetEpoch)`
+发一次 `InspectSubagentObservation` 建立订阅；各适配器（Pi `watchedInspections`、Claude 尚未落盘前的
+`pending_inspects` 接管至原生 `HistoryWatch`、ACP v2 `V2SubagentTracker` 与 Codex `Tracker` 的约 100ms
+合流推送并在终态立即刷新后自动清理）复用同一 `request_id` 原地替换推送，避免客户端高频轮询触发
+“等待上次采纳阅读内容”闪烁；最后一个面板卸载或显式 Refresh 覆盖旧请求时发送 `CancelSubagentInspection`，
+同时在守护进程撤销 reader 并调用 `SubagentObserver::unsubscribe` 释放适配器订阅。
 观察的视图模型归 `plugins/sessions/src/subagents`（通过 `bridge::session_subagents` 投射为 `SubagentHeaderSummaryDto`），入口挂载在对应会话面板 Header 的 `SubagentStatusPill`（使用 `nsh/base` `HoverCard` 在悬停或移动端点击时列出全部子代理、嵌套深度与当前工具）；右侧抽屉入口已退役并保持未注册。
 
 ### ACP v2 原生观察与 v1 单连接回退

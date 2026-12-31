@@ -1,4 +1,4 @@
-import { FileIcon, TYPE } from "@morino/kit";
+import { FileIcon, TYPE, unifiedMonoFontStack } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { Text, View } from "nsh";
 import { tr } from "../state/i18n";
@@ -59,7 +59,7 @@ export function DiffPreview(props: DiffPreviewProps) {
           <If when={Boolean(diff().comparisonLabel)}>
             <Text
               class={`${TYPE.caption} text-muted-foreground flex-none`}
-              style={{ fontFamily: "monospace", numberOfLines: 1 }}
+              style={{ fontFamily: unifiedMonoFontStack(), numberOfLines: 1 }}
             >
               {diff().comparisonLabel}
             </Text>

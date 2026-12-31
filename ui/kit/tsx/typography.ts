@@ -1,5 +1,5 @@
 import { platform, signal, type TextStyle } from "nsh";
-import { TYPO } from "./tokens";
+import { FONTS, TYPO } from "./tokens";
 
 export interface UnifiedTypographyState {
   uiFontStack: string;
@@ -9,9 +9,9 @@ export interface UnifiedTypographyState {
 }
 
 const DEFAULT_TYPOGRAPHY: UnifiedTypographyState = {
-  uiFontStack: "system-ui",
+  uiFontStack: FONTS.uiStack,
   uiFontScale: 1,
-  monoFontStack: "monospace",
+  monoFontStack: FONTS.monoStack,
   monoFontScale: 1,
 };
 

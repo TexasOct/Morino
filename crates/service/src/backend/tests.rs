@@ -256,6 +256,7 @@ struct RuntimeTrace {
         RecordedSelection,
     )>,
     commands: Vec<(SessionId, String, Value)>,
+    unsubscribed: Vec<(SessionId, String)>,
     extension_responses: Vec<(SessionId, ExtensionUiResponse)>,
     events: Vec<RuntimeEvent>,
     neutral_events: Vec<agent_protocol::AgentEnvelope>,
@@ -1248,6 +1249,13 @@ impl SubagentObserver for FakeRuntime {
         request: ObservationSteerRequest,
     ) -> Result<Receipt, AgentCommandError> {
         self.send_child_fixture(session, SubagentAction::Steer(request))
+    }
+    fn unsubscribe(&mut self, session: &SessionId, request_id: &str) {
+        self.trace
+            .lock()
+            .unwrap()
+            .unsubscribed
+            .push((session.clone(), request_id.to_owned()));
     }
 }
 impl FakeRuntime {

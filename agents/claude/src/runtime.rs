@@ -396,6 +396,7 @@ struct Worker {
     subagents: subagents::Tracker,
     subagent_dir: Option<subagents::SessionDir>,
     subagent_revision: Arc<AtomicU64>,
+    pending_inspects: PendingInspectMap,
     /// Registered hook callback state. `None` until the second handshake runs.
     hooks_pending: Option<(Instant, Value, NativeSessionIdentity)>,
     steer_available: bool,
@@ -414,7 +415,68 @@ struct PendingSteer {
 
 const MAX_PENDING_PERMISSIONS: usize = 16;
 const MAX_PENDING_STEERS: usize = 8;
+const MAX_PENDING_INSPECTS: usize = 16;
 const HOOKS_TIMEOUT: Duration = Duration::from_secs(2);
+
+type PendingInspectMap = Arc<Mutex<HashMap<String, (morino_domain::session::subagents::observation::ObservationInspectRequest, Option<String>)>>>;
+
+fn reconcile_pending_inspects(
+    pending_inspects: &PendingInspectMap,
+    dir: &subagents::SessionDir,
+    native: &str,
+    epoch: &str,
+    revision: u64,
+) -> Vec<ObservationInspection> {
+    let entries: Vec<_> = {
+        let pending = pending_inspects.lock_or_recover();
+        if pending.is_empty() {
+            return Vec::new();
+        }
+        pending
+            .iter()
+            .map(|(id, (req, prev))| (id.clone(), req.clone(), prev.clone()))
+            .collect()
+    };
+    let mut updates = Vec::new();
+    let mut drops = Vec::new();
+    let mut emitted = Vec::new();
+    for (request_id, request, prev_source) in entries {
+        let inspection = subagents::inspect(&request, dir, native, epoch, revision, None);
+        let source = serde_json::to_string(&inspection.reply).unwrap_or_default();
+        let has_history = inspection.reply.history.is_some();
+        let is_terminal = matches!(
+            inspection.reply.status,
+            Some(
+                morino_domain::session::subagents::SubagentState::Complete
+                    | morino_domain::session::subagents::SubagentState::Failed
+                    | morino_domain::session::subagents::SubagentState::Stopped
+                    | morino_domain::session::subagents::SubagentState::Rejected
+            )
+        );
+        if has_history || prev_source.as_deref() != Some(source.as_str()) {
+            emitted.push(ObservationInspection {
+                history: inspection.history,
+                reply: inspection.reply,
+                source: source.clone(),
+            });
+        }
+        if has_history || is_terminal {
+            drops.push(request_id);
+        } else if prev_source.as_deref() != Some(source.as_str()) {
+            updates.push((request_id, source));
+        }
+    }
+    let mut pending = pending_inspects.lock_or_recover();
+    for id in drops {
+        pending.remove(&id);
+    }
+    for (id, source) in updates {
+        if let Some((_, prev)) = pending.get_mut(&id) {
+            *prev = Some(source);
+        }
+    }
+    emitted
+}
 
 impl Worker {
     fn emit(&mut self, event: AgentEvent) {
@@ -501,11 +563,28 @@ impl Worker {
         let Some(snapshot) = self.subagents.publish() else {
             return;
         };
-        self.subagent_revision
-            .store(snapshot.revision, Ordering::Release);
+        let revision = snapshot.revision;
+        let epoch = snapshot.epoch.clone();
+        self.subagent_revision.store(revision, Ordering::Release);
         self.emit(AgentEvent::Session(SessionEvent::Subagents(
             SubagentEvent::Observation(ObservationEvent::Snapshot(Some(snapshot))),
         )));
+        self.flush_pending_inspects(&epoch, revision);
+    }
+
+    fn flush_pending_inspects(&mut self, epoch: &str, revision: u64) {
+        let Some(dir) = self.subagent_dir.clone() else {
+            return;
+        };
+        let native = self.projection.session().to_owned();
+        let emitted = reconcile_pending_inspects(&self.pending_inspects, &dir, &native, epoch, revision);
+        for inspection in emitted {
+            self.emit(AgentEvent::Session(SessionEvent::Subagents(
+                SubagentEvent::Observation(ObservationEvent::Inspection(Some(Box::new(
+                    inspection,
+                )))),
+            )));
+        }
     }
 
     fn finish_selection(&self, completion: Completion) {
@@ -1351,6 +1430,7 @@ impl Worker {
                     self.command(command);
                 }
                 self.stderr();
+                self.pending_inspects.lock_or_recover().clear();
                 self.exit(code);
                 process::report_exit(&self.owned.channel, process::Exit { forced, code });
                 return;
@@ -1374,6 +1454,7 @@ impl Worker {
                 if started.elapsed() >= grace + process::FORCED_STOP {
                     let code = self.owned.try_wait().flatten();
                     self.stderr();
+                    self.pending_inspects.lock_or_recover().clear();
                     self.exit(code);
                     process::report_exit(&self.owned.channel, process::Exit { forced: true, code });
                     return;
@@ -1618,6 +1699,7 @@ fn spawn(
     let generation_atomic = Arc::clone(&emitter.generation);
     let generation = generation_atomic.load(Ordering::Acquire);
     let subagent_revision = Arc::new(AtomicU64::new(0));
+    let pending_inspects: PendingInspectMap = Arc::new(Mutex::new(HashMap::new()));
     let steer_flag = Arc::new(AtomicBool::new(false));
     let worker = Worker {
         generation: Arc::clone(&generation_atomic),
@@ -1638,6 +1720,7 @@ fn spawn(
         subagents: subagents::Tracker::with_generation(session.clone(), generation_atomic),
         subagent_dir: None,
         subagent_revision: Arc::clone(&subagent_revision),
+        pending_inspects: Arc::clone(&pending_inspects),
         hooks_pending: None,
         steer_available: false,
         steer_flag: Arc::clone(&steer_flag),
@@ -1664,6 +1747,7 @@ fn spawn(
             home: home_for_handle,
             workspace: request.workspace.clone(),
             subagent_revision,
+            pending_inspects,
             steer_flag,
         },
         ready,
@@ -1681,6 +1765,7 @@ struct ControlSession {
     channel: Arc<process::Channel>,
     emitter: Emitter,
     revision: Arc<AtomicU64>,
+    pending_inspects: PendingInspectMap,
     steer: Arc<AtomicBool>,
 }
 
@@ -1845,6 +1930,29 @@ impl SubagentObserver for SubagentControl {
             None,
         );
         let source = serde_json::to_string(&inspection.reply).unwrap_or_default();
+        let is_terminal = matches!(
+            inspection.reply.status,
+            Some(
+                morino_domain::session::subagents::SubagentState::Complete
+                    | morino_domain::session::subagents::SubagentState::Failed
+                    | morino_domain::session::subagents::SubagentState::Stopped
+                    | morino_domain::session::subagents::SubagentState::Rejected
+            )
+        );
+        if inspection.reply.history.is_none() && !is_terminal {
+            let mut pending = context.pending_inspects.lock_or_recover();
+            let run_id = &request.target.identity.run_id;
+            pending.retain(|id, (existing, _)| {
+                id != &request.request_id && existing.target.identity.run_id != *run_id
+            });
+            while pending.len() >= MAX_PENDING_INSPECTS {
+                let Some(evict) = pending.keys().next().cloned() else {
+                    break;
+                };
+                pending.remove(&evict);
+            }
+            pending.insert(request.request_id.clone(), (request, Some(source.clone())));
+        }
         self.emit_observation(
             context,
             ObservationEvent::Inspection(Some(Box::new(ObservationInspection {
@@ -1854,6 +1962,12 @@ impl SubagentObserver for SubagentControl {
             }))),
         );
         Ok(self.receipt())
+    }
+
+    fn unsubscribe(&mut self, session: &SessionId, request_id: &str) {
+        if let Some(context) = self.sessions.get(session) {
+            context.pending_inspects.lock_or_recover().remove(request_id);
+        }
     }
 
     fn steer(
@@ -1904,6 +2018,7 @@ struct SessionHandle {
     home: PathBuf,
     workspace: PathBuf,
     subagent_revision: Arc<AtomicU64>,
+    pending_inspects: PendingInspectMap,
     steer_flag: Arc<AtomicBool>,
 }
 
@@ -2419,6 +2534,7 @@ impl AgentRuntimeHost for ClaudeHost {
                     channel: Arc::clone(&handle.channel),
                     emitter: handle.emitter.clone(),
                     revision: Arc::clone(&handle.subagent_revision),
+                    pending_inspects: Arc::clone(&handle.pending_inspects),
                     steer: Arc::clone(&handle.steer_flag),
                 },
             );
@@ -2438,5 +2554,97 @@ impl Drop for ClaudeHost {
         for handle in self.handles.values_mut() {
             let _ = handle.stop(Duration::from_millis(250));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use morino_domain::session::subagents::observation::ObservationInspectRequest;
+
+    #[test]
+    fn pending_inspects_registers_without_history_and_unsubscribe_removes() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let workspace = temp.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let dir = subagents::SessionDir::new(&home, &workspace, "parent-1");
+        let epoch = subagents::epoch("parent-1", 1);
+
+        let pending_inspects: PendingInspectMap = Arc::new(Mutex::new(HashMap::new()));
+        let req = ObservationInspectRequest {
+            request_id: "claude-sub-1".into(),
+            target: ObservationTarget {
+                identity: ObservationIdentity {
+                    owner_session_uuid: "parent-1".into(),
+                    provider_id: KEY.into(),
+                    run_id: "task-1".into(),
+                    node_id: "task-1".into(),
+                },
+                epoch: epoch.clone(),
+            },
+            limit: 50,
+        };
+        let initial = subagents::inspect(&req, &dir, "parent-1", &epoch, 1, None);
+        assert!(initial.reply.history.is_none());
+        let initial_source = serde_json::to_string(&initial.reply).unwrap();
+        pending_inspects
+            .lock_or_recover()
+            .insert(req.request_id.clone(), (req.clone(), Some(initial_source)));
+
+        // Unchanged while transcript is absent: keeps pending with no duplicate emission.
+        assert!(
+            reconcile_pending_inspects(&pending_inspects, &dir, "parent-1", &epoch, 1).is_empty()
+        );
+        assert_eq!(pending_inspects.lock_or_recover().len(), 1);
+
+        // Once the child transcript appears on disk, emits with same request_id + history
+        // and removes the pending entry so native HistoryWatch takes over.
+        let path = dir.transcript("task-1");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "isSidechain": true,
+                    "agentId": "task-1",
+                    "sessionId": "parent-1",
+                    "type": "assistant",
+                    "uuid": "u1",
+                    "message": { "role": "assistant", "content": [{ "type": "text", "text": "hello" }] }
+                })
+            ),
+        )
+        .unwrap();
+        let emitted = reconcile_pending_inspects(&pending_inspects, &dir, "parent-1", &epoch, 2);
+        assert_eq!(emitted.len(), 1);
+        assert_eq!(emitted[0].reply.request_id, "claude-sub-1");
+        assert!(emitted[0].reply.history.is_some());
+        assert!(pending_inspects.lock_or_recover().is_empty());
+
+        // Explicit unsubscribe drops pending requests before any later emission.
+        let req2 = ObservationInspectRequest {
+            request_id: "claude-sub-2".into(),
+            target: ObservationTarget {
+                identity: ObservationIdentity {
+                    owner_session_uuid: "parent-1".into(),
+                    provider_id: KEY.into(),
+                    run_id: "task-2".into(),
+                    node_id: "task-2".into(),
+                },
+                epoch: epoch.clone(),
+            },
+            limit: 50,
+        };
+        pending_inspects
+            .lock_or_recover()
+            .insert(req2.request_id.clone(), (req2.clone(), None));
+        pending_inspects
+            .lock_or_recover()
+            .remove(&req2.request_id);
+        assert!(
+            reconcile_pending_inspects(&pending_inspects, &dir, "parent-1", &epoch, 3).is_empty()
+        );
     }
 }

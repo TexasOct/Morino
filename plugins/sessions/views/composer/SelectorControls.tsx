@@ -208,7 +208,7 @@ function DesktopSettingPicker(props: {
                       choice().selected
                         ? "bg-selected-row"
                         : "hover:bg-foreground/6 active:bg-foreground/9"
-                    } ${!choice().enabled ? "opacity-45" : "opacity-100"}`}
+                    }`}
                   >
                     <If when={Boolean(props.showAgentIcon)}>
                       <AgentIcon name={agentBrandKey(choice())} size={15} />
@@ -613,9 +613,7 @@ function MobileUnifiedSelector(props: {
                         disabled={allDisabled() || !stop().enabled}
                         onPress={() => commitThinking(ctrl(), stop().idx)}
                         style={{ flexGrow: isEdge() ? 0.5 : 1, flexBasis: 0 }}
-                        class={`min-w-0 min-h-[28px] px-[2px] flex-row items-center rounded-[6px] ${alignClass()} ${
-                          !stop().enabled ? "opacity-45" : "opacity-100"
-                        }`}
+                        class={`min-w-0 min-h-[28px] px-[2px] flex-row items-center rounded-[6px] ${alignClass()}`}
                       >
                         <Text
                           class={`${TYPE.secondary} truncate ${
@@ -828,7 +826,7 @@ function MobileChoiceList(props: {
                       choice().selected
                         ? "bg-selected-row"
                         : "hover:bg-foreground/5 active:bg-foreground/8"
-                    } ${!controlEnabled() || isLoading() || !choice().enabled ? "opacity-45" : "opacity-100"}`}
+                    }`}
                   >
                     <If when={slot() === "agent"}>
                       <AgentIcon name={agentBrandKey(choice())} size={18} />
@@ -1152,7 +1150,7 @@ export function ConnectBanner(props: {
           }}
           class={`flex-none flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-3 ${MOTION_CLASS.button} ${
             isTouchCompact() ? "h-[32px]" : "h-[26px]"
-          } ${!props.selectors().connect?.enabled || Boolean(props.selectors().connect?.loading) ? "opacity-45" : "opacity-100"}`}
+          }`}
         >
           <If when={Boolean(props.selectors().connect?.loading)}>
             <Spinner size={12} tintColor={token("primary-foreground")} />

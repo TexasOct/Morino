@@ -4,6 +4,7 @@ import {
   isTouchCompact,
   Spinner,
   TYPE,
+  unifiedMonoFontStack,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { List, platform, safeArea, Text, token, View } from "nsh";
@@ -151,7 +152,7 @@ export function DrawerLog(props: DrawerLogProps) {
                     class={`${
                       isTouchCompact() ? TYPE.secondary : TYPE.caption
                     } text-muted-foreground flex-none`}
-                    style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
+                    style={{ fontFamily: unifiedMonoFontStack(), fontVariant: ["tabular-nums"] }}
                   >
                     {commit().shortOid}
                   </Text>

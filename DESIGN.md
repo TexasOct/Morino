@@ -52,7 +52,7 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 | 预设与主题色板映射 | `ui/kit/src/design.rs`、`ui/kit/src/style/surfaces.rs`、`ui/kit/src/style/preset.rs` + `domain::settings::appearance::ThemePreset` |
 | 间距、圆角、字号、字重 | `ui/kit/src/design.rs` 的 spacing / radius / `TypeRole` / weight |
 | 样式适配与常用控件配方 | `ui/kit/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
-| 字体族与系统族替换 | `ui/kit/src/fonts.rs`（偏好与继承在 `morino-domain`） |
+| 字体族、编译时拉取清单与默认字栈 | `ui/kit/src/fonts.rs` + `ui/kit/fonts.json` + `ui/kit/build.rs`（偏好与继承在 `morino-domain`） |
 | 动效时长、缓动与弹层进出 | `ui/kit/src/design.rs` 的 `motion`、`ui/kit/src/occlusion/menu_motion.rs` 与 `ui/kit/src/style.rs` |
 | 产品图标族 | `ui/kit/src/icons.rs` + `ui/kit/src/brand.rs` + `ui/kit/src/file_icons.rs` + `assets/icons/` |
 | 窗口材质、遮挡与降级 | `ui/kit/src/occlusion/`、`ui/kit/src/native.rs`；`nsh/shell/material.rs` 共享降级策略；AppKit 在全窗外壳视图绘制 `HudWindow` 并按浅/深背板补偿合成透光率，GPUI Fast 保留窗口级模糊 |
@@ -97,7 +97,8 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
   - **顶部会话下拉与 `+` 添加标签**：采用锚定式 `nsh_base::popover()`（非 bottom sheet），会话下拉仅展示当前已打开分栏与收起项（含行内 `×` 关闭按钮），不混入历史/归档会话；`+` 菜单复用桌面 `add_menu_entries`（含会话、终端、Git、浏览器及全部 9 种终端代理）。
   - **右侧工具抽屉**：移动端采用水平滑入 `DrawerLayoutMode::Overlay`（`min(88%, 360pt)`，左圆角 `20pt`，左侧遮罩点击关闭，支持向右滑动 > `55pt` 或 > `600pt/s` 关闭）；分段按钮仅活动项显示图标+文字，非活动项仅显示图标。
   - **Agent / Model / Options 面板**：概览行点击进入共享 `ChoiceList` 子页，模型或选项数量 `>= 6` 时自动显示搜索框，支持任意数量动态 ACP 选项与长 ID 换行。
-  - **移动端设置页裁剪**：自动隐藏 `Fonts`、`Shortcuts`、`Material`、`Syntax::Resources` 及桌面 OTA 更新开关，界面字体/字号/快捷键默认跟随系统设置（`system-ui`），终端与代码视图自动使用内嵌 `Hack Nerd Font Mono`（iOS & Android 均内置 Regular/Bold 字重）；移动端顶部保留 `Appearance`（Theme + Accent）、`Code highlighting`（浅/深色主题）、`Language`（多语言设置）与 `About` 四个分类胶囊。
+  - **全平台统一内嵌字体（编译时拉取）**：所有平台（macOS、Windows、Linux、iOS、Android）统一通过 `ui/kit/fonts.json` 与 `ui/kit/build.rs` 在编译时按 SHA-256 校验拉取并缓存 6 份字体文件（不入库二进制，共享缓存于 `~/.cache/morino/fonts` / `MORINO_FONT_CACHE_DIR`，离线可用 `MORINO_FONTS_OFFLINE=1`），经 `Registry::assets` 在首帧前注册：界面默认字栈为 `Inter Variable`（`InterVariable.woff2`）+ `Noto Sans SC`（`NotoSansSC-VF.ttf`），终端与代码/编辑器默认字栈为 `Maple Mono NL CN`（Regular/Bold，无连字且中西文严格 2:1）+ `Hack Nerd Font Mono`（Regular/Bold，单列图标）+ `Noto Sans SC`。默认基准字号：UI `14 / 20`、桌面正文 `14.5 / 23.2`、移动端正文 `16 / 24`、终端 `14 / 21`（禁用 `'liga'`/`'calt'`）、代码块与文件编辑器 `13 / 20`、行内代码桌面 `11.8 / 23.2` / 移动端 `13.5 / 21`；正文下划线偏移系数为 `0.11em`（0.5pt 对齐，最小 1.5pt），动态数值（上下文计量、字号步进器）统一使用 `tabular-nums`。用户在字体偏好中的显式选择始终保留并自动附加图标/CJK 回退。
+  - **移动端设置页裁剪**：自动隐藏 `Fonts`、`Shortcuts`、`Material`、`Syntax::Resources` 及桌面 OTA 更新开关，移动端顶部保留 `Appearance`（Theme + Accent）、`Code highlighting`（浅/深色主题）、`Language`（多语言设置）与 `About` 四个分类胶囊，默认字体沿用上述全平台统一字体栈。
 - **原生裁剪一致性**：会话与草稿的 `clip_scope` 在移动端同步使用 `MOBILE_COMPOSER (22)`，确保原生编辑器裁剪与外框完全贴合。
 
 ### 移动端元素、图标与排版尺寸规范

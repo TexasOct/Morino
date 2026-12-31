@@ -8,6 +8,15 @@ const DETAIL_KEY = "morino-subagents-inspect";
 const CONTROL_KEY = "morino-subagents-control";
 const MAX_BYTES = 64 * 1024;
 const MAX_DETAIL_BYTES = 1024 * 1024;
+const MAX_WATCHED_INSPECTIONS = 16;
+const PLUGIN_PUSH_MIN_INTERVAL_MS = 500;
+const TERMINAL_STATES = new Set([
+  "complete",
+  "failed",
+  "partial",
+  "stopped",
+  "rejected",
+]);
 const TARGET_FIELDS = [
   "ownerSessionUuid",
   "epoch",
@@ -22,6 +31,8 @@ const identityText = (value) =>
   !/[\u0000-\u001f]/u.test(value);
 const sameTarget = (a, b) =>
   a && b && TARGET_FIELDS.every((field) => a[field] === b[field]);
+const targetWatchKey = (target) =>
+  `${target.providerId}\0${target.runId}\0${target.nodeId}`;
 
 /** Observation remains read-only; explicit child control uses a separate exact-target method. */
 export default function subagentsBridge(pi, observer) {
@@ -50,6 +61,7 @@ export default function subagentsBridge(pi, observer) {
     if (message) current?.ui.notify?.(message, "warning");
   };
   const pending = new Map();
+  const watchedInspections = new Map();
   const subscriptions = [];
   let publicSubscriptions = [];
   const subscribePublicEvents = (data) => {
@@ -316,6 +328,115 @@ export default function subagentsBridge(pi, observer) {
     fullPending = operation;
     return operation;
   };
+  const emitDetail = (reply) => {
+    wire(DETAIL_KEY, "MORINO_SUBAGENTS_INSPECT_JSON:", reply);
+    current.ui.setWidget(DETAIL_KEY, undefined);
+  };
+  const buildInspectionData = async (input) => {
+    const captured =
+      observer?.available() && input.target.providerId === "pi-session-observer";
+    const detail = captured
+      ? observer.inspect({
+          requestId: input.requestId,
+          target: input.target,
+          limit: input.limit,
+        })
+      : await request("inspect", { target: input.target, limit: input.limit });
+    const snapRoot = captured
+      ? observer
+          .snapshot?.()
+          ?.roots?.find((root) => sameTarget(root.identity, input.target))
+      : undefined;
+    const reply = {
+      ...detail,
+      kind: "morino.subagents.inspect-reply",
+      // Morino renders child evidence only from its own capture. A plugin
+      // reply describes status; its preview text is never a conversation.
+      producer: captured ? "capture" : "plugin",
+      nodeKind: detail.kind,
+      requestId: input.requestId,
+    };
+    const isTerminalDisconnected = captured
+      ? TERMINAL_STATES.has(detail.status) &&
+        snapRoot?.freshness === "disconnected"
+      : TERMINAL_STATES.has(detail.status);
+    const signature = captured
+      ? `${detail.stream?.sequence ?? ""}|${detail.status ?? ""}|${snapRoot?.freshness ?? ""}|${detail.stream?.messages?.length ?? 0}|${detail.history?.entries?.length ?? 0}|${detail.error?.code ?? ""}`
+      : JSON.stringify({
+          status: reply.status,
+          fields: reply.fields,
+          messages: reply.messages,
+          transcript: reply.transcript,
+          finalOutput: reply.finalOutput,
+          error: reply.error,
+        });
+    return { reply, captured, isTerminalDisconnected, signature };
+  };
+  const pushWatchedInspections = async (lease, capabilityAtRequest) => {
+    if (
+      !current ||
+      !capable ||
+      watchedInspections.size === 0 ||
+      lease !== generation ||
+      capabilityAtRequest !== capabilityRevision
+    )
+      return;
+    const entries = [...watchedInspections.entries()];
+    for (const [requestId, watch] of entries) {
+      if (
+        lease !== generation ||
+        capabilityAtRequest !== capabilityRevision ||
+        !current ||
+        !capable
+      )
+        return;
+      if (!watchedInspections.has(requestId)) continue;
+      if (watch.request.target.ownerSessionUuid !== owner()) {
+        watchedInspections.delete(requestId);
+        continue;
+      }
+      const isCapture =
+        observer?.available() &&
+        watch.request.target.providerId === "pi-session-observer";
+      if (
+        !isCapture &&
+        Date.now() - watch.lastPluginPushAt < PLUGIN_PUSH_MIN_INTERVAL_MS
+      )
+        continue;
+      let built;
+      try {
+        built = await buildInspectionData(watch.request);
+      } catch {
+        watchedInspections.delete(requestId);
+        continue;
+      }
+      if (
+        lease !== generation ||
+        capabilityAtRequest !== capabilityRevision ||
+        !current ||
+        !capable ||
+        !watchedInspections.has(requestId)
+      )
+        continue;
+      if (built.reply.error?.code === "not_found") {
+        watchedInspections.delete(requestId);
+        continue;
+      }
+      if (built.signature !== watch.lastSignature) {
+        watch.lastSignature = built.signature;
+        if (!built.captured) watch.lastPluginPushAt = Date.now();
+        try {
+          emitDetail(built.reply);
+        } catch {
+          watchedInspections.delete(requestId);
+          continue;
+        }
+      }
+      if (built.isTerminalDisconnected) {
+        watchedInspections.delete(requestId);
+      }
+    }
+  };
   const refresh = () => {
     dirty = true;
     if (!current || debounce || observePending || fullPending || draining)
@@ -323,12 +444,15 @@ export default function subagentsBridge(pi, observer) {
     debounce = setTimeout(async () => {
       debounce = undefined;
       const lease = generation;
+      const capabilityAtRequest = capabilityRevision;
       draining = true;
       try {
         dirty = false;
         if (capable) await observe()?.catch(() => {});
         if (lease !== generation) return;
         if (!capable || companion) await fullStatus();
+        if (lease !== generation) return;
+        await pushWatchedInspections(lease, capabilityAtRequest);
       } finally {
         if (lease === generation) {
           draining = false;
@@ -360,7 +484,10 @@ export default function subagentsBridge(pi, observer) {
       ? undefined
       : observer?.limitation?.() ?? "This producer has no negotiated incremental subagent monitoring. Native inventory remains available when supported; exact live metadata requires an observer extension.");
     if ((capable && !companion) || !fullCapable) retractFull();
-    if (!capable) retract();
+    if (!capable) {
+      watchedInspections.clear();
+      retract();
+    }
     if (capable || fullCapable) refresh();
   };
   const discover = () => {
@@ -408,6 +535,7 @@ export default function subagentsBridge(pi, observer) {
     capabilityRevision++;
     for (const subscription of [...subscriptions.splice(0), ...publicSubscriptions.splice(0)]) subscription();
     for (const query of [...pending.values()]) query.cancel();
+    watchedInspections.clear();
     observePending = undefined;
     pingPending = undefined;
     fullPending = undefined;
@@ -504,27 +632,61 @@ export default function subagentsBridge(pi, observer) {
         throw new Error("Invalid inspection limit.");
       const lease = generation,
         capabilityAtRequest = capabilityRevision;
-      const captured =
-        observer?.available() && input.target.providerId === "pi-session-observer";
-      const detail = captured
-        ? observer.inspect({ requestId: input.requestId, target: input.target, limit })
-        : await request("inspect", { target: input.target, limit });
+      const normalized = {
+        requestId: input.requestId,
+        target: input.target,
+        limit,
+      };
+      const { reply, isTerminalDisconnected, signature } =
+        await buildInspectionData(normalized);
       if (
         lease !== generation ||
         capabilityAtRequest !== capabilityRevision ||
         !capable
       )
         return;
-      wire(DETAIL_KEY, "MORINO_SUBAGENTS_INSPECT_JSON:", {
-        ...detail,
-        kind: "morino.subagents.inspect-reply",
-        // Morino renders child evidence only from its own capture. A plugin
-        // reply describes status; its preview text is never a conversation.
-        producer: captured ? "capture" : "plugin",
-        nodeKind: detail.kind,
-        requestId: input.requestId,
-      });
-      current.ui.setWidget(DETAIL_KEY, undefined);
+      emitDetail(reply);
+      if (reply.error?.code !== "not_found" && !isTerminalDisconnected) {
+        const targetKey = targetWatchKey(normalized.target);
+        for (const [existingId, existing] of watchedInspections) {
+          if (existing.targetKey === targetKey) {
+            watchedInspections.delete(existingId);
+          }
+        }
+        while (watchedInspections.size >= MAX_WATCHED_INSPECTIONS) {
+          const oldest = watchedInspections.keys().next().value;
+          if (oldest === undefined) break;
+          watchedInspections.delete(oldest);
+        }
+        watchedInspections.set(normalized.requestId, {
+          request: normalized,
+          targetKey,
+          lastSignature: signature,
+          lastPluginPushAt: Date.now(),
+        });
+      }
+    },
+  });
+  pi.registerCommand("morino-subagents-uninspect", {
+    description: "Stop live updates for a previously inspected subagent request",
+    handler: async (rawArgs, ctx) => {
+      if (!validContext(ctx) || typeof rawArgs !== "string") return;
+      const trimmed = rawArgs.trim();
+      if (!trimmed) return;
+      if (/^[A-Za-z0-9_-]{1,128}$/u.test(trimmed)) {
+        watchedInspections.delete(trimmed);
+        return;
+      }
+      if (trimmed.length <= 2048 && /^[A-Za-z0-9_-]+$/u.test(trimmed)) {
+        try {
+          const decoded = JSON.parse(
+            Buffer.from(trimmed, "base64url").toString("utf8"),
+          );
+          if (identityText(decoded?.requestId)) {
+            watchedInspections.delete(decoded.requestId);
+          }
+        } catch {}
+      }
     },
   });
   pi.registerCommand("morino-subagents-steer", {

@@ -4,9 +4,9 @@
 //! duplicate `ObservationIdentity` entries across parent collab tool calls,
 //! child thread notifications, and `thread/list` refreshes.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use morino_domain::session::subagents::{
@@ -17,7 +17,8 @@ use morino_domain::session::subagents::{
         ObservationCoverage, ObservationField, ObservationFields, ObservationFreshness,
         ObservationIdentity, ObservationInspectReply, ObservationInspectRequest,
         ObservationInspection, ObservationNode, ObservationNodeKind, ObservationOmitted,
-        ObservationRunner, ObservationSnapshot, ObservationTarget, ObservationTruncated,
+        ObservationRunner, ObservationSnapshot, ObservationStream, ObservationStreamMessage,
+        ObservationStreamPhase, ObservationTarget, ObservationTruncated,
     },
 };
 use serde_json::Value;
@@ -25,8 +26,20 @@ use serde_json::Value;
 pub(crate) const MAX_RUNS: usize = 64;
 pub(crate) const MAX_DEPTH: u64 = 8;
 pub(crate) const MAX_MESSAGES: usize = 200;
+pub(crate) const MAX_SUBSCRIPTIONS: usize = 16;
 const MAX_TEXT: usize = 8 * 1024;
 const MAX_LABEL: usize = 512;
+
+fn is_terminal_state(state: SubagentState) -> bool {
+    matches!(
+        state,
+        SubagentState::Complete
+            | SubagentState::Failed
+            | SubagentState::Stopped
+            | SubagentState::Rejected
+            | SubagentState::Partial
+    )
+}
 
 fn now_ms() -> f64 {
     SystemTime::now()
@@ -44,6 +57,20 @@ fn bounded(text: &str, limit: usize) -> (String, bool) {
         end -= 1;
     }
     (text[..end].to_owned(), true)
+}
+
+fn first_line_label(text: &str) -> Option<String> {
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !collapsed.is_empty() {
+            return Some(bounded(&collapsed, MAX_LABEL).0);
+        }
+    }
+    None
 }
 
 fn valid_token(text: &str) -> bool {
@@ -84,8 +111,10 @@ fn map_collab_status(status: &str) -> Option<SubagentState> {
     match status {
         "pendingInit" => Some(SubagentState::Queued),
         "running" => Some(SubagentState::Running),
+        "paused" | "waiting" => Some(SubagentState::Paused),
         "interrupted" | "shutdown" => Some(SubagentState::Stopped),
         "completed" => Some(SubagentState::Complete),
+        "rejected" | "declined" => Some(SubagentState::Rejected),
         "errored" | "notFound" => Some(SubagentState::Failed),
         _ => None,
     }
@@ -140,10 +169,9 @@ fn thread_label(thread: &Value) -> Option<String> {
         if let Some(value) = thread
             .get(key)
             .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(first_line_label)
         {
-            return Some(bounded(value, MAX_LABEL).0);
+            return Some(value);
         }
     }
     None
@@ -174,9 +202,56 @@ fn extract_content_text(content: &Value) -> String {
     }
 }
 
-fn project_item_message(item: &Value) -> Option<(String, &'static str, InspectionMessageKind, Option<String>, String, Option<bool>)> {
+struct ProjectedItem {
+    key: String,
+    role: &'static str,
+    kind: InspectionMessageKind,
+    name: Option<String>,
+    text: String,
+    is_error: bool,
+}
+
+fn thinking_content(text: &str) -> Vec<Value> {
+    vec![serde_json::json!({ "type": "thinking", "thinking": text })]
+}
+
+fn extract_reasoning_text(item: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(summary) = item.get("summary") {
+        let text = extract_content_text(summary);
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    if parts.is_empty() {
+        if let Some(content) = item.get("content") {
+            let text = extract_content_text(content);
+            if !text.is_empty() {
+                parts.push(text);
+            }
+        } else if let Some(text) = item.get("text").and_then(Value::as_str)
+            && !text.is_empty()
+        {
+            parts.push(text.to_owned());
+        }
+    }
+    parts.join("\n")
+}
+
+fn qualified_tool_name(item: &Value) -> Option<String> {
+    let tool = item.get("tool").and_then(Value::as_str)?;
+    let server = item
+        .get("server")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    Some(server.map_or_else(|| tool.to_owned(), |s| format!("{s}.{tool}")))
+}
+
+fn project_item_messages(item: &Value) -> Vec<ProjectedItem> {
     let item_id = item.get("id").and_then(Value::as_str).unwrap_or("item");
-    let kind = item.get("type").and_then(Value::as_str)?;
+    let Some(kind) = item.get("type").and_then(Value::as_str) else {
+        return Vec::new();
+    };
     match kind {
         "userMessage" => {
             let text = item
@@ -185,16 +260,16 @@ fn project_item_message(item: &Value) -> Option<(String, &'static str, Inspectio
                 .or_else(|| item.get("text").and_then(Value::as_str).map(str::to_owned))
                 .unwrap_or_default();
             if text.is_empty() {
-                return None;
+                return Vec::new();
             }
-            Some((
-                format!("user:{item_id}"),
-                "user",
-                InspectionMessageKind::Text,
-                None,
+            vec![ProjectedItem {
+                key: format!("user:{item_id}"),
+                role: "user",
+                kind: InspectionMessageKind::Text,
+                name: None,
                 text,
-                Some(false),
-            ))
+                is_error: false,
+            }]
         }
         "agentMessage" => {
             let text = item
@@ -204,65 +279,126 @@ fn project_item_message(item: &Value) -> Option<(String, &'static str, Inspectio
                 .or_else(|| item.get("content").map(extract_content_text))
                 .unwrap_or_default();
             if text.is_empty() {
-                return None;
+                return Vec::new();
             }
-            Some((
-                format!("agent:{item_id}"),
-                "assistant",
-                InspectionMessageKind::Text,
-                None,
+            vec![ProjectedItem {
+                key: format!("agent:{item_id}"),
+                role: "assistant",
+                kind: InspectionMessageKind::Text,
+                name: None,
                 text,
-                Some(false),
-            ))
+                is_error: false,
+            }]
+        }
+        "reasoning" => {
+            let text = extract_reasoning_text(item);
+            if text.is_empty() {
+                return Vec::new();
+            }
+            vec![ProjectedItem {
+                key: format!("reason:{item_id}"),
+                role: "assistant",
+                kind: InspectionMessageKind::Text,
+                name: None,
+                text,
+                is_error: false,
+            }]
         }
         "commandExecution" => {
             let cmd = item
                 .get("command")
                 .and_then(Value::as_str)
                 .unwrap_or("command");
+            let args = serde_json::to_string(&serde_json::json!({ "command": cmd }))
+                .unwrap_or_else(|_| cmd.to_owned());
+            let mut out = vec![ProjectedItem {
+                key: format!("cmd:{item_id}"),
+                role: "assistant",
+                kind: InspectionMessageKind::ToolCall,
+                name: Some("shell".into()),
+                text: args,
+                is_error: false,
+            }];
             let status = item.get("status").and_then(Value::as_str);
             let output = item.get("aggregatedOutput").and_then(Value::as_str);
-            if let Some(output) = output
-                && !output.is_empty()
-            {
-                let is_err = matches!(status, Some("failed" | "declined"))
-                    || item
-                        .get("exitCode")
-                        .and_then(Value::as_i64)
-                        .is_some_and(|code| code != 0);
-                Some((
-                    format!("cmd-out:{item_id}"),
-                    "tool",
-                    InspectionMessageKind::ToolResult,
-                    Some(bounded(cmd, MAX_LABEL).0),
-                    output.to_owned(),
-                    Some(is_err),
-                ))
-            } else {
-                Some((
-                    format!("cmd:{item_id}"),
-                    "assistant",
-                    InspectionMessageKind::ToolCall,
-                    Some(bounded(cmd, MAX_LABEL).0),
-                    cmd.to_owned(),
-                    Some(false),
-                ))
+            let exit_code = item.get("exitCode").and_then(Value::as_i64);
+            let is_err = matches!(status, Some("failed" | "declined" | "interrupted"))
+                || exit_code.is_some_and(|code| code != 0);
+            let has_terminal = matches!(
+                status,
+                Some("completed" | "failed" | "declined" | "interrupted")
+            ) || output.is_some_and(|s| !s.is_empty())
+                || exit_code.is_some();
+            if has_terminal {
+                let text = match output {
+                    Some(s) if !s.is_empty() => s.to_owned(),
+                    _ if is_err => exit_code
+                        .map(|c| format!("exit code {c}"))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                out.push(ProjectedItem {
+                    key: format!("cmd-out:{item_id}"),
+                    role: "tool",
+                    kind: InspectionMessageKind::ToolResult,
+                    name: Some("shell".into()),
+                    text,
+                    is_error: is_err,
+                });
             }
+            out
         }
         "mcpToolCall" => {
-            let name = item.get("tool").and_then(Value::as_str).unwrap_or("mcp");
-            let is_err = matches!(
-                item.get("status").and_then(Value::as_str),
-                Some("failed" | "declined")
-            );
-            Some((
-                format!("mcp:{item_id}"),
-                "assistant",
-                InspectionMessageKind::ToolCall,
-                Some(bounded(name, MAX_LABEL).0),
-                format!("mcp:{name}"),
-                Some(is_err),
-            ))
+            let name = qualified_tool_name(item).unwrap_or_else(|| "mcp".into());
+            let bounded_name = bounded(&name, MAX_LABEL).0;
+            let args = item
+                .get("arguments")
+                .map(|a| serde_json::to_string(a).unwrap_or_else(|_| a.to_string()))
+                .unwrap_or_else(|| "{}".into());
+            let status = item.get("status").and_then(Value::as_str);
+            let is_err = matches!(status, Some("failed" | "declined"))
+                || item.get("error").is_some_and(Value::is_object)
+                || item
+                    .get("result")
+                    .and_then(|r| r.get("isError"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+            let mut out = vec![ProjectedItem {
+                key: format!("mcp:{item_id}"),
+                role: "assistant",
+                kind: InspectionMessageKind::ToolCall,
+                name: Some(bounded_name.clone()),
+                text: args,
+                is_error: false,
+            }];
+            if matches!(status, Some("completed" | "failed" | "declined")) {
+                let result_text = item
+                    .get("result")
+                    .and_then(|r| r.get("content"))
+                    .map(extract_content_text)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        item.get("result").map(|r| {
+                            serde_json::to_string(r).unwrap_or_else(|_| r.to_string())
+                        })
+                    })
+                    .or_else(|| {
+                        item.get("error")
+                            .and_then(|e| e.get("message"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default();
+                out.push(ProjectedItem {
+                    key: format!("mcp-out:{item_id}"),
+                    role: "tool",
+                    kind: InspectionMessageKind::ToolResult,
+                    name: Some(bounded_name),
+                    text: result_text,
+                    is_error: is_err,
+                });
+            }
+            out
         }
         "fileChange" => {
             let summary = item
@@ -277,27 +413,118 @@ fn project_item_message(item: &Value) -> Option<(String, &'static str, Inspectio
                 })
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "fileChange".into());
-            Some((
-                format!("patch:{item_id}"),
-                "assistant",
-                InspectionMessageKind::ToolCall,
-                Some("fileChange".into()),
-                summary,
-                Some(false),
-            ))
+            let status = item.get("status").and_then(Value::as_str);
+            let is_err = matches!(status, Some("failed" | "declined"));
+            let mut out = vec![ProjectedItem {
+                key: format!("patch:{item_id}"),
+                role: "assistant",
+                kind: InspectionMessageKind::ToolCall,
+                name: Some("apply_patch".into()),
+                text: summary,
+                is_error: false,
+            }];
+            if matches!(status, Some("completed" | "failed" | "declined")) {
+                let diff = item
+                    .get("changes")
+                    .and_then(Value::as_array)
+                    .map(|changes| {
+                        changes
+                            .iter()
+                            .filter_map(|c| c.get("diff").and_then(Value::as_str))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default();
+                out.push(ProjectedItem {
+                    key: format!("patch-out:{item_id}"),
+                    role: "tool",
+                    kind: InspectionMessageKind::ToolResult,
+                    name: Some("apply_patch".into()),
+                    text: diff,
+                    is_error: is_err,
+                });
+            }
+            out
         }
-        _ => None,
+        _ => Vec::new(),
+    }
+}
+
+fn tool_call_id_for_key(key: &str) -> Option<String> {
+    for prefix in [
+        "cmd-out:",
+        "cmd:",
+        "mcp-out:",
+        "mcp:",
+        "patch-out:",
+        "patch:",
+    ] {
+        if let Some(id) = key.strip_prefix(prefix)
+            && !id.is_empty()
+        {
+            return Some(id.to_owned());
+        }
+    }
+    None
+}
+
+fn build_stream_from_messages(
+    run_id: &str,
+    sequence: u64,
+    messages: &[ChildMessage],
+) -> ObservationStream {
+    let stream_messages = messages
+        .iter()
+        .map(|msg| {
+            let role = if msg.role == "tool" {
+                "toolResult"
+            } else {
+                msg.role
+            };
+            ObservationStreamMessage {
+                normalized: None,
+                raw_message: None,
+                tool_event: None,
+                message_key: Some(msg.key.clone()),
+                block_offset: Some(0),
+                tool_call_id: msg.tool_call_id.clone(),
+                content: msg.content.clone(),
+                key: msg.key.clone(),
+                role: role.to_owned(),
+                kind: msg.kind,
+                text: msg.text.clone(),
+                name: msg.name.clone(),
+                is_error: msg.is_error,
+                phase: msg.phase,
+                canonical_id: None,
+            }
+        })
+        .collect();
+    ObservationStream {
+        attempt: run_id.to_owned(),
+        sequence: sequence.max(1),
+        session_id: run_id.to_owned(),
+        committed_through: None,
+        task_entry_id: None,
+        task_message_key: None,
+        metadata: None,
+        content_loss: None,
+        messages: stream_messages,
     }
 }
 
 #[derive(Clone)]
 struct ChildMessage {
+    key: String,
+    tool_call_id: Option<String>,
     role: &'static str,
     kind: InspectionMessageKind,
     text: String,
     name: Option<String>,
     is_error: bool,
     truncated: bool,
+    phase: ObservationStreamPhase,
+    content: Option<Vec<Value>>,
 }
 
 struct ChildRun {
@@ -315,6 +542,7 @@ struct ChildRun {
     current_tool_started_at: Option<f64>,
     tool_count: u64,
     turn_count: u64,
+    stream_sequence: u64,
     messages: Vec<ChildMessage>,
     message_index: HashMap<String, usize>,
     omitted_messages: u64,
@@ -338,25 +566,50 @@ impl ChildRun {
             current_tool_started_at: None,
             tool_count: 0,
             turn_count: 0,
+            stream_sequence: 0,
             messages: Vec::new(),
             message_index: HashMap::new(),
             omitted_messages: 0,
         }
     }
 
+    fn bump_sequence(&mut self) {
+        self.stream_sequence = self.stream_sequence.saturating_add(1);
+    }
+
     fn set_state(&mut self, next: SubagentState) {
         let now = now_ms();
         self.state = next;
         self.updated_at = Some(now);
+        self.bump_sequence();
         if is_terminal(next) {
             if self.ended_at.is_none() {
                 self.ended_at = Some(now);
+            }
+            self.current_tool = None;
+            self.current_tool_started_at = None;
+            for msg in &mut self.messages {
+                msg.phase = ObservationStreamPhase::Complete;
             }
         } else {
             self.ended_at = None;
         }
     }
 
+    fn apply_thread_status(&mut self, next: SubagentState) {
+        if next == SubagentState::Complete
+            && matches!(
+                self.state,
+                SubagentState::Failed | SubagentState::Stopped | SubagentState::Rejected
+            )
+        {
+            self.updated_at = Some(now_ms());
+            return;
+        }
+        self.set_state(next);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn append_message(
         &mut self,
         key: String,
@@ -366,13 +619,19 @@ impl ChildRun {
         delta: &str,
         is_error: bool,
         replace: bool,
+        phase: ObservationStreamPhase,
     ) {
         if delta.is_empty() && !replace {
             return;
         }
+        let tool_call_id = tool_call_id_for_key(&key);
         if let Some(&idx) = self.message_index.get(&key) {
             let entry = &mut self.messages[idx];
             entry.is_error |= is_error;
+            entry.phase = phase;
+            if entry.tool_call_id.is_none() {
+                entry.tool_call_id = tool_call_id;
+            }
             if replace {
                 let (text, truncated) = bounded(delta, MAX_TEXT);
                 entry.text = text;
@@ -385,6 +644,10 @@ impl ChildRun {
             } else {
                 entry.truncated = true;
             }
+            if entry.key.starts_with("reason:") {
+                entry.content = Some(thinking_content(&entry.text));
+            }
+            self.bump_sequence();
             return;
         }
         if self.messages.len() >= MAX_MESSAGES {
@@ -392,16 +655,22 @@ impl ChildRun {
             return;
         }
         let (text, truncated) = bounded(delta, MAX_TEXT);
+        let content = key.starts_with("reason:").then(|| thinking_content(&text));
         let idx = self.messages.len();
-        self.message_index.insert(key, idx);
+        self.message_index.insert(key.clone(), idx);
         self.messages.push(ChildMessage {
+            key,
+            tool_call_id,
             role,
             kind,
             text,
             name,
             is_error,
             truncated,
+            phase,
+            content,
         });
+        self.bump_sequence();
     }
 }
 
@@ -411,11 +680,349 @@ pub(crate) struct Tracker {
     index_by_id: HashMap<String, usize>,
     observed: bool,
     omitted: u64,
+    subscriptions: HashMap<String, ObservationInspectRequest>,
+    subscription_order: VecDeque<String>,
+    dirty_runs: HashSet<String>,
+    last_push_at: HashMap<String, Instant>,
 }
 
 impl Tracker {
     pub(crate) fn is_tracked(&self, thread_id: &str) -> bool {
         self.index_by_id.contains_key(thread_id)
+    }
+
+    pub(crate) fn is_terminal(&self, thread_id: &str) -> bool {
+        self.index_by_id
+            .get(thread_id)
+            .is_some_and(|&idx| is_terminal_state(self.runs[idx].state))
+    }
+
+    pub(crate) fn subscribe(&mut self, request: ObservationInspectRequest, now: Instant) {
+        let request_id = request.request_id.clone();
+        let run_id = request.target.identity.run_id.clone();
+        let stale: Vec<String> = self
+            .subscriptions
+            .iter()
+            .filter(|(id, existing)| {
+                *id == &request_id || existing.target.identity.run_id == run_id
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.unsubscribe(&id);
+        }
+        while self.subscriptions.len() >= MAX_SUBSCRIPTIONS {
+            let Some(oldest) = self.subscription_order.pop_front() else {
+                break;
+            };
+            self.subscriptions.remove(&oldest);
+            self.last_push_at.remove(&oldest);
+        }
+        self.dirty_runs.remove(&run_id);
+        self.last_push_at.insert(request_id.clone(), now);
+        self.subscription_order.push_back(request_id.clone());
+        self.subscriptions.insert(request_id, request);
+    }
+
+    pub(crate) fn unsubscribe(&mut self, request_id: &str) {
+        if let Some(removed) = self.subscriptions.remove(request_id) {
+            self.subscription_order.retain(|id| id != request_id);
+            self.last_push_at.remove(request_id);
+            let run_id = removed.target.identity.run_id;
+            if !self
+                .subscriptions
+                .values()
+                .any(|existing| existing.target.identity.run_id == run_id)
+            {
+                self.dirty_runs.remove(&run_id);
+            }
+        }
+    }
+
+    pub(crate) fn clear_subscriptions(&mut self) {
+        self.subscriptions.clear();
+        self.subscription_order.clear();
+        self.dirty_runs.clear();
+        self.last_push_at.clear();
+    }
+
+    fn mark_run_dirty(&mut self, run_id: &str) {
+        if self
+            .subscriptions
+            .values()
+            .any(|request| request.target.identity.run_id == run_id)
+        {
+            self.dirty_runs.insert(run_id.to_owned());
+        }
+    }
+
+    pub(crate) fn next_due_deadline(&self, min_interval: Duration) -> Option<Instant> {
+        self.subscriptions
+            .iter()
+            .filter(|(_, request)| self.dirty_runs.contains(&request.target.identity.run_id))
+            .filter_map(|(id, request)| {
+                let run_id = &request.target.identity.run_id;
+                let immediate = self
+                    .index_by_id
+                    .get(run_id)
+                    .is_none_or(|&idx| is_terminal_state(self.runs[idx].state));
+                if immediate {
+                    Some(Instant::now())
+                } else {
+                    self.last_push_at.get(id).map(|t| *t + min_interval)
+                }
+            })
+            .min()
+    }
+
+    pub(crate) fn take_due_inspections(
+        &mut self,
+        now: Instant,
+        min_interval: Duration,
+        owner: &str,
+        epoch: &str,
+        revision: u64,
+    ) -> Vec<ObservationInspection> {
+        if self.dirty_runs.is_empty() || self.subscriptions.is_empty() {
+            return Vec::new();
+        }
+        let mut due: Vec<(String, ObservationInspectRequest, bool)> = Vec::new();
+        for (id, request) in &self.subscriptions {
+            let run_id = &request.target.identity.run_id;
+            if !self.dirty_runs.contains(run_id) {
+                continue;
+            }
+            let terminal_or_absent = self
+                .index_by_id
+                .get(run_id)
+                .is_none_or(|&idx| is_terminal_state(self.runs[idx].state));
+            let elapsed_ok = self
+                .last_push_at
+                .get(id)
+                .is_none_or(|last| now.saturating_duration_since(*last) >= min_interval);
+            if terminal_or_absent || elapsed_ok {
+                due.push((id.clone(), request.clone(), terminal_or_absent));
+            }
+        }
+        let mut emitted = Vec::with_capacity(due.len());
+        for (id, request, drop_after) in due {
+            let run_id = request.target.identity.run_id.clone();
+            emitted.push(self.inspect_from_cache(&request, owner, epoch, revision));
+            self.dirty_runs.remove(&run_id);
+            if drop_after {
+                self.unsubscribe(&id);
+            } else {
+                self.last_push_at.insert(id, now);
+            }
+        }
+        emitted
+    }
+
+    pub(crate) fn seed_messages_from_thread(&mut self, run_id: &str, thread: &Value) {
+        let Some(&idx) = self.index_by_id.get(run_id) else {
+            return;
+        };
+        let run = &mut self.runs[idx];
+        if let Some(label) = thread_label(thread) {
+            run.label = label;
+        }
+        if let Some(status) = thread.get("status").and_then(map_thread_status) {
+            run.apply_thread_status(status);
+        }
+        let Some(turns) = thread.get("turns").and_then(Value::as_array) else {
+            return;
+        };
+        let mut collected = Vec::new();
+        for turn in turns {
+            let Some(items) = turn.get("items").and_then(Value::as_array) else {
+                continue;
+            };
+            for item in items {
+                collected.extend(project_item_messages(item));
+            }
+        }
+        if collected.is_empty() {
+            return;
+        }
+        let mut needs_merge = false;
+        let mut collected_keys: HashSet<String> = HashSet::with_capacity(collected.len());
+        for proj in &collected {
+            collected_keys.insert(proj.key.clone());
+            let (bounded_text, _) = bounded(&proj.text, MAX_TEXT);
+            match run.message_index.get(&proj.key).map(|&i| &run.messages[i]) {
+                None => {
+                    needs_merge = true;
+                }
+                Some(existing)
+                    if existing.text != bounded_text
+                        || existing.is_error != proj.is_error
+                        || existing.phase != ObservationStreamPhase::Complete =>
+                {
+                    needs_merge = true;
+                }
+                _ => {}
+            }
+        }
+        if !needs_merge {
+            return;
+        }
+        let existing_live: Vec<ChildMessage> = run
+            .messages
+            .iter()
+            .filter(|msg| {
+                !collected_keys.contains(&msg.key) && !msg.key.starts_with("collab:")
+            })
+            .cloned()
+            .collect();
+        let combined_len = collected.len().saturating_add(existing_live.len());
+        let start = combined_len.saturating_sub(MAX_MESSAGES);
+        let omitted_prefix = start as u64;
+        let prev_seq = run.stream_sequence;
+        run.messages.clear();
+        run.message_index.clear();
+        run.omitted_messages = run.omitted_messages.max(omitted_prefix);
+        for (skipped, proj) in collected.into_iter().enumerate() {
+            if skipped < start {
+                continue;
+            }
+            run.append_message(
+                proj.key,
+                proj.role,
+                proj.kind,
+                proj.name,
+                &proj.text,
+                proj.is_error,
+                true,
+                ObservationStreamPhase::Complete,
+            );
+        }
+        let live_skip = start.saturating_sub(collected_keys.len());
+        for msg in existing_live.into_iter().skip(live_skip) {
+            run.append_message(
+                msg.key,
+                msg.role,
+                msg.kind,
+                msg.name,
+                &msg.text,
+                msg.is_error,
+                true,
+                msg.phase,
+            );
+        }
+        run.stream_sequence = prev_seq.saturating_add(1);
+    }
+
+    pub(crate) fn inspect_from_cache(
+        &self,
+        request: &ObservationInspectRequest,
+        owner: &str,
+        epoch: &str,
+        revision: u64,
+    ) -> ObservationInspection {
+        let limit = request.limit.min(MAX_MESSAGES);
+        let run_id = &request.target.identity.run_id;
+        let Some(&idx) = self.index_by_id.get(run_id) else {
+            return self.inspect_not_found(
+                request,
+                owner,
+                epoch,
+                revision,
+                "Codex subagent thread is not tracked",
+            );
+        };
+        let run = &self.runs[idx];
+        let total = run.messages.len();
+        let start = total.saturating_sub(limit);
+        let slice = &run.messages[start..];
+        let mut truncated_any = false;
+        let messages: Vec<InspectionMessage> = slice
+            .iter()
+            .map(|msg| {
+                truncated_any |= msg.truncated;
+                InspectionMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    tool_call_id: msg.tool_call_id.clone(),
+                    content: msg.content.clone(),
+                    phase: Some(msg.phase),
+                    role: msg.role.to_owned(),
+                    kind: msg.kind,
+                    text: msg.text.clone(),
+                    name: msg.name.clone(),
+                    is_error: Some(msg.is_error),
+                }
+            })
+            .collect();
+        let stream = (!slice.is_empty())
+            .then(|| build_stream_from_messages(run_id, run.stream_sequence, slice));
+        let omitted_messages = run.omitted_messages.saturating_add(start as u64);
+        let final_output = messages
+            .iter()
+            .rev()
+            .find(|msg| msg.role == "assistant" && msg.kind == InspectionMessageKind::Text)
+            .map(|msg| msg.text.clone());
+        let task = run.description.clone();
+        let has_messages = !messages.is_empty();
+        let has_output = final_output.is_some();
+        let reply = ObservationInspectReply {
+            stream,
+            history: None,
+            producer: Some(InspectProducer::Capture),
+            kind: OBSERVATION_INSPECTION_KIND.into(),
+            version: 1,
+            request_id: request.request_id.clone(),
+            target: ObservationTarget {
+                identity: ObservationIdentity {
+                    owner_session_uuid: owner.to_owned(),
+                    provider_id: crate::KEY.to_owned(),
+                    run_id: run_id.clone(),
+                    node_id: request.target.identity.node_id.clone(),
+                },
+                epoch: epoch.to_owned(),
+            },
+            revision,
+            node_kind: Some(ObservationNodeKind::Agent),
+            label: Some(run.label.clone()),
+            status: Some(run.state),
+            execution_error: None,
+            host_step: None,
+            task: task.clone(),
+            messages,
+            transcript: None,
+            final_output,
+            fields: ObservationFields {
+                task: if task.is_some() {
+                    ObservationField::Available
+                } else {
+                    ObservationField::Absent
+                },
+                transcript: if has_messages {
+                    ObservationField::Available
+                } else {
+                    ObservationField::Absent
+                },
+                output: if has_output {
+                    ObservationField::Available
+                } else {
+                    ObservationField::Absent
+                },
+            },
+            field_errors: None,
+            truncated: ObservationTruncated {
+                task: false,
+                messages: omitted_messages,
+                final_output: false,
+                transcript: omitted_messages > 0 || truncated_any,
+            },
+            error: None,
+        };
+        let source = serde_json::to_string(&reply).unwrap_or_default();
+        ObservationInspection {
+            history: None,
+            reply,
+            source,
+        }
     }
 
     pub(crate) fn observed(&self) -> bool {
@@ -532,13 +1139,16 @@ impl Tracker {
                         if run.description.is_none() {
                             run.description = Some(bounded(prompt, MAX_TEXT).0);
                         }
-                        if run.label == run.thread_id {
-                            run.label = bounded(prompt, MAX_LABEL).0;
+                        if run.label == run.thread_id
+                            && let Some(title) = first_line_label(prompt)
+                        {
+                            run.label = title;
                         }
                     }
                     if let Some(tool) = tool {
                         run.mode = Some(tool.to_owned());
                     }
+                    let mut dirty_ids = Vec::new();
                     if let Some(agent_state) = item
                         .get("agentsStates")
                         .and_then(Value::as_object)
@@ -550,6 +1160,7 @@ impl Tracker {
                             .and_then(map_collab_status)
                         {
                             run.set_state(status);
+                            dirty_ids.push(child_id.clone());
                         }
                         if let Some(message) = agent_state
                             .get("message")
@@ -565,8 +1176,13 @@ impl Tracker {
                                 message,
                                 false,
                                 true,
+                                ObservationStreamPhase::Complete,
                             );
+                            dirty_ids.push(child_id.clone());
                         }
+                    }
+                    for dirty_id in dirty_ids {
+                        self.mark_run_dirty(&dirty_id);
                     }
                 }
                 changed
@@ -587,7 +1203,13 @@ impl Tracker {
                     .filter(|s| !s.is_empty())
                     && run.label == run.thread_id
                 {
-                    run.label = bounded(path, MAX_LABEL).0;
+                    let segment = path
+                        .rsplit('/')
+                        .find(|part| !part.trim().is_empty())
+                        .unwrap_or(path);
+                    if let Some(title) = first_line_label(segment) {
+                        run.label = title;
+                    }
                 }
                 if let Some(state) = item
                     .get("kind")
@@ -595,6 +1217,8 @@ impl Tracker {
                     .and_then(map_activity_kind)
                 {
                     run.set_state(state);
+                    let id = child_id.to_owned();
+                    self.mark_run_dirty(&id);
                 } else {
                     run.updated_at = Some(now_ms());
                 }
@@ -631,7 +1255,7 @@ impl Tracker {
                 run.label = label;
             }
             if let Some(status) = thread.get("status").and_then(map_thread_status) {
-                run.set_state(status);
+                run.apply_thread_status(status);
             } else {
                 run.updated_at = Some(now_ms());
             }
@@ -646,10 +1270,10 @@ impl Tracker {
         let run = &mut self.runs[idx];
         let now = now_ms();
         run.updated_at = Some(now);
-        match method {
+        let changed = match method {
             "thread/status/changed" => {
                 if let Some(status) = params.get("status").and_then(map_thread_status) {
-                    run.set_state(status);
+                    run.apply_thread_status(status);
                     true
                 } else {
                     false
@@ -686,6 +1310,46 @@ impl Tracker {
                     delta,
                     false,
                     false,
+                    ObservationStreamPhase::Streaming,
+                );
+                true
+            }
+            "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+                let item_id = params
+                    .get("itemId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("reason");
+                let delta = params.get("delta").and_then(Value::as_str).unwrap_or("");
+                if matches!(run.state, SubagentState::Queued) {
+                    run.set_state(SubagentState::Running);
+                }
+                run.append_message(
+                    format!("reason:{item_id}"),
+                    "assistant",
+                    InspectionMessageKind::Text,
+                    None,
+                    delta,
+                    false,
+                    false,
+                    ObservationStreamPhase::Streaming,
+                );
+                true
+            }
+            "item/commandExecution/outputDelta" => {
+                let item_id = params.get("itemId").and_then(Value::as_str).unwrap_or("cmd");
+                let delta = params.get("delta").and_then(Value::as_str).unwrap_or("");
+                if matches!(run.state, SubagentState::Queued) {
+                    run.set_state(SubagentState::Running);
+                }
+                run.append_message(
+                    format!("cmd-out:{item_id}"),
+                    "tool",
+                    InspectionMessageKind::ToolResult,
+                    Some("shell".into()),
+                    delta,
+                    false,
+                    false,
+                    ObservationStreamPhase::Streaming,
                 );
                 true
             }
@@ -712,21 +1376,48 @@ impl Tracker {
                         run.set_state(SubagentState::Running);
                     }
                 }
-                if let Some((key, role, kind, name, text, is_error)) = project_item_message(item) {
+                let phase = if method == "item/completed" {
+                    ObservationStreamPhase::Complete
+                } else {
+                    ObservationStreamPhase::Streaming
+                };
+                for proj in project_item_messages(item) {
+                    if proj.role == "user"
+                        && run.label == run.thread_id
+                        && let Some(title) = first_line_label(&proj.text)
+                    {
+                        run.label = title;
+                    }
+                    if proj.kind == InspectionMessageKind::ToolResult
+                        && proj.text.is_empty()
+                        && let Some(&existing_idx) = run.message_index.get(&proj.key)
+                        && !run.messages[existing_idx].text.is_empty()
+                    {
+                        let entry = &mut run.messages[existing_idx];
+                        entry.is_error |= proj.is_error;
+                        entry.phase = phase;
+                        run.bump_sequence();
+                        continue;
+                    }
                     run.append_message(
-                        key,
-                        role,
-                        kind,
-                        name,
-                        &text,
-                        is_error.unwrap_or(false),
+                        proj.key,
+                        proj.role,
+                        proj.kind,
+                        proj.name,
+                        &proj.text,
+                        proj.is_error,
                         true,
+                        phase,
                     );
                 }
                 true
             }
             _ => false,
+        };
+        if changed {
+            self.mark_run_dirty(child_id);
         }
+        changed
     }
 
     pub(crate) fn merge_thread_list(&mut self, owner_thread_id: &str, data: &[Value]) -> bool {
@@ -748,7 +1439,7 @@ impl Tracker {
                 run.label = label;
             }
             if let Some(status) = thread.get("status").and_then(map_thread_status) {
-                run.set_state(status);
+                run.apply_thread_status(status);
             } else {
                 run.updated_at = Some(now_ms());
             }
@@ -824,78 +1515,87 @@ impl Tracker {
         let limit = request.limit.min(MAX_MESSAGES);
         let run_id = &request.target.identity.run_id;
         let tracked = self.index_by_id.get(run_id).map(|&idx| &self.runs[idx]);
-
         let mut messages: Vec<InspectionMessage> = Vec::new();
+        let mut child_messages: Vec<ChildMessage> = Vec::new();
         let mut omitted_messages = 0u64;
         let mut truncated_any = false;
+        let mut collected: Vec<ChildMessage> = Vec::new();
         if let Some(turns) = thread.get("turns").and_then(Value::as_array) {
-            let mut collected: Vec<(String, &'static str, InspectionMessageKind, Option<String>, String, bool, bool)> =
-                Vec::new();
             for turn in turns {
                 let Some(items) = turn.get("items").and_then(Value::as_array) else {
                     continue;
                 };
                 for item in items {
-                    if let Some((key, role, kind, name, text, is_error)) = project_item_message(item)
-                    {
-                        let (bounded_text, was_truncated) = bounded(&text, MAX_TEXT);
-                        collected.push((
-                            key,
-                            role,
-                            kind,
-                            name,
-                            bounded_text,
-                            is_error.unwrap_or(false),
-                            was_truncated,
-                        ));
+                    for proj in project_item_messages(item) {
+                        let (bounded_text, was_truncated) = bounded(&proj.text, MAX_TEXT);
+                        let tool_call_id = tool_call_id_for_key(&proj.key);
+                        let content = proj
+                            .key
+                            .starts_with("reason:")
+                            .then(|| thinking_content(&bounded_text));
+                        collected.push(ChildMessage {
+                            key: proj.key,
+                            tool_call_id,
+                            role: proj.role,
+                            kind: proj.kind,
+                            text: bounded_text,
+                            name: proj.name,
+                            is_error: proj.is_error,
+                            truncated: was_truncated,
+                            phase: ObservationStreamPhase::Complete,
+                            content,
+                        });
                     }
                 }
             }
-            let total = collected.len();
-            let start = total.saturating_sub(limit);
-            omitted_messages = start as u64;
-            for (_, role, kind, name, text, is_error, was_truncated) in
-                collected.into_iter().skip(start)
-            {
-                truncated_any |= was_truncated;
-                messages.push(InspectionMessage {
-                    normalized: None,
-                    raw_message: None,
-                    tool_event: None,
-                    tool_call_id: None,
-                    content: None,
-                    phase: None,
-                    role: role.to_owned(),
-                    kind,
-                    text,
-                    name,
-                    is_error: Some(is_error),
-                });
-            }
         }
-        if messages.is_empty()
+        if collected.is_empty()
             && let Some(run) = tracked
+            && !run.messages.is_empty()
         {
-            let total = run.messages.len();
+            return self.inspect_from_cache(request, owner, epoch, revision);
+        }
+        if !collected.is_empty() {
+            let collected_keys: HashSet<String> =
+                collected.iter().map(|msg| msg.key.clone()).collect();
+            let mut merged: Vec<ChildMessage> = collected;
+            if let Some(run) = tracked {
+                for msg in &run.messages {
+                    if !collected_keys.contains(&msg.key) && !msg.key.starts_with("collab:") {
+                        merged.push(msg.clone());
+                    }
+                }
+            }
+            let total = merged.len();
             let start = total.saturating_sub(limit);
-            omitted_messages = run.omitted_messages.saturating_add(start as u64);
-            for msg in run.messages.iter().skip(start) {
+            omitted_messages = tracked
+                .map_or(0, |r| r.omitted_messages)
+                .max(start as u64);
+            for msg in merged.into_iter().skip(start) {
                 truncated_any |= msg.truncated;
                 messages.push(InspectionMessage {
                     normalized: None,
                     raw_message: None,
                     tool_event: None,
-                    tool_call_id: None,
-                    content: None,
-                    phase: None,
+                    tool_call_id: msg.tool_call_id.clone(),
+                    content: msg.content.clone(),
+                    phase: Some(msg.phase),
                     role: msg.role.to_owned(),
                     kind: msg.kind,
                     text: msg.text.clone(),
                     name: msg.name.clone(),
                     is_error: Some(msg.is_error),
                 });
+                child_messages.push(msg);
             }
         }
+        let stream = (!child_messages.is_empty()).then(|| {
+            build_stream_from_messages(
+                run_id,
+                tracked.map_or(1, |r| r.stream_sequence.max(1)),
+                &child_messages,
+            )
+        });
         let final_output = messages
             .iter()
             .rev()
@@ -910,7 +1610,7 @@ impl Tracker {
         let has_messages = !messages.is_empty();
         let has_output = final_output.is_some();
         let reply = ObservationInspectReply {
-            stream: None,
+            stream,
             history: None,
             producer: Some(InspectProducer::Capture),
             kind: OBSERVATION_INSPECTION_KIND.into(),
@@ -1278,5 +1978,369 @@ mod tests {
             }
             oracle.record_process_exit().unwrap();
         }
+    }
+
+    #[test]
+    fn post_failure_idle_preserves_terminal_state_and_derives_single_line_title() {
+        let mut tracker = Tracker::default();
+        let owner = "owner";
+        let ep = epoch(owner, 1);
+        assert!(tracker.on_parent_item(
+            owner,
+            &json!({
+                "id": "call-1",
+                "type": "collabAgentToolCall",
+                "tool": "spawn_agent",
+                "prompt": "Audit auth flow\nwith extra details",
+                "senderThreadId": owner,
+                "receiverThreadIds": ["sub-err"],
+                "agentsStates": { "sub-err": { "status": "running" } }
+            })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/started",
+            &json!({
+                "threadId": "sub-err",
+                "item": { "id": "cmd-1", "type": "commandExecution", "command": "cargo test" }
+            })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "turn/completed",
+            &json!({ "threadId": "sub-err", "turn": { "status": "failed" } })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "thread/status/changed",
+            &json!({ "threadId": "sub-err", "status": { "type": "idle" } })
+        ));
+        let snap = tracker
+            .snapshot(owner, &ep, 1, ObservationFreshness::Live)
+            .unwrap();
+        assert_eq!(snap.roots[0].label, "Audit auth flow");
+        assert_eq!(snap.roots[0].state, SubagentState::Failed);
+        assert_eq!(
+            snap.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            None
+        );
+
+        assert!(tracker.merge_thread_list(
+            owner,
+            &[json!({ "id": "sub-err", "status": { "type": "idle" } })]
+        ));
+        let merged = tracker
+            .snapshot(owner, &ep, 2, ObservationFreshness::Live)
+            .unwrap();
+        assert_eq!(merged.roots[0].state, SubagentState::Failed);
+    }
+
+    #[test]
+    fn subscribe_seeds_turns_pushes_deltas_and_unsubscribes() {
+        let mut tracker = Tracker::default();
+        let owner = "owner";
+        let ep = epoch(owner, 1);
+        assert!(tracker.on_parent_item(
+            owner,
+            &json!({
+                "id": "call-1",
+                "type": "collabAgentToolCall",
+                "tool": "spawn_agent",
+                "prompt": "Inspect codex push",
+                "senderThreadId": owner,
+                "receiverThreadIds": ["sub-push"],
+                "agentsStates": { "sub-push": { "status": "running" } }
+            })
+        ));
+        // Equal-length live entries (2) + earlier thread/read turns (2) must merge all 4 in turn order.
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/agentMessage/delta",
+            &json!({ "threadId": "sub-push", "itemId": "a2", "delta": "Live delta" })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/started",
+            &json!({
+                "threadId": "sub-push",
+                "item": { "id": "cmd-live", "type": "commandExecution", "command": "ls" }
+            })
+        ));
+        tracker.seed_messages_from_thread(
+            "sub-push",
+            &json!({
+                "turns": [{
+                    "items": [
+                        { "id": "u1", "type": "userMessage", "content": [{ "type": "text", "text": "Start" }] },
+                        { "id": "a1", "type": "agentMessage", "text": "Earlier turn" }
+                    ]
+                }]
+            }),
+        );
+        let request = ObservationInspectRequest {
+            request_id: "codex-sub-1".into(),
+            target: ObservationTarget {
+                identity: ObservationIdentity {
+                    owner_session_uuid: owner.into(),
+                    provider_id: crate::KEY.into(),
+                    run_id: "sub-push".into(),
+                    node_id: "sub-push".into(),
+                },
+                epoch: ep.clone(),
+            },
+            limit: 50,
+        };
+        let initial = tracker.inspect_from_thread_read(&request, owner, &ep, 1, &json!({}));
+        let initial_stream = initial.reply.stream.as_ref().expect("stream populated");
+        assert_eq!(initial_stream.messages.len(), 4);
+        assert_eq!(initial_stream.messages[0].text, "Start");
+        assert_eq!(initial_stream.messages[1].text, "Earlier turn");
+        assert_eq!(initial_stream.messages[2].text, "Live delta");
+        assert_eq!(initial_stream.messages[3].tool_call_id.as_deref(), Some("cmd-live"));
+
+        let t0 = Instant::now();
+        tracker.subscribe(request.clone(), t0);
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/agentMessage/delta",
+            &json!({ "threadId": "sub-push", "itemId": "a2", "delta": " continued" })
+        ));
+        assert!(
+            tracker
+                .take_due_inspections(t0 + Duration::from_millis(50), Duration::from_millis(100), owner, &ep, 1)
+                .is_empty()
+        );
+        let pushed = tracker.take_due_inspections(
+            t0 + Duration::from_millis(110),
+            Duration::from_millis(100),
+            owner,
+            &ep,
+            2,
+        );
+        assert_eq!(pushed.len(), 1);
+        assert_eq!(pushed[0].reply.request_id, "codex-sub-1");
+        let pushed_stream = pushed[0].reply.stream.as_ref().expect("stream populated on push");
+        assert!(pushed_stream.sequence > initial_stream.sequence);
+        assert!(pushed[0].reply.messages.iter().any(|m| m.text == "Earlier turn"));
+        assert!(pushed[0].reply.messages.iter().any(|m| m.text == "Live delta continued"));
+
+        tracker.unsubscribe("codex-sub-1");
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/agentMessage/delta",
+            &json!({ "threadId": "sub-push", "itemId": "a3", "delta": "After unsub" })
+        ));
+        assert!(
+            tracker
+                .take_due_inspections(t0 + Duration::from_millis(300), Duration::from_millis(100), owner, &ep, 3)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn reasoning_deltas_output_deltas_and_paired_tool_calls_project_cleanly() {
+        let mut tracker = Tracker::default();
+        let owner = "owner";
+        let ep = epoch(owner, 1);
+        assert!(tracker.on_parent_item(
+            owner,
+            &json!({
+                "id": "call-1",
+                "type": "collabAgentToolCall",
+                "tool": "spawn_agent",
+                "prompt": "Inspect files",
+                "senderThreadId": owner,
+                "receiverThreadIds": ["sub-rich"],
+                "agentsStates": { "sub-rich": { "status": "running" } }
+            })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/reasoning/summaryTextDelta",
+            &json!({ "threadId": "sub-rich", "itemId": "r1", "delta": "Check " })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/reasoning/textDelta",
+            &json!({ "threadId": "sub-rich", "itemId": "r1", "delta": "layout" })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/started",
+            &json!({
+                "threadId": "sub-rich",
+                "item": { "id": "c1", "type": "commandExecution", "command": "ls -la" }
+            })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/commandExecution/outputDelta",
+            &json!({ "threadId": "sub-rich", "itemId": "c1", "delta": "Cargo.toml\n" })
+        ));
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/completed",
+            &json!({
+                "threadId": "sub-rich",
+                "item": {
+                    "id": "c1",
+                    "type": "commandExecution",
+                    "command": "ls -la",
+                    "status": "completed",
+                    "exitCode": 0
+                }
+            })
+        ));
+        let request = ObservationInspectRequest {
+            request_id: "codex-rich-1".into(),
+            target: ObservationTarget {
+                identity: ObservationIdentity {
+                    owner_session_uuid: owner.into(),
+                    provider_id: crate::KEY.into(),
+                    run_id: "sub-rich".into(),
+                    node_id: "sub-rich".into(),
+                },
+                epoch: ep.clone(),
+            },
+            limit: 50,
+        };
+        let cached = tracker.inspect_from_cache(&request, owner, &ep, 2);
+        let stream = cached.reply.stream.as_ref().expect("cached stream");
+        let reason = stream
+            .messages
+            .iter()
+            .find(|m| m.key == "reason:r1")
+            .expect("reasoning present");
+        assert_eq!(reason.text, "Check layout");
+        assert_eq!(
+            reason.content,
+            Some(vec![json!({"type": "thinking", "thinking": "Check layout"})])
+        );
+        let call = stream
+            .messages
+            .iter()
+            .find(|m| m.key == "cmd:c1")
+            .expect("tool call present");
+        assert_eq!(call.name.as_deref(), Some("shell"));
+        assert_eq!(call.phase, ObservationStreamPhase::Complete);
+        assert_eq!(call.text, r#"{"command":"ls -la"}"#);
+        let result = stream
+            .messages
+            .iter()
+            .find(|m| m.key == "cmd-out:c1")
+            .expect("tool result present");
+        assert_eq!(result.name.as_deref(), Some("shell"));
+        assert_eq!(result.phase, ObservationStreamPhase::Complete);
+        assert_eq!(result.text, "Cargo.toml\n");
+
+        // thread/read with reasoning + completed commandExecution + mcpToolCall + fileChange
+        let from_read = tracker.inspect_from_thread_read(
+            &request,
+            owner,
+            &ep,
+            3,
+            &json!({
+                "turns": [{
+                    "items": [
+                        { "id": "r2", "type": "reasoning", "summary": [{ "text": "Plan step" }] },
+                        {
+                            "id": "c2",
+                            "type": "commandExecution",
+                            "command": "pwd",
+                            "status": "completed",
+                            "aggregatedOutput": "/repo\n",
+                            "exitCode": 0
+                        },
+                        {
+                            "id": "m2",
+                            "type": "mcpToolCall",
+                            "server": "fs",
+                            "tool": "read",
+                            "arguments": { "path": "README.md" },
+                            "status": "completed",
+                            "result": { "content": [{ "type": "text", "text": "hello" }] }
+                        },
+                        {
+                            "id": "p2",
+                            "type": "fileChange",
+                            "status": "completed",
+                            "changes": [{ "path": "src/lib.rs", "diff": "+ok" }]
+                        }
+                    ]
+                }]
+            }),
+        );
+        let read_stream = from_read.reply.stream.as_ref().expect("thread/read stream");
+        assert!(read_stream.messages.iter().any(|m| {
+            m.key == "reason:r2"
+                && m.content == Some(vec![json!({"type": "thinking", "thinking": "Plan step"})])
+        }));
+        assert!(read_stream.messages.iter().any(|m| m.key == "cmd:c2" && m.kind == InspectionMessageKind::ToolCall));
+        assert!(read_stream.messages.iter().any(|m| m.key == "cmd-out:c2" && m.kind == InspectionMessageKind::ToolResult && m.text == "/repo\n"));
+        assert!(read_stream.messages.iter().any(|m| m.key == "mcp:m2" && m.name.as_deref() == Some("fs.read")));
+        assert!(read_stream.messages.iter().any(|m| m.key == "mcp-out:m2" && m.text == "hello"));
+        assert!(read_stream.messages.iter().any(|m| m.key == "patch:p2" && m.name.as_deref() == Some("apply_patch")));
+        assert!(read_stream.messages.iter().any(|m| m.key == "patch-out:p2" && m.text == "+ok"));
+    }
+
+    #[test]
+    fn failed_thread_read_fallback_subscribes_and_pushes_subsequent_deltas() {
+        let mut tracker = Tracker::default();
+        let owner = "owner";
+        let ep = epoch(owner, 1);
+        assert!(tracker.on_parent_item(
+            owner,
+            &json!({
+                "id": "call-1",
+                "type": "collabAgentToolCall",
+                "tool": "spawn_agent",
+                "prompt": "Warming up",
+                "senderThreadId": owner,
+                "receiverThreadIds": ["sub-late"],
+                "agentsStates": { "sub-late": { "status": "running" } }
+            })
+        ));
+        let request = ObservationInspectRequest {
+            request_id: "codex-late-1".into(),
+            target: ObservationTarget {
+                identity: ObservationIdentity {
+                    owner_session_uuid: owner.into(),
+                    provider_id: crate::KEY.into(),
+                    run_id: "sub-late".into(),
+                    node_id: "sub-late".into(),
+                },
+                epoch: ep.clone(),
+            },
+            limit: 50,
+        };
+        assert!(tracker.is_tracked("sub-late"));
+        assert!(!tracker.is_terminal("sub-late"));
+        let fallback = tracker.inspect_from_cache(&request, owner, &ep, 1);
+        assert!(fallback.reply.error.is_none());
+        let t0 = Instant::now();
+        tracker.subscribe(request, t0);
+        assert!(tracker.on_child_notification(
+            owner,
+            "item/agentMessage/delta",
+            &json!({ "threadId": "sub-late", "itemId": "a1", "delta": "Now visible" })
+        ));
+        let pushed = tracker.take_due_inspections(
+            t0 + Duration::from_millis(120),
+            Duration::from_millis(100),
+            owner,
+            &ep,
+            2,
+        );
+        assert_eq!(pushed.len(), 1);
+        assert!(
+            pushed[0]
+                .reply
+                .stream
+                .as_ref()
+                .unwrap()
+                .messages
+                .iter()
+                .any(|m| m.text == "Now visible")
+        );
     }
 }

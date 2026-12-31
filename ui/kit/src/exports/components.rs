@@ -13,8 +13,8 @@ use nsh_core::{
 };
 
 use super::{
-    ButtonSize, ButtonVariant, CardSurface, IconButtonSize, IconButtonTone, IconName, StatusTone,
-    canonical_icon_markup, morino_mark_svg,
+    BrandLogoTone, ButtonSize, ButtonVariant, CardSurface, IconButtonSize, IconButtonTone,
+    IconName, StatusTone, canonical_icon_markup, morino_chrome_mark_svg, morino_mark_svg,
 };
 use crate::{
     design::{dimension, motion, shape, space, state, typography, weight},
@@ -110,17 +110,31 @@ pub struct BrandLogoProps {
     /// Square brand logo size in logical points.
     #[prop(default = 26.0)]
     pub size: Prop<f32>,
+    /// Visual tone (`"brand"` default or `"chrome"` semantic titlebar triad).
+    #[prop(default)]
+    pub tone: Prop<BrandLogoTone>,
 }
 
 /// Adaptive light/dark Morino equilateral triad brand mark.
 #[component]
 pub fn BrandLogo(props: BrandLogoProps) -> impl IntoElement {
-    image(move || ImageSrc::svg_markup(&morino_mark_svg(dark())))
-        .flex_none()
-        .w(move || px(props.size.get()))
-        .h(move || px(props.size.get()))
-        .overflow_hidden()
-        .accessibility_elements_hidden(true)
+    image(move || match props.tone.get() {
+        BrandLogoTone::Brand => ImageSrc::svg_markup(&morino_mark_svg(dark())),
+        BrandLogoTone::Chrome => {
+            let pair = style::resolved_rgb(ColorRole::IconActive);
+            let rgb = if dark() { pair.dark } else { pair.light };
+            ImageSrc::svg_markup(&morino_chrome_mark_svg(rgb))
+        }
+    })
+    .flex_none()
+    .w(move || px(props.size.get()))
+    .h(move || px(props.size.get()))
+    .opacity(move || match props.tone.get() {
+        BrandLogoTone::Brand => 1.0_f32,
+        BrandLogoTone::Chrome => 0.80_f32,
+    })
+    .overflow_hidden()
+    .accessibility_elements_hidden(true)
 }
 
 /// Props for [`AgentIcon`].

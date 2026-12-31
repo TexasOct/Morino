@@ -19,7 +19,10 @@ use morino_api::{
 use morino_domain::{
     session::subagents::{
         SubagentInspectionRequest, SubagentInspectionTarget,
-        observation::{ObservationInspectRequest, ObservationInspection, ObservationTarget},
+        observation::{
+            ObservationIdentity, ObservationInspectRequest, ObservationInspection,
+            ObservationTarget,
+        },
     },
     settings::locale::SupportedLocale,
 };
@@ -33,6 +36,33 @@ use crate::subagents::{
     stream::coherent_inspection,
     view_model::{InspectionIntent, InspectionScope, InspectionView},
 };
+use crate::window::identity::SubagentSelector;
+
+fn selector_matches(id: &ObservationIdentity, selector: &SubagentSelector) -> bool {
+    match selector {
+        SubagentSelector::Node {
+            owner_session_uuid,
+            provider_id,
+            run_id,
+            node_id,
+        } => {
+            id.owner_session_uuid == *owner_session_uuid
+                && id.provider_id == *provider_id
+                && id.run_id == *run_id
+                && id.node_id == *node_id
+        }
+        SubagentSelector::Child {
+            owner_session_uuid,
+            provider_id,
+            run_id,
+        } => {
+            id.owner_session_uuid == *owner_session_uuid
+                && id.provider_id == *provider_id
+                && id.run_id == *run_id
+        }
+        SubagentSelector::Row { key } => id.run_id == *key || id.node_id == *key,
+    }
+}
 
 struct Original {
     scope: InspectionScope,
@@ -42,6 +72,7 @@ struct Original {
     terminal: bool,
     blocked: bool,
     adoptable: bool,
+    subscribed: bool,
     status: String,
     adopted: Option<Arc<ObservationInspection>>,
     evidence: Option<Arc<ChildEvidence>>,
@@ -60,7 +91,7 @@ struct Original {
 pub(crate) struct Inspections {
     originals: Vec<Original>,
     generation: u64,
-    errors: HashMap<SessionKey, (InspectionIntent, String)>,
+    errors: HashMap<(SessionKey, ObservationIdentity), (InspectionIntent, String)>,
     locale: SessionLocale,
 }
 
@@ -88,8 +119,13 @@ impl Inspections {
     }
 
     fn feedback(&mut self, intent: InspectionIntent, error: String) {
-        self.errors
-            .insert(intent.scope.lease.session.clone(), (intent, error));
+        self.errors.insert(
+            (
+                intent.scope.lease.session.clone(),
+                intent.target.identity.clone(),
+            ),
+            (intent, error),
+        );
     }
 
     /// Revoke adoption only. Original handles and unknown outcomes stay.
@@ -97,11 +133,18 @@ impl Inspections {
         self.errors.clear();
         for original in &mut self.originals {
             original.adoptable = false;
+            original.subscribed = false;
         }
     }
 
     pub(crate) fn is_settled(&self) -> bool {
         self.originals.iter().all(|original| original.terminal)
+    }
+
+    fn matches_target(original: &Original, session: &SessionKey, target: &ObservationTarget) -> bool {
+        &original.scope.lease.session == session
+            && (original.request.target.identity == target.identity
+                || original.request.target.identity.same_child(&target.identity))
     }
 
     fn latest(&self, session: &SessionKey) -> Option<&Original> {
@@ -111,35 +154,92 @@ impl Inspections {
             .find(|original| &original.scope.lease.session == session)
     }
 
-    fn view(
+    fn latest_for_target(
+        &self,
+        session: &SessionKey,
+        target: &ObservationTarget,
+    ) -> Option<&Original> {
+        self.originals
+            .iter()
+            .rev()
+            .find(|original| {
+                &original.scope.lease.session == session
+                    && original.request.target.identity == target.identity
+            })
+            .or_else(|| {
+                self.originals
+                    .iter()
+                    .rev()
+                    .find(|original| Self::matches_target(original, session, target))
+            })
+    }
+
+    fn build_view(
         &self,
         connection: u64,
         service: Option<&ServiceId>,
         snapshot: &SessionSnapshot,
+        latest: Option<&Original>,
+        target_key: Option<&ObservationIdentity>,
     ) -> InspectionView {
         let scope =
             service.and_then(|service| InspectionScope::capture(connection, service, snapshot));
-        let latest = self.latest(&snapshot.key);
         let current =
             latest.filter(|original| original.adoptable && Some(&original.scope) == scope.as_ref());
-        // An unresolved original retains custody across opening/runtime replacement.
-        // Awaiting-evidence admission uses the request's own received fact, never the
-        // coherent baseline (an inherited baseline is not this request's evidence).
-        let blocked = self.originals.iter().any(|original| {
-            original.scope.lease.session == snapshot.key
-                && (!original.terminal
-                    || original.blocked
-                    || (original.adoptable
-                        && !original.received_current
-                        && original.handle.is_some()))
+        let retained = current.or_else(|| {
+            latest.filter(|original| {
+                !original.reading_retired
+                    && original.scope.lease.session == snapshot.key
+                    && (original.reader.reading().is_some() || original.evidence.is_some())
+                    && contains_child(snapshot, &original.request.target.identity)
+            })
         });
+        // An unresolved original retains custody across opening/runtime replacement.
+        // Scoped per child target so multiple open subagent panels on the same parent
+        // session inspect independently without blocking one another.
+        let blocked = latest.is_some_and(|_| {
+            self.originals.iter().any(|original| {
+                original.scope.lease.session == snapshot.key
+                    && target_key.is_none_or(|id| {
+                        original.request.target.identity == *id
+                            || original.request.target.identity.same_child(id)
+                    })
+                    && (!original.terminal
+                        || original.blocked
+                        || (original.adoptable
+                            && !original.received_current
+                            && original.handle.is_some()))
+            })
+        });
+        let in_flight = current.is_some_and(|original| {
+            !original.terminal || (!original.received_current && original.handle.is_some())
+        });
+        let error = target_key
+            .and_then(|id| self.errors.get(&(snapshot.key.clone(), id.clone())))
+            .or_else(|| {
+                if target_key.is_none() {
+                    self.errors
+                        .iter()
+                        .find(|((session, _), _)| session == &snapshot.key)
+                        .map(|(_, entry)| entry)
+                } else {
+                    None
+                }
+            })
+            .filter(|(intent, _)| {
+                Some(&intent.scope) == scope.as_ref()
+                    && intent.generation == latest.map_or(0, |original| original.generation)
+            })
+            .map(|(intent, error)| (intent.target.clone(), error.clone()));
         InspectionView {
             enabled: scope.is_some()
                 && snapshot.conversation.subagent_observation.connected
                 && !blocked,
-            scope: scope.clone(),
+            in_flight,
+            subscribed: current.is_some_and(|original| original.subscribed),
+            scope,
             generation: latest.map_or(0, |original| original.generation),
-            target: current.map(|original| original.request.target.clone()),
+            target: retained.map(|original| original.request.target.clone()),
             status: current
                 .map(|original| original.status.clone())
                 .unwrap_or_else(|| {
@@ -149,23 +249,78 @@ impl Inspections {
                         String::new()
                     }
                 }),
-            error: self
-                .errors
-                .get(&snapshot.key)
-                .filter(|(intent, _)| {
-                    Some(&intent.scope) == scope.as_ref()
-                        && intent.generation == latest.map_or(0, |original| original.generation)
-                })
-                .map(|(intent, error)| (intent.target.clone(), error.clone())),
-            evidence: current.and_then(|original| original.evidence.clone()),
-            reading: current.and_then(|original| original.reader.reading()),
+            error,
+            evidence: retained.and_then(|original| original.evidence.clone()),
+            reading: retained.and_then(|original| original.reader.reading()),
         }
+    }
+
+    fn view(
+        &self,
+        connection: u64,
+        service: Option<&ServiceId>,
+        snapshot: &SessionSnapshot,
+    ) -> InspectionView {
+        let latest = self.latest(&snapshot.key);
+        let target_key = latest.map(|orig| &orig.request.target.identity);
+        self.build_view(connection, service, snapshot, latest, target_key)
+    }
+
+    fn view_for_target(
+        &self,
+        connection: u64,
+        service: Option<&ServiceId>,
+        snapshot: &SessionSnapshot,
+        target: &ObservationTarget,
+    ) -> InspectionView {
+        let latest = self.latest_for_target(&snapshot.key, target);
+        self.build_view(
+            connection,
+            service,
+            snapshot,
+            latest,
+            Some(&target.identity),
+        )
+    }
+
+    fn views(
+        &self,
+        connection: u64,
+        service: Option<&ServiceId>,
+        snapshot: &SessionSnapshot,
+    ) -> Vec<InspectionView> {
+        let mut seen: HashMap<ObservationIdentity, usize> = HashMap::new();
+        for (idx, original) in self.originals.iter().enumerate() {
+            if original.scope.lease.session == snapshot.key {
+                seen.insert(original.request.target.identity.clone(), idx);
+            }
+        }
+        for ((session, id), _) in &self.errors {
+            if session == &snapshot.key && !seen.contains_key(id) {
+                seen.insert(id.clone(), usize::MAX);
+            }
+        }
+        let mut ordered: Vec<(ObservationIdentity, Option<&Original>)> = seen
+            .into_iter()
+            .map(|(id, idx)| (id, (idx != usize::MAX).then(|| &self.originals[idx])))
+            .collect();
+        ordered.sort_by_key(|(_, orig)| orig.map_or(0, |o| o.generation));
+        ordered
+            .into_iter()
+            .map(|(id, latest)| self.build_view(connection, service, snapshot, latest, Some(&id)))
+            .collect()
     }
 
     fn prune(&mut self, evict_other_inactive_for: Option<&SessionKey>) {
         let mut latest = HashMap::new();
         for (idx, original) in self.originals.iter().enumerate() {
-            latest.insert(original.scope.lease.session.clone(), idx);
+            latest.insert(
+                (
+                    original.scope.lease.session.clone(),
+                    original.request.target.identity.clone(),
+                ),
+                idx,
+            );
         }
         let mut idx = 0;
         self.originals.retain(|original| {
@@ -175,7 +330,10 @@ impl Inspections {
                 || original.blocked
                 || (original.adoptable && !original.received_current && original.handle.is_some())
                 || (original.adoptable && !original.reading_retired);
-            let is_latest = latest.get(&original.scope.lease.session) == Some(&current_idx);
+            let is_latest = latest.get(&(
+                original.scope.lease.session.clone(),
+                original.request.target.identity.clone(),
+            )) == Some(&current_idx);
             let evict_inactive_other = evict_other_inactive_for.is_some_and(|active_session| {
                 &original.scope.lease.session != active_session && !original.adoptable
             });
@@ -190,7 +348,7 @@ impl Inspections {
         snapshot: &SessionSnapshot,
         intent: InspectionIntent,
     ) -> Result<(), String> {
-        let view = self.view(connection, Some(&backend.identity()), snapshot);
+        let view = self.view_for_target(connection, Some(&backend.identity()), snapshot, &intent.target);
         if !view.enabled
             || view.scope.as_ref() != Some(&intent.scope)
             || view.generation != intent.generation
@@ -206,7 +364,8 @@ impl Inspections {
         if self.originals.len() >= 256 {
             return Err("Inspection observer capacity reached; no request submitted.".into());
         }
-        self.errors.remove(&snapshot.key);
+        self.errors
+            .remove(&(snapshot.key.clone(), intent.target.identity.clone()));
         let generation = self
             .generation
             .checked_add(1)
@@ -235,6 +394,13 @@ impl Inspections {
                 original.scope == intent.scope && original.request.target == intent.target
             }) {
                 Some(original) => {
+                    if original.subscribed {
+                        let _ = backend.command(Command::CancelSubagentInspection {
+                            lease: original.scope.lease.clone(),
+                            request_id: original.request.request_id.clone(),
+                        });
+                        original.subscribed = false;
+                    }
                     let mut reader = std::mem::replace(
                         &mut original.reader,
                         Reader::with_locale(locale.clone()),
@@ -249,6 +415,7 @@ impl Inspections {
             lease: intent.scope.lease.clone(),
             request: request.clone(),
         });
+        let subscribed = result.is_ok();
         let (handle, terminal, blocked, status) = match result {
             Ok(handle) => (
                 Some(handle),
@@ -279,6 +446,7 @@ impl Inspections {
             terminal,
             blocked,
             adoptable: true,
+            subscribed,
             status,
             adopted: previous_adopted,
             evidence: previous_evidence,
@@ -290,6 +458,31 @@ impl Inspections {
             observe_until: AwakeDeadline::after(Duration::from_secs(30)),
         });
         Ok(())
+    }
+
+    fn unsubscribe_selector(
+        &mut self,
+        backend: Option<&BackendHandle>,
+        session: &SessionKey,
+        selector: &SubagentSelector,
+    ) -> bool {
+        let mut changed = false;
+        for original in &mut self.originals {
+            if &original.scope.lease.session == session
+                && original.subscribed
+                && selector_matches(&original.request.target.identity, selector)
+            {
+                original.subscribed = false;
+                if let Some(backend) = backend {
+                    let _ = backend.command(Command::CancelSubagentInspection {
+                        lease: original.scope.lease.clone(),
+                        request_id: original.request.request_id.clone(),
+                    });
+                }
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn reconcile(
@@ -316,6 +509,7 @@ impl Inspections {
                 && detail.is_none_or(|snapshot| contains(snapshot, &original.request.target));
             if original.adoptable && !valid {
                 original.adoptable = false;
+                original.subscribed = false;
                 changed = true;
             }
             let Some(snapshot) = detail.filter(|_| original.adoptable) else {
@@ -375,8 +569,9 @@ impl Inspections {
             changed |= original.reader.adopt(&adopted);
         }
         self.prune(None);
-        self.errors
-            .retain(|session, _| aggregate.contains_key(session) || details.contains_key(session));
+        self.errors.retain(|(session, _), _| {
+            aggregate.contains_key(session) || details.contains_key(session)
+        });
         changed
     }
 
@@ -395,9 +590,10 @@ impl Inspections {
                 Err(error) => {
                     let status =
                         format!("Original inspection receipt unavailable: {error}. No replay.");
-                    changed |= original.status != status;
+                    changed |= original.status != status || original.subscribed;
                     original.status = status;
                     original.blocked = true;
+                    original.subscribed = false;
                     continue;
                 }
                 Ok(RequestPoll::Ready(result)) => result,
@@ -419,12 +615,14 @@ impl Inspections {
                 }
                 Err(error) if correlated && terminal_refusal(error.code) => {
                     original.blocked = false;
+                    original.subscribed = false;
                     original.handle = None;
                     original.status =
                         format!("Inspection refused: {error}. Explicit refresh is available.");
                 }
                 _ => {
                     original.blocked = true;
+                    original.subscribed = false;
                     original.status =
                         "Original inspection outcome unknown or malformed. No replay.".into();
                 }
@@ -449,6 +647,12 @@ impl SessionHandle {
             .unwrap_or(false)
     }
 
+    #[cfg(test)]
+    pub(crate) fn reading_locale(&self) -> SupportedLocale {
+        self.with_inspections(|owner| owner.locale.locale())
+            .unwrap_or_default()
+    }
+
     /// Admit one explicit Inspect/Refresh after revalidating its exact scope,
     /// generation and target against the current snapshot. Never a replay.
     pub fn inspect_child(
@@ -466,6 +670,18 @@ impl SessionHandle {
         let _ = self.with_inspections(|owner| owner.feedback(intent, error));
     }
 
+    /// Release live-push subscriptions for a closed subagent panel while
+    /// preserving retained reading rows for instant reopen.
+    pub fn uninspect_child(
+        &mut self,
+        backend: Option<&BackendHandle>,
+        session: &SessionKey,
+        selector: &SubagentSelector,
+    ) -> bool {
+        self.with_inspections(|owner| owner.unsubscribe_selector(backend, session, selector))
+            .unwrap_or(false)
+    }
+
     pub fn inspection_view(
         &self,
         connection: u64,
@@ -473,6 +689,16 @@ impl SessionHandle {
         snapshot: &SessionSnapshot,
     ) -> InspectionView {
         self.with_inspections(|owner| owner.view(connection, service, snapshot))
+            .unwrap_or_default()
+    }
+
+    pub fn inspection_views(
+        &self,
+        connection: u64,
+        service: Option<&ServiceId>,
+        snapshot: &SessionSnapshot,
+    ) -> Vec<InspectionView> {
+        self.with_inspections(|owner| owner.views(connection, service, snapshot))
             .unwrap_or_default()
     }
 
@@ -550,6 +776,21 @@ fn contains(snapshot: &SessionSnapshot, target: &ObservationTarget) -> bool {
     .any(|row| row.observation.as_ref() == Some(target))
 }
 
+fn contains_child(snapshot: &SessionSnapshot, id: &ObservationIdentity) -> bool {
+    let observed = &snapshot.conversation.subagent_observation;
+    inventory_rows(
+        snapshot.conversation.subagents.as_ref(),
+        observed.snapshot.as_ref(),
+        &HashSet::new(),
+    )
+    .iter()
+    .any(|row| {
+        row.observation
+            .as_ref()
+            .is_some_and(|target| target.identity == *id || target.identity.same_child(id))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -624,6 +865,7 @@ mod tests {
             terminal: true,
             blocked: false,
             adoptable: true,
+            subscribed: false,
             status: "awaiting current".into(),
             adopted: Some(inspection.clone()),
             evidence: None,
@@ -779,6 +1021,7 @@ mod tests {
             terminal: false,
             blocked: false,
             adoptable: true,
+            subscribed: false,
             status: "awaiting".into(),
             adopted: None,
             evidence: None,
@@ -790,7 +1033,10 @@ mod tests {
             observe_until: AwakeDeadline::after(Duration::from_secs(30)),
         });
         owner.errors.insert(
-            snapshot.key.clone(),
+            (
+                snapshot.key.clone(),
+                owner.originals[0].request.target.identity.clone(),
+            ),
             (
                 InspectionIntent {
                     scope,
@@ -846,6 +1092,7 @@ mod tests {
             terminal: true,
             blocked: false,
             adoptable: true,
+            subscribed: false,
             status: "awaiting".into(),
             adopted: None,
             evidence: None,
@@ -903,7 +1150,7 @@ mod tests {
         // Stale errors for removed sessions are pruned during reconcile.
         let removed_session = backend.session("removed");
         owner.errors.insert(
-            removed_session,
+            (removed_session, target.identity.clone()),
             (
                 InspectionIntent {
                     scope: scope.clone(),
@@ -931,7 +1178,18 @@ mod tests {
                 )
                 .unwrap();
             let request = owner.originals.last().unwrap().request.clone();
-            let admitted = backend.try_next().unwrap();
+            let mut admitted = backend.try_next().unwrap();
+            if step > 0 {
+                assert!(matches!(
+                    admitted.payload,
+                    Command::CancelSubagentInspection { .. }
+                ));
+                admitted = backend.try_next().unwrap();
+            }
+            assert!(matches!(
+                admitted.payload,
+                Command::InspectSubagentObservation { .. }
+            ));
             admitted
                 .completion
                 .complete(Ok(CommandResult::ObservationInspectionDispatched {
@@ -961,5 +1219,333 @@ mod tests {
             owner.reconcile(3, Some(&backend.service), &map, &map);
         }
         assert!(owner.originals.len() <= 2);
+    }
+
+    #[test]
+    fn two_distinct_targets_inspect_concurrently_without_blocking_or_evicting_each_other() {
+        use crate::controller::sync::workspace::client::tests::CommandBackend;
+        let backend = CommandBackend::new(4);
+        let handle: BackendHandle = backend.clone();
+        let mut snapshot =
+            crate::controller::input::drafts::composer::test_snapshot(&backend.session("parent"));
+        let observation = &mut snapshot.conversation.subagent_observation;
+        observation.connected = true;
+        observation.snapshot = Some(serde_json::from_value(json!({
+            "kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+            "coverage":{"complete":true,"modes":[],"limitations":[]},
+            "roots":[
+                {"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run-a","nodeId":"node-a"},
+                    "kind":"agent","label":"child-a","state":"running","children":[]},
+                {"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run-b","nodeId":"node-b"},
+                    "kind":"agent","label":"child-b","state":"running","children":[]}
+            ],
+            "activeExecutions":2,"omitted":{"roots":0,"nodes":0,"history":0}
+        })).unwrap());
+        let target_a: ObservationTarget = serde_json::from_value(json!({
+            "ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run-a","nodeId":"node-a","epoch":"epoch"
+        })).unwrap();
+        let target_b: ObservationTarget = serde_json::from_value(json!({
+            "ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run-b","nodeId":"node-b","epoch":"epoch"
+        })).unwrap();
+        let scope = InspectionScope::capture(3, &backend.service, &snapshot).unwrap();
+        let mut owner = Inspections::default();
+
+        owner
+            .submit(
+                &handle,
+                3,
+                &snapshot,
+                InspectionIntent {
+                    scope: scope.clone(),
+                    target: target_a.clone(),
+                    generation: 0,
+                },
+            )
+            .unwrap();
+        owner
+            .submit(
+                &handle,
+                3,
+                &snapshot,
+                InspectionIntent {
+                    scope: scope.clone(),
+                    target: target_b.clone(),
+                    generation: 0,
+                },
+            )
+            .unwrap();
+
+        let views = owner.views(3, Some(&backend.service), &snapshot);
+        assert_eq!(views.len(), 2);
+        assert!(views.iter().all(|view| view.in_flight && !view.enabled));
+
+        let req_a = owner.originals[0].request.clone();
+        let req_b = owner.originals[1].request.clone();
+        let cmd_a = backend.try_next().unwrap();
+        cmd_a
+            .completion
+            .complete(Ok(CommandResult::ObservationInspectionDispatched {
+                lease: scope.lease.clone(),
+                request: req_a.clone(),
+            }))
+            .unwrap();
+        let cmd_b = backend.try_next().unwrap();
+        cmd_b
+            .completion
+            .complete(Ok(CommandResult::ObservationInspectionDispatched {
+                lease: scope.lease.clone(),
+                request: req_b.clone(),
+            }))
+            .unwrap();
+        assert!(owner.tick());
+
+        let reply_for = |request: &ObservationInspectRequest| ObservationInspection {
+            reply: serde_json::from_value(json!({
+                "kind":"morino.subagents.inspect-reply","version":1,"requestId":request.request_id,"revision":1,
+                "target":request.target,
+                "fields":{"task":"absent","transcript":"available","output":"absent"},
+                "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+                "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[]}
+            }))
+            .unwrap(),
+            history: None,
+            source: "fixture".into(),
+        };
+        snapshot
+            .conversation
+            .subagent_observation
+            .inspections
+            .push_back(reply_for(&req_a));
+        snapshot
+            .conversation
+            .subagent_observation
+            .inspections
+            .push_back(reply_for(&req_b));
+        snapshot.revision += 1;
+        let map = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
+        owner.reconcile(3, Some(&backend.service), &map, &map);
+
+        let settled = owner.views(3, Some(&backend.service), &snapshot);
+        assert_eq!(settled.len(), 2);
+        assert!(settled.iter().all(|v| v.enabled && !v.in_flight && v.reading.is_some()));
+        assert_eq!(settled[0].target.as_ref(), Some(&target_a));
+        assert_eq!(settled[1].target.as_ref(), Some(&target_b));
+    }
+
+    #[test]
+    fn pushed_updates_adopt_without_last_good_and_unsubscribe_cancels_cleanly() {
+        use crate::controller::sync::workspace::client::tests::CommandBackend;
+        let backend = CommandBackend::new(4);
+        let handle: BackendHandle = backend.clone();
+        let mut owner = Inspections::default();
+        let mut snapshot =
+            crate::controller::input::drafts::composer::test_snapshot(&backend.session("parent"));
+        let target: ObservationTarget = serde_json::from_value(json!({
+            "ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"r1","nodeId":"n1","epoch":"e1"
+        }))
+        .unwrap();
+        let observation = &mut snapshot.conversation.subagent_observation;
+        observation.connected = true;
+        observation.snapshot = Some(serde_json::from_value(json!({
+            "kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"e1","revision":1,
+            "coverage":{"complete":true,"modes":[],"limitations":[]},
+            "roots":[
+                {"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"r1","nodeId":"n1"},
+                    "kind":"agent","label":"child-1","state":"running","children":[]}
+            ],
+            "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}
+        })).unwrap());
+        let scope = InspectionScope::capture(3, &backend.service, &snapshot).unwrap();
+        owner
+            .submit(
+                &handle,
+                3,
+                &snapshot,
+                InspectionIntent {
+                    scope: scope.clone(),
+                    target: target.clone(),
+                    generation: 0,
+                },
+            )
+            .unwrap();
+        let req1 = owner.originals[0].request.clone();
+        backend
+            .try_next()
+            .unwrap()
+            .completion
+            .complete(Ok(CommandResult::ObservationInspectionDispatched {
+                lease: scope.lease.clone(),
+                request: req1.clone(),
+            }))
+            .unwrap();
+        assert!(owner.tick());
+
+        let push = |snapshot: &mut SessionSnapshot, seq: u64, text: &str| {
+            let reply = ObservationInspection {
+                reply: serde_json::from_value(json!({
+                    "kind":"morino.subagents.inspect-reply","version":1,"requestId":req1.request_id,"revision":seq,
+                    "target":req1.target,
+                    "fields":{"task":"absent","transcript":"available","output":"available"},
+                    "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+                    "stream":{"attempt":"attempt","sequence":seq,"sessionId":"child","messages":[{"key":"m1","role":"assistant","kind":"text","text":text,"name":null,"phase":"streaming","canonicalId":null}]}
+                }))
+                .unwrap(),
+                history: None,
+                source: format!("fixture-{seq}"),
+            };
+            snapshot
+                .conversation
+                .subagent_observation
+                .inspections
+                .retain(|prev| prev.reply.request_id != req1.request_id);
+            snapshot
+                .conversation
+                .subagent_observation
+                .inspections
+                .push_back(reply);
+            snapshot.revision += 1;
+        };
+        push(&mut snapshot, 1, "first");
+        let map1 = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
+        owner.reconcile(3, Some(&backend.service), &map1, &map1);
+        push(&mut snapshot, 2, "second");
+        let map2 = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
+        owner.reconcile(3, Some(&backend.service), &map2, &map2);
+
+        let view = owner.view_for_target(3, Some(&backend.service), &snapshot, &target);
+        assert!(view.subscribed);
+        assert!(!view.reading.as_ref().unwrap().last_good);
+
+        // Explicit Refresh cancels the superseded subscription before dispatching the new one.
+        owner
+            .submit(
+                &handle,
+                3,
+                &snapshot,
+                InspectionIntent {
+                    scope: scope.clone(),
+                    target: target.clone(),
+                    generation: view.generation,
+                },
+            )
+            .unwrap();
+        let cancel_cmd = backend.try_next().unwrap();
+        assert!(matches!(
+            cancel_cmd.payload,
+            Command::CancelSubagentInspection { ref request_id, .. } if request_id == &req1.request_id
+        ));
+        let new_cmd = backend.try_next().unwrap();
+        assert!(matches!(new_cmd.payload, Command::InspectSubagentObservation { .. }));
+        let req2 = owner.originals.last().unwrap().request.clone();
+        new_cmd
+            .completion
+            .complete(Ok(CommandResult::ObservationInspectionDispatched {
+                lease: scope.lease.clone(),
+                request: req2,
+            }))
+            .unwrap();
+        assert!(owner.tick());
+
+        // Closing the panel cancels the active subscription while retaining cached reading rows.
+        let selector = SubagentSelector::Child {
+            owner_session_uuid: "owner".into(),
+            provider_id: "pi-subagents".into(),
+            run_id: "r1".into(),
+        };
+        assert!(owner.unsubscribe_selector(Some(&handle), &snapshot.key, &selector));
+        let close_cancel = backend.try_next().unwrap();
+        assert!(matches!(close_cancel.payload, Command::CancelSubagentInspection { .. }));
+        let after_close = owner.view_for_target(3, Some(&backend.service), &snapshot, &target);
+        assert!(!after_close.subscribed);
+        assert!(after_close.reading.is_some());
+    }
+
+    #[test]
+    fn runtime_exit_and_disconnect_retain_cached_reading_and_evidence_read_only() {
+        use crate::controller::sync::workspace::client::tests::CommandBackend;
+        let backend = CommandBackend::new(4);
+        let handle: BackendHandle = backend.clone();
+        let mut owner = Inspections::default();
+        let mut snapshot =
+            crate::controller::input::drafts::composer::test_snapshot(&backend.session("parent"));
+        let target: ObservationTarget = serde_json::from_value(json!({
+            "ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"r1","nodeId":"r1","epoch":"e1"
+        }))
+        .unwrap();
+        let observation = &mut snapshot.conversation.subagent_observation;
+        observation.connected = true;
+        observation.snapshot = Some(serde_json::from_value(json!({
+            "kind":"morino.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"e1","revision":1,
+            "coverage":{"complete":true,"modes":[],"limitations":[]},
+            "roots":[
+                {"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"r1","nodeId":"r1"},
+                    "kind":"agent","label":"Volta","state":"running","children":[]}
+            ],
+            "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}
+        })).unwrap());
+        let scope = InspectionScope::capture(3, &backend.service, &snapshot).unwrap();
+        owner
+            .submit(
+                &handle,
+                3,
+                &snapshot,
+                InspectionIntent {
+                    scope: scope.clone(),
+                    target: target.clone(),
+                    generation: 0,
+                },
+            )
+            .unwrap();
+        let req = owner.originals[0].request.clone();
+        backend
+            .try_next()
+            .unwrap()
+            .completion
+            .complete(Ok(CommandResult::ObservationInspectionDispatched {
+                lease: scope.lease.clone(),
+                request: req.clone(),
+            }))
+            .unwrap();
+        assert!(owner.tick());
+        snapshot
+            .conversation
+            .subagent_observation
+            .inspections
+            .push_back(ObservationInspection {
+                reply: serde_json::from_value(json!({
+                    "kind":"morino.subagents.inspect-reply","version":1,"requestId":req.request_id,"revision":1,
+                    "target":req.target,
+                    "fields":{"task":"absent","transcript":"available","output":"available"},
+                    "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+                    "stream":{"attempt":"r1","sequence":1,"sessionId":"r1","messages":[{"key":"a1","role":"assistant","kind":"text","text":"Cached answer","name":null,"phase":"complete","canonicalId":null}]}
+                }))
+                .unwrap(),
+                history: None,
+                source: "fixture".into(),
+            });
+        snapshot.revision += 1;
+        let connected_map = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
+        owner.reconcile(3, Some(&backend.service), &connected_map, &connected_map);
+
+        // Parent runtime exits and observation disconnects.
+        snapshot.generation = None;
+        snapshot.conversation.subagent_observation.disconnect();
+        snapshot.revision += 1;
+        let dormant_map = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
+        owner.reconcile(3, Some(&backend.service), &dormant_map, &dormant_map);
+
+        let view = owner.view_for_target(3, Some(&backend.service), &snapshot, &target);
+        assert_eq!(view.target.as_ref(), Some(&target));
+        assert!(view.reading.is_some());
+        assert!(view.evidence.is_some());
+        assert!(!view.enabled);
+        assert!(!view.subscribed);
+        assert!(!view.in_flight);
+
+        let all = owner.views(3, Some(&backend.service), &snapshot);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].target.as_ref(), Some(&target));
+        assert!(all[0].reading.is_some());
+        assert!(all[0].evidence.is_some());
     }
 }

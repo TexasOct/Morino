@@ -71,9 +71,13 @@ export function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMi
         <View
           testID="titlebar-brand-logo"
           desktop={{ windowDrag: true }}
-          class="flex-none items-center justify-center pr-0.5"
+          class={`flex-none items-center justify-center transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${GLASS_CLASS.iconQuiet}`}
+          style={{
+            width: LAYOUT.titlebarAction,
+            height: LAYOUT.titlebarAction,
+          }}
         >
-          <BrandLogo size={24} />
+          <BrandLogo size={21} tone="chrome" />
         </View>
 
         <View class="flex-row items-center gap-0.5 flex-none">

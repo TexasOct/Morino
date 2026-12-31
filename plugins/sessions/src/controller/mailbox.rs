@@ -53,7 +53,7 @@ use crate::{
     },
     controller::ClearIntent,
     reading::{context_usage::ContextUsage, row::SessionRow, viewport_cache},
-    subagents::view_model::InspectionIntent,
+    subagents::view_model::{InspectionIntent, SteerIntent},
 };
 
 /// Commands dispatched per frame, and the channel's capacity.
@@ -100,6 +100,8 @@ enum Command {
     DiscoverCommands(u64, DiscoveryIntent),
     Bound(u64, SessionKey, u64, u64),
     InspectChild(u64, InspectionIntent),
+    UninspectChild(u64, SessionKey, crate::window::identity::SubagentSelector),
+    SteerChild(u64, SteerIntent),
     LoadOlder(u64, SessionKey, Option<NavigationIntent>, HistoryRequest),
     NavigateMessages(u64, SessionKey, NavigationIntent),
 }
@@ -125,6 +127,8 @@ impl Command {
             Command::ChangeQueueItem(_, intent) => &intent.target.lease.session,
             Command::DiscoverCommands(_, intent) => &intent.target.session,
             Command::InspectChild(_, intent) => &intent.scope.lease.session,
+            Command::UninspectChild(_, key, _) => key,
+            Command::SteerChild(_, intent) => &intent.scope.lease.session,
             Command::LoadOlder(_, key, _, _) | Command::NavigateMessages(_, key, _) => key,
         }
     }
@@ -400,6 +404,26 @@ impl SessionMailbox {
         self.commands
             .try_send(Command::InspectChild(request, intent))
             .map_err(|_| "Inspection mailbox is full or closed; no request queued.".into())
+    }
+
+    /// Release live-push subscriptions for a closed subagent panel.
+    pub fn uninspect_child(
+        &self,
+        request: u64,
+        session: SessionKey,
+        selector: crate::window::identity::SubagentSelector,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::UninspectChild(request, session, selector))
+            .map_err(|_| "Inspection mailbox is full or closed; unsubscribe dropped.".into())
+    }
+
+    /// One exact child steer or receipt-only status probe; its original is
+    /// retained by the controller's steering custody.
+    pub fn steer_child(&self, request: u64, intent: SteerIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::SteerChild(request, intent))
+            .map_err(|_| "Steering mailbox is full or closed; no request queued.".into())
     }
 
     /// Manually retry a failed or unknown-outcome local user message.
@@ -775,6 +799,16 @@ impl SessionInbox {
         session.poll_inspections(request, service, aggregate, &self.reading_details)
     }
 
+    pub fn poll_steerings(
+        &self,
+        session: &mut SessionHandle,
+        request: u64,
+        service: Option<&ServiceId>,
+        aggregate: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+    ) -> bool {
+        session.poll_steerings(request, service, aggregate, &self.reading_details)
+    }
+
     pub fn initial_history_loading(&self, key: &SessionKey) -> bool {
         self.reading_details
             .get(key)
@@ -1004,6 +1038,15 @@ impl SessionInbox {
                 self.dirty.insert(key);
                 continue;
             }
+            if let Command::UninspectChild(request, key, selector) = command {
+                let backend = admission
+                    .backend
+                    .filter(|_| request == admission.request && request == admission.published);
+                if session.uninspect_child(backend, &key, &selector) {
+                    self.dirty.insert(key);
+                }
+                continue;
+            }
             let request = match &command {
                 Command::SessionSettings(request, _)
                 | Command::NewAgentSession(request, _)
@@ -1017,6 +1060,7 @@ impl SessionInbox {
                 | Command::ClearQueue(request, _)
                 | Command::ChangeQueueItem(request, _)
                 | Command::InspectChild(request, _)
+                | Command::SteerChild(request, _)
                 | Command::LoadOlder(request, _, _, _)
                 | Command::NavigateMessages(request, _, _)
                 | Command::DiscoverCommands(request, _)
@@ -1024,7 +1068,8 @@ impl SessionInbox {
                 Command::RemoveAttachment(_)
                 | Command::ImportAttachments(_)
                 | Command::EditLocalMessage(..)
-                | Command::DismissLocalMessage(..) => {
+                | Command::DismissLocalMessage(..)
+                | Command::UninspectChild(..) => {
                     unreachable!("handled local mutation")
                 }
             };
@@ -1042,6 +1087,7 @@ impl SessionInbox {
                     Command::StopWork(_, _) => outcome.fail("Stop was not submitted because the connection changed.".into()),
                     Command::Decide(_, _) => outcome.fail("Permission response was not submitted because the connection changed. Review the latest request.".into()),
                     Command::RespondExtension(_, _) => outcome.fail("Extension response was not submitted because the connection changed. Review the latest question.".into()),
+                    Command::SteerChild(_, intent) => session.steer_feedback(intent, "Steering was not submitted because the connection changed.".into()),
                     _ => {}
                 }
                 continue; // A stale UI intent is never retargeted into a new connection.
@@ -1175,7 +1221,9 @@ impl SessionInbox {
                     }
                     self.dirty.insert(key);
                 }
-                Command::EditLocalMessage(..) | Command::DismissLocalMessage(..) => {
+                Command::EditLocalMessage(..)
+                | Command::DismissLocalMessage(..)
+                | Command::UninspectChild(..) => {
                     unreachable!("handled local mutation")
                 }
                 Command::ChangeQueueItem(_, intent) => {
@@ -1239,6 +1287,19 @@ impl SessionInbox {
                         });
                     if let Err(error) = result {
                         session.inspection_feedback(feedback, error);
+                    }
+                }
+                Command::SteerChild(_, intent) => {
+                    let feedback = intent.clone();
+                    let key = intent.scope.lease.session.clone();
+                    let result = readings
+                        .get(&key)
+                        .ok_or_else(|| "Subagent detail is not currently observed".to_owned())
+                        .and_then(|snapshot| {
+                            session.steer_child(backend, request, snapshot, intent)
+                        });
+                    if let Err(error) = result {
+                        session.steer_feedback(feedback, error);
                     }
                 }
                 Command::DiscoverCommands(_, intent) => {
@@ -1546,6 +1607,8 @@ impl SessionInbox {
                 .map(|detail| {
                     let mut view = crate::subagents::view_model::project(detail);
                     view.inspection = session.inspection_view(request, service, detail);
+                    view.inspections = session.inspection_views(request, service, detail);
+                    view.steerings = session.steer_views(request, service, detail);
                     view
                 })
                 .unwrap_or_default();

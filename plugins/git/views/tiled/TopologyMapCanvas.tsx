@@ -1,4 +1,4 @@
-import { Icon, TYPE } from "@morino/kit";
+import { Icon, TYPE, unifiedMonoFontStack } from "@morino/kit";
 import { Canvas, Scroll, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { tr } from "../state/i18n";
@@ -173,7 +173,7 @@ export function TopologyMapCanvas(props: {
                     class={`flex-1 min-w-0 truncate ${TYPE.secondary} ${
                       selected() ? "font-semibold text-foreground" : "text-muted-foreground"
                     }`}
-                    style={{ fontFamily: "monospace", numberOfLines: 1 }}
+                    style={{ fontFamily: unifiedMonoFontStack(), numberOfLines: 1 }}
                   >
                     {node().branch.name}
                   </Text>

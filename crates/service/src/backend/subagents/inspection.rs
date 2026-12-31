@@ -147,6 +147,10 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             ));
         }
         self.withdraw_child_reader(&lease, request_id);
+        self.state
+            .services
+            .runtime
+            .unsubscribe_subagent_inspection(&lease, request_id);
         Ok(CommandResult::Applied { revision: 0 })
     }
 

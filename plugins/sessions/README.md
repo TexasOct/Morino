@@ -10,17 +10,17 @@ and history projection, the composer's UI-thread protocol, the typed
 
 | Module | Owns |
 | --- | --- |
-| `views/` | Full Sessions TSX UI (`SessionPane`, `TranscriptView`, `MessageRow`, `ImageLightbox`, `ComposerPanel`, `QueueCard`, `PermissionBanner`, `ExtensionPrompt`, `SelectorControls`, `ContextMeter`, `CompletionPopup`, `AttachmentsTray`, `SourceEditor`, `SessionSidebarSection`, `SessionPaneHeader`, `SessionDraftEmpty`, `SessionRenameOverlay`) |
+| `views/` | Full Sessions TSX UI (`SessionPane`, `SubagentPane`, `TranscriptView`, `MessageRow`, `ImageLightbox`, `ComposerPanel`, `SubagentSteerComposer`, `QueueCard`, `PermissionBanner`, `ExtensionPrompt`, `SelectorControls`, `ContextMeter`, `CompletionPopup`, `AttachmentsTray`, `SourceEditor`, `SessionSidebarSection`, `SessionPaneHeader`, `SubagentPaneHeader`, `SessionDraftEmpty`, `SessionRenameOverlay`) |
 | `src/bridge.rs`, `src/bridge/` | Typed NSH native module `morino-ui-sessions/native` (`MorinoSessions`) and `#[class] SessionReader`, lifecycle/demand wiring, `commands`, `projection`, `types`, and `cache` (`PlainBridgeCache` + incremental transcript deltas) |
 | `src/controller/` | Worker-side `SessionController`, `custody` (`SessionHandle`), `mailbox` (`Watermarks`), and `error_copy`, grouped into 5 business subdomains: |
 | `src/controller/lifecycle/` | `creation`, `closing`, and `naming` (session lifecycle admission & tickets) |
 | `src/controller/sync/` | `workspace` observation, `details` demand/streams, and `transport` exchange |
 | `src/controller/history/` | saved-history paging (`history`), `window` sliding chain, `admission`, `recovery`, and `logging` |
 | `src/controller/input/` | `drafts` & attachments, ordered `queue` & stop/recovery custody, and `actions` (settings, agent picker, command discovery) |
-| `src/controller/interactions/` | `permissions` decisions, `extensions` requests, and child `inspections` |
+| `src/controller/interactions/` | `permissions` decisions, `extensions` requests, multi-target child `inspections`, and child `steering` receipt custody |
 | `src/plugin/` | `build` entry point, `SessionsWorkspaceOwner`, `runtime` (`SessionsFeature`), `handle` (`SessionsHandle`), `publication` (`SessionsPublication`, `SessionsSlot`), `projection` (merge & dirty-key tracking), and `prewarm` |
 | `src/window/` | `SessionsWindowState`, `store` (`SessionsStore`), composer hosts & reclaim, `tab/`, `identity`, `actions`, `draft`, and `first_prompt` |
-| `src/surface/` | `SessionsPlugin`, `SESSION_KIND` / `SUBAGENTS_DRAWER_KIND`, `worker` (`SessionBinding`), `draft/` (first-prompt submission & catalog contracts), `naming`, and `closing` |
+| `src/surface/` | `SessionsPlugin`, `SESSION_KIND` / `SUBAGENT_KIND` / `SUBAGENTS_DRAWER_KIND`, `subagent` provider, `worker` (`SessionBinding`), `draft/` (first-prompt submission & catalog contracts), `naming`, and `closing` |
 | `src/reading/` | session reading: `row` read model, `history` paging and projection (`ReadingSource`, `HistoryTrigger`), `viewport_cache`, and `context_usage` |
 | `src/message/` | transcript projection, activity grouping, row DTOs, markdown/file links, and navigation state |
 | `src/composer/` | composer UI-thread protocol (`protocol`, `binding`, `edits`, `completion/`, `port`, `state`) and `metrics` (shared native composer inset/typography constants) |

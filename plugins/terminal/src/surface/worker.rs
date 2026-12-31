@@ -429,8 +429,7 @@ fn initial_terminal_size(host: &HostBridge, placement: PlacementHint) -> Termina
     } else {
         let mono = host.snapshot.font_tokens.get_untracked().mono;
         TerminalFont {
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            family: Some(morino_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
+            family: Some(morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()),
             size: Some(f64::from(mono.size)),
             ..TerminalFont::default()
         }

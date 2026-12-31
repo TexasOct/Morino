@@ -1,4 +1,4 @@
-import { Button, Icon, Spinner, TYPE } from "@morino/kit";
+import { Button, Icon, Spinner, TYPE, unifiedMonoFontStack } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { List, Text, token, View } from "nsh";
 import { DiffView } from "nsh/base";
@@ -109,7 +109,7 @@ function PatchLine(props: { row: PatchRowDto }) {
                   ? `${TYPE.caption} text-muted-foreground`
                   : `${TYPE.small} text-foreground`
             }`}
-            style={{ numberOfLines: 1, fontFamily: "monospace" }}
+            style={{ numberOfLines: 1, fontFamily: unifiedMonoFontStack() }}
           >
             {formatCodeText(props.row.text)}
           </Text>
@@ -126,7 +126,7 @@ function PatchLine(props: { row: PatchRowDto }) {
                       : "bg-git-deleted/24 rounded-[2px]"
                     : ""
                 }`}
-                style={{ numberOfLines: 1, fontFamily: "monospace" }}
+                style={{ numberOfLines: 1, fontFamily: unifiedMonoFontStack() }}
               >
                 {seg().text}
               </Text>

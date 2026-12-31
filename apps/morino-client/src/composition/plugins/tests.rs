@@ -9,7 +9,7 @@ use morino_ui_browser::BROWSER_KIND;
 use morino_ui_core::ipc::request::WorkspaceRequestLane;
 use morino_ui_files::surface::{FILE_KIND, FILES_DRAWER_KIND};
 use morino_ui_git::surface::{GIT_DRAWER_KIND, GIT_KIND};
-use morino_ui_sessions::surface::SESSION_KIND;
+use morino_ui_sessions::surface::{SESSION_KIND, SUBAGENT_KIND};
 use morino_ui_settings::{surface::SettingsPlugin, view::panel::SettingsPanel};
 use morino_ui_surface::{
     frame::FrameState,
@@ -187,6 +187,7 @@ fn PluginProbe() -> impl IntoElement {
         GIT_DRAWER_KIND,
         BROWSER_KIND,
         SESSION_KIND,
+        SUBAGENT_KIND,
         morino_ui_settings::surface::SETTINGS_KIND,
     ] {
         assert!(

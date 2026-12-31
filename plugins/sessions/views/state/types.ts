@@ -31,6 +31,8 @@ export interface SubagentItemDto {
   toolCount: number | null;
   elapsedText: string | null;
   freshness: "live" | "lastKnown" | "disconnected" | null;
+  panelResourceKey: string;
+  canSteer: boolean;
 }
 
 export interface SubagentHeaderSummaryDto {
@@ -409,6 +411,75 @@ export interface SessionConversationSnapshotDto {
   composer: ComposerSnapshotDto | null;
 }
 
+export interface SubagentEvidenceDto {
+  isSaved: boolean;
+  facts: string;
+  task: string;
+  transcript: string;
+  output: string;
+  source: string;
+}
+
+export interface SubagentSteerReceiptDto {
+  requestId: string | null;
+  phase: "idle" | "sending" | "queued" | "delivered" | "refused" | "unknown";
+  reason: string | null;
+  canProbeReceipt: boolean;
+  messagePreview: string | null;
+}
+
+export interface SubagentSteerDto {
+  supported: boolean;
+  visible: boolean;
+  canSend: boolean;
+  sending: boolean;
+  maxBytes: number;
+  disabledReason: string | null;
+  receipt: SubagentSteerReceiptDto | null;
+}
+
+export interface SubagentPanelSnapshotDto {
+  status: "loading" | "ready" | "unavailable";
+  subagentKeyJson: string;
+  parentSessionKeyJson: string;
+  parentTitle: string;
+  title: string;
+  state:
+    | "queued"
+    | "running"
+    | "complete"
+    | "failed"
+    | "partial"
+    | "paused"
+    | "stopped"
+    | "rejected";
+  stateLabel: string;
+  kindLabel: string;
+  role: string | null;
+  model: string | null;
+  provider: string | null;
+  thinking: string | null;
+  currentTool: string | null;
+  turnCount: number | null;
+  toolCount: number | null;
+  elapsedText: string | null;
+  freshness: "live" | "lastKnown" | "disconnected" | null;
+  observationConnected: boolean;
+  observationRevision: number;
+  targetEpoch: string;
+  subscribed: boolean;
+  readingStatus: "loading" | "canonical" | "liveOnly" | "evidence" | "empty" | "unavailable";
+  readingNotice: string | null;
+  readingLastGood: boolean;
+  inspecting: boolean;
+  canInspect: boolean;
+  inspectionError: string | null;
+  publication: number;
+  rows: TranscriptRowDto[];
+  evidence: SubagentEvidenceDto | null;
+  steer: SubagentSteerDto;
+}
+
 export interface DraftEmptySnapshotDto {
   workspaceKey: string | null;
   connected: boolean;
@@ -499,7 +570,11 @@ export type SessionBridgeCommand =
   | { type: "draftSubmit"; workspaceKeyJson: string; text: string }
   | { type: "createSession" }
   | { type: "renameSession"; sessionKeyJson: string; name: string }
-  | { type: "clearRenameStatus" };
+  | { type: "clearRenameStatus" }
+  | { type: "inspectSubagent"; subagentKeyJson: string }
+  | { type: "uninspectSubagent"; subagentKeyJson: string }
+  | { type: "steerSubagent"; subagentKeyJson: string; message: string }
+  | { type: "probeSubagentSteerReceipt"; subagentKeyJson: string; requestId: string };
 
 export interface SessionsBridgeAdapter {
   subscribe(): number;
@@ -510,6 +585,7 @@ export interface SessionsBridgeAdapter {
   workspaceSnapshot(): WorkspaceSessionsSnapshotDto;
   sessionHeader(sessionKeyJson: string): VcsSummaryDto | null;
   sessionSubagents(sessionKeyJson: string): SubagentHeaderSummaryDto | null;
+  subagentSnapshot?(subagentKeyJson: string): SubagentPanelSnapshotDto;
   openSession(sessionKeyJson: string): SessionReaderHandle;
   draftSnapshot(workspaceKeyJson?: string | null): DraftEmptySnapshotDto;
   imageDataUri(sessionKeyJson: string, sectionKey: string): string | null;
@@ -560,6 +636,52 @@ export function emptySessionSnapshot(
       following: true,
     },
     composer: null,
+  };
+}
+
+export function emptySubagentSnapshot(
+  subagentKeyJson: string,
+): SubagentPanelSnapshotDto {
+  return {
+    status: "loading",
+    subagentKeyJson,
+    parentSessionKeyJson: "",
+    parentTitle: "",
+    title: "",
+    state: "stopped",
+    stateLabel: "",
+    kindLabel: "",
+    role: null,
+    model: null,
+    provider: null,
+    thinking: null,
+    currentTool: null,
+    turnCount: null,
+    toolCount: null,
+    elapsedText: null,
+    freshness: null,
+    observationConnected: false,
+    observationRevision: 0,
+    targetEpoch: "",
+    subscribed: false,
+    readingStatus: "loading",
+    readingNotice: null,
+    readingLastGood: false,
+    inspecting: false,
+    canInspect: false,
+    inspectionError: null,
+    publication: 0,
+    rows: [],
+    evidence: null,
+    steer: {
+      supported: false,
+      visible: false,
+      canSend: false,
+      sending: false,
+      maxBytes: 8192,
+      disabledReason: null,
+      receipt: null,
+    },
   };
 }
 

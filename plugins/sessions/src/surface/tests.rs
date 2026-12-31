@@ -832,3 +832,160 @@ fn add_menu_entries_react_to_host_agents_cache_presets_and_disable_when_offline(
         .unwrap();
     assert!(offline_p1.disabled);
 }
+
+#[test]
+fn subagent_panel_descriptor_demand_status_and_parent_retirement() {
+    use morino_domain::session::subagents::{
+        SubagentState,
+        observation::{
+            ObservationCoverage, ObservationFreshness, ObservationIdentity, ObservationNode,
+            ObservationNodeKind, ObservationOmitted, ObservationSnapshot,
+        },
+    };
+    use nsh_core::prelude::signal;
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let parent_key = key();
+    let service = ServiceId {
+        backend: parent_key.workspace.backend.clone(),
+        epoch: 1,
+    };
+    state.scope.set(ScopeStamp {
+        request: 1,
+        service: Some(service),
+        workspace: Some(parent_key.workspace.clone()),
+    });
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let desc = registry.descriptor(super::SUBAGENT_KIND).unwrap();
+    assert_eq!(desc.slot, SurfaceSlot::Tiling);
+    assert_eq!(desc.mount_mode, MountMode::RetainedLayer);
+    assert!(!desc.persisted);
+    assert!(desc.requires_backend);
+    assert!(!desc.primary_candidate);
+    assert!(!desc.listed_in_sidebar);
+    assert_eq!(desc.close_order_weight, 15);
+    assert_eq!(desc.icon, Some("bot"));
+
+    let panel_key = crate::window::identity::SubagentPanelKey {
+        session: parent_key.clone(),
+        selector: crate::window::identity::SubagentSelector::Child {
+            owner_session_uuid: "owner".into(),
+            provider_id: "claude".into(),
+            run_id: "run-1".into(),
+        },
+    };
+    let resource = crate::window::identity::subagent_resource(&panel_key);
+    let provider = registry.provider(super::SUBAGENT_KIND).unwrap();
+    assert!(!provider.accepts_persisted(&resource, None, None));
+
+    let commands: Rc<RefCell<Vec<HostCommand>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = commands.clone();
+    let mut snap = snapshot();
+    let connected = signal(true);
+    snap.connected = computed(move || connected.get());
+    let host = HostBridge::new(
+        snap,
+        HostDependencies::new(Rc::new(move |cmd| sink.borrow_mut().push(cmd))),
+    );
+    let instance = provider.instantiate(resource.clone(), host.clone());
+    assert!(matches!(instance.close_kind(), CloseKind::Direct));
+
+    let parent_demand = DemandKey::new(
+        "session_reading",
+        crate::window::identity::key_text(&parent_key),
+    );
+    assert_eq!(host.demands().references(&parent_demand), 1);
+
+    let make_parent_row = |child_state: SubagentState| {
+        let mut row = crate::reading::row::SessionRow::from_snapshot(
+            &crate::controller::test_snapshot(&parent_key),
+            Default::default(),
+            0,
+        );
+        row.subagents.connected = true;
+        row.subagents.observed = Some(Arc::new(ObservationSnapshot {
+            kind: "morino.subagents.snapshot".into(),
+            inventory_mode: None,
+            version: 1,
+            owner_session_uuid: "owner".into(),
+            epoch: "ep-1".into(),
+            revision: 1,
+            coverage: ObservationCoverage {
+                complete: true,
+                modes: Vec::new(),
+                limitations: Vec::new(),
+            },
+            roots: vec![ObservationNode {
+                identity: ObservationIdentity {
+                    owner_session_uuid: "owner".into(),
+                    provider_id: "claude".into(),
+                    run_id: "run-1".into(),
+                    node_id: "node-1".into(),
+                },
+                parent: None,
+                kind: ObservationNodeKind::Agent,
+                label: "Audit auth".into(),
+                state: child_state,
+                mode: None,
+                execution: None,
+                detached: false,
+                workflow_key: None,
+                predecessor: None,
+                context: None,
+                runner: None,
+                freshness: Some(ObservationFreshness::Live),
+                controls: None,
+                started_at: None,
+                updated_at: None,
+                ended_at: None,
+                activity: None,
+                host_step: None,
+                children: Vec::new(),
+            }],
+            active_executions: 1,
+            omitted: ObservationOmitted {
+                roots: 0,
+                nodes: 0,
+                history: 0,
+            },
+            history_error: None,
+        }));
+        row
+    };
+
+    state.window.store.update(|store| {
+        store.snapshot_ready = true;
+        store.rows.push(make_parent_row(SubagentState::Running));
+    });
+    assert_eq!(
+        instance.tab_presentation().unwrap().title.get_untracked(),
+        "Audit auth"
+    );
+    assert_eq!(
+        instance.tab_status().unwrap().get_untracked(),
+        morino_ui_kit::style::StatusLight::Running
+    );
+    assert!(commands.borrow().is_empty());
+
+    // Completing child keeps the panel open and updates status to Done.
+    state.window.store.update(|store| {
+        store.rows = vec![make_parent_row(SubagentState::Complete)];
+    });
+    assert_eq!(
+        instance.tab_status().unwrap().get_untracked(),
+        morino_ui_kit::style::StatusLight::Done
+    );
+    assert!(commands.borrow().is_empty());
+
+    // Removing the parent session retires the child panel cleanly.
+    state.window.store.update(|store| store.rows.clear());
+    assert_eq!(*commands.borrow(), vec![HostCommand::RetirePanel(resource)]);
+
+    drop(instance);
+    assert_eq!(host.demands().references(&parent_demand), 0);
+}

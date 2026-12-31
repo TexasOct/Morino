@@ -5,6 +5,7 @@ import {
   Icon,
   MOTION_CLASS,
   TYPE,
+  unifiedMonoFontStack,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { Scroll, signal, Text, token, View } from "nsh";
@@ -623,7 +624,7 @@ export function WorktreeFilesRail(props: WorktreeViewProps) {
               >
                 <Text
                   class={`${TYPE.caption} text-muted-foreground`}
-                  style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
+                  style={{ fontFamily: unifiedMonoFontStack(), fontVariant: ["tabular-nums"] }}
                 >
                   {`HEAD ${props.snapshot().head!.shortOid}`}
                 </Text>

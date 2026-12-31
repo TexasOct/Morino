@@ -146,7 +146,7 @@ pub fn CoreSurfaceMaterial(props: CoreSurfaceMaterialProps) -> impl IntoElement 
         .font_family(move || {
             ui_family
                 .map(|family| family.get())
-                .unwrap_or_else(|| "system-ui".to_owned())
+                .unwrap_or_else(|| morino_ui_kit::fonts::DEFAULT_UI_FONT_STACK.to_owned())
         })
         .child(props.children)
 }

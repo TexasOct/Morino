@@ -8,7 +8,7 @@ use std::{
 
 use alacritty_terminal::term::TermMode;
 use morino_sync::PoisonExt;
-use morino_ui_kit::design::typography::CODE;
+use morino_ui_kit::design::typography::TERMINAL;
 use morino_ui_terminal::{
     memory::DisplayMemory,
     view::{
@@ -30,9 +30,10 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontManager, NSFontTraitMask,
-    NSPasteboard, NSPasteboardTypeString, NSResponder, NSTextInputClient, NSTrackingArea,
-    NSTrackingAreaOptions, NSValidatedUserInterfaceItem, NSView,
+    NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontCascadeListAttribute,
+    NSFontDescriptor, NSFontDescriptorAttributeName, NSFontManager, NSFontTraitMask, NSPasteboard,
+    NSPasteboardTypeString, NSResponder, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions,
+    NSValidatedUserInterfaceItem, NSView,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNotFound, NSObject,
@@ -655,7 +656,7 @@ impl Grid {
     /// Native measured monospace metrics, not product spacing constants.
     fn metrics(&self) -> (Retained<NSFont>, f64, f64) {
         let injected = self.ivars().font.borrow().clone();
-        let default_size = f64::from(CODE.size);
+        let default_size = f64::from(TERMINAL.size);
         let size = morino_domain::settings::fonts::terminal_font_size(
             injected
                 .as_ref()
@@ -668,31 +669,54 @@ impl Grid {
             .map(|font| font.line_height_scale)
             .unwrap_or_default()
             .scale();
-        let font = injected
+        let raw_stack = injected
             .as_ref()
             .and_then(|font| font.family.as_deref())
-            .into_iter()
-            .flat_map(morino_ui_terminal::view::presentation::families)
-            .find_map(|family| {
-                if matches!(
-                    family.to_ascii_lowercase().as_str(),
-                    "monospace" | "ui-monospace" | "system-ui"
-                ) {
-                    Some(NSFont::monospacedSystemFontOfSize_weight(size, 0.0))
-                } else {
-                    let name = NSString::from_str(&family);
-                    NSFont::fontWithName_size(&name, size).or_else(|| {
-                        NSFontManager::sharedFontManager(self.mtm())
-                            .fontWithFamily_traits_weight_size(
-                                &name,
-                                NSFontTraitMask::empty(),
-                                5,
-                                size,
-                            )
-                    })
-                }
-            })
-            .unwrap_or_else(|| NSFont::monospacedSystemFontOfSize_weight(size, 0.0));
+            .unwrap_or(morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK);
+        let manager = NSFontManager::sharedFontManager(self.mtm());
+        let mut resolved: Vec<Retained<NSFont>> = Vec::new();
+        for family in morino_ui_terminal::view::presentation::families(raw_stack) {
+            let candidate = if matches!(
+                family.to_ascii_lowercase().as_str(),
+                "monospace" | "ui-monospace" | "system-ui"
+            ) {
+                Some(NSFont::monospacedSystemFontOfSize_weight(size, 0.0))
+            } else {
+                let name = NSString::from_str(&family);
+                NSFont::fontWithName_size(&name, size).or_else(|| {
+                    manager.fontWithFamily_traits_weight_size(
+                        &name,
+                        NSFontTraitMask::empty(),
+                        5,
+                        size,
+                    )
+                })
+            };
+            if let Some(font) = candidate {
+                resolved.push(font);
+            }
+        }
+        let font = if let Some((primary, fallbacks)) = resolved.split_first() {
+            if fallbacks.is_empty() {
+                primary.clone()
+            } else {
+                let descriptors: Vec<Retained<NSFontDescriptor>> = fallbacks
+                    .iter()
+                    .map(|fallback| fallback.fontDescriptor())
+                    .collect();
+                let refs: Vec<&NSFontDescriptor> = descriptors.iter().map(|d| &**d).collect();
+                let cascade = NSArray::from_slice(&refs);
+                let attrs: Retained<NSDictionary<NSFontDescriptorAttributeName, AnyObject>> =
+                    NSDictionary::from_slices(
+                        &[unsafe { NSFontCascadeListAttribute }],
+                        &[cascade.as_ref()],
+                    );
+                let merged = unsafe { primary.fontDescriptor().fontDescriptorByAddingAttributes(&attrs) };
+                NSFont::fontWithDescriptor_size(&merged, size).unwrap_or_else(|| primary.clone())
+            }
+        } else {
+            NSFont::monospacedSystemFontOfSize_weight(size, 0.0)
+        };
         let attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> =
             NSDictionary::from_slices(&[unsafe { NSFontAttributeName }], &[font.as_ref()]);
         let size: NSSize = unsafe {

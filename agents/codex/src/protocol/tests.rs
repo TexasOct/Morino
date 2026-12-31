@@ -169,3 +169,38 @@ fn concurrent_deltas_never_redirect_to_another_active_item() {
             .any(|event| matches!(event, SessionEvent::MessageEnd { .. }))
     );
 }
+
+#[test]
+fn post_turn_subagent_activity_does_not_fail_or_reopen_completed_turn() {
+    let mut projection = projection();
+    projection
+        .notification(
+            "turn/started",
+            &json!({"threadId":"thread","turn":{"id":"turn-1"}}),
+        )
+        .unwrap();
+    projection
+        .notification(
+            "turn/completed",
+            &json!({"threadId":"thread","turn":{"id":"turn-1","status":"completed"}}),
+        )
+        .unwrap();
+    let events = projection
+        .notification(
+            "item/completed",
+            &json!({
+                "threadId": "thread",
+                "turnId": "turn-1",
+                "item": {
+                    "id": "subagent-completed-1",
+                    "type": "subAgentActivity",
+                    "kind": "completed",
+                    "agentThreadId": "child-1",
+                    "agentPath": "/root/worker"
+                }
+            }),
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert!(projection.turn.is_none());
+}

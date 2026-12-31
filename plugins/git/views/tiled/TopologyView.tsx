@@ -1,4 +1,4 @@
-import { Button, Card, Icon, Spinner, TYPE } from "@morino/kit";
+import { Button, Card, Icon, Spinner, TYPE, unifiedMonoFontStack } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { batch, List, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -225,7 +225,7 @@ export function TopologyView(props: TopologyViewProps) {
                             </If>
                             <Text
                               class={`${TYPE.caption} text-muted-foreground truncate`}
-                              style={{ fontFamily: "monospace", numberOfLines: 1 }}
+                              style={{ fontFamily: unifiedMonoFontStack(), numberOfLines: 1 }}
                             >
                               {node().tip.shortOid}
                             </Text>
@@ -589,7 +589,7 @@ export function TopologyView(props: TopologyViewProps) {
                         <View class="items-center justify-center flex-none">
                           <Text
                             class={`${TYPE.caption} text-muted-foreground flex-none`}
-                            style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
+                            style={{ fontFamily: unifiedMonoFontStack(), fontVariant: ["tabular-nums"] }}
                           >
                             {commit().shortOid}
                           </Text>

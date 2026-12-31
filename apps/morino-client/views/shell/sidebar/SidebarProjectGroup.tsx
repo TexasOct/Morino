@@ -1,4 +1,4 @@
-import { ActionSheet, createSheetTransition, glassOverlayStyle, glassPopupMacos, Icon, ICON_SIZE, ListRow, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
+import { ActionSheet, createSheetTransition, glassOverlayStyle, glassPopupMacos, Icon, ICON_SIZE, ListRow, MenuGlassPrimer, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
 import { reduceMotion, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type ProjectSummary } from "morino-client/native";
@@ -187,6 +187,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
+              <MenuGlassPrimer />
               <ProjectRowMenuItems project={project} />
             </ContextMenu>
           </If>
@@ -247,6 +248,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
+              <MenuGlassPrimer />
               <ProjectRowMenuItems project={project} />
             </Menu>
           </If>

@@ -12,8 +12,10 @@ import { definePlugin, type MorinoPlugin } from "@morino/sdk";
 import { View } from "nsh";
 import { SessionDraftEmpty } from "./draft/SessionDraftEmpty";
 import { SessionHeaderBadges } from "./header/SessionPaneHeader";
+import { SubagentHeaderBadges } from "./header/SubagentPaneHeader";
 import { SessionRenameOverlay } from "./overlays/SessionRenameOverlay";
 import { SessionPane } from "./SessionPane";
+import { SubagentPane } from "./SubagentPane";
 import { ImageLightbox } from "./transcript/ImageLightbox";
 import { trCommon } from "./state/i18n";
 import {
@@ -26,10 +28,13 @@ import {
 
 export { SessionDraftEmpty } from "./draft/SessionDraftEmpty";
 export { SessionHeaderBadges } from "./header/SessionPaneHeader";
+export { SubagentHeaderBadges } from "./header/SubagentPaneHeader";
 export { SessionRenameOverlay } from "./overlays/SessionRenameOverlay";
 export { SessionPane } from "./SessionPane";
+export { SubagentPane } from "./SubagentPane";
 export { SessionSidebarSection } from "./sidebar/SessionSidebarSection";
 export { ComposerPanel } from "./composer/ComposerPanel";
+export { SubagentSteerComposer } from "./composer/SubagentSteerComposer";
 export * from "./message";
 export { ImageLightbox } from "./transcript/ImageLightbox";
 export { TranscriptView } from "./transcript/TranscriptView";
@@ -37,6 +42,7 @@ export { setSessionsBridgeAdapter } from "./state/store";
 export type {
   SessionsBridgeAdapter,
   SessionConversationSnapshotDto,
+  SubagentPanelSnapshotDto,
   WorkspaceSessionsSnapshotDto,
   DraftEmptySnapshotDto,
 } from "./state/types";
@@ -128,6 +134,37 @@ export const sessionsPlugin: MorinoPlugin = definePlugin({
             },
           },
         ];
+      },
+    },
+    {
+      kind: "subagent",
+      slot: "tiling",
+      mountMode: "retained",
+      title: "Subagent",
+      icon: "bot",
+      closeOrderWeight: 15,
+      primaryCandidate: false,
+      persisted: false,
+      requiresBackend: true,
+      headerDivider: "none",
+      render(ctx) {
+        return <SubagentPane ctx={ctx} />;
+      },
+      renderHeaderActions(ctx) {
+        return <SubagentHeaderBadges ctx={ctx} />;
+      },
+      handleAction(ctx, action) {
+        if (action !== "refresh") return false;
+        const resource = ctx.instance().resourceKey;
+        const key = resource.startsWith("subagent:")
+          ? resource.slice("subagent:".length).trim()
+          : resource.trim();
+        if (!key.startsWith("{") || !key.endsWith("}")) return false;
+        dispatchSessionCommand(
+          { type: "inspectSubagent", subagentKeyJson: key },
+          ctx.host,
+        );
+        return true;
       },
     },
   ],

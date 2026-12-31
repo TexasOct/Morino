@@ -64,6 +64,10 @@ pub struct SubagentItemDto {
     pub elapsed_text: Option<String>,
     /// Observation freshness label (`live`, `stale`, `disconnected`), if reported.
     pub freshness: Option<String>,
+    /// Surface resource key (`subagent:{...}`) used to open this child's panel.
+    pub panel_resource_key: String,
+    /// Whether this child currently accepts live steering input.
+    pub can_steer: bool,
 }
 
 /// Subagent status summary shown as a header pill with hover list.
@@ -788,6 +792,176 @@ impl SessionConversationSnapshotDto {
     }
 }
 
+/// Bounded producer or saved evidence shown when canonical child rows are unavailable.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct SubagentEvidenceDto {
+    /// Whether this evidence came from saved artifacts rather than live inspection.
+    pub is_saved: bool,
+    /// Recorded metadata summary.
+    pub facts: String,
+    /// Task prompt excerpt, if reported.
+    pub task: String,
+    /// Bounded transcript preview text, if reported.
+    pub transcript: String,
+    /// Final output excerpt, if reported.
+    pub output: String,
+    /// Raw serialized inspection JSON.
+    pub source: String,
+}
+
+/// Latest delivery receipt for a subagent steer command.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SubagentSteerReceiptDto {
+    /// Original request ID when known.
+    pub request_id: Option<String>,
+    /// Delivery phase (`sending`, `queued`, `delivered`, `refused`, `unknown`).
+    pub phase: String,
+    /// Optional refusal or diagnostic reason.
+    pub reason: Option<String>,
+    /// Whether the user can trigger a receipt-only status probe.
+    pub can_probe_receipt: bool,
+    /// Compact single-line preview of the steered message.
+    pub message_preview: Option<String>,
+}
+
+/// Capability-gated steer composer state for one subagent panel.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SubagentSteerDto {
+    /// Whether the subagent supports steering (true while active/transient disconnect).
+    pub supported: bool,
+    /// Whether the simplified steer composer should be rendered.
+    pub visible: bool,
+    /// Whether sending a new steer message is currently permitted.
+    pub can_send: bool,
+    /// Whether a steer request is currently in flight.
+    pub sending: bool,
+    /// Maximum UTF-8 byte length permitted per steer message.
+    pub max_bytes: u32,
+    /// Optional localized hint explaining why send is disabled while visible.
+    pub disabled_reason: Option<String>,
+    /// Latest delivery receipt, if any.
+    pub receipt: Option<SubagentSteerReceiptDto>,
+}
+
+impl Default for SubagentSteerDto {
+    fn default() -> Self {
+        Self {
+            supported: false,
+            visible: false,
+            can_send: false,
+            sending: false,
+            max_bytes: morino_domain::session::subagents::observation::MAX_STEER_TEXT_BYTES as u32,
+            disabled_reason: None,
+            receipt: None,
+        }
+    }
+}
+
+/// Complete snapshot backing one dedicated tiling `SubagentPane`.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SubagentPanelSnapshotDto {
+    /// Panel loading/readiness state (`loading`, `ready`, `unavailable`).
+    pub status: String,
+    /// Serialized `SubagentPanelKey` JSON string.
+    pub subagent_key_json: String,
+    /// Serialized parent `SessionKey` JSON string.
+    pub parent_session_key_json: String,
+    /// Parent session display title.
+    pub parent_title: String,
+    /// Human-readable subagent display title.
+    pub title: String,
+    /// Normalized subagent state token.
+    pub state: String,
+    /// Localized state label.
+    pub state_label: String,
+    /// Localized kind label.
+    pub kind_label: String,
+    /// Optional role label.
+    pub role: Option<String>,
+    /// Child model ID, if recorded.
+    pub model: Option<String>,
+    /// Child provider ID, if recorded.
+    pub provider: Option<String>,
+    /// Child thinking effort, if recorded.
+    pub thinking: Option<String>,
+    /// Active tool name, if running.
+    pub current_tool: Option<String>,
+    /// Reported turn count.
+    pub turn_count: Option<u32>,
+    /// Reported tool call count.
+    pub tool_count: Option<u32>,
+    /// Formatted elapsed duration for finished subagents.
+    pub elapsed_text: Option<String>,
+    /// Freshness label (`live`, `lastKnown`, `disconnected`).
+    pub freshness: Option<String>,
+    /// Whether the parent session's observation feed is connected.
+    pub observation_connected: bool,
+    /// Monotonic observation snapshot revision.
+    pub observation_revision: u64,
+    /// Current observation epoch for the child target (empty when unavailable).
+    pub target_epoch: String,
+    /// Whether an active live-push inspection subscription backs this child.
+    pub subscribed: bool,
+    /// Child reading state (`loading`, `canonical`, `liveOnly`, `evidence`, `empty`, `unavailable`).
+    pub reading_status: String,
+    /// Optional notice banner text (refreshing last-good or unavailable reason).
+    pub reading_notice: Option<String>,
+    /// Whether the shown reading rows are carried from a previous reply during refresh.
+    pub reading_last_good: bool,
+    /// Whether an inspection request for this child is currently in flight.
+    pub inspecting: bool,
+    /// Whether dispatching an inspection refresh is currently allowed.
+    pub can_inspect: bool,
+    /// Optional error text from the latest inspection attempt.
+    pub inspection_error: Option<String>,
+    /// Monotonic row publication counter for TranscriptView tail pinning.
+    pub publication: u64,
+    /// Projected transcript rows (shared with `SessionPane`).
+    pub rows: Vec<TranscriptRowDto>,
+    /// Fallback bounded or saved evidence when canonical rows are absent.
+    pub evidence: Option<SubagentEvidenceDto>,
+    /// Capability-gated simplified steer composer state.
+    pub steer: SubagentSteerDto,
+}
+
+impl SubagentPanelSnapshotDto {
+    pub fn unavailable(subagent_key_json: &str) -> Self {
+        Self {
+            status: "loading".to_owned(),
+            subagent_key_json: subagent_key_json.to_owned(),
+            parent_session_key_json: String::new(),
+            parent_title: String::new(),
+            title: String::new(),
+            state: "stopped".to_owned(),
+            state_label: String::new(),
+            kind_label: String::new(),
+            role: None,
+            model: None,
+            provider: None,
+            thinking: None,
+            current_tool: None,
+            turn_count: None,
+            tool_count: None,
+            elapsed_text: None,
+            freshness: None,
+            observation_connected: false,
+            observation_revision: 0,
+            target_epoch: String::new(),
+            subscribed: false,
+            reading_status: "loading".to_owned(),
+            reading_notice: None,
+            reading_last_good: false,
+            inspecting: false,
+            can_inspect: false,
+            inspection_error: None,
+            publication: 0,
+            rows: Vec::new(),
+            evidence: None,
+            steer: SubagentSteerDto::default(),
+        }
+    }
+}
+
 /// Empty-workspace first-prompt draft status snapshot.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct DraftEmptySnapshotDto {
@@ -964,4 +1138,23 @@ pub(crate) enum SessionBridgeCommand {
         name: String,
     },
     ClearRenameStatus,
+    InspectSubagent {
+        #[serde(rename = "subagentKeyJson")]
+        subagent_key_json: String,
+    },
+    UninspectSubagent {
+        #[serde(rename = "subagentKeyJson")]
+        subagent_key_json: String,
+    },
+    SteerSubagent {
+        #[serde(rename = "subagentKeyJson")]
+        subagent_key_json: String,
+        message: String,
+    },
+    ProbeSubagentSteerReceipt {
+        #[serde(rename = "subagentKeyJson")]
+        subagent_key_json: String,
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
 }

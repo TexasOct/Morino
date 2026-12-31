@@ -14,10 +14,18 @@ use morino_domain::{
         message::ExtensionMethod,
         permission::PermissionOptionKind,
         queue::QueuePauseReason,
-        subagents::{SubagentNodeKind, SubagentState, observation::ObservationFreshness},
+        subagents::{
+            SubagentNodeKind, SubagentState,
+            observation::{
+                InspectProducer, MAX_STEER_TEXT_BYTES, ObservationFreshness, ObservationTarget,
+            },
+        },
     },
 };
-use morino_plugin_sdk::i18n::{format::SystemTimeZone, message::UiText};
+use morino_plugin_sdk::i18n::{
+    format::SystemTimeZone,
+    message::{UiText, UiValue},
+};
 use morino_ui_kit::{design::FeedbackLevel, style::StatusLight};
 use morino_ui_surface::plugin::{HostAgentsCache, WorkspaceVcsService};
 use morino_ui_text::native::ReadingKind;
@@ -32,8 +40,16 @@ use crate::{
         work_time,
     },
     reading::{history::HistoryLoad as WorkerHistoryLoad, row::SessionRow},
-    subagents::{model as subagent_model, view_model::SubagentsView},
-    window::{identity, tab::SessionTab},
+    subagents::{
+        model as subagent_model,
+        reading::ReadingStatus,
+        stream::ChildReadingGap,
+        view_model::{ChildSteerPhase, ChildSteerView, InspectionView, SubagentsView},
+    },
+    window::{
+        identity::{self, SubagentPanelKey},
+        tab::SessionTab,
+    },
 };
 
 fn render_text(rt: &BridgeRuntime, text: &UiText) -> String {
@@ -783,6 +799,7 @@ fn subagent_kind_label(rt: &BridgeRuntime, kind: SubagentNodeKind) -> String {
 
 pub(crate) fn project_subagents_summary(
     rt: &BridgeRuntime,
+    parent_key: &SessionKey,
     view: &SubagentsView,
 ) -> Option<SubagentHeaderSummaryDto> {
     let collapsed = HashSet::new();
@@ -816,7 +833,7 @@ pub(crate) fn project_subagents_summary(
     let mut failed_count = 0u32;
     let mut attention_count = 0u32;
     let items: Vec<SubagentItemDto> = rows
-        .into_iter()
+        .iter()
         .map(|row| {
             match row.state {
                 SubagentState::Queued | SubagentState::Running => {
@@ -825,15 +842,33 @@ pub(crate) fn project_subagents_summary(
                 SubagentState::Failed | SubagentState::Rejected => {
                     failed_count = failed_count.saturating_add(1);
                 }
-                SubagentState::Paused => {
+                SubagentState::Paused | SubagentState::Partial => {
                     attention_count = attention_count.saturating_add(1);
                 }
                 _ => {}
             }
-            let current_tool = row
-                .activity
-                .as_ref()
-                .and_then(|activity| activity.current_tool.clone());
+            let kind_label = subagent_kind_label(rt, row.kind);
+            let saved_task = row.observation.as_ref().and_then(|target| {
+                view.saved
+                    .iter()
+                    .find(|saved| saved.identity.same_child(&target.identity))
+                    .and_then(|saved| saved.task.as_deref())
+            });
+            let label = subagent_model::display_label(row, saved_task, &kind_label);
+            let is_terminal = matches!(
+                row.state,
+                SubagentState::Complete
+                    | SubagentState::Failed
+                    | SubagentState::Stopped
+                    | SubagentState::Rejected
+            );
+            let current_tool = (!is_terminal)
+                .then(|| {
+                    row.activity
+                        .as_ref()
+                        .and_then(|activity| activity.current_tool.clone())
+                })
+                .flatten();
             let turn_count = row
                 .activity
                 .as_ref()
@@ -849,28 +884,39 @@ pub(crate) fn project_subagents_summary(
                 ObservationFreshness::LastKnown => "lastKnown".to_owned(),
                 ObservationFreshness::Disconnected => "disconnected".to_owned(),
             });
+            let panel_key = SubagentPanelKey {
+                session: parent_key.clone(),
+                selector: identity::resolve_subagent_selector(&rows, row),
+            };
+            let panel_resource_key = identity::subagent_resource(&panel_key).to_string();
+            let can_steer = row.steer_supported
+                && view.connected
+                && row.freshness == Some(ObservationFreshness::Live)
+                && matches!(row.state, SubagentState::Running | SubagentState::Queued);
             SubagentItemDto {
-                key: row.key,
-                label: row.label,
+                key: row.key.clone(),
+                label,
                 state: subagent_state_key(row.state).to_owned(),
                 state_label: subagent_state_label(rt, row.state),
-                kind_label: subagent_kind_label(rt, row.kind),
+                kind_label,
                 depth: row.depth.min(u32::MAX as usize) as u32,
                 current_tool,
                 turn_count,
                 tool_count,
                 elapsed_text: row.elapsed.map(work_time::duration_text),
                 freshness,
+                panel_resource_key,
+                can_steer,
             }
         })
         .collect();
     let total_count = items.len().min(u32::MAX as usize) as u32;
     let status = if running_count > 0 {
         "running"
-    } else if attention_count > 0 {
-        "attention"
     } else if failed_count > 0 || view.protocol_error.is_some() {
         "error"
+    } else if attention_count > 0 {
+        "attention"
     } else if total_count > 0 {
         "done"
     } else {
@@ -898,7 +944,394 @@ pub(crate) fn project_session_subagents(
         .window
         .store
         .with_untracked(|store| store.row(key).map(|row| row.subagents.clone()))?;
-    project_subagents_summary(rt, &view)
+    project_subagents_summary(rt, key, &view)
+}
+
+fn target_matches_observation(
+    candidate: Option<&ObservationTarget>,
+    target: &ObservationTarget,
+) -> bool {
+    candidate.is_some_and(|item| {
+        item.identity == target.identity || item.identity.same_child(&target.identity)
+    })
+}
+
+pub(crate) fn find_matching_inspection<'a>(
+    view: &'a SubagentsView,
+    target: &ObservationTarget,
+) -> Option<&'a InspectionView> {
+    view.inspections
+        .iter()
+        .find(|insp| insp.target.as_ref().is_some_and(|t| t.identity == target.identity))
+        .or_else(|| {
+            view.inspections
+                .iter()
+                .find(|insp| target_matches_observation(insp.target.as_ref(), target))
+        })
+        .or_else(|| {
+            target_matches_observation(view.inspection.target.as_ref(), target)
+                .then_some(&view.inspection)
+        })
+}
+
+fn find_matching_steer<'a>(
+    view: &'a SubagentsView,
+    target: &ObservationTarget,
+) -> Option<&'a ChildSteerView> {
+    view.steerings
+        .iter()
+        .find(|steer| steer.target.as_ref().is_some_and(|t| t.identity == target.identity))
+        .or_else(|| {
+            view.steerings
+                .iter()
+                .find(|steer| target_matches_observation(steer.target.as_ref(), target))
+        })
+}
+
+pub(crate) fn subagent_rows_for_view(view: &SubagentsView) -> Vec<subagent_model::Row> {
+    let collapsed = HashSet::new();
+    if view.observed.is_some() {
+        subagent_model::inventory_rows(
+            view.inventory.as_deref(),
+            view.observed.as_deref(),
+            &collapsed,
+        )
+    } else {
+        view.inventory
+            .as_deref()
+            .map(|snapshot| subagent_model::rows(snapshot, &collapsed))
+            .unwrap_or_default()
+    }
+}
+
+pub(crate) fn project_subagent_snapshot(
+    rt: &BridgeRuntime,
+    key: &SubagentPanelKey,
+    prev_steer_supported: bool,
+    publication: u64,
+) -> (
+    SubagentPanelSnapshotDto,
+    HashMap<String, (String, std::sync::Arc<[u8]>)>,
+    bool,
+) {
+    let subagent_key_json = identity::subagent_key_text(key);
+    let parent_session_key_json = identity::key_text(&key.session);
+    let scope = rt.binding.scope.get_untracked();
+    let copy = *rt.binding.locale.borrow();
+
+    let (parent_row, parent_title) = rt.binding.window.store.with_untracked(|store| {
+        let row = store.row(&key.session).cloned();
+        let title = SessionTab {
+            facts: store.tab_facts(&key.session, None),
+            state: row.as_ref().map(|r| r.state.clone()),
+            copy,
+        }
+        .title();
+        (row, title)
+    });
+
+    let Some(parent_row) = parent_row else {
+        let mut dto = SubagentPanelSnapshotDto::unavailable(&subagent_key_json);
+        dto.parent_session_key_json = parent_session_key_json;
+        dto.publication = publication;
+        return (dto, HashMap::new(), prev_steer_supported);
+    };
+
+    let view = &parent_row.subagents;
+    let rows = subagent_rows_for_view(view);
+    let child = identity::match_subagent_row(&rows, &key.selector);
+    let observation_revision = view.observed.as_ref().map_or(0, |obs| obs.revision);
+
+    let Some(child) = child else {
+        let status = if view.observed.is_some() && view.connected {
+            "unavailable"
+        } else {
+            "loading"
+        };
+        let fallback_title = render_text(
+            rt,
+            &UiText::from_ref(crate::i18n::SessionsMessage::SubagentsPanelFallbackTitle),
+        );
+        let mut dto = SubagentPanelSnapshotDto::unavailable(&subagent_key_json);
+        dto.status = status.to_owned();
+        dto.parent_session_key_json = parent_session_key_json;
+        dto.parent_title = parent_title;
+        dto.title = fallback_title;
+        dto.observation_connected = view.connected;
+        dto.observation_revision = observation_revision;
+        dto.reading_status = status.to_owned();
+        dto.publication = publication;
+        return (dto, HashMap::new(), prev_steer_supported);
+    };
+
+    let kind_label = subagent_kind_label(rt, child.kind);
+    let saved = child.observation.as_ref().and_then(|target| {
+        view.saved
+            .iter()
+            .find(|saved| saved.identity.same_child(&target.identity))
+    });
+    let title = subagent_model::display_label(child, saved.and_then(|s| s.task.as_deref()), &kind_label);
+    let inspection = child
+        .observation
+        .as_ref()
+        .and_then(|target| find_matching_inspection(view, target));
+    let steer_view = child
+        .observation
+        .as_ref()
+        .and_then(|target| find_matching_steer(view, target));
+
+    let mut images = HashMap::new();
+    let (transcript_rows, reading_status, reading_notice, reading_last_good) =
+        if let Some(reading) = inspection.and_then(|insp| insp.reading.as_ref()) {
+            collect_row_images(&reading.rows, &mut images);
+            let projected = project_transcript_rows(&reading.rows);
+            let (status_key, mut notice) = match &reading.status {
+                ReadingStatus::Canonical { .. } => ("canonical", None),
+                ReadingStatus::LiveOnly { .. } => ("liveOnly", None),
+                ReadingStatus::Unavailable(_) => {
+                    let localized = match reading.unavailable_gap.as_ref() {
+                        Some(ChildReadingGap::Uncaptured) => render_text(
+                            rt,
+                            &UiText::from_ref(
+                                crate::i18n::SessionsMessage::SubagentsReadingGapUncaptured,
+                            ),
+                        ),
+                        Some(ChildReadingGap::HistoryAbsent) => render_text(
+                            rt,
+                            &UiText::from_ref(
+                                crate::i18n::SessionsMessage::SubagentsReadingGapHistoryAbsent,
+                            ),
+                        ),
+                        Some(ChildReadingGap::AncestryRejected(error)) => render_text(
+                            rt,
+                            &UiText::from_ref(
+                                crate::i18n::SessionsMessage::SubagentsReadingGapAncestryRejected,
+                            )
+                            .with_arg("error", UiValue::Text(error.clone())),
+                        ),
+                        None => render_text(
+                            rt,
+                            &UiText::from_ref(
+                                crate::i18n::SessionsMessage::SubagentsReadingUnavailable,
+                            ),
+                        ),
+                    };
+                    ("unavailable", Some(localized))
+                }
+            };
+            if reading.last_good && notice.is_none() {
+                notice = Some(render_text(
+                    rt,
+                    &UiText::from_ref(crate::i18n::SessionsMessage::SubagentsRefreshingReading),
+                ));
+            }
+            (projected, status_key.to_owned(), notice, reading.last_good)
+        } else {
+            let status_key = if inspection.is_some_and(|i| i.in_flight) {
+                "loading"
+            } else if inspection.is_some_and(|i| i.evidence.is_some()) || saved.is_some() {
+                "evidence"
+            } else {
+                "empty"
+            };
+            (Vec::new(), status_key.to_owned(), None, false)
+        };
+
+    let evidence = if let Some(ev) = inspection.and_then(|i| i.evidence.as_deref()) {
+        let transcript = if ev.transcript_body != "Unavailable" && !ev.transcript_body.is_empty() {
+            let header = render_text(
+                rt,
+                &UiText::from_ref(match ev.producer {
+                    InspectProducer::Capture => {
+                        crate::i18n::SessionsMessage::SubagentsEvidenceCaptureProducer
+                    }
+                    InspectProducer::Plugin => {
+                        crate::i18n::SessionsMessage::SubagentsEvidencePluginProducer
+                    }
+                }),
+            );
+            format!("{header}\n{}", ev.transcript_body)
+        } else {
+            "Unavailable".to_owned()
+        };
+        Some(SubagentEvidenceDto {
+            is_saved: false,
+            facts: ev.facts.clone(),
+            task: ev.task.clone(),
+            transcript,
+            output: ev.output.clone(),
+            source: ev.source.clone(),
+        })
+    } else {
+        saved.map(|s| SubagentEvidenceDto {
+            is_saved: true,
+            facts: String::new(),
+            task: s.task.clone().unwrap_or_default(),
+            transcript: String::new(),
+            output: s.output.clone().unwrap_or_default(),
+            source: String::new(),
+        })
+    };
+
+    let inspecting = inspection.is_some_and(|i| i.in_flight);
+    let scope_ready =
+        scope.service.is_some() && scope.workspace.as_ref() == Some(&key.session.workspace);
+    let can_inspect = scope_ready
+        && view.connected
+        && child.observation.is_some()
+        && !inspecting
+        && inspection.is_none_or(|i| i.enabled);
+    let inspection_error = inspection.and_then(|i| i.error.as_ref().map(|(_, err)| err.clone()));
+
+    let is_active = matches!(child.state, SubagentState::Running | SubagentState::Queued);
+    let is_terminal = matches!(
+        child.state,
+        SubagentState::Complete
+            | SubagentState::Failed
+            | SubagentState::Stopped
+            | SubagentState::Rejected
+    );
+    let live_steer_supported = child.steer_supported;
+    let steer_supported = live_steer_supported
+        || (prev_steer_supported
+            && !is_terminal
+            && (!view.connected || child.freshness == Some(ObservationFreshness::Disconnected)));
+    let sending = steer_view.is_some_and(|s| s.phase == ChildSteerPhase::Sending);
+    let has_unsettled_receipt = steer_view.is_some_and(|s| {
+        matches!(
+            s.phase,
+            ChildSteerPhase::Sending | ChildSteerPhase::Queued | ChildSteerPhase::Unknown
+        ) || s.can_probe_receipt
+    });
+    let visible = (steer_supported && is_active) || has_unsettled_receipt;
+    let can_send = live_steer_supported
+        && view.connected
+        && child.freshness == Some(ObservationFreshness::Live)
+        && is_active
+        && !sending
+        && scope_ready;
+    let disabled_reason = if !visible || can_send {
+        None
+    } else if sending {
+        Some(render_text(
+            rt,
+            &UiText::from_ref(crate::i18n::SessionsMessage::SubagentsSteerSending),
+        ))
+    } else if !view.connected
+        || !scope_ready
+        || child.freshness == Some(ObservationFreshness::Disconnected)
+    {
+        Some(render_text(
+            rt,
+            &UiText::from_ref(crate::i18n::SessionsMessage::SubagentsSteerPausedHint),
+        ))
+    } else if is_active {
+        Some(render_text(
+            rt,
+            &UiText::from_ref(crate::i18n::SessionsMessage::SubagentsSteerWaitingLive),
+        ))
+    } else {
+        None
+    };
+    let receipt = steer_view
+        .filter(|s| s.request_id.is_some() || s.reason.is_some() || s.phase != ChildSteerPhase::Idle)
+        .map(|s| SubagentSteerReceiptDto {
+            request_id: s.request_id.clone(),
+            phase: match s.phase {
+                ChildSteerPhase::Idle => "idle",
+                ChildSteerPhase::Sending => "sending",
+                ChildSteerPhase::Queued => "queued",
+                ChildSteerPhase::Delivered => "delivered",
+                ChildSteerPhase::Refused => "refused",
+                ChildSteerPhase::Unknown => "unknown",
+            }
+            .to_owned(),
+            reason: s.reason.clone(),
+            can_probe_receipt: s.can_probe_receipt && view.connected && scope_ready,
+            message_preview: s.message_preview.clone(),
+        });
+
+    let current_tool = (!is_terminal)
+        .then(|| {
+            child
+                .activity
+                .as_ref()
+                .and_then(|activity| activity.current_tool.clone())
+        })
+        .flatten();
+    let turn_count = child
+        .activity
+        .as_ref()
+        .and_then(|activity| activity.turn_count)
+        .map(|count| count.min(u32::MAX as u64) as u32);
+    let tool_count = child
+        .activity
+        .as_ref()
+        .and_then(|activity| activity.tool_count)
+        .map(|count| count.min(u32::MAX as u64) as u32);
+    let freshness = child.freshness.map(|fresh| match fresh {
+        ObservationFreshness::Live => "live".to_owned(),
+        ObservationFreshness::LastKnown => "lastKnown".to_owned(),
+        ObservationFreshness::Disconnected => "disconnected".to_owned(),
+    });
+    let ev_meta = inspection.and_then(|i| i.evidence.as_deref());
+    let next_steer_memory = if is_terminal {
+        false
+    } else {
+        steer_supported
+    };
+
+    let dto = SubagentPanelSnapshotDto {
+        status: if transcript_rows.is_empty() && inspecting {
+            "loading"
+        } else {
+            "ready"
+        }
+        .to_owned(),
+        subagent_key_json,
+        parent_session_key_json,
+        parent_title,
+        title,
+        state: subagent_state_key(child.state).to_owned(),
+        state_label: subagent_state_label(rt, child.state),
+        kind_label,
+        role: child.role.clone(),
+        model: ev_meta.and_then(|e| e.model.clone()),
+        provider: ev_meta.and_then(|e| e.provider.clone()),
+        thinking: ev_meta.and_then(|e| e.thinking.clone()),
+        current_tool,
+        turn_count,
+        tool_count,
+        elapsed_text: child.elapsed.map(work_time::duration_text),
+        freshness,
+        observation_connected: view.connected,
+        observation_revision,
+        target_epoch: child
+            .observation
+            .as_ref()
+            .map(|target| target.epoch.clone())
+            .unwrap_or_default(),
+        subscribed: inspection.is_some_and(|i| i.subscribed),
+        reading_status,
+        reading_notice,
+        reading_last_good,
+        inspecting,
+        can_inspect,
+        inspection_error,
+        publication,
+        rows: transcript_rows,
+        evidence,
+        steer: SubagentSteerDto {
+            supported: steer_supported,
+            visible,
+            can_send,
+            sending,
+            max_bytes: MAX_STEER_TEXT_BYTES as u32,
+            disabled_reason,
+            receipt,
+        },
+    };
+    (dto, images, next_steer_memory)
 }
 
 pub(crate) fn project_session_meta(
@@ -1114,6 +1547,28 @@ pub(crate) fn image_data_uri(
     rt.binding.window.store.with_untracked(|store| {
         let row = store.row(key)?;
         let section = find_section_by_key(&row.transcript, section_key)?;
+        let image = section.image.as_ref()?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(image.bytes());
+        Some(format!(
+            "data:{};base64,{encoded}",
+            image.format().mime_type()
+        ))
+    })
+}
+
+pub(crate) fn subagent_image_data_uri(
+    rt: &BridgeRuntime,
+    key: &SubagentPanelKey,
+    section_key: &str,
+) -> Option<String> {
+    rt.binding.window.store.with_untracked(|store| {
+        let row = store.row(&key.session)?;
+        let view = &row.subagents;
+        let rows = subagent_rows_for_view(view);
+        let child = identity::match_subagent_row(&rows, &key.selector)?;
+        let target = child.observation.as_ref()?;
+        let reading = find_matching_inspection(view, target)?.reading.as_ref()?;
+        let section = find_section_by_key(&reading.rows, section_key)?;
         let image = section.image.as_ref()?;
         let encoded = base64::engine::general_purpose::STANDARD.encode(image.bytes());
         Some(format!(

@@ -30,13 +30,14 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName,
-    NSForegroundColorAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
-    NSPasteboard, NSResponder, NSScrollView, NSTextDelegate, NSTextInputClient, NSTextView,
-    NSTextViewDelegate, NSValidatedUserInterfaceItem, NSView,
+    NSFontCascadeListAttribute, NSFontDescriptor, NSFontDescriptorAttributeName, NSFontManager,
+    NSFontTraitMask, NSForegroundColorAttributeName, NSMutableParagraphStyle,
+    NSParagraphStyleAttributeName, NSPasteboard, NSResponder, NSScrollView, NSTextDelegate,
+    NSTextInputClient, NSTextView, NSTextViewDelegate, NSValidatedUserInterfaceItem, NSView,
 };
 use objc2_foundation::{
-    NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
-    NSString,
+    NSArray, NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect,
+    NSSize, NSString,
 };
 use serde_json::Value;
 
@@ -475,16 +476,69 @@ impl State {
         self.font_pending.set(false);
         let size = self.font_size.get();
         let system = NSFont::systemFontOfSize(size);
-        let font = self
-            .font_family
-            .borrow()
-            .as_ref()
-            .and_then(|family| {
+        let borrowed = self.font_family.borrow();
+        let raw_stack = borrowed
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(morino_ui_kit::fonts::DEFAULT_UI_FONT_STACK);
+        let mtm = MainThreadMarker::new().expect("composer runs on main thread");
+        let manager = NSFontManager::sharedFontManager(mtm);
+        let mut resolved: Vec<Retained<NSFont>> = Vec::new();
+        for part in raw_stack.split(',') {
+            let trimmed = part.trim();
+            let family = trimmed
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                .unwrap_or(trimmed)
+                .trim();
+            if family.is_empty() {
+                continue;
+            }
+            let candidate = if matches!(
+                family.to_ascii_lowercase().as_str(),
+                "system-ui" | "sans-serif" | "ui-sans-serif"
+            ) {
+                Some(NSFont::systemFontOfSize(size))
+            } else {
                 // Do not carry the system descriptor's PostScript name into a
                 // different family: AppKit otherwise resolves it back to SF.
-                NSFont::fontWithName_size(&NSString::from_str(family), size)
-            })
-            .unwrap_or(system);
+                let name = NSString::from_str(family);
+                NSFont::fontWithName_size(&name, size).or_else(|| {
+                    manager.fontWithFamily_traits_weight_size(
+                        &name,
+                        NSFontTraitMask::empty(),
+                        5,
+                        size,
+                    )
+                })
+            };
+            if let Some(font) = candidate {
+                resolved.push(font);
+            }
+        }
+        let font = if let Some((primary, fallbacks)) = resolved.split_first() {
+            if fallbacks.is_empty() {
+                primary.clone()
+            } else {
+                let descriptors: Vec<Retained<NSFontDescriptor>> = fallbacks
+                    .iter()
+                    .map(|fallback| fallback.fontDescriptor())
+                    .collect();
+                let refs: Vec<&NSFontDescriptor> = descriptors.iter().map(|d| &**d).collect();
+                let cascade = NSArray::from_slice(&refs);
+                let attrs: Retained<NSDictionary<NSFontDescriptorAttributeName, AnyObject>> =
+                    NSDictionary::from_slices(
+                        &[unsafe { NSFontCascadeListAttribute }],
+                        &[cascade.as_ref()],
+                    );
+                let merged =
+                    unsafe { primary.fontDescriptor().fontDescriptorByAddingAttributes(&attrs) };
+                NSFont::fontWithDescriptor_size(&merged, size).unwrap_or_else(|| primary.clone())
+            }
+        } else {
+            system
+        };
         // Same retained input, without text/selection setters. This entire
         // presentation update remains deferred while marked or quarantined.
         configure_font(&self.view, &font);

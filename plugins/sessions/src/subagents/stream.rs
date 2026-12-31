@@ -3,23 +3,34 @@
 // view module is kept as reference source (`stream/canonical.rs`), not compiled.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet, hash_map::DefaultHasher},
     fmt::{Debug, Write},
     hash::Hasher,
+    time::Duration,
 };
 
 use morino_domain::{
     HistoryApplyMode, TimelineItem,
     session::{
-        activity::ActivityItem,
-        history::HistoryBatch,
+        activity::{ActivityItem, ActivityState},
+        event::SessionEvent,
+        history::{HistoryBatch, HistoryRaw},
+        message::{
+            ContentBlock, MessageDuration, MessageRole, MessageTimestamp, MessageVisibility,
+            NormalizedMessage,
+        },
         projection::ConversationState,
         subagents::{
-            ChildMessageEvidence, InspectionMessage,
-            observation::{InspectProducer, ObservationInspection, ObservationStreamMessage},
+            ChildMessageEvidence, InspectionMessage, InspectionMessageKind,
+            observation::{
+                InspectProducer, ObservationInspection, ObservationStreamMessage,
+                ObservationStreamPhase,
+            },
         },
     },
 };
+use serde_json::{Value, json};
 // ---- markdown view helper (removed with the GPUI renderer, 2026-11-09) ----
 // use morino_ui_text::markdown;
 
@@ -435,6 +446,401 @@ impl ChildConversation {
     }
 }
 
+fn parse_role(role: &str) -> MessageRole {
+    match role {
+        "user" => MessageRole::User,
+        "assistant" => MessageRole::Assistant,
+        "toolResult" | "tool" => MessageRole::ToolResult,
+        "system" => MessageRole::System,
+        "bashExecution" => MessageRole::BashExecution,
+        "branchSummary" => MessageRole::BranchSummary,
+        "compactionSummary" => MessageRole::CompactionSummary,
+        other => MessageRole::Custom(other.to_owned()),
+    }
+}
+
+fn parse_content_block(value: &Value) -> ContentBlock {
+    match value.get("type").and_then(Value::as_str) {
+        Some("text") => ContentBlock::Text(
+            value
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+        Some("thinking") => ContentBlock::Thinking(
+            value
+                .get("thinking")
+                .or_else(|| value.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+        Some("toolCall") => ContentBlock::ToolCall {
+            id: value
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            name: value
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            arguments: value
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| Value::Object(serde_json::Map::new()))
+                .into(),
+            argument_buffer: String::new(),
+        },
+        Some("image") => ContentBlock::Image {
+            mime_type: value
+                .get("mimeType")
+                .or_else(|| value.get("mime_type"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            data: value
+                .get("data")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        },
+        _ => ContentBlock::Unknown(HistoryRaw::from(value.clone())),
+    }
+}
+
+fn parse_content_blocks(value: &Value) -> Vec<ContentBlock> {
+    match value {
+        Value::String(text) => {
+            if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![ContentBlock::Text(text.clone())]
+            }
+        }
+        Value::Array(items) => items.iter().map(parse_content_block).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Resolves adapter-normalized child message evidence or reconstructs it
+/// losslessly from wire fields after IPC deserialization strips `normalized`.
+pub(crate) fn resolve_stream_evidence(
+    projection: &ObservationStreamMessage,
+) -> Cow<'_, ChildMessageEvidence> {
+    if let Some(evidence) = projection.normalized.as_deref() {
+        return Cow::Borrowed(evidence);
+    }
+
+    let message = if let Some(raw) = &projection.raw_message {
+        let role = raw
+            .get("role")
+            .and_then(Value::as_str)
+            .map(parse_role)
+            .unwrap_or_else(|| parse_role(&projection.role));
+        let blocks = raw
+            .get("content")
+            .map(parse_content_blocks)
+            .filter(|blocks| !blocks.is_empty())
+            .or_else(|| {
+                raw.get("summary")
+                    .and_then(Value::as_str)
+                    .map(|s| vec![ContentBlock::Text(s.to_owned())])
+            })
+            .unwrap_or_else(|| {
+                projection
+                    .content
+                    .as_ref()
+                    .map(|items| items.iter().map(parse_content_block).collect())
+                    .unwrap_or_else(|| {
+                        if projection.text.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![ContentBlock::Text(projection.text.clone())]
+                        }
+                    })
+            });
+        let mut msg = NormalizedMessage::new(role, blocks, raw.clone());
+        if msg.role == MessageRole::System || raw.get("display").and_then(Value::as_bool) == Some(false) {
+            msg.visibility = MessageVisibility::Hidden;
+        }
+        msg.reported_at = raw
+            .get("timestamp")
+            .and_then(Value::as_u64)
+            .map(MessageTimestamp::from_millis);
+        msg.reported_duration = raw.get("durationMs").and_then(Value::as_u64).and_then(|ms| {
+            let elapsed = Duration::from_millis(ms);
+            match msg.role {
+                MessageRole::ToolResult => Some(MessageDuration::ToolExecution(elapsed)),
+                MessageRole::Assistant => Some(MessageDuration::Response(elapsed)),
+                _ => None,
+            }
+        });
+        msg.tool_call_id = raw
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| projection.tool_call_id.clone());
+        msg.tool_name = raw
+            .get("toolName")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| projection.name.clone());
+        msg.is_error = raw
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(projection.is_error);
+        msg.stop_reason = raw
+            .get("stopReason")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        msg.error_message = raw
+            .get("errorMessage")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        msg.state = match msg.role {
+            MessageRole::ToolResult => Some(if msg.is_error {
+                ActivityState::Failed
+            } else {
+                ActivityState::Succeeded
+            }),
+            MessageRole::Assistant => match msg.stop_reason.as_deref() {
+                Some("error") => Some(ActivityState::Failed),
+                Some("aborted") => Some(ActivityState::Cancelled),
+                _ if msg.error_message.as_deref().is_some_and(|e| !e.trim().is_empty()) => {
+                    Some(ActivityState::Failed)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        msg
+    } else if let Some(event) = &projection.tool_event {
+        let field = if event.get("type").and_then(Value::as_str) == Some("tool_execution_update") {
+            "partialResult"
+        } else {
+            "result"
+        };
+        let payload = event.get(field);
+        let blocks = payload
+            .and_then(|p| p.get("content"))
+            .map(parse_content_blocks)
+            .filter(|blocks| !blocks.is_empty())
+            .unwrap_or_else(|| {
+                if projection.text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![ContentBlock::Text(projection.text.clone())]
+                }
+            });
+        let mut raw = payload
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let tool_call_id = event
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| projection.tool_call_id.clone());
+        let tool_name = event
+            .get("toolName")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| projection.name.clone());
+        let is_error = event
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(projection.is_error);
+        let duration_ms = event.get("durationMs").and_then(Value::as_u64);
+        raw.insert("role".into(), json!("toolResult"));
+        raw.remove("durationMs");
+        if let Some(ms) = duration_ms {
+            raw.insert("durationMs".into(), json!(ms));
+        }
+        if let Some(id) = &tool_call_id {
+            raw.insert("toolCallId".into(), json!(id));
+        }
+        if let Some(name) = &tool_name {
+            raw.insert("toolName".into(), json!(name));
+        }
+        raw.insert("isError".into(), json!(is_error));
+        let mut msg = NormalizedMessage::new(MessageRole::ToolResult, blocks, Value::Object(raw));
+        msg.tool_call_id = tool_call_id;
+        msg.tool_name = tool_name;
+        msg.is_error = is_error;
+        msg.reported_duration = duration_ms
+            .map(|ms| MessageDuration::ToolExecution(Duration::from_millis(ms)));
+        msg.state = (event.get("type").and_then(Value::as_str) == Some("tool_execution_end"))
+            .then_some(if is_error {
+                ActivityState::Failed
+            } else {
+                ActivityState::Succeeded
+            });
+        msg
+    } else {
+        let blocks = projection
+            .content
+            .as_ref()
+            .map(|items| items.iter().map(parse_content_block).collect::<Vec<_>>())
+            .unwrap_or_else(|| {
+                if projection.kind == InspectionMessageKind::ToolCall {
+                    let id = projection
+                        .tool_call_id
+                        .clone()
+                        .unwrap_or_else(|| projection.key.clone());
+                    let name = projection
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| "tool".into());
+                    let arguments = serde_json::from_str::<Value>(&projection.text)
+                        .unwrap_or_else(|_| Value::String(projection.text.clone()));
+                    vec![ContentBlock::ToolCall {
+                        id,
+                        name,
+                        arguments: arguments.into(),
+                        argument_buffer: String::new(),
+                    }]
+                } else if projection.text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![ContentBlock::Text(projection.text.clone())]
+                }
+            });
+        let mut msg = NormalizedMessage::new(parse_role(&projection.role), blocks, Value::Null);
+        msg.tool_call_id = projection.tool_call_id.clone();
+        msg.tool_name = projection.name.clone();
+        msg.is_error = projection.is_error;
+        if projection.kind == InspectionMessageKind::ToolResult
+            && projection.phase == ObservationStreamPhase::Complete
+        {
+            msg.state = Some(if projection.is_error {
+                ActivityState::Failed
+            } else {
+                ActivityState::Succeeded
+            });
+        }
+        msg
+    };
+
+    let mut execution = Vec::new();
+    let mut append_message = true;
+    if let Some(event) = &projection.tool_event {
+        let event_type = event.get("type").and_then(Value::as_str);
+        let tool_call_id = event
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| projection.tool_call_id.clone())
+            .unwrap_or_default();
+        let tool_name = event
+            .get("toolName")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| projection.name.clone())
+            .unwrap_or_default();
+        let is_error = event
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(projection.is_error);
+        let execution_duration = event
+            .get("durationMs")
+            .and_then(Value::as_u64)
+            .map(Duration::from_millis);
+        match event_type {
+            Some("tool_execution_start") if !tool_call_id.is_empty() => {
+                execution.push(SessionEvent::ToolStart {
+                    tool_call_id,
+                    tool_name,
+                    args: event.get("args").cloned().unwrap_or(Value::Null),
+                });
+                append_message = false;
+            }
+            Some("tool_execution_update") if !tool_call_id.is_empty() => {
+                execution.push(SessionEvent::ToolUpdate {
+                    tool_call_id,
+                    tool_name,
+                    partial_result: event
+                        .get("partialResult")
+                        .cloned()
+                        .unwrap_or_else(|| json!({"content": []})),
+                });
+                append_message = false;
+            }
+            Some("tool_execution_end") if !tool_call_id.is_empty() => {
+                execution.push(SessionEvent::ToolEnd {
+                    state: if is_error {
+                        ActivityState::Failed
+                    } else {
+                        ActivityState::Succeeded
+                    },
+                    tool_call_id,
+                    tool_name,
+                    result: event
+                        .get("result")
+                        .cloned()
+                        .unwrap_or_else(|| json!({"content": []})),
+                    is_error,
+                    execution_duration,
+                    projection: None,
+                });
+                append_message = true;
+            }
+            _ => {}
+        }
+    } else {
+        for block in &message.blocks {
+            if let ContentBlock::ToolCall {
+                id,
+                name,
+                arguments,
+                ..
+            } = block
+                && !id.is_empty()
+            {
+                execution.push(SessionEvent::ToolStart {
+                    tool_call_id: id.clone(),
+                    tool_name: name.clone(),
+                    args: arguments.value().into_owned(),
+                });
+            }
+        }
+        if projection.kind == InspectionMessageKind::ToolResult
+            && let Some(id) = projection.tool_call_id.as_ref().filter(|s| !s.is_empty())
+        {
+            let name = projection.name.clone().unwrap_or_default();
+            if projection.phase == ObservationStreamPhase::Streaming {
+                execution.push(SessionEvent::ToolUpdate {
+                    tool_call_id: id.clone(),
+                    tool_name: name,
+                    partial_result: json!({"content": [{"type": "text", "text": projection.text}]}),
+                });
+                append_message = false;
+            } else {
+                execution.push(SessionEvent::ToolEnd {
+                    state: if projection.is_error {
+                        ActivityState::Failed
+                    } else {
+                        ActivityState::Succeeded
+                    },
+                    tool_call_id: id.clone(),
+                    tool_name: name,
+                    result: json!({"content": [{"type": "text", "text": projection.text}]}),
+                    is_error: projection.is_error,
+                    execution_duration: None,
+                    projection: None,
+                });
+                append_message = true;
+            }
+        }
+    }
+
+    Cow::Owned(ChildMessageEvidence {
+        message,
+        execution,
+        append_message,
+    })
+}
+
 /// Keep the producer's live tail that the replayed canonical rows do not already
 /// represent. Live tool output may still settle a history-owned invocation, so
 /// only adapter-normalized execution is applied, never a fabricated message.
@@ -463,9 +869,7 @@ fn tail_projections(
         .collect();
     let mut tail = Vec::new();
     for projection in live_projections(inspection) {
-        let Some(evidence) = &projection.normalized else {
-            continue;
-        };
+        let evidence = resolve_stream_evidence(&projection);
         let recorded = projection
             .canonical_id
             .as_deref()
@@ -478,7 +882,7 @@ fn tail_projections(
             continue;
         }
         if recorded.is_none() {
-            apply_execution(state, evidence);
+            apply_execution(state, evidence.as_ref());
             if !evidence.append_message {
                 continue;
             }

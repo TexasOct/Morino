@@ -150,6 +150,40 @@ fn kit_exports_match_design_presets_and_icon_registry() {
         "dark mark derives light triad ink"
     );
 
+    let icon_active_pair = design::color(crate::style::ColorRole::IconActive);
+    let chrome_light = super::morino_chrome_mark_svg(icon_active_pair.light);
+    let chrome_dark = super::morino_chrome_mark_svg(icon_active_pair.dark);
+    for (label, svg) in [("light", &chrome_light), ("dark", &chrome_dark)] {
+        assert!(
+            svg.starts_with("<svg"),
+            "chrome {label} mark must start with <svg"
+        );
+        assert!(
+            svg.contains("<mask id=\"cutFront\"") && svg.contains("maskUnits=\"userSpaceOnUse\""),
+            "chrome {label} mark must include cutFront mask with userSpaceOnUse"
+        );
+        assert!(
+            svg.contains("fill-opacity=\"0.38\"") && svg.contains("fill-opacity=\"0.65\""),
+            "chrome {label} mark must keep 3-tier alpha peaks"
+        );
+        assert!(
+            !svg.contains("#INK"),
+            "chrome {label} mark must substitute #INK placeholder"
+        );
+    }
+    assert!(
+        chrome_light.contains("#414c54"),
+        "chrome light mark must tint with IconActive light color"
+    );
+    assert!(
+        chrome_dark.contains("#d4dfe7"),
+        "chrome dark mark must tint with IconActive dark color"
+    );
+    assert_ne!(
+        chrome_light, chrome_dark,
+        "chrome light and dark marks must differ"
+    );
+
     assert!((KitMaterial::sky_opacity(50.0) - 0.79).abs() < 1e-6);
     assert!(KitMaterial::enabled(
         true,
@@ -175,6 +209,28 @@ fn kit_exports_match_design_presets_and_icon_registry() {
     assert_eq!(resp.mobile_brand_header_logo, 28.0);
     assert_eq!(KitTokens::button_sizes().len(), 3);
     assert!(KitIcons::markup("corner-down-left".to_owned()).is_some());
+
+    let fonts = KitTokens::fonts();
+    assert_eq!(fonts.ui_latin, crate::fonts::BUNDLED_UI_LATIN_FAMILY);
+    assert_eq!(fonts.ui_cjk, crate::fonts::BUNDLED_UI_CJK_FAMILY);
+    assert_eq!(fonts.mono_primary, crate::fonts::BUNDLED_MONO_FAMILY);
+    assert_eq!(fonts.nerd_mono, crate::fonts::EMBEDDED_NERD_MONO_FAMILY);
+    assert_eq!(fonts.ui_stack, crate::fonts::DEFAULT_UI_FONT_STACK);
+    assert_eq!(fonts.mono_stack, crate::fonts::DEFAULT_MONO_FONT_STACK);
+    assert_eq!(fonts.ui_size, typography::UI.size);
+    assert_eq!(fonts.code_size, typography::CODE.size);
+    assert_eq!(fonts.terminal_size, typography::TERMINAL.size);
+
+    let registry = crate::__nsh_native_module();
+    let bundled_fonts: Vec<_> = registry
+        .scoped_asset_files()
+        .filter(|(_, file)| matches!(file.kind, nsh_core::element::AssetKind::Font))
+        .collect();
+    assert_eq!(
+        bundled_fonts.len(),
+        6,
+        "morino-ui-kit registry must bundle all 6 build-fetched fonts"
+    );
 }
 
 #[test]

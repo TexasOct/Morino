@@ -15,7 +15,8 @@ import {
   unregisterPlugin,
   type ClientPluginManifestEntry,
 } from "@/plugins/registry";
-import { openPanel, resetFrameForTest } from "@/surface/store";
+import { collectLeaves } from "@/surface/model";
+import { getActiveStageId, getOpenPanels, getStages, openPanel, resetFrameForTest } from "@/surface/store";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -363,6 +364,63 @@ test("fixed panels reject drag and move policies", async () => {
     check(getPanelContribution("fixed-drag-panel") !== null, "fixed contribution registered");
   } finally {
     unregisterPlugin("fixed-drag-plugin");
+    resetFrameForTest();
+  }
+});
+
+test("opening a subagent panel with appendToStage splits into current stage and deduplicates", async () => {
+  installBuiltinPlugins();
+  resetFrameForTest();
+  try {
+    const parentResource = `session:${JSON.stringify({
+      workspace: { backend: "local", workspace: "ws-1" },
+      session: "parent-1",
+    })}`;
+    const childResource = `subagent:${JSON.stringify({
+      session: { workspace: { backend: "local", workspace: "ws-1" }, session: "parent-1" },
+      selector: {
+        kind: "child",
+        owner_session_uuid: "owner-1",
+        provider_id: "claude",
+        run_id: "run-1",
+      },
+    })}`;
+    const parent = openPanel("session", null, "leaf-1", parentResource);
+    const stageBefore = getActiveStageId();
+    const countBefore = getOpenPanels().length;
+    const ok = await getHostContext().actions.dispatch({
+      type: "OpenPanel",
+      kind: "subagent",
+      resource: childResource,
+      placement: "appendToStage",
+    });
+    check(ok, "OpenPanel for subagent should succeed");
+    const stagesAfter = getStages();
+    check(stagesAfter.length === 1, `expected subagent to stay in current stage, got ${stagesAfter.length} stages`);
+    check(getActiveStageId() === stageBefore, "active stage must not change");
+    const leaves = collectLeaves(stagesAfter[0]!.root);
+    check(leaves.length === 2, `expected 2 split leaves in current stage, got ${leaves.length}`);
+    const panelsAfter = getOpenPanels();
+    check(
+      panelsAfter.length === countBefore + 1,
+      `expected ${countBefore + 1} open panels, got ${panelsAfter.length}`,
+    );
+    const subPanel = panelsAfter.find((p) => p.kind === "subagent");
+    check(Boolean(subPanel), "subagent panel must exist");
+    check(subPanel!.resourceKey === childResource, `unexpected resourceKey: ${subPanel!.resourceKey}`);
+    check(parent.id !== subPanel!.id, "parent and subagent must be distinct panels");
+
+    // Re-opening the same child focuses the existing panel without creating a duplicate.
+    const okAgain = await getHostContext().actions.dispatch({
+      type: "OpenPanel",
+      kind: "subagent",
+      resource: childResource,
+      placement: "appendToStage",
+    });
+    check(okAgain, "re-opening subagent should succeed");
+    check(getOpenPanels().length === countBefore + 1, "re-opening same subagent must deduplicate");
+    check(collectLeaves(getStages()[0]!.root).length === 2, "re-opening must not add a third split leaf");
+  } finally {
     resetFrameForTest();
   }
 });

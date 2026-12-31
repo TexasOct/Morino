@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 
 import apple_icons
+import bundled_fonts
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-client-ios-sim"
@@ -156,9 +157,9 @@ def assemble(binary):
     if APP.exists():
         shutil.rmtree(APP)
     # NSH's runner looks for the app's resources beside the executable
-    # (`Morino.app/nsh/assets`); the Rust app draws its own views and ships
-    # none yet, so the directory exists and stays empty.
+    # (`Morino.app/nsh/assets`), including build-fetched fonts from `ui/kit`.
     (APP / "nsh/assets").mkdir(parents=True)
+    bundled_fonts.install_bundled_fonts(APP)
     staged = APP / EXECUTABLE
     shutil.copy2(binary, staged)
     staged.chmod(0o755)

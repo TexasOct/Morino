@@ -130,6 +130,18 @@ function visualCheckSummary(): string {
 }
 
 function ShellFixture() {
+  const lastHostSummary = () => {
+    const raw = mock.lastHostAction();
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as {
+      type?: string;
+      kind?: string;
+      placement?: string;
+      resource?: string;
+    };
+    const prefix = parsed.resource?.split(":", 1)[0] ?? "";
+    return `${parsed.type ?? ""}:${parsed.kind ?? ""}:${parsed.placement ?? ""}:${prefix}`;
+  };
   return (
     <View class="relative flex-1 flex-row bg-shell">
       <View class="w-[260px] flex-col border-r border-border/45 bg-sidebar p-2 gap-2">
@@ -165,6 +177,8 @@ function ShellFixture() {
                   toolCount: 3,
                   elapsedText: null,
                   freshness: "live",
+                  panelResourceKey: `subagent:${JSON.stringify({ session: JSON.parse(TEST_SESSION_KEY), selector: { kind: "child", owner_session_uuid: "owner-1", provider_id: "claude", run_id: "root-1" } })}`,
+                  canSteer: true,
                 },
                 {
                   key: "child-2",
@@ -178,6 +192,8 @@ function ShellFixture() {
                   toolCount: 1,
                   elapsedText: "4s",
                   freshness: "live",
+                  panelResourceKey: `subagent:${JSON.stringify({ session: JSON.parse(TEST_SESSION_KEY), selector: { kind: "child", owner_session_uuid: "owner-1", provider_id: "claude", run_id: "child-2" } })}`,
+                  canSteer: false,
                 },
               ],
             })
@@ -210,6 +226,8 @@ function ShellFixture() {
                   toolCount: 4,
                   elapsedText: "9s",
                   freshness: "disconnected",
+                  panelResourceKey: `subagent:${JSON.stringify({ session: JSON.parse(TEST_SESSION_KEY), selector: { kind: "child", owner_session_uuid: "owner-1", provider_id: "claude", run_id: "root-1" } })}`,
+                  canSteer: false,
                 },
               ],
             })
@@ -220,7 +238,121 @@ function ShellFixture() {
         <BaseButton testID="shell-subagents-none" onPress={() => mock.setSubagents(null)}>
           <Text>Subagents None</Text>
         </BaseButton>
+        <BaseButton
+          testID="shell-subagents-archivable"
+          onPress={() =>
+            mock.setSubagents({
+              totalCount: 4,
+              runningCount: 1,
+              failedCount: 1,
+              attentionCount: 1,
+              status: "running",
+              connected: true,
+              omittedCount: 0,
+              error: null,
+              items: [
+                {
+                  key: "run-1",
+                  label: "Scout: Active scan",
+                  state: "running",
+                  stateLabel: "Running",
+                  kindLabel: "Agent",
+                  depth: 0,
+                  currentTool: "read",
+                  turnCount: 1,
+                  toolCount: 2,
+                  elapsedText: null,
+                  freshness: "live",
+                  panelResourceKey: `subagent:${JSON.stringify({ session: JSON.parse(TEST_SESSION_KEY), selector: { kind: "child", owner_session_uuid: "owner-1", provider_id: "claude", run_id: "run-1" } })}`,
+                  canSteer: false,
+                },
+                {
+                  key: "done-1",
+                  label: "Scout: Schema check",
+                  state: "complete",
+                  stateLabel: "Complete",
+                  kindLabel: "Agent",
+                  depth: 0,
+                  currentTool: null,
+                  turnCount: 2,
+                  toolCount: 3,
+                  elapsedText: "4s",
+                  freshness: "live",
+                  panelResourceKey: `subagent:${JSON.stringify({ session: JSON.parse(TEST_SESSION_KEY), selector: { kind: "child", owner_session_uuid: "owner-1", provider_id: "claude", run_id: "done-1" } })}`,
+                  canSteer: false,
+                },
+                {
+                  key: "fail-1",
+                  label: "Worker: Build patch",
+                  state: "failed",
+                  stateLabel: "Failed",
+                  kindLabel: "Agent",
+                  depth: 0,
+                  currentTool: null,
+                  turnCount: 1,
+                  toolCount: 1,
+                  elapsedText: "2s",
+                  freshness: "live",
+                  panelResourceKey: `subagent:${JSON.stringify({ session: JSON.parse(TEST_SESSION_KEY), selector: { kind: "child", owner_session_uuid: "owner-1", provider_id: "claude", run_id: "fail-1" } })}`,
+                  canSteer: false,
+                },
+                {
+                  key: "pause-1",
+                  label: "Reviewer: Auth audit",
+                  state: "paused",
+                  stateLabel: "Paused",
+                  kindLabel: "Agent",
+                  depth: 0,
+                  currentTool: null,
+                  turnCount: 1,
+                  toolCount: 1,
+                  elapsedText: null,
+                  freshness: "live",
+                  panelResourceKey: `subagent:${JSON.stringify({ session: JSON.parse(TEST_SESSION_KEY), selector: { kind: "child", owner_session_uuid: "owner-1", provider_id: "claude", run_id: "pause-1" } })}`,
+                  canSteer: false,
+                },
+              ],
+            })
+          }
+        >
+          <Text>Subagents Archivable</Text>
+        </BaseButton>
+        <BaseButton
+          testID="shell-subagents-resume-paused"
+          onPress={() =>
+            mock.setSubagents({
+              totalCount: 1,
+              runningCount: 1,
+              failedCount: 0,
+              attentionCount: 0,
+              status: "running",
+              connected: true,
+              omittedCount: 0,
+              error: null,
+              items: [
+                {
+                  key: "pause-1",
+                  label: "Reviewer: Auth audit",
+                  state: "running",
+                  stateLabel: "Running",
+                  kindLabel: "Agent",
+                  depth: 0,
+                  currentTool: "grep",
+                  turnCount: 2,
+                  toolCount: 2,
+                  elapsedText: null,
+                  freshness: "live",
+                  panelResourceKey: `subagent:${JSON.stringify({ session: JSON.parse(TEST_SESSION_KEY), selector: { kind: "child", owner_session_uuid: "owner-1", provider_id: "claude", run_id: "pause-1" } })}`,
+                  canSteer: false,
+                },
+              ],
+            })
+          }
+        >
+          <Text>Resume Paused</Text>
+        </BaseButton>
         <Text testID="shell-last-cmd">{lastCmd()}</Text>
+        <Text testID="shell-last-host-action">{lastHostSummary()}</Text>
         <Text testID="shell-visual-check">{visualCheckSummary()}</Text>
       </View>
       <View class="flex-1 flex-col bg-pane">

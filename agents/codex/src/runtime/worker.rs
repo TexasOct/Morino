@@ -259,6 +259,7 @@ fn prepare_shutdown(
     worker.pending.clear();
     worker.pending_subagent_refresh.clear();
     worker.pending_subagent_inspect.clear();
+    worker.subagents.clear_subscriptions();
     worker.approvals.clear();
     worker.physical.approvals.lock_or_recover().clear();
     while worker.commands.try_recv().is_ok() {}
@@ -1047,6 +1048,7 @@ impl Worker {
                 }
                 return Ok(());
             }
+            self.flush_due_subagent_inspections(Instant::now());
             if !stdout_drained || !stderr_drained || commands_processed == 16 {
                 tokio::task::yield_now().await;
                 continue;
@@ -1057,6 +1059,10 @@ impl Worker {
                 .map(|(deadline, _)| *deadline)
                 .chain(self.pending_subagent_refresh.values().map(|(deadline, _)| *deadline))
                 .chain(self.pending_subagent_inspect.values().map(|(deadline, _, _)| *deadline))
+                .chain(
+                    self.subagents
+                        .next_due_deadline(Duration::from_millis(100)),
+                )
                 .chain(self.skills_refresh.as_ref().map(|(_, deadline)| *deadline))
                 .chain(self.startup.is_some().then_some(self.startup_deadline))
                 .chain(self.closing_at)
@@ -1439,18 +1445,25 @@ impl Worker {
                         self.emit_subagent_snapshot(
                             morino_domain::session::subagents::observation::ObservationFreshness::Live,
                         );
+                        self.flush_due_subagent_inspections(Instant::now());
                     }
                     return Ok(());
                 }
                 if notif_thread_id == Some(owner.as_str())
                     && matches!(method, "item/started" | "item/completed")
-                    && self
+                {
+                    if self
                         .subagents
                         .on_parent_item(&owner, &frame["params"]["item"])
-                {
-                    self.emit_subagent_snapshot(
-                        morino_domain::session::subagents::observation::ObservationFreshness::Live,
-                    );
+                    {
+                        self.emit_subagent_snapshot(
+                            morino_domain::session::subagents::observation::ObservationFreshness::Live,
+                        );
+                        self.flush_due_subagent_inspections(Instant::now());
+                    }
+                    if frame["params"]["item"]["type"].as_str() == Some("subAgentActivity") {
+                        return Ok(());
+                    }
                 }
             }
             if let Some(projection) = &mut self.projection {
@@ -1748,24 +1761,44 @@ impl Worker {
         if let Some((_, request, completion)) = self.pending_subagent_inspect.remove(id) {
             if let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) {
                 let epoch = crate::subagents::epoch(&owner, self.emitter.generation());
+                let run_id = request.target.identity.run_id.clone();
                 let inspection = if let Some(error) = frame.get("error") {
-                    self.subagents.inspect_not_found(
-                        &request,
-                        &owner,
-                        &epoch,
-                        self.subagent_revision,
-                        error["message"]
-                            .as_str()
-                            .unwrap_or("Codex subagent thread could not be read"),
-                    )
+                    if self.subagents.is_tracked(&run_id) {
+                        let inspection = self.subagents.inspect_from_cache(
+                            &request,
+                            &owner,
+                            &epoch,
+                            self.subagent_revision,
+                        );
+                        if !self.subagents.is_terminal(&run_id) {
+                            self.subagents.subscribe(request.clone(), Instant::now());
+                        }
+                        inspection
+                    } else {
+                        self.subagents.inspect_not_found(
+                            &request,
+                            &owner,
+                            &epoch,
+                            self.subagent_revision,
+                            error["message"]
+                                .as_str()
+                                .unwrap_or("Codex subagent thread could not be read"),
+                        )
+                    }
                 } else {
-                    self.subagents.inspect_from_thread_read(
+                    self.subagents
+                        .seed_messages_from_thread(&run_id, &frame["result"]["thread"]);
+                    let inspection = self.subagents.inspect_from_thread_read(
                         &request,
                         &owner,
                         &epoch,
                         self.subagent_revision,
                         &frame["result"]["thread"],
-                    )
+                    );
+                    if !self.subagents.is_terminal(&run_id) && self.subagents.is_tracked(&run_id) {
+                        self.subagents.subscribe(request.clone(), Instant::now());
+                    }
+                    inspection
                 };
                 let _ = self.emitter.event(AgentEvent::Session(
                     SessionEvent::Subagents(
@@ -2233,13 +2266,27 @@ impl Worker {
             if let Some((_, request, completion)) = self.pending_subagent_inspect.remove(&id) {
                 if let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) {
                     let epoch = crate::subagents::epoch(&owner, self.emitter.generation());
-                    let inspection = self.subagents.inspect_not_found(
-                        &request,
-                        &owner,
-                        &epoch,
-                        self.subagent_revision,
-                        "Codex subagent inspection timed out",
-                    );
+                    let run_id = request.target.identity.run_id.clone();
+                    let inspection = if self.subagents.is_tracked(&run_id) {
+                        let inspection = self.subagents.inspect_from_cache(
+                            &request,
+                            &owner,
+                            &epoch,
+                            self.subagent_revision,
+                        );
+                        if !self.subagents.is_terminal(&run_id) {
+                            self.subagents.subscribe(request.clone(), Instant::now());
+                        }
+                        inspection
+                    } else {
+                        self.subagents.inspect_not_found(
+                            &request,
+                            &owner,
+                            &epoch,
+                            self.subagent_revision,
+                            "Codex subagent inspection timed out",
+                        )
+                    };
                     let _ = self.emitter.event(AgentEvent::Session(
                         SessionEvent::Subagents(
                             morino_domain::session::subagents::SubagentEvent::Observation(
@@ -2254,11 +2301,40 @@ impl Worker {
             }
         }
     }
+    fn flush_due_subagent_inspections(&mut self, now: Instant) {
+        let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) else {
+            return;
+        };
+        let epoch = crate::subagents::epoch(&owner, self.emitter.generation());
+        let inspections = self.subagents.take_due_inspections(
+            now,
+            Duration::from_millis(100),
+            &owner,
+            &epoch,
+            self.subagent_revision,
+        );
+        for inspection in inspections {
+            let _ = self.emitter.event(AgentEvent::Session(
+                SessionEvent::Subagents(
+                    morino_domain::session::subagents::SubagentEvent::Observation(
+                        morino_domain::session::subagents::observation::ObservationEvent::Inspection(
+                            Some(Box::new(inspection)),
+                        ),
+                    ),
+                ),
+            ));
+        }
+    }
     fn subagent_command(&mut self, cmd: super::SubagentCommand) -> Result<(), String> {
+        if let super::SubagentCommand::Unsubscribe { request_id } = cmd {
+            self.subagents.unsubscribe(&request_id);
+            return Ok(());
+        }
         let Some(owner) = self.projection.as_ref().map(|p| p.thread.clone()) else {
             let completion = match cmd {
                 super::SubagentCommand::Refresh { completion }
                 | super::SubagentCommand::Inspect { completion, .. } => completion,
+                super::SubagentCommand::Unsubscribe { .. } => unreachable!(),
             };
             completion.finish(Err("Codex session is not initialized".into()));
             return Ok(());
@@ -2267,6 +2343,7 @@ impl Worker {
         self.next += 1;
         let deadline = Instant::now() + BACKGROUND_REQUEST_TIMEOUT;
         match cmd {
+            super::SubagentCommand::Unsubscribe { .. } => unreachable!(),
             super::SubagentCommand::Refresh { completion } => {
                 self.queue(json!({
                     "id": id,

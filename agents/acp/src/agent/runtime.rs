@@ -1,6 +1,10 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -119,6 +123,7 @@ struct Run {
     published_queue_state: Option<QueueState>,
     subagent_revision: u64,
     subagent_observed: bool,
+    subagent_flush_scheduled: Arc<AtomicBool>,
     product_key: String,
 }
 
@@ -218,6 +223,54 @@ impl Run {
                     SubagentEvent::Observation(ObservationEvent::Snapshot(Some(snapshot))),
                 )));
             }
+        }
+    }
+    fn flush_due_subagent_inspections(
+        &mut self,
+        now: Instant,
+        runtime: Option<&Handle>,
+        wake: Option<&AgentWake>,
+    ) {
+        let epoch = self.subagent_epoch();
+        let (inspections, next_deadline) = {
+            let mut tracker = self
+                .stream
+                .subagents_tracker()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let inspections = tracker.take_due_inspections(
+                now,
+                Duration::from_millis(100),
+                &self.product_key,
+                &self.native.session_id.0,
+                &epoch,
+                self.subagent_revision,
+            );
+            let next_deadline = tracker.next_due_deadline(Duration::from_millis(100));
+            (inspections, next_deadline)
+        };
+        for inspection in inspections {
+            if self.queue.len() + 2 <= CAPACITY {
+                self.emit(AgentEvent::Session(SessionEvent::Subagents(
+                    SubagentEvent::Observation(ObservationEvent::Inspection(Some(Box::new(
+                        inspection,
+                    )))),
+                )));
+            }
+        }
+        if let (Some(deadline), Some(runtime), Some(wake)) = (next_deadline, runtime, wake)
+            && !self.subagent_flush_scheduled.swap(true, Ordering::AcqRel)
+        {
+            let flag = Arc::clone(&self.subagent_flush_scheduled);
+            let wake = wake.clone();
+            runtime.spawn(async move {
+                let wait = deadline.saturating_duration_since(Instant::now());
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
+                flag.store(false, Ordering::Release);
+                wake();
+            });
         }
     }
     fn launch_step_is_permission(&self, step: &LaunchStep) -> bool {
@@ -842,6 +895,7 @@ impl Run {
                 }
                 StreamEvent::Source(Event::SubagentsChanged) => {
                     self.emit_subagents_snapshot(ObservationFreshness::Live);
+                    self.flush_due_subagent_inspections(Instant::now(), None, None);
                 }
                 StreamEvent::Source(Event::PermissionDenied { .. }) => {
                     self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
@@ -864,6 +918,11 @@ impl Run {
                     }))
                 }
                 StreamEvent::Source(Event::Closed(result)) => {
+                    self.stream
+                        .subagents_tracker()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clear_subscriptions();
                     self.pause_inputs(QueuePauseReason::Stopped);
                     self.inputs.gate.set_authority(None, false);
                     let permissions = std::mem::take(&mut self.permissions);
@@ -1434,6 +1493,7 @@ impl SessionHost {
             published_queue_state: None,
             subagent_revision: 0,
             subagent_observed: false,
+            subagent_flush_scheduled: Arc::new(AtomicBool::new(false)),
             product_key: self.catalog.product_key().to_owned(),
         };
         run.finish_launch()?;
@@ -2045,6 +2105,8 @@ impl AgentRuntimeHost for SessionHost {
         // The preceding batch has already been handed to the owner. Never drop
         // this poll's newly extracted terminal events before returning them.
         self.retire_drained();
+        let runtime = self.runtime.as_ref();
+        let wake = self.wake.as_ref();
         self.run
             .as_mut()
             .map(|run| {
@@ -2059,6 +2121,7 @@ impl AgentRuntimeHost for SessionHost {
                 }
                 run.publish_queue_state();
                 let mut drained = run.drain();
+                run.flush_due_subagent_inspections(Instant::now(), runtime, wake);
                 // Free ordinary output before trying the bounded dispatch
                 // commitment, even if the final source used all headroom.
                 events.extend(run.queue.drain(..));
@@ -2190,12 +2253,31 @@ impl SubagentObserver for SessionHost {
         let run = self.run.as_mut().expect("validated running session");
         let epoch = run.subagent_epoch();
         let revision = run.subagent_revision;
-        let inspection = run
-            .stream
-            .subagents_tracker()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .inspect(&request, &run.product_key, &run.native.session_id.0, &epoch, revision);
+        let (inspection, should_subscribe) = {
+            let tracker = run
+                .stream
+                .subagents_tracker()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let inspection = tracker.inspect(
+                &request,
+                &run.product_key,
+                &run.native.session_id.0,
+                &epoch,
+                revision,
+            );
+            let run_id = &request.target.identity.run_id;
+            let should_subscribe =
+                tracker.is_tracked(run_id) && !tracker.is_terminal_run(run_id);
+            (inspection, should_subscribe)
+        };
+        if should_subscribe {
+            run.stream
+                .subagents_tracker()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .subscribe(request, Instant::now());
+        }
         run.emit(AgentEvent::Session(SessionEvent::Subagents(
             SubagentEvent::Observation(ObservationEvent::Inspection(Some(Box::new(inspection)))),
         )));
@@ -2203,6 +2285,16 @@ impl SubagentObserver for SessionHost {
         let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));
         self.announce();
         Ok(receipt)
+    }
+
+    fn unsubscribe(&mut self, session: &SessionId, request_id: &str) {
+        if let Some(run) = self.run.as_mut().filter(|run| &run.local == session) {
+            run.stream
+                .subagents_tracker()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .unsubscribe(request_id);
+        }
     }
 
     fn steer(

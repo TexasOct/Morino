@@ -126,7 +126,7 @@ pub(in crate::view) fn attach(
             .text_size(move || px(metrics().size))
             .line_height(move || px(metrics().line_height));
             #[cfg(any(target_os = "ios", target_os = "android"))]
-            let base = base.font_family(morino_ui_kit::fonts::EMBEDDED_NERD_MONO_STACK);
+            let base = base.font_family(morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK);
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             let base = base.font_family(move || family.get());
             base.children(paint.runs.into_iter().map(|run| {

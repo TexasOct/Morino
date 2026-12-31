@@ -999,6 +999,10 @@ pub mod typography {
         size: 13.0,
         line_height: 20.0,
     };
+    pub const TERMINAL: TypeRole = TypeRole {
+        size: 14.0,
+        line_height: 21.0,
+    };
     /// CSS rem metrics resolve against the preview's default 15-point root.
     pub const TAB: TypeRole = TypeRole {
         size: 12.3,
@@ -1086,7 +1090,7 @@ pub mod typography {
         line_height: 18.45,
     };
     /// Compact source-navigation labels, distinct from inspector chrome.
-    pub const FILE_TREE_FAMILY: &str = "system-ui";
+    pub const FILE_TREE_FAMILY: &str = crate::fonts::DEFAULT_UI_FONT_STACK;
     pub const FILE_TREE_LABEL: TypeRole = TypeRole {
         size: 13.0,
         line_height: 20.0,
@@ -1126,7 +1130,7 @@ pub mod typography {
     pub const SIDEBAR_HEADING_TRACKING: f32 = 0.945;
     pub const READING_H1_TRACKING: f32 = -0.495;
     pub const READING_H2_TRACKING: f32 = -0.159;
-    pub const KEYBOARD_FAMILY: &str = "monospace";
+    pub const KEYBOARD_FAMILY: &str = crate::fonts::DEFAULT_MONO_FONT_STACK;
 }
 
 pub mod dimension {
@@ -1786,6 +1790,20 @@ mod tests {
             TypeRole {
                 size: 14.5,
                 line_height: 23.2
+            }
+        );
+        assert_eq!(
+            typography::CODE,
+            TypeRole {
+                size: 13.0,
+                line_height: 20.0
+            }
+        );
+        assert_eq!(
+            typography::TERMINAL,
+            TypeRole {
+                size: 14.0,
+                line_height: 21.0
             }
         );
         assert_eq!(dimension::DENSE_CONTROL_HEIGHT, 28.0);

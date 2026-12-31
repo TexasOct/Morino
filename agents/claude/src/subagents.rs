@@ -82,6 +82,50 @@ fn bounded(text: &str, limit: usize) -> (String, bool) {
     (text[..end].to_owned(), true)
 }
 
+fn first_clean_line(text: &str, limit: usize) -> Option<String> {
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !collapsed.is_empty() {
+            return Some(bounded(&collapsed, limit).0);
+        }
+    }
+    None
+}
+
+fn derive_label(description: Option<&str>, agent_type: Option<&str>, prompt: Option<&str>) -> String {
+    if let Some(desc) = description.and_then(|s| first_clean_line(s, MAX_LABEL)) {
+        return desc;
+    }
+    let role = agent_type.and_then(|s| first_clean_line(s, MAX_LABEL));
+    let excerpt = prompt.and_then(|s| first_clean_line(s, 80));
+    match (role, excerpt) {
+        (Some(role), Some(excerpt)) => {
+            if excerpt.to_ascii_lowercase().starts_with(&role.to_ascii_lowercase()) {
+                bounded(&excerpt, MAX_LABEL).0
+            } else {
+                bounded(&format!("{role}: {excerpt}"), MAX_LABEL).0
+            }
+        }
+        (None, Some(excerpt)) => bounded(&excerpt, MAX_LABEL).0,
+        (Some(role), None) => role,
+        (None, None) => "Subagent".into(),
+    }
+}
+
+fn is_terminal(state: SubagentState) -> bool {
+    matches!(
+        state,
+        SubagentState::Complete
+            | SubagentState::Failed
+            | SubagentState::Stopped
+            | SubagentState::Rejected
+    )
+}
+
 fn token(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| {
         !text.is_empty() && text.len() <= MAX_LABEL && !text.chars().any(char::is_control)
@@ -358,10 +402,11 @@ impl Tracker {
             parent_tool_use_id: None,
             agent_id: None,
             agent_type: prompt["subagent_type"].as_str().map(str::to_owned),
-            label: prompt["description"]
-                .as_str()
-                .map(|label| bounded(label, MAX_LABEL).0)
-                .unwrap_or_else(|| "Subagent".into()),
+            label: derive_label(
+                prompt["description"].as_str(),
+                prompt["subagent_type"].as_str(),
+                prompt["prompt"].as_str(),
+            ),
             task: prompt["prompt"]
                 .as_str()
                 .map(|task| bounded(task, MAX_TEXT).0),
@@ -410,10 +455,16 @@ impl Tracker {
                     .as_str()
                     .map(|task| bounded(task, MAX_TEXT).0)
                     .or(run.task.take());
-                run.label = raw["description"]
-                    .as_str()
-                    .map(|label| bounded(label, MAX_LABEL).0)
-                    .unwrap_or_else(|| run.label.clone());
+                let next_label = derive_label(
+                    raw["description"].as_str(),
+                    run.agent_type.as_deref(),
+                    run.task.as_deref(),
+                );
+                if raw["description"].as_str().is_some_and(|s| !s.trim().is_empty())
+                    || run.label == "Subagent"
+                {
+                    run.label = next_label;
+                }
                 true
             }
             (Some("system"), Some("task_progress")) => {
@@ -452,6 +503,10 @@ impl Tracker {
                     {
                         run.ended_at = raw["patch"]["end_time"].as_f64().or(Some(now));
                     }
+                    if is_terminal(run.state) {
+                        run.current_tool = None;
+                        run.current_tool_started_at = None;
+                    }
                 }
                 if let Some(error) = raw["patch"]["error"]
                     .as_str()
@@ -475,6 +530,10 @@ impl Tracker {
                         .as_f64()
                         .map(|duration| run.started_at.unwrap_or(now) + duration)
                         .or(Some(now));
+                }
+                if is_terminal(run.state) {
+                    run.current_tool = None;
+                    run.current_tool_started_at = None;
                 }
                 if let Some(summary) = raw["summary"].as_str().filter(|text| !text.is_empty()) {
                     run.final_output = Some(bounded(summary, MAX_TEXT).0);
@@ -627,11 +686,11 @@ impl Tracker {
                         parent_tool_use_id: None,
                         agent_id: Some(file.agent_id.clone()),
                         agent_type: file.agent_type.clone(),
-                        label: file
-                            .label
-                            .clone()
-                            .map(|label| bounded(&label, MAX_LABEL).0)
-                            .unwrap_or_else(|| "Subagent".into()),
+                        label: derive_label(
+                            file.label.as_deref(),
+                            file.agent_type.as_deref(),
+                            None,
+                        ),
                         task: None,
                         state: if file.finished {
                             SubagentState::Complete
@@ -664,14 +723,20 @@ impl Tracker {
                 run.agent_type = file.agent_type.clone();
                 changed = true;
             }
-            if file.label.is_some() && run.label == "Subagent" {
-                run.label = bounded(file.label.as_deref().unwrap_or_default(), MAX_LABEL).0;
+            if run.label == "Subagent" && (file.label.is_some() || file.agent_type.is_some()) {
+                run.label = derive_label(
+                    file.label.as_deref(),
+                    file.agent_type.as_deref(),
+                    run.task.as_deref(),
+                );
                 changed = true;
             }
             if file.finished && run.state == SubagentState::Running {
                 run.state = SubagentState::Complete;
                 run.ended_at = Some(file.updated_ms);
                 run.updated_at = Some(file.updated_ms);
+                run.current_tool = None;
+                run.current_tool_started_at = None;
                 changed = true;
             }
         }
@@ -1268,7 +1333,7 @@ mod tests {
         assert_eq!(node.identity.provider_id, "claude");
         assert_eq!(node.identity.owner_session_uuid, "session-1");
         let activity = node.activity.as_ref().expect("activity");
-        assert_eq!(activity.current_tool.as_deref(), Some("Bash"));
+        assert_eq!(activity.current_tool.as_deref(), None);
         assert_eq!(activity.tool_count, Some(1));
         assert!(node.ended_at.is_some());
         assert_eq!(
@@ -1733,5 +1798,46 @@ mod tests {
             },
         );
         assert_eq!(result, Ok(64), "claude tracker trace violation: {result:?}");
+    }
+
+    #[test]
+    fn derive_label_and_terminal_frames_clear_current_tool() {
+        let mut tracker = tracker();
+        assert!(tracker.on_frame(&json!({
+            "type": "system",
+            "subtype": "task_started",
+            "tool_use_id": "t-1",
+            "task_id": "a-1",
+            "subagent_type": "Explore",
+            "prompt": "Check state machine\nwith details"
+        })));
+        assert!(tracker.on_frame(&json!({
+            "type": "system",
+            "subtype": "task_progress",
+            "tool_use_id": "t-1",
+            "task_id": "a-1",
+            "last_tool_name": "Bash",
+            "usage": {"tool_uses": 2}
+        })));
+        let live = tracker.publish().unwrap();
+        assert_eq!(live.roots[0].label, "Explore: Check state machine");
+        assert_eq!(
+            live.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            Some("Bash")
+        );
+        assert!(tracker.on_frame(&json!({
+            "type": "system",
+            "subtype": "task_notification",
+            "tool_use_id": "t-1",
+            "task_id": "a-1",
+            "status": "completed",
+            "summary": "all green"
+        })));
+        let done = tracker.publish().unwrap();
+        assert_eq!(done.roots[0].state, SubagentState::Complete);
+        assert_eq!(
+            done.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            None
+        );
     }
 }

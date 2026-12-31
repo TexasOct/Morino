@@ -7,6 +7,9 @@ declare module "morino-ui-kit/native" {
   /** Appearance mode preference. */
   export type AppearanceMode = "system" | "light" | "dark";
 
+  /** Visual tone supported by the shared `BrandLogo` component. */
+  export type BrandLogoTone = "brand" | "chrome";
+
   /** Size scale supported by the shared `Button` component. */
   export type ButtonSize = "sm" | "md" | "lg";
 
@@ -15,6 +18,28 @@ declare module "morino-ui-kit/native" {
 
   /** Surface role supported by the shared `Card` container. */
   export type CardSurface = "pane" | "card" | "inset";
+
+  /** Bundled font families, default CSS stacks, and base sizes exported from `ui/kit`. */
+  export interface FontTokens {
+    /** Bundled UI Latin variable font family name (`Inter Variable`). */
+    uiLatin: string;
+    /** Bundled UI and CJK fallback variable font family name (`Noto Sans SC`). */
+    uiCjk: string;
+    /** Bundled default monospace font family name (`Maple Mono NL CN`). */
+    monoPrimary: string;
+    /** Bundled 1-cell Nerd Font icon monospace family name (`Hack Nerd Font Mono`). */
+    nerdMono: string;
+    /** Default cross-platform CSS UI font-family stack. */
+    uiStack: string;
+    /** Default cross-platform CSS monospace font-family stack. */
+    monoStack: string;
+    /** Base UI font size in points. */
+    uiSize: number;
+    /** Base code and editor font size in points. */
+    codeSize: number;
+    /** Base terminal font size in points. */
+    terminalSize: number;
+  }
 
   /** Size scale supported by the shared `IconButton` component. */
   export type IconButtonSize = "sm" | "md" | "lg";
@@ -151,6 +176,10 @@ declare module "morino-ui-kit/native" {
     shellTint: number;
     /** Minimum shell opacity floor over compositor blur. */
     shellOpacityFloor: number;
+    /** Unified content canvas opacity in light vibrancy mode. */
+    canvasOpacityLight: number;
+    /** Unified content canvas opacity in dark vibrancy mode. */
+    canvasOpacityDark: number;
     /** AppKit HUDWindow light backdrop opacity. */
     appkitBackdropLightAlpha: number;
     /** AppKit HUDWindow dark backdrop opacity. */
@@ -486,6 +515,8 @@ declare module "morino-ui-kit/native" {
   export interface BrandLogoProps extends ComponentHostProps {
     /** Square brand logo size in logical points. */
     size?: number;
+    /** Visual tone (`"brand"` default or `"chrome"` semantic titlebar triad). */
+    tone?: BrandLogoTone;
   }
 
   /** Adaptive light/dark Morino equilateral triad brand mark. */
@@ -722,6 +753,8 @@ declare module "morino-ui-kit/native" {
     shellOpacity(intensityPercent: number, host: MaterialHost, dark: boolean): number;
     /** Computes sky gradient opacity scaling for the requested intensity percentage. */
     skyOpacity(intensityPercent: number): number;
+    /** Computes unified content canvas opacity for the given vibrancy state and appearance. */
+    canvasOpacity(enabled: boolean, dark: boolean): number;
   }
 
   /** Shell material opacity and gating policy exported from `morino-ui-kit`. */
@@ -735,6 +768,8 @@ declare module "morino-ui-kit/native" {
     layout(): LayoutTokens;
     /** Returns corner radius tokens. */
     shape(): ShapeTokens;
+    /** Returns bundled font families, default CSS stacks, and base sizes. */
+    fonts(): FontTokens;
     /** Returns typography size and line-height tokens. */
     typography(): TypographyTokens;
     /** Returns translucent semantic surface alpha percentages. */

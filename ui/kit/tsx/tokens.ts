@@ -9,6 +9,7 @@ import {
   KitMaterial,
   KitTokens,
   type AppearanceMode,
+  type FontTokens,
   type IconName,
   type MaterialHost,
   type MaterialWindowMode,
@@ -20,6 +21,7 @@ import { colorScheme, platform, signal, token, windowSize, type BoxShadowLayer, 
 
 export type {
   AppearanceMode,
+  FontTokens,
   IconName,
   MaterialHost,
   MaterialWindowMode,
@@ -38,6 +40,9 @@ export const LAYOUT = KitTokens.layout();
 
 /** Corner radius tokens exported from Rust `ui/kit/src/design.rs`. */
 export const SHAPE = KitTokens.shape();
+
+/** Bundled font families, default CSS stacks, and base sizes exported from Rust `ui/kit`. */
+export const FONTS: FontTokens = KitTokens.fonts();
 
 /** Typography size and line-height metrics exported from Rust `ui/kit/src/design.rs`. */
 export const TYPO = KitTokens.typography();

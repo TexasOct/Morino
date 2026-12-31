@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import apple_icons
+import bundled_fonts
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-client-ios"
@@ -300,6 +301,7 @@ def assemble(binary: Path, profile_path: Path, sdk_version: str, sdk_build: str,
     if APP.exists():
         shutil.rmtree(APP)
     (APP / "nsh/assets").mkdir(parents=True)
+    bundled_fonts.install_bundled_fonts(APP)
     staged = APP / EXECUTABLE
     shutil.copy2(binary, staged)
     staged.chmod(0o755)

@@ -4,9 +4,9 @@
 //! `SubagentUpdate`. Duplicate `ObservationIdentity` entries are structurally
 //! impossible because `index_by_id` indexes runs uniquely by child session ID.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as v2};
@@ -18,13 +18,15 @@ use morino_domain::session::subagents::{
         ObservationCoverage, ObservationField, ObservationFields, ObservationFreshness,
         ObservationIdentity, ObservationInspectReply, ObservationInspectRequest,
         ObservationInspection, ObservationNode, ObservationNodeKind, ObservationOmitted,
-        ObservationRunner, ObservationSnapshot, ObservationTarget, ObservationTruncated,
+        ObservationRunner, ObservationSnapshot, ObservationStream, ObservationStreamMessage,
+        ObservationStreamPhase, ObservationTarget, ObservationTruncated,
     },
 };
 
 pub(crate) const MAX_RUNS: usize = 64;
 pub(crate) const MAX_DEPTH: u64 = 8;
 pub(crate) const MAX_MESSAGES: usize = 200;
+pub(crate) const MAX_SUBSCRIPTIONS: usize = 16;
 const MAX_TEXT: usize = 8 * 1024;
 const MAX_LABEL: usize = 512;
 
@@ -44,6 +46,20 @@ fn bounded(text: &str, limit: usize) -> (String, bool) {
         end -= 1;
     }
     (text[..end].to_owned(), true)
+}
+
+fn first_line_label(text: &str) -> Option<String> {
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !collapsed.is_empty() {
+            return Some(bounded(&collapsed, MAX_LABEL).0);
+        }
+    }
+    None
 }
 
 fn valid_token(text: &str) -> bool {
@@ -85,9 +101,9 @@ fn map_state(state: &v2::StateUpdate) -> SubagentState {
         v2::StateUpdate::Idle(idle) => match idle.stop_reason.as_ref() {
             None | Some(v2::StopReason::EndTurn) => SubagentState::Complete,
             Some(v2::StopReason::Cancelled) => SubagentState::Stopped,
+            Some(v2::StopReason::Refusal) => SubagentState::Rejected,
             Some(
                 v2::StopReason::Error(_)
-                | v2::StopReason::Refusal
                 | v2::StopReason::MaxTokens
                 | v2::StopReason::MaxTurnRequests
                 | v2::StopReason::Other(_),
@@ -108,11 +124,14 @@ fn is_terminal(state: SubagentState) -> bool {
 #[derive(Clone)]
 struct ChildMessage {
     key: String,
+    tool_call_id: Option<String>,
+    is_thinking: bool,
     role: &'static str,
     kind: InspectionMessageKind,
     text: String,
     name: Option<String>,
     truncated: bool,
+    phase: ObservationStreamPhase,
 }
 
 struct ChildRun {
@@ -129,6 +148,7 @@ struct ChildRun {
     current_tool_started_at: Option<f64>,
     tool_count: u64,
     turn_count: u64,
+    stream_sequence: u64,
     messages: Vec<ChildMessage>,
     message_index: HashMap<String, usize>,
     omitted_messages: u64,
@@ -151,10 +171,15 @@ impl ChildRun {
             current_tool_started_at: None,
             tool_count: 0,
             turn_count: 0,
+            stream_sequence: 0,
             messages: Vec::new(),
             message_index: HashMap::new(),
             omitted_messages: 0,
         }
+    }
+
+    fn bump_sequence(&mut self) {
+        self.stream_sequence = self.stream_sequence.saturating_add(1);
     }
 
     fn apply_state(&mut self, state: &v2::StateUpdate) {
@@ -162,15 +187,22 @@ impl ChildRun {
         let now = now_ms();
         self.state = next;
         self.updated_at = Some(now);
+        self.bump_sequence();
         if is_terminal(next) {
             if self.ended_at.is_none() {
                 self.ended_at = Some(now);
+            }
+            self.current_tool = None;
+            self.current_tool_started_at = None;
+            for msg in &mut self.messages {
+                msg.phase = ObservationStreamPhase::Complete;
             }
         } else {
             self.ended_at = None;
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn append_message(
         &mut self,
         key: String,
@@ -179,12 +211,20 @@ impl ChildRun {
         name: Option<String>,
         delta: &str,
         replace: bool,
+        tool_call_id: Option<String>,
+        is_thinking: bool,
+        phase: ObservationStreamPhase,
     ) {
         if delta.is_empty() && !replace {
             return;
         }
         if let Some(&idx) = self.message_index.get(&key) {
             let entry = &mut self.messages[idx];
+            entry.phase = phase;
+            entry.is_thinking |= is_thinking;
+            if entry.tool_call_id.is_none() {
+                entry.tool_call_id = tool_call_id;
+            }
             if replace {
                 let (text, truncated) = bounded(delta, MAX_TEXT);
                 entry.text = text;
@@ -197,6 +237,7 @@ impl ChildRun {
             } else {
                 entry.truncated = true;
             }
+            self.bump_sequence();
             return;
         }
         if self.messages.len() >= MAX_MESSAGES {
@@ -208,12 +249,16 @@ impl ChildRun {
         self.message_index.insert(key.clone(), idx);
         self.messages.push(ChildMessage {
             key,
+            tool_call_id,
+            is_thinking,
             role,
             kind,
             text,
             name,
             truncated,
+            phase,
         });
+        self.bump_sequence();
     }
 }
 
@@ -236,11 +281,143 @@ pub(crate) struct V2SubagentTracker {
     index_by_id: HashMap<String, usize>,
     observed: bool,
     omitted: u64,
+    subscriptions: HashMap<String, ObservationInspectRequest>,
+    subscription_order: VecDeque<String>,
+    dirty_runs: HashSet<String>,
+    last_push_at: HashMap<String, Instant>,
 }
 
 impl V2SubagentTracker {
     pub(crate) fn is_tracked(&self, session_id: &str) -> bool {
         self.index_by_id.contains_key(session_id)
+    }
+
+    pub(crate) fn is_terminal_run(&self, session_id: &str) -> bool {
+        self.index_by_id
+            .get(session_id)
+            .is_some_and(|&idx| is_terminal(self.runs[idx].state))
+    }
+
+    pub(crate) fn subscribe(&mut self, request: ObservationInspectRequest, now: Instant) {
+        let request_id = request.request_id.clone();
+        let run_id = request.target.identity.run_id.clone();
+        let stale: Vec<String> = self
+            .subscriptions
+            .iter()
+            .filter(|(id, existing)| {
+                *id == &request_id || existing.target.identity.run_id == run_id
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.unsubscribe(&id);
+        }
+        while self.subscriptions.len() >= MAX_SUBSCRIPTIONS {
+            let Some(oldest) = self.subscription_order.pop_front() else {
+                break;
+            };
+            self.subscriptions.remove(&oldest);
+            self.last_push_at.remove(&oldest);
+        }
+        self.dirty_runs.remove(&run_id);
+        self.last_push_at.insert(request_id.clone(), now);
+        self.subscription_order.push_back(request_id.clone());
+        self.subscriptions.insert(request_id, request);
+    }
+
+    pub(crate) fn unsubscribe(&mut self, request_id: &str) {
+        if let Some(removed) = self.subscriptions.remove(request_id) {
+            self.subscription_order.retain(|id| id != request_id);
+            self.last_push_at.remove(request_id);
+            let run_id = removed.target.identity.run_id;
+            if !self
+                .subscriptions
+                .values()
+                .any(|existing| existing.target.identity.run_id == run_id)
+            {
+                self.dirty_runs.remove(&run_id);
+            }
+        }
+    }
+
+    pub(crate) fn clear_subscriptions(&mut self) {
+        self.subscriptions.clear();
+        self.subscription_order.clear();
+        self.dirty_runs.clear();
+        self.last_push_at.clear();
+    }
+
+    fn mark_run_dirty(&mut self, run_id: &str) {
+        if self
+            .subscriptions
+            .values()
+            .any(|request| request.target.identity.run_id == run_id)
+        {
+            self.dirty_runs.insert(run_id.to_owned());
+        }
+    }
+
+    pub(crate) fn next_due_deadline(&self, min_interval: Duration) -> Option<Instant> {
+        self.subscriptions
+            .iter()
+            .filter(|(_, request)| self.dirty_runs.contains(&request.target.identity.run_id))
+            .filter_map(|(id, request)| {
+                let run_id = &request.target.identity.run_id;
+                let immediate = self
+                    .index_by_id
+                    .get(run_id)
+                    .is_none_or(|&idx| is_terminal(self.runs[idx].state));
+                if immediate {
+                    Some(Instant::now())
+                } else {
+                    self.last_push_at.get(id).map(|t| *t + min_interval)
+                }
+            })
+            .min()
+    }
+
+    pub(crate) fn take_due_inspections(
+        &mut self,
+        now: Instant,
+        min_interval: Duration,
+        provider: &str,
+        owner: &str,
+        epoch: &str,
+        revision: u64,
+    ) -> Vec<ObservationInspection> {
+        if self.dirty_runs.is_empty() || self.subscriptions.is_empty() {
+            return Vec::new();
+        }
+        let mut due: Vec<(String, ObservationInspectRequest, bool)> = Vec::new();
+        for (id, request) in &self.subscriptions {
+            let run_id = &request.target.identity.run_id;
+            if !self.dirty_runs.contains(run_id) {
+                continue;
+            }
+            let terminal_or_absent = self
+                .index_by_id
+                .get(run_id)
+                .is_none_or(|&idx| is_terminal(self.runs[idx].state));
+            let elapsed_ok = self
+                .last_push_at
+                .get(id)
+                .is_none_or(|last| now.saturating_duration_since(*last) >= min_interval);
+            if terminal_or_absent || elapsed_ok {
+                due.push((id.clone(), request.clone(), terminal_or_absent));
+            }
+        }
+        let mut emitted = Vec::with_capacity(due.len());
+        for (id, request, drop_after) in due {
+            let run_id = request.target.identity.run_id.clone();
+            emitted.push(self.inspect(&request, provider, owner, epoch, revision));
+            self.dirty_runs.remove(&run_id);
+            if drop_after {
+                self.unsubscribe(&id);
+            } else {
+                self.last_push_at.insert(id, now);
+            }
+        }
+        emitted
     }
 
     #[cfg(test)]
@@ -306,6 +483,11 @@ impl V2SubagentTracker {
         match &update.description {
             MaybeUndefined::Value(desc) => {
                 run.description = Some(bounded(desc, MAX_TEXT).0);
+                if run.label == run.session_id
+                    && let Some(title) = first_line_label(desc)
+                {
+                    run.label = title;
+                }
             }
             MaybeUndefined::Null => {
                 run.description = None;
@@ -315,6 +497,7 @@ impl V2SubagentTracker {
         if let MaybeUndefined::Value(state) = &update.state {
             run.apply_state(state);
         }
+        self.mark_run_dirty(child_id);
         true
     }
 
@@ -332,7 +515,7 @@ impl V2SubagentTracker {
         let run = &mut self.runs[idx];
         let now = now_ms();
         run.updated_at = Some(now);
-        match update {
+        let changed = match update {
             v2::SessionUpdate::StateUpdate(state) => {
                 run.apply_state(state);
                 if matches!(state, v2::StateUpdate::Running(_)) {
@@ -370,6 +553,9 @@ impl V2SubagentTracker {
                     Some(bounded(&name, MAX_LABEL).0),
                     &text,
                     true,
+                    Some(tool_id),
+                    false,
+                    ObservationStreamPhase::Streaming,
                 );
                 true
             }
@@ -377,19 +563,28 @@ impl V2SubagentTracker {
                 if let v2::ToolCallContent::Content(content) = &chunk.content
                     && let v2::ContentBlock::Text(text) = &content.content
                 {
+                    let tool_id = chunk.tool_call_id.0.to_string();
                     run.append_message(
-                        format!("tool-result:{}", chunk.tool_call_id.0),
+                        format!("tool-result:{tool_id}"),
                         "tool",
                         InspectionMessageKind::ToolResult,
                         None,
                         &text.text,
                         false,
+                        Some(tool_id),
+                        false,
+                        ObservationStreamPhase::Streaming,
                     );
                 }
                 true
             }
             v2::SessionUpdate::UserMessageChunk(chunk) => {
                 if let v2::ContentBlock::Text(text) = &chunk.content {
+                    if run.label == run.session_id
+                        && let Some(title) = first_line_label(&text.text)
+                    {
+                        run.label = title;
+                    }
                     run.append_message(
                         format!("user:{}", chunk.message_id.0),
                         "user",
@@ -397,6 +592,9 @@ impl V2SubagentTracker {
                         None,
                         &text.text,
                         false,
+                        None,
+                        false,
+                        ObservationStreamPhase::Streaming,
                     );
                     true
                 } else {
@@ -406,6 +604,11 @@ impl V2SubagentTracker {
             v2::SessionUpdate::UserMessage(message) => {
                 if let MaybeUndefined::Value(blocks) = &message.content {
                     let text = blocks_text(blocks);
+                    if run.label == run.session_id
+                        && let Some(title) = first_line_label(&text)
+                    {
+                        run.label = title;
+                    }
                     run.append_message(
                         format!("user:{}", message.message_id.0),
                         "user",
@@ -413,6 +616,9 @@ impl V2SubagentTracker {
                         None,
                         &text,
                         true,
+                        None,
+                        false,
+                        ObservationStreamPhase::Complete,
                     );
                     true
                 } else {
@@ -431,6 +637,9 @@ impl V2SubagentTracker {
                         None,
                         &text.text,
                         false,
+                        None,
+                        false,
+                        ObservationStreamPhase::Streaming,
                     );
                     true
                 } else {
@@ -447,6 +656,9 @@ impl V2SubagentTracker {
                         None,
                         &text,
                         true,
+                        None,
+                        false,
+                        ObservationStreamPhase::Complete,
                     );
                     true
                 } else {
@@ -462,6 +674,9 @@ impl V2SubagentTracker {
                         None,
                         &text.text,
                         false,
+                        None,
+                        true,
+                        ObservationStreamPhase::Streaming,
                     );
                     true
                 } else {
@@ -478,6 +693,9 @@ impl V2SubagentTracker {
                         None,
                         &text,
                         true,
+                        None,
+                        true,
+                        ObservationStreamPhase::Complete,
                     );
                     true
                 } else {
@@ -493,6 +711,9 @@ impl V2SubagentTracker {
                         None,
                         &text.text,
                         false,
+                        None,
+                        false,
+                        ObservationStreamPhase::Streaming,
                     );
                     true
                 } else {
@@ -509,6 +730,9 @@ impl V2SubagentTracker {
                         None,
                         &text,
                         true,
+                        None,
+                        false,
+                        ObservationStreamPhase::Complete,
                     );
                     true
                 } else {
@@ -516,7 +740,11 @@ impl V2SubagentTracker {
                 }
             }
             _ => false,
+        };
+        if changed {
+            self.mark_run_dirty(child_session_id);
         }
+        changed
     }
 
     pub(crate) fn snapshot(
@@ -642,15 +870,18 @@ impl V2SubagentTracker {
         let run = &self.runs[idx];
         let total = run.messages.len();
         let start = total.saturating_sub(limit);
-        let messages: Vec<InspectionMessage> = run.messages[start..]
+        let slice = &run.messages[start..];
+        let messages: Vec<InspectionMessage> = slice
             .iter()
             .map(|msg| InspectionMessage {
                 normalized: None,
                 raw_message: None,
                 tool_event: None,
-                tool_call_id: None,
-                content: None,
-                phase: None,
+                tool_call_id: msg.tool_call_id.clone(),
+                content: msg
+                    .is_thinking
+                    .then(|| vec![serde_json::json!({"type": "thinking", "thinking": msg.text})]),
+                phase: Some(msg.phase),
                 role: msg.role.to_owned(),
                 kind: msg.kind,
                 text: msg.text.clone(),
@@ -658,17 +889,57 @@ impl V2SubagentTracker {
                 is_error: Some(false),
             })
             .collect();
+        let stream_messages: Vec<ObservationStreamMessage> = slice
+            .iter()
+            .map(|msg| {
+                let role = if msg.role == "tool" {
+                    "toolResult"
+                } else {
+                    msg.role
+                };
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some(msg.key.clone()),
+                    block_offset: Some(0),
+                    tool_call_id: msg.tool_call_id.clone(),
+                    content: msg.is_thinking.then(|| {
+                        vec![serde_json::json!({"type": "thinking", "thinking": msg.text})]
+                    }),
+                    key: msg.key.clone(),
+                    role: role.to_owned(),
+                    kind: msg.kind,
+                    text: msg.text.clone(),
+                    name: msg.name.clone(),
+                    is_error: false,
+                    phase: msg.phase,
+                    canonical_id: None,
+                }
+            })
+            .collect();
+        let stream = (!stream_messages.is_empty()).then(|| ObservationStream {
+            attempt: run.session_id.clone(),
+            sequence: run.stream_sequence.max(1),
+            session_id: run.session_id.clone(),
+            committed_through: None,
+            task_entry_id: None,
+            task_message_key: None,
+            metadata: None,
+            content_loss: None,
+            messages: stream_messages,
+        });
         let omitted_messages = run.omitted_messages.saturating_add(start as u64);
         let final_output = run
             .messages
             .iter()
             .rev()
-            .find(|msg| msg.role == "assistant" && msg.kind == InspectionMessageKind::Text && !msg.key.starts_with("thought:"))
+            .find(|msg| msg.role == "assistant" && msg.kind == InspectionMessageKind::Text && !msg.is_thinking)
             .map(|msg| msg.text.clone());
         let has_messages = !messages.is_empty();
         let has_output = final_output.is_some();
         let reply = ObservationInspectReply {
-            stream: None,
+            stream,
             history: None,
             producer: Some(InspectProducer::Capture),
             kind: OBSERVATION_INSPECTION_KIND.into(),
@@ -927,5 +1198,174 @@ mod tests {
             }
             oracle.record_process_exit().unwrap();
         }
+    }
+
+    #[test]
+    fn fallback_title_refusal_and_terminal_tool_clearing() {
+        let mut tracker = V2SubagentTracker::default();
+        let owner = "owner";
+        let ep = subagent_epoch(owner, 1);
+        let update = v2::SubagentUpdate::new("sess-12345678")
+            .description("Check ACP v2 alignment\nline two")
+            .state(v2::StateUpdate::Running(v2::RunningStateUpdate::new()));
+        assert!(tracker.on_subagent_update(owner, true, &update));
+        assert!(tracker.on_child_notification(
+            "sess-12345678",
+            &v2::SessionUpdate::ToolCallUpdate(
+                v2::ToolCallUpdate::new("tool-1").name("read_file")
+            )
+        ));
+        let live = tracker
+            .snapshot("agy", owner, &ep, 1, ObservationFreshness::Live)
+            .unwrap();
+        assert_eq!(live.roots[0].label, "Check ACP v2 alignment");
+        assert_eq!(
+            live.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            Some("read_file")
+        );
+
+        let refused = v2::SubagentUpdate::new("sess-12345678").state(v2::StateUpdate::Idle(
+            v2::IdleStateUpdate::new().stop_reason(v2::StopReason::Refusal),
+        ));
+        assert!(tracker.on_subagent_update(owner, true, &refused));
+        let done = tracker
+            .snapshot("agy", owner, &ep, 2, ObservationFreshness::Live)
+            .unwrap();
+        assert_eq!(done.roots[0].state, SubagentState::Rejected);
+        assert_eq!(
+            done.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            None
+        );
+    }
+
+    #[test]
+    fn subscribe_pushes_throttled_updates_flushes_terminal_immediately_and_unsubscribes() {
+        let mut tracker = V2SubagentTracker::default();
+        let owner = "owner";
+        let ep = subagent_epoch(owner, 1);
+        assert!(tracker.on_subagent_update(
+            owner,
+            true,
+            &v2::SubagentUpdate::new("child-push")
+                .title("Push Worker")
+                .state(v2::StateUpdate::Running(v2::RunningStateUpdate::new()))
+        ));
+        let request = ObservationInspectRequest {
+            request_id: "acp-sub-1".into(),
+            target: ObservationTarget {
+                identity: ObservationIdentity {
+                    owner_session_uuid: owner.into(),
+                    provider_id: "agy".into(),
+                    run_id: "child-push".into(),
+                    node_id: "child-push".into(),
+                },
+                epoch: ep.clone(),
+            },
+            limit: 50,
+        };
+        let t0 = Instant::now();
+        tracker.subscribe(request.clone(), t0);
+        assert!(tracker.on_child_notification(
+            "child-push",
+            &v2::SessionUpdate::AgentThoughtChunk(v2::ContentChunk::new(
+                v2::ContentBlock::Text(v2::TextContent::new("thinking step")),
+                "th-1",
+            ))
+        ));
+        assert!(tracker.on_child_notification(
+            "child-push",
+            &v2::SessionUpdate::ToolCallUpdate(
+                v2::ToolCallUpdate::new("t-1").name("read").title("Read file")
+            )
+        ));
+        assert!(tracker.on_child_notification(
+            "child-push",
+            &v2::SessionUpdate::ToolCallContentChunk(v2::ToolCallContentChunk::new(
+                "t-1",
+                v2::ToolCallContent::Content(Box::new(v2::Content::new(v2::ContentBlock::Text(
+                    v2::TextContent::new("file contents"),
+                )))),
+            ))
+        ));
+        assert!(tracker.on_child_notification(
+            "child-push",
+            &v2::SessionUpdate::AgentMessageChunk(v2::ContentChunk::new(
+                v2::ContentBlock::Text(v2::TextContent::new("hello ")),
+                "msg-1",
+            ))
+        ));
+        // Before 100ms elapses, non-terminal delta is held for coalescing.
+        assert!(
+            tracker
+                .take_due_inspections(t0 + Duration::from_millis(40), Duration::from_millis(100), "agy", owner, &ep, 1)
+                .is_empty()
+        );
+        // After 100ms elapses, delta pushes with the same request_id.
+        let pushed = tracker.take_due_inspections(
+            t0 + Duration::from_millis(110),
+            Duration::from_millis(100),
+            "agy",
+            owner,
+            &ep,
+            2,
+        );
+        assert_eq!(pushed.len(), 1);
+        assert_eq!(pushed[0].reply.request_id, "acp-sub-1");
+        assert_eq!(pushed[0].reply.final_output.as_deref(), Some("hello "));
+        let stream1 = pushed[0].reply.stream.as_ref().expect("stream populated");
+        assert!(stream1
+            .messages
+            .iter()
+            .any(|m| m.content.as_ref().is_some_and(|c| c[0]["type"] == "thinking")));
+        assert!(stream1
+            .messages
+            .iter()
+            .any(|m| m.kind == InspectionMessageKind::ToolCall && m.tool_call_id.as_deref() == Some("t-1")));
+        assert!(stream1
+            .messages
+            .iter()
+            .any(|m| m.kind == InspectionMessageKind::ToolResult && m.tool_call_id.as_deref() == Some("t-1")));
+
+        // Terminal update flushes immediately even inside the throttle window and auto-drops.
+        assert!(tracker.on_subagent_update(
+            owner,
+            true,
+            &v2::SubagentUpdate::new("child-push").state(v2::StateUpdate::Idle(
+                v2::IdleStateUpdate::new().stop_reason(v2::StopReason::EndTurn),
+            ))
+        ));
+        let final_push = tracker.take_due_inspections(
+            t0 + Duration::from_millis(120),
+            Duration::from_millis(100),
+            "agy",
+            owner,
+            &ep,
+            3,
+        );
+        assert_eq!(final_push.len(), 1);
+        assert_eq!(final_push[0].reply.status, Some(SubagentState::Complete));
+        let stream2 = final_push[0].reply.stream.as_ref().expect("final stream populated");
+        assert!(stream2.sequence > stream1.sequence);
+        assert!(stream2
+            .messages
+            .iter()
+            .all(|m| m.phase == ObservationStreamPhase::Complete));
+        assert!(tracker.subscriptions.is_empty());
+
+        // Explicit unsubscribe drops active subscriptions before any later push.
+        tracker.subscribe(request, t0 + Duration::from_millis(200));
+        tracker.unsubscribe("acp-sub-1");
+        assert!(tracker.on_child_notification(
+            "child-push",
+            &v2::SessionUpdate::AgentMessageChunk(v2::ContentChunk::new(
+                v2::ContentBlock::Text(v2::TextContent::new("ignored")),
+                "msg-2",
+            ))
+        ));
+        assert!(
+            tracker
+                .take_due_inspections(t0 + Duration::from_millis(400), Duration::from_millis(100), "agy", owner, &ep, 4)
+                .is_empty()
+        );
     }
 }

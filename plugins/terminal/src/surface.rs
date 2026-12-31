@@ -875,8 +875,7 @@ impl PanelInstance for TerminalInstance {
                         } else {
                             let mono = font_tokens.get().mono;
                             TerminalFont {
-                                #[cfg(any(target_os = "ios", target_os = "android"))]
-                                family: Some(ui_kit::fonts::EMBEDDED_NERD_MONO_STACK.to_owned()),
+                                family: Some(ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()),
                                 size: Some(f64::from(mono.size)),
                                 ..TerminalFont::default()
                             }

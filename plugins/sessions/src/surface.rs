@@ -25,6 +25,7 @@ use crate::{
 mod closing;
 mod draft;
 mod naming;
+mod subagent;
 mod worker;
 
 use std::{
@@ -53,6 +54,9 @@ pub const SUBAGENTS_DRAWER_KIND: &str = "morino.subagents";
 
 /// The kind of the main Session panel.
 pub const SESSION_KIND: &str = "session";
+
+/// The kind of a dedicated subagent inspection/steer tiling panel.
+pub const SUBAGENT_KIND: &str = "subagent";
 
 const MAX_INITIAL_HYDRATED_SESSIONS: usize = 4;
 
@@ -232,6 +236,11 @@ impl MorinoPlugin for SessionsPlugin {
                 state: self.state.clone(),
             }))
             .expect("the session kind is registered once");
+        registry
+            .register_provider(Rc::new(subagent::SubagentProvider {
+                state: self.state.clone(),
+            }))
+            .expect("the subagent kind is registered once");
     }
 }
 

@@ -20,7 +20,7 @@ use super::{
         drafts::{DraftFactory, composer::Composers},
         queue::{control::Stops, items::Items, recovery::Recoveries},
     },
-    interactions::inspections::Inspections,
+    interactions::{inspections::Inspections, steering::Steerings},
 };
 
 /// Original observers, local persistence transactions, recovery proofs and
@@ -29,6 +29,7 @@ pub(crate) struct Custody {
     pub(crate) composers: Composers,
     pub(crate) actions: Actions,
     pub(crate) inspections: Inspections,
+    pub(crate) steerings: Steerings,
     pub(crate) stops: Stops,
     pub(crate) items: Items,
     pub(crate) recoveries: Recoveries,
@@ -42,6 +43,7 @@ impl Custody {
             composers: Composers::new(move |key| open(key)),
             actions: Actions::default(),
             inspections: Inspections::default(),
+            steerings: Steerings::default(),
             stops: Stops::default(),
             items: Items::default(),
             recoveries: Recoveries::default(),
@@ -56,6 +58,7 @@ impl Custody {
         self.recoveries.withdraw();
         self.actions.withdraw();
         self.inspections.withdraw();
+        self.steerings.withdraw();
     }
 
     fn withdrawn(&self) -> bool {
@@ -67,6 +70,7 @@ impl Custody {
             && self.queue_settled()
             && self.actions.is_settled()
             && self.inspections.is_settled()
+            && self.steerings.is_settled()
     }
 }
 

@@ -755,6 +755,13 @@ impl SubagentObserver for ReservedRuntime {
             })?
             .steer(session, request)
     }
+    fn unsubscribe(&mut self, session: &SessionId, request_id: &str) {
+        if self.can_deliver(session)
+            && let Some(port) = self.runtime.subagents()
+        {
+            port.unsubscribe(session, request_id);
+        }
+    }
 }
 
 #[cfg(test)]

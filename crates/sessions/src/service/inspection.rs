@@ -202,6 +202,29 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
         }
     }
 
+    /// Best-effort release of an adapter's live-push inspection subscription.
+    /// Does not gate on `pending_prompt`: Claude/ACP/Codex cleanup is purely
+    /// local, and Pi enforces its own prompt-lane check.
+    pub fn unsubscribe_subagent_inspection(&mut self, lease: &RuntimeLease, request_id: &str) {
+        if self.validate_lease(lease).is_err()
+            || !self.extension_lifecycle_open(&lease.session.session)
+        {
+            return;
+        }
+        let Ok(mut runtime) = self.runtime.try_lock() else {
+            return;
+        };
+        if !matches!(
+            runtime.status(&lease.session.session),
+            AgentStatus::Running { generation } if generation == lease.generation
+        ) {
+            return;
+        }
+        if let Some(port) = runtime.subagents() {
+            port.unsubscribe(&lease.session.session, request_id);
+        }
+    }
+
     /// Extension replies never enter the ordinary host pending map.
     pub fn deliver_extension_response(
         &mut self,

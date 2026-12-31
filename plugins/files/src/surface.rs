@@ -614,6 +614,11 @@ impl PanelInstance for FileInstance {
         provide_context(FilesReconnect(Rc::new(move || {
             reconnect_host.dispatch(HostCommand::RequestReconnect);
         })));
+        if let Some(prefs) = self.host.service::<ClientPreferencesService>() {
+            provide_context(crate::view::editor::EditorFontFamily(
+                prefs.editor_font_family,
+            ));
+        }
         let body = single_file_body(
             (self.workspace.clone(), self.file.clone()),
             current,

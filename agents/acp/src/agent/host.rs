@@ -271,6 +271,11 @@ impl SubagentObserver for AcpHost {
     ) -> Result<Receipt, AgentCommandError> {
         self.session(session)?.steer(session, request)
     }
+    fn unsubscribe(&mut self, session: &SessionId, request_id: &str) {
+        if let Ok(host) = self.session(session) {
+            host.unsubscribe(session, request_id);
+        }
+    }
 }
 
 impl QueueCustody for AcpHost {

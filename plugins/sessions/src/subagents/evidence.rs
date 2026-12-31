@@ -9,8 +9,13 @@ use crate::subagents::stream::ChildEvidenceCache;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChildEvidence {
+    pub producer: InspectProducer,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub thinking: Option<String>,
     pub facts: String,
     pub task: String,
+    pub transcript_body: String,
     pub transcript: String,
     pub output: String,
     pub source: String,
@@ -86,7 +91,7 @@ pub fn project(inspection: &ObservationInspection) -> ChildEvidence {
     );
     // Keep the shared live projection as bounded evidence even when its commit
     // IDs also occur in hydrated history; the reading above reconciles them.
-    let transcript = if !cache.live.is_empty() {
+    let transcript_body = if !cache.live.is_empty() {
         cache
             .live
             .iter()
@@ -106,16 +111,31 @@ pub fn project(inspection: &ObservationInspection) -> ChildEvidence {
             .clone()
             .unwrap_or_else(|| unavailable.into())
     };
+    let producer = reply.evidence_producer();
     let transcript = format!(
-        "{}\n{transcript}",
-        match reply.evidence_producer() {
+        "{}\n{transcript_body}",
+        match producer {
             InspectProducer::Capture => "Bounded capture evidence (not the full conversation)",
             InspectProducer::Plugin => "Plugin preview only — never part of the child conversation",
         }
     );
+    let model = metadata
+        .and_then(|value| value.model.clone())
+        .or_else(|| recorded.model.clone());
+    let provider = metadata
+        .and_then(|value| value.provider.clone())
+        .or_else(|| recorded.provider.clone());
+    let thinking = metadata
+        .and_then(|value| value.thinking.clone())
+        .or_else(|| recorded.thinking.clone());
     ChildEvidence {
+        producer,
+        model,
+        provider,
+        thinking,
         facts,
         task: reply.task.clone().unwrap_or_else(|| unavailable.into()),
+        transcript_body,
         transcript,
         output: reply
             .final_output

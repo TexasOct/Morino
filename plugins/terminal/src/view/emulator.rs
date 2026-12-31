@@ -20,7 +20,7 @@ use alacritty_terminal::{
         Config, TermMode,
         cell::{Cell, Flags},
     },
-    vte::ansi::{Color, NamedColor, Processor, Rgb},
+    vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb},
 };
 use nsh_base::{
     TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalLine,
@@ -84,7 +84,6 @@ pub(super) struct AlacrittyEmulator {
     scrollback: usize,
     /// OSC 9/777 desktop notifications seen in the byte stream.
     notifications: u64,
-    local_clear: Option<Rc<std::cell::Cell<bool>>>,
     osc: OscScan,
     shell: Arc<Mutex<ShellState>>,
 }
@@ -109,7 +108,6 @@ impl AlacrittyEmulator {
             events,
             scrollback,
             notifications: 0,
-            local_clear: None,
             osc: OscScan::default(),
             shell: Arc::default(),
         }
@@ -126,11 +124,6 @@ impl AlacrittyEmulator {
         emulator
     }
 
-    pub(super) fn with_local_clear(mut self, clear: Rc<std::cell::Cell<bool>>) -> Self {
-        self.local_clear = Some(clear);
-        self
-    }
-
     fn dimensions(&self) -> TerminalSize {
         TerminalSize {
             rows: self.term.screen_lines() as u16,
@@ -141,25 +134,187 @@ impl AlacrittyEmulator {
     }
 }
 
-fn style(cell: &Cell) -> TerminalStyle {
+/// Underline variant preserved from Alacritty cell flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum UnderlineStyle {
+    #[default]
+    None,
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
+}
+
+/// Complete style snapshot for the in-tree NSH grid renderer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) struct RenderedStyle {
+    pub fg: Option<TerminalColor>,
+    pub bg: Option<TerminalColor>,
+    pub underline_color: Option<TerminalColor>,
+    pub underline: UnderlineStyle,
+    pub bold: bool,
+    pub dim: bool,
+    pub italic: bool,
+    pub strikethrough: bool,
+    pub inverse: bool,
+    pub hidden: bool,
+}
+
+/// One cell on a rendered row, excluding wide-character spacers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RenderedCell {
+    pub col: u16,
+    pub width: u8,
+    pub c: char,
+    pub zerowidth: Option<Box<[char]>>,
+    pub style: RenderedStyle,
+}
+
+/// Visible cells for one row, preserving trailing styled/background cells.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub(super) struct RenderedRow {
+    pub cells: Vec<RenderedCell>,
+}
+
+/// Cursor geometry and DECSCUSR shape snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RenderedCursor {
+    pub col: u16,
+    pub row: u16,
+    pub shape: CursorShape,
+    pub wide: bool,
+}
+
+impl AlacrittyEmulator {
+    pub(super) fn clear_local(&mut self) {
+        self.parser.stop_sync(&mut self.term);
+        crate::clear::primary(&mut self.term);
+    }
+
+    pub(super) fn color_overrides(&self) -> [Option<[u8; 3]>; 269] {
+        let colors = self.term.colors();
+        std::array::from_fn(|index| colors[index].map(|rgb| [rgb.r, rgb.g, rgb.b]))
+    }
+
+    pub(super) fn is_cell_wide(&self, row: u16, col: u16) -> bool {
+        let grid = self.term.grid();
+        if usize::from(row) >= grid.screen_lines() || usize::from(col) >= grid.columns() {
+            return false;
+        }
+        let line = alacritty_terminal::index::Line(i32::from(row));
+        let column = alacritty_terminal::index::Column(usize::from(col));
+        grid[line][column].flags.contains(Flags::WIDE_CHAR)
+    }
+
+    pub(super) fn rendered_cursor(&self) -> Option<RenderedCursor> {
+        let cursor = self.term.renderable_content().cursor;
+        if matches!(cursor.shape, CursorShape::Hidden) {
+            return None;
+        }
+        let row = cursor.point.line.0.max(0) as u16;
+        let col = cursor.point.column.0 as u16;
+        Some(RenderedCursor {
+            col,
+            row,
+            shape: cursor.shape,
+            wide: self.is_cell_wide(row, col),
+        })
+    }
+
+    pub(super) fn rendered_row(&self, index: usize) -> RenderedRow {
+        let grid = self.term.grid();
+        if index >= grid.total_lines() {
+            return RenderedRow::default();
+        }
+        let line = alacritty_terminal::index::Line(index as i32 - grid.history_size() as i32);
+        let columns = grid.columns();
+        let row = &grid[line];
+        let visible = |cell: &Cell| {
+            let flags = cell.flags;
+            cell.c != ' '
+                || flags.intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT | Flags::INVERSE)
+                || background(cell.bg).is_some()
+        };
+        let last = (0..columns)
+            .rev()
+            .find(|column| visible(&row[alacritty_terminal::index::Column(*column)]))
+            .map_or(0, |column| column + 1);
+        let mut cells = Vec::with_capacity(last);
+        for column in 0..last {
+            let cell = &row[alacritty_terminal::index::Column(column)];
+            let flags = cell.flags;
+            if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let zerowidth = cell.zerowidth().filter(|zw| !zw.is_empty()).map(Box::from);
+            cells.push(RenderedCell {
+                col: column as u16,
+                width: if flags.contains(Flags::WIDE_CHAR) {
+                    2
+                } else {
+                    1
+                },
+                c: cell.c,
+                zerowidth,
+                style: rendered_style(cell),
+            });
+        }
+        RenderedRow { cells }
+    }
+}
+
+fn underline_style(flags: Flags) -> UnderlineStyle {
+    if flags.contains(Flags::UNDERCURL) {
+        UnderlineStyle::Curly
+    } else if flags.contains(Flags::DOUBLE_UNDERLINE) {
+        UnderlineStyle::Double
+    } else if flags.contains(Flags::DOTTED_UNDERLINE) {
+        UnderlineStyle::Dotted
+    } else if flags.contains(Flags::DASHED_UNDERLINE) {
+        UnderlineStyle::Dashed
+    } else if flags.contains(Flags::UNDERLINE) {
+        UnderlineStyle::Single
+    } else {
+        UnderlineStyle::None
+    }
+}
+
+fn rendered_style(cell: &Cell) -> RenderedStyle {
     let flags = cell.flags;
-    let mut style = TerminalStyle::default();
     let mut fg = foreground(cell.fg);
-    let mut bg = background(cell.bg);
-    // Bold text uses the bright half of the palette, as xterm/iTerm2 do.
+    // Bold text uses the bright half of the palette for explicit indexed 0..8.
     if flags.contains(Flags::BOLD)
         && let Some(TerminalColor::Indexed(index)) = fg
         && index < 8
     {
         fg = Some(TerminalColor::Indexed(index + 8));
     }
-    // SGR 7 swaps foreground and background; with default colors that means the
-    // component's defaults reversed (dark on light).
-    if flags.contains(Flags::INVERSE) {
-        let swapped_fg = bg.or(Some(TerminalColor::Indexed(0)));
-        let swapped_bg = fg.or(Some(TerminalColor::Indexed(7)));
-        fg = swapped_fg;
-        bg = swapped_bg;
+    RenderedStyle {
+        fg,
+        bg: background(cell.bg),
+        underline_color: cell.underline_color().and_then(mapped),
+        underline: underline_style(flags),
+        bold: flags.contains(Flags::BOLD),
+        dim: flags.contains(Flags::DIM),
+        italic: flags.contains(Flags::ITALIC),
+        strikethrough: flags.contains(Flags::STRIKEOUT),
+        inverse: flags.contains(Flags::INVERSE),
+        hidden: flags.contains(Flags::HIDDEN),
+    }
+}
+
+fn style(cell: &Cell) -> TerminalStyle {
+    let flags = cell.flags;
+    let mut style = TerminalStyle::default();
+    let mut fg = foreground(cell.fg);
+    let bg = background(cell.bg);
+    // Bold text uses the bright half of the palette, as xterm/iTerm2 do.
+    if flags.contains(Flags::BOLD)
+        && let Some(TerminalColor::Indexed(index)) = fg
+        && index < 8
+    {
+        fg = Some(TerminalColor::Indexed(index + 8));
     }
     style.fg = fg;
     style.bg = bg;
@@ -168,6 +323,7 @@ fn style(cell: &Cell) -> TerminalStyle {
     style.italic = flags.contains(Flags::ITALIC);
     style.underline = flags.intersects(Flags::ALL_UNDERLINES);
     style.strikethrough = flags.contains(Flags::STRIKEOUT);
+    style.inverse = flags.contains(Flags::INVERSE);
     style
 }
 
@@ -204,7 +360,7 @@ fn mapped(color: Color) -> Option<TerminalColor> {
 }
 
 fn foreground(color: Color) -> Option<TerminalColor> {
-    mapped(color).or(Some(TerminalColor::Indexed(7)))
+    mapped(color)
 }
 
 fn background(color: Color) -> Option<TerminalColor> {
@@ -363,16 +519,6 @@ fn notification_of(payload: &str) -> Option<(String, String)> {
 
 impl TerminalEmulator for AlacrittyEmulator {
     fn feed(&mut self, bytes: &[u8]) {
-        if bytes.is_empty()
-            && self
-                .local_clear
-                .as_ref()
-                .is_some_and(|clear| clear.replace(false))
-        {
-            self.parser.stop_sync(&mut self.term);
-            crate::clear::primary(&mut self.term);
-            return;
-        }
         // Flush an expired synchronized update before advancing, or an active
         // one when `TerminalApi::reset` (`ESC c`) resets the emulator.
         if bytes == b"\x1bc" {
@@ -727,10 +873,7 @@ mod tests {
         // The regression that painted every cell red: `NamedColor::Background`
         // cast to u8 is not palette index 1.
         assert_eq!(background(Color::Named(NamedColor::Background)), None);
-        assert_eq!(
-            foreground(Color::Named(NamedColor::Foreground)),
-            Some(TerminalColor::Indexed(7))
-        );
+        assert_eq!(foreground(Color::Named(NamedColor::Foreground)), None);
         assert_eq!(
             background(Color::Named(NamedColor::Background)),
             None,
@@ -755,24 +898,53 @@ mod tests {
         emulator.feed(b"\x1b[7;31;44mY");
         let first = emulator.line_count() - 24;
         let style = emulator.line(first).runs[0].style;
-        assert_eq!(
-            style.fg,
-            Some(TerminalColor::Indexed(4)),
-            "blue becomes ink"
-        );
-        assert_eq!(
-            style.bg,
-            Some(TerminalColor::Indexed(1)),
-            "red becomes ground"
-        );
+        assert!(style.inverse);
+        assert_eq!(style.fg, Some(TerminalColor::Indexed(1)));
+        assert_eq!(style.bg, Some(TerminalColor::Indexed(4)));
 
-        // Reversed default colors: dark ink on the light default ground.
+        // Reversed default colors leave both fields `None` so the renderer
+        // swaps the resolved theme foreground and background.
         let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
         emulator.feed(b"\x1b[7mZ");
         let first = emulator.line_count() - 24;
         let style = emulator.line(first).runs[0].style;
-        assert_eq!(style.fg, Some(TerminalColor::Indexed(0)));
-        assert_eq!(style.bg, Some(TerminalColor::Indexed(7)));
+        assert!(style.inverse);
+        assert_eq!(style.fg, None);
+        assert_eq!(style.bg, None);
+    }
+
+    #[test]
+    fn rendered_row_preserves_wide_underline_and_cursor_shapes() {
+        let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
+        emulator.feed(
+            "界\x1b[4:3;58;2;255;0;128m\u{E0B4}\x1b[0m".as_bytes(),
+        );
+        let first = emulator.line_count() - 24;
+        let row = emulator.rendered_row(first);
+        assert_eq!(row.cells.len(), 2);
+        assert_eq!((row.cells[0].col, row.cells[0].width, row.cells[0].c), (0, 2, '界'));
+        assert_eq!(
+            (row.cells[1].col, row.cells[1].width, row.cells[1].c),
+            (2, 1, '\u{E0B4}')
+        );
+        assert_eq!(row.cells[1].style.underline, UnderlineStyle::Curly);
+        assert_eq!(
+            row.cells[1].style.underline_color,
+            Some(TerminalColor::Rgb(255, 0, 128))
+        );
+
+        emulator.feed(b"\x1b[5 q");
+        assert_eq!(emulator.rendered_cursor().unwrap().shape, CursorShape::Beam);
+        emulator.feed(b"\x1b[3 q");
+        assert_eq!(
+            emulator.rendered_cursor().unwrap().shape,
+            CursorShape::Underline
+        );
+        emulator.feed(b"\x1b[2 q");
+        assert_eq!(
+            emulator.rendered_cursor().unwrap().shape,
+            CursorShape::Block
+        );
     }
 
     #[test]

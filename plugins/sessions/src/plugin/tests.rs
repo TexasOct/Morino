@@ -723,3 +723,59 @@ fn link_lost_detach_retains_content_across_reattach() {
     assert!(feature.settled());
     feature.finished();
 }
+
+#[test]
+fn locale_changed_before_attach_applies_to_session_reading() {
+    use morino_api::Backend;
+    use morino_domain::settings::locale::SupportedLocale;
+
+    use crate::controller::sync::workspace::client::tests::CommandBackend;
+
+    let rt = Builder::new_current_thread().enable_time().build().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let backend = CommandBackend::new(16);
+    let service = backend.identity();
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(7)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
+        client_directory: PathBuf::from(temp.path()),
+    };
+    let (_handle, mut feature) = build::<MockOwner>(&env, rt.handle().clone(), None);
+    let mut host = Host {
+        request: 7,
+        ..Default::default()
+    };
+    let requests = dummy_requests();
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(MockOwner {
+        key: backend.workspace.clone(),
+        service: service.clone(),
+        backend: backend.clone(),
+        requests: requests.clone(),
+    });
+    let root = PathBuf::from("/workspace");
+    let scope = ScopeAttachment {
+        request: 7,
+        incarnation: 1,
+        service: &service,
+        daemon_service: &service,
+        workspace: &backend.workspace,
+        root: &root,
+        requests: &requests,
+        owner: &owner,
+        store: None,
+        reconnecting: false,
+        hints: &(),
+        map_request_error: noop_error_map,
+    };
+
+    feature.event(WorkerEvent::LocaleChanged(SupportedLocale::ZhCn), &mut host);
+    feature.event(WorkerEvent::Connected, &mut host);
+    feature.event(WorkerEvent::ScopeAttached { scope: &scope }, &mut host);
+    assert_eq!(feature.test_reading_locale(), SupportedLocale::ZhCn);
+
+    feature.event(WorkerEvent::Shutdown, &mut host);
+    assert!(feature.settled());
+    feature.finished();
+}

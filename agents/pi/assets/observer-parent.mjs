@@ -5,6 +5,16 @@ import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 
 const PROVIDER = "pi-session-observer";
+const STATES = new Set([
+  "queued",
+  "running",
+  "complete",
+  "failed",
+  "partial",
+  "paused",
+  "stopped",
+  "rejected",
+]);
 const MAX_FRAME = 512 * 1024;
 const MAX_RETAINED = 8 * 1024 * 1024;
 const identity = (value) =>
@@ -180,7 +190,19 @@ export default function parentObserver(pi, registerChildren) {
       !identity(frame.sessionId) ||
       !Number.isSafeInteger(frame.sequence) ||
       frame.sequence < 1 ||
-      !["running", "paused"].includes(frame.state) ||
+      !STATES.has(frame.state) ||
+      (frame.startedAt !== undefined &&
+        (typeof frame.startedAt !== "number" ||
+          !Number.isFinite(frame.startedAt) ||
+          frame.startedAt < 0)) ||
+      (frame.endedAt !== undefined &&
+        (typeof frame.endedAt !== "number" ||
+          !Number.isFinite(frame.endedAt) ||
+          frame.endedAt < 0)) ||
+      (frame.turnCount !== undefined &&
+        (!Number.isSafeInteger(frame.turnCount) || frame.turnCount < 0)) ||
+      (frame.toolCount !== undefined &&
+        (!Number.isSafeInteger(frame.toolCount) || frame.toolCount < 0)) ||
       (frame.label !== undefined &&
         (typeof frame.label !== "string" || [...frame.label].length > 160)) ||
       (frame.currentTool !== undefined &&
@@ -239,6 +261,13 @@ export default function parentObserver(pi, registerChildren) {
       state: frame.state,
       label: frame.label?.trim() || `Pi · ${frame.sessionId.slice(0, 8)}`,
       currentTool: frame.currentTool,
+      startedAt: previous?.startedAt ?? frame.startedAt ?? Date.now(),
+      endedAt:
+        frame.state === "running" || frame.state === "queued"
+          ? undefined
+          : (frame.endedAt ?? previous?.endedAt),
+      turnCount: frame.turnCount ?? previous?.turnCount ?? 0,
+      toolCount: frame.toolCount ?? previous?.toolCount ?? 0,
       metadata,
       history,
       messages: frame.messages,
@@ -319,6 +348,7 @@ export default function parentObserver(pi, registerChildren) {
           const record = captures.get(capture);
           if (lease === generation && record?.connection === connection) {
             record.connected = false;
+            record.currentTool = undefined;
             changed();
           }
         });
@@ -403,12 +433,25 @@ export default function parentObserver(pi, registerChildren) {
           mode: "native-session",
           freshness: record.connected ? "live" : "disconnected",
           controls: { steer: false },
+          startedAt: record.startedAt,
           updatedAt: record.updatedAt,
-          activity: { state: `observer:${record.sequence}`, currentTool: record.currentTool },
+          ...(record.endedAt !== undefined ? { endedAt: record.endedAt } : {}),
+          activity: {
+            state: record.state,
+            currentTool:
+              record.connected &&
+              (record.state === "running" || record.state === "queued")
+                ? record.currentTool
+                : undefined,
+            ...(record.turnCount > 0 ? { turnCount: record.turnCount } : {}),
+            ...(record.toolCount > 0 ? { toolCount: record.toolCount } : {}),
+          },
           children: [],
         })),
         activeExecutions: [...captures.values()].filter(
-          (record) => record.connected && record.state === "running",
+          (record) =>
+            record.connected &&
+            (record.state === "running" || record.state === "queued"),
         ).length,
         omitted: { roots: dropped, nodes: dropped, history: 0 },
       };

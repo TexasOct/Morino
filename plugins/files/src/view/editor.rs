@@ -50,6 +50,10 @@ pub use hosts::{
 use morino_ui_core::store::{FileViewMode, ScrollOffset};
 use preview::PreviewKind;
 
+/// The resolved editor monospace font-family stack injected by the surface host.
+#[derive(Clone, Copy)]
+pub(crate) struct EditorFontFamily(pub Memo<String>);
+
 /// The retained editor of the workspace the App currently shows, if any.
 pub type Current = Rc<dyn Fn() -> Option<Editor>>;
 
@@ -397,6 +401,7 @@ fn loaded_document_surface(
         })
     });
     let file_type = style::file_type(typography::CODE);
+    let editor_font = use_context::<EditorFontFamily>().map(|f| f.0);
     let pending = signal(None::<u64>);
     if let Surface::Independent(_, retained) = surface {
         effect(move || {
@@ -951,7 +956,13 @@ fn loaded_document_surface(
                 .language(move || detected.get().map(SharedString::from))
                 .read_only(move || !row.get().editable || independent && !current())
                 .default_value(move || SharedString::from(local.get_untracked()))
-                .font_family(move || Some(SharedString::from("monospace")))
+                .font_family(move || {
+                    Some(SharedString::from(
+                        editor_font
+                            .map(|family| family.get())
+                            .unwrap_or_else(|| ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()),
+                    ))
+                })
                 .font_size(move || px(file_type().size))
                 .line_height(move || px(file_type().line_height))
                 .accessibility_label(move || {

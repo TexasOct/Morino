@@ -700,6 +700,9 @@ enum SubagentCommand {
         request: ObservationInspectRequest,
         completion: Completion,
     },
+    Unsubscribe {
+        request_id: String,
+    },
 }
 
 struct Handle {
@@ -1542,6 +1545,21 @@ impl SubagentObserver for CodexHost {
         Err(AgentCommandError::Unsupported {
             capability: Capability::SubagentControl,
         })
+    }
+
+    fn unsubscribe(&mut self, session: &SessionId, request_id: &str) {
+        let Some(handle) = self.handles.get_mut(session) else {
+            return;
+        };
+        if handle
+            .subagent_commands
+            .try_send(SubagentCommand::Unsubscribe {
+                request_id: request_id.to_owned(),
+            })
+            .is_ok()
+        {
+            handle.signal();
+        }
     }
 }
 impl Drop for CodexHost {

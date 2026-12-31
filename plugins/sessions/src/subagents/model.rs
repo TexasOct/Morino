@@ -31,6 +31,10 @@ pub struct Row {
     pub kind: SubagentNodeKind,
     pub activity: Option<SubagentActivity>,
     pub host: Option<SubagentHostStep>,
+    pub context: Option<String>,
+    pub role: Option<String>,
+    pub node_kind: Option<ObservationNodeKind>,
+    pub steer_supported: bool,
     pub updated_at: Option<f64>,
     pub depth: usize,
     pub branch: bool,
@@ -108,6 +112,10 @@ pub fn legacy_rows(
             kind: node.kind,
             activity: activity(node),
             host: node.host_step.clone(),
+            context: None,
+            role: node.host_step.as_ref().and_then(|step| step.role.clone()),
+            node_kind: None,
+            steer_supported: false,
             updated_at: match (
                 node.updated_at,
                 folded_step(node).and_then(|step| step.updated_at),
@@ -184,7 +192,12 @@ pub fn inventory_rows_with_tree(
     let advertised: HashMap<_, _> = observed
         .into_iter()
         .flat_map(|s| observed_rows(s, &HashSet::new()))
-        .filter_map(|row| Some((row.observation?.identity, row.freshness)))
+        .filter_map(|row| {
+            Some((
+                row.observation?.identity,
+                (row.freshness, row.node_kind, row.steer_supported),
+            ))
+        })
         .collect();
     // Display correspondence follows the child conversation, never the capture
     // connection: a rotated epoch must not drop a proven link and re-append the
@@ -206,7 +219,11 @@ pub fn inventory_rows_with_tree(
             continue;
         };
         match advertised.get(&identity) {
-            Some(freshness) => row.freshness = *freshness,
+            Some((freshness, node_kind, steer_supported)) => {
+                row.freshness = *freshness;
+                row.node_kind = *node_kind;
+                row.steer_supported = *steer_supported;
+            }
             // A link without a capture in the live snapshot grants no detail.
             None => row.observation = None,
         }
@@ -317,6 +334,15 @@ pub fn observation_rows(
             kind,
             activity: node.activity.clone(),
             host: node.host_step.clone(),
+            context: node.context.clone(),
+            role: node
+                .mode
+                .clone()
+                .or_else(|| node.runner.as_ref().and_then(|runner| runner.provider.clone()))
+                .or_else(|| node.host_step.as_ref().and_then(|step| step.role.clone())),
+            node_kind: Some(node.kind),
+            steer_supported: node.kind == ObservationNodeKind::Agent
+                && node.controls.as_ref().is_some_and(|controls| controls.steer),
             updated_at: node.updated_at,
             depth,
             branch: !node.children.is_empty(),
@@ -338,6 +364,38 @@ pub fn observation_rows(
         visit(root, snapshot, 0, collapsed, &mut rows, full_tree);
     }
     rows
+}
+
+/// Finds an observed node by exact capture identity first, then by `same_child`.
+pub fn find_observation_node<'a>(
+    snapshot: &'a ObservationSnapshot,
+    target: &ObservationTarget,
+) -> Option<&'a ObservationNode> {
+    fn find_exact<'a>(
+        nodes: &'a [ObservationNode],
+        target: &ObservationTarget,
+    ) -> Option<&'a ObservationNode> {
+        nodes.iter().find_map(|node| {
+            if node.identity == target.identity {
+                Some(node)
+            } else {
+                find_exact(&node.children, target)
+            }
+        })
+    }
+    fn find_child<'a>(
+        nodes: &'a [ObservationNode],
+        target: &ObservationTarget,
+    ) -> Option<&'a ObservationNode> {
+        nodes.iter().find_map(|node| {
+            if node.identity.same_child(&target.identity) {
+                Some(node)
+            } else {
+                find_child(&node.children, target)
+            }
+        })
+    }
+    find_exact(&snapshot.roots, target).or_else(|| find_child(&snapshot.roots, target))
 }
 
 /// One child conversation is one card: a producer that reconnects reports the
@@ -474,6 +532,211 @@ pub fn is_task_card(rows: &[Row], index: usize) -> bool {
                 SubagentNodeKind::Subagent | SubagentNodeKind::Step
             )
         })
+}
+
+fn is_uuid(text: &str) -> bool {
+    if text.len() != 36 {
+        return false;
+    }
+    text.bytes().enumerate().all(|(idx, byte)| match idx {
+        8 | 13 | 18 | 23 => byte == b'-',
+        _ => byte.is_ascii_hexdigit(),
+    })
+}
+
+fn is_hex_suffix(text: &str, min_hex: usize) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+        && text.bytes().filter(|byte| byte.is_ascii_hexdigit()).count() >= min_hex
+}
+
+fn parse_machine_label(raw: &str) -> Option<Option<String>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Some(None);
+    }
+    if let Some(rest) = trimmed.strip_prefix("subagent-") {
+        let parts: Vec<&str> = rest.split('-').collect();
+        if parts.len() >= 6 {
+            for split in 1..=(parts.len() - 5) {
+                let candidate_uuid = parts[split..split + 5].join("-");
+                if is_uuid(&candidate_uuid) {
+                    let role = parts[..split].join("-");
+                    if !role.is_empty() {
+                        return Some(Some(role));
+                    }
+                    return Some(None);
+                }
+            }
+        }
+        if parts.len() >= 2 {
+            for split in 1..parts.len() {
+                if is_hex_suffix(parts[split], 8) {
+                    let role = parts[..split].join("-");
+                    if !role.is_empty() {
+                        return Some(Some(role));
+                    }
+                    return Some(None);
+                }
+            }
+        }
+    }
+    if is_uuid(trimmed) {
+        return Some(None);
+    }
+    for prefix in [
+        "thread_", "thread-", "sess_", "sess-", "session_", "session-", "call_", "call-", "run_",
+        "run-", "agent_", "agent-", "child_", "child-", "task_", "task-",
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(prefix)
+            && is_hex_suffix(rest, 6)
+        {
+            return Some(None);
+        }
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "subagent" | "single" | "observed pi session"
+    ) {
+        return Some(None);
+    }
+    if let Some(rest) = lower.strip_prefix("pi · ")
+        && is_hex_suffix(rest.trim(), 6)
+    {
+        return Some(None);
+    }
+    None
+}
+
+fn humanize_role(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "native-session"
+            | "subagent"
+            | "single"
+            | "foreground"
+            | "async"
+            | "agent"
+            | "pi-subagents"
+            | "pi-session-observer"
+            | "claude"
+            | "codex"
+            | "agy"
+            | "codex-app-server"
+            | "acp-v2"
+    ) {
+        return None;
+    }
+    let words: Vec<String> = trimmed
+        .split(['-', '_', '.', ' '])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) if first.is_ascii_alphabetic() => {
+                    format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+                }
+                _ => part.to_owned(),
+            }
+        })
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        return text.to_owned();
+    }
+    let keep: String = chars[..max_chars.saturating_sub(1)].iter().collect();
+    format!("{}…", keep.trim_end())
+}
+
+fn clean_single_line(text: &str, max_chars: usize) -> Option<String> {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!collapsed.is_empty()).then(|| truncate_chars(&collapsed, max_chars))
+}
+
+fn extract_excerpt(text: &str, max_chars: usize) -> Option<String> {
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('<')
+            && trimmed.ends_with('>')
+            && !trimmed.contains(' ')
+            && trimmed.len() > 2
+        {
+            continue;
+        }
+        let stripped = trimmed
+            .trim_start_matches('#')
+            .trim_start_matches('>')
+            .trim_start();
+        let stripped = stripped
+            .strip_prefix("- ")
+            .or_else(|| stripped.strip_prefix("* "))
+            .or_else(|| stripped.strip_prefix("+ "))
+            .unwrap_or(stripped);
+        if let Some(clean) = clean_single_line(stripped, max_chars) {
+            return Some(clean);
+        }
+    }
+    None
+}
+
+/// Formats a concise, human-readable single-line title for a subagent row,
+/// replacing opaque machine identifiers (`subagent-scout-<uuid>`, raw UUIDs,
+/// generic placeholders) with role and task excerpts when available.
+pub fn display_label(row: &Row, saved_task: Option<&str>, kind_label: &str) -> String {
+    let Some(machine_role) = parse_machine_label(&row.label) else {
+        return clean_single_line(&row.label, 96).unwrap_or_else(|| kind_label.to_owned());
+    };
+    let role = machine_role
+        .as_deref()
+        .and_then(humanize_role)
+        .or_else(|| row.role.as_deref().and_then(humanize_role));
+    let excerpt = row
+        .context
+        .as_deref()
+        .and_then(|text| extract_excerpt(text, 72))
+        .or_else(|| saved_task.and_then(|text| extract_excerpt(text, 72)));
+    match (role, excerpt) {
+        (Some(role), Some(excerpt)) => {
+            if excerpt
+                .to_ascii_lowercase()
+                .starts_with(&role.to_ascii_lowercase())
+            {
+                excerpt
+            } else {
+                truncate_chars(&format!("{role}: {excerpt}"), 88)
+            }
+        }
+        (None, Some(excerpt)) => excerpt,
+        (Some(role), None) => role,
+        (None, None) => {
+            let source_id = if !row.run.is_empty() {
+                row.run.as_str()
+            } else {
+                row.child.as_deref().unwrap_or("")
+            };
+            let short_id: String = source_id.chars().take(8).collect();
+            if !short_id.is_empty() {
+                format!("{kind_label} · {short_id}")
+            } else {
+                kind_label.to_owned()
+            }
+        }
+    }
 }
 
 /// Default task cards omit structural containers; the full tree keeps every
@@ -1230,5 +1493,90 @@ mod tests {
         assert_eq!(linked.len(), 1);
         assert_eq!(linked[0].identity.node_id, "capture");
         assert_eq!(linked[0].epoch, "history:origin");
+    }
+
+    #[test]
+    fn display_label_humanizes_machine_ids_and_preserves_human_titles() {
+        let make_row = |label: &str, role: Option<&str>, context: Option<&str>, run: &str| Row {
+            key: "k".into(),
+            run: run.into(),
+            child: None,
+            label: label.into(),
+            state: SubagentState::Complete,
+            kind: SubagentNodeKind::Subagent,
+            activity: None,
+            host: None,
+            context: context.map(str::to_owned),
+            role: role.map(str::to_owned),
+            node_kind: Some(ObservationNodeKind::Agent),
+            steer_supported: false,
+            updated_at: None,
+            depth: 0,
+            branch: false,
+            observation: None,
+            freshness: None,
+            elapsed: None,
+        };
+
+        assert_eq!(
+            display_label(
+                &make_row(
+                    "subagent-scout-20a0be80-0fdf-4a8b-9f12-34567890abcd",
+                    Some("native-session"),
+                    None,
+                    "20a0be80-0fdf-4a8b-9f12-34567890abcd",
+                ),
+                None,
+                "Agent",
+            ),
+            "Scout"
+        );
+        assert_eq!(
+            display_label(
+                &make_row(
+                    "subagent-scout-20a0be80-0fdf-4a8b-9f12-34567890abcd",
+                    Some("native-session"),
+                    Some("<task>\n# Audit firmware map\nextra"),
+                    "20a0be80-0fdf-4a8b-9f12-34567890abcd",
+                ),
+                None,
+                "Agent",
+            ),
+            "Scout: Audit firmware map"
+        );
+        assert_eq!(
+            display_label(
+                &make_row(
+                    "20a0be80-0fdf-4a8b-9f12-34567890abcd",
+                    None,
+                    None,
+                    "20a0be80-0fdf-4a8b-9f12-34567890abcd",
+                ),
+                None,
+                "Agent",
+            ),
+            "Agent · 20a0be80"
+        );
+        assert_eq!(
+            display_label(
+                &make_row(
+                    "Subagent",
+                    Some("code_reviewer"),
+                    None,
+                    "run-12345678",
+                ),
+                Some("Review authentication patch"),
+                "Agent",
+            ),
+            "Code Reviewer: Review authentication patch"
+        );
+        assert_eq!(
+            display_label(
+                &make_row("Protocol\n  Researcher", None, None, "r1"),
+                None,
+                "Agent",
+            ),
+            "Protocol Researcher"
+        );
     }
 }

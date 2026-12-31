@@ -11,7 +11,7 @@ fn natural_metrics_distinguish_compact_and_roomy_fonts() {
     let mut font = TerminalFont::default();
     assert_eq!(
         font.effective_size(),
-        f64::from(morino_ui_kit::design::typography::CODE.size)
+        f64::from(morino_ui_kit::design::typography::TERMINAL.size)
     );
     font.size = Some(20.0);
     assert_eq!(font.effective_size(), 20.0);
@@ -20,112 +20,113 @@ fn natural_metrics_distinguish_compact_and_roomy_fonts() {
 }
 
 #[test]
-fn font_pitch_change_relayouts_the_retained_nsh_terminal() {
-    use nsh_core::{
-        ApproxTextEngine, Core,
-        element::{JsEvent, Root},
+fn font_pitch_change_relayouts_the_morino_terminal_grid() {
+    let mut emulator = AlacrittyEmulator::new(TerminalSize::new(40, 10), 20);
+    let initial = Metrics {
+        cell_width: 8.0,
+        line_height: 16.0,
     };
+    let pane = nsh_core::Size::new(px(320.0), px(160.0));
+    assert_eq!(initial.cells(pane), (40, 10));
+    let updated = Metrics {
+        cell_width: 8.0,
+        line_height: 20.0,
+    };
+    let (cols, rows) = updated.cells(pane);
+    assert_eq!((cols, rows), (40, 8));
+    emulator.resize(TerminalSize::new(cols as u16, rows as u16));
+    assert_eq!(emulator.screen_size(), Some(TerminalSize::new(40, 8)));
+}
 
-    thread_local! {
-        static RESIZES: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
+#[test]
+fn geometric_rows_mount_full_height_canvas_and_plain_rows_emit_none() {
+    use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root};
+
+    let mut plain_emu = AlacrittyEmulator::new(TerminalSize::new(40, 4), 20);
+    plain_emu.feed(b"hello world");
+    let plain_row = plain_emu.rendered_row(0);
+
+    let mut prompt_emu = AlacrittyEmulator::new(TerminalSize::new(40, 4), 20);
+    prompt_emu.feed(
+        "\x1b[38;2;163;174;210m░▒▓\x1b[48;2;163;174;210;38;2;9;12;12m \u{E711} \x1b[38;2;163;174;210;48;2;118;159;240m\u{E0B4}\x1b[0m".as_bytes(),
+    );
+    let prompt_row = prompt_emu.rendered_row(0);
+
+    assert!(!row::row_needs_canvas(&plain_row, None));
+    assert!(row::row_needs_canvas(&prompt_row, None));
+
     #[component]
-    fn Fixture() -> impl IntoElement {
-        let pitch = signal(Metrics {
-            cell_width: 8.0,
-            line_height: 16.0,
-        });
-        let measured = computed(move || pitch.get());
-        let inset = relayout_inset(measured);
+    fn RowHarness() -> impl IntoElement {
+        let pal = row::ResolvedPalette::new(false, [None; 269]);
+        let mut emu = AlacrittyEmulator::new(TerminalSize::new(40, 4), 20);
+        emu.feed(
+            "\x1b[38;2;163;174;210m░▒▓\x1b[48;2;163;174;210;38;2;9;12;12m x \x1b[38;2;163;174;210;48;2;118;159;240m\u{E0B4}\x1b[0m".as_bytes(),
+        );
+        let r = emu.rendered_row(0);
         view()
-            .w_full()
-            .h_full()
-            .label("resize fixture")
-            .on_press(move || pitch.update(|pitch| pitch.line_height = 20.0))
-            .child(
-                Terminal::element(TerminalProps {
-                    scrollback: Prop::new(20),
-                    font_family: Prop::new(Some("monospace".into())),
-                    font_size: Prop::new(px(13.0)),
-                    line_height: Prop::bind(move || px(pitch.get().line_height)),
-                    accessibility_label: Prop::new(None),
-                    cursor_class: Prop::new(None),
-                    cursor_style: Prop::new(Default::default()),
-                    cursor_blink: Prop::new(false),
-                    read_only: Prop::new(false),
-                    palette: Prop::new(None),
-                    send_composing: Prop::new(false),
-                })
-                .on_event(|event: &TerminalEvent| {
-                    if let TerminalEvent::Resize(cols, rows) = *event {
-                        RESIZES.with(|resizes| resizes.borrow_mut().push((cols, rows)));
-                    }
-                })
-                .flex_1()
-                .w_full()
-                .min_h(px(0.0))
-                .pt(move || px(inset.get()))
-                .mt(move || px(-inset.get())),
-            )
+            .w(px(320.0))
+            .h(px(21.0))
+            .justify_center()
+            .children(row::render_row(&r, "14px monospace", 8.4, 21.0, 14.0, 2.0, &pal, None))
     }
-    fn flush(core: &mut Core<ApproxTextEngine>) {
-        for _ in 0..5 {
-            core.run_component_tasks();
-            core.commit();
-            let mut events = Vec::new();
-            core.take_events(&mut events);
-            for event in events {
-                match event {
-                    JsEvent::Event(id, kind, payload) => {
-                        core.component_event(id, kind, &payload);
-                    }
-                    JsEvent::LayoutListener {
-                        host,
-                        id,
-                        listener,
-                        frame,
-                    } => {
-                        core.component_layout(host, id, &listener, frame);
-                    }
+
+    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(320.0), px(21.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<RowHarness>(|| ()));
+    let mut frames = Vec::new();
+    let mut canvas_nodes = Vec::new();
+    for _ in 0..3 {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::Canvas { id, .. } => canvas_nodes.push(id),
+                    MountItem::Frame { id, frame } => frames.push((id, frame)),
                     _ => {}
                 }
             }
         }
     }
-    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(320.0), px(160.0)));
-    core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<Fixture>(|| ()));
-    let root = core
-        .commit()
-        .unwrap()
-        .items
-        .into_iter()
-        .find_map(|item| match item {
-            nsh_core::MountItem::ViewProps { id, props }
-                if props.accessibility.label.as_deref() == Some("resize fixture") =>
-            {
-                Some(id)
-            }
-            _ => None,
-        })
-        .expect("fixture root");
-    flush(&mut core);
-    assert_eq!(
-        RESIZES.with(|r| r.borrow().last().map(|size| size.1)),
-        Some(10)
+    let canvas_frame = canvas_nodes.iter().find_map(|cid| {
+        frames
+            .iter()
+            .rev()
+            .find(|(id, _)| id == cid)
+            .map(|(_, frame)| *frame)
+    });
+    assert!(
+        canvas_frame.is_some_and(|f| f.origin.y.0 == 0.0 && f.size.height.0 == 21.0 && f.size.width.0 == 320.0),
+        "expected full-height canvas layer: canvas_nodes={canvas_nodes:?}, frames={frames:?}"
     );
-    assert!(core.component_event(
-        root,
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None
-    ));
-    flush(&mut core);
-    std::thread::sleep(Duration::from_millis(100));
-    flush(&mut core);
-    assert_eq!(
-        RESIZES.with(|r| r.borrow().last().map(|size| size.1)),
-        Some(8)
+}
+
+#[test]
+fn background_runs_coalesce_and_starship_powerline_bleeds_into_matching_neighbor() {
+    let pal = row::ResolvedPalette::from_theme(Theme::new(false), false, [None; 269]);
+    let mut emu = AlacrittyEmulator::new(TerminalSize::new(40, 4), 20);
+    emu.feed(
+        "\x1b[48;2;163;174;210;38;2;9;12;12m ab \x1b[38;2;163;174;210;48;2;118;159;240m\u{E0B4}\x1b[38;2;227;229;229m hi \x1b[0m".as_bytes(),
     );
+    let rendered = emu.rendered_row(0);
+    let runs = row::background_runs(&rendered.cells, &pal);
+    assert_eq!(runs, vec![(0, 4, [163, 174, 210]), (4, 9, [118, 159, 240])]);
+
+    let cap_idx = rendered
+        .cells
+        .iter()
+        .position(|c| c.c == '\u{E0B4}')
+        .expect("powerline cap");
+    let bleed = row::seam_bleed(&rendered.cells, cap_idx, [163, 174, 210], &pal);
+    assert!(bleed.left, "cap should bleed left into matching gray segment");
+    assert!(!bleed.right, "cap should not bleed right into blue segment");
+}
+
+#[test]
+fn block_cursor_contrast_inverts_against_light_and_dark_fills() {
+    assert_eq!(row::cursor_contrast_fg([255, 255, 255]), [0, 0, 0]);
+    assert_eq!(row::cursor_contrast_fg([20, 24, 32]), [255, 255, 255]);
+    assert_eq!(row::snap_x(1, 8.4, 2.0), 8.5);
+    assert_eq!(row::snap_x(0, 8.4, 2.0), 0.0);
 }
 
 #[test]

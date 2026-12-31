@@ -12,6 +12,7 @@ import {
   Spinner,
   StatusDot,
   TYPE,
+  unifiedMonoFontStack,
 } from "@morino/kit";
 import { Clipboard, colorScheme, openUrl, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
@@ -36,7 +37,7 @@ import {
   type RelayProviderKind,
 } from "@/hosts/model";
 
-const MONO_STYLE = { fontFamily: "monospace" };
+const monoStyle = () => ({ fontFamily: unifiedMonoFontStack() });
 
 function CodeDigitTile(props: {
   digit: string;
@@ -78,7 +79,7 @@ function CodeDigitTile(props: {
       >
         <Text
           class="text-[25px] leading-[30px] font-semibold text-foreground"
-          style={{ ...MONO_STYLE, fontVariant: ["tabular-nums"] }}
+          style={{ ...monoStyle(), fontVariant: ["tabular-nums"] }}
         >
           {props.digit}
         </Text>
@@ -265,7 +266,7 @@ export function PairHostDialogBody(props: {
                     class={`${TYPE.caption} font-mono ${
                       expiringSoon() ? "text-status-warning" : "text-muted-foreground"
                     }`}
-                    style={{ ...MONO_STYLE, fontVariant: ["tabular-nums"] }}
+                    style={{ ...monoStyle(), fontVariant: ["tabular-nums"] }}
                   >
                     {`${props.remainingSecs()}s`}
                   </Text>
@@ -503,7 +504,7 @@ export function PairClientDialogBody(props: {
                                   </Text>
                                   <Badge label="Ready" tone="done" />
                                 </View>
-                                <Text class={`${TYPE.caption} font-mono text-muted-foreground`} style={{ ...MONO_STYLE, numberOfLines: 1 }}>
+                                <Text class={`${TYPE.caption} font-mono text-muted-foreground`} style={{ ...monoStyle(), numberOfLines: 1 }}>
                                   {`${host().endpoints[0] ?? ""}:${host().port}`}
                                 </Text>
                               </View>
@@ -542,7 +543,7 @@ export function PairClientDialogBody(props: {
                 <Text class={`${compact() ? TYPE.mobileUi : TYPE.workspace} font-semibold text-foreground`} style={{ numberOfLines: 1 }}>
                   {activeHost()?.hostName ?? ""}
                 </Text>
-                <Text class={`${TYPE.caption} font-mono text-muted-foreground`} style={{ ...MONO_STYLE, numberOfLines: 1 }}>
+                <Text class={`${TYPE.caption} font-mono text-muted-foreground`} style={{ ...monoStyle(), numberOfLines: 1 }}>
                   {`${activeHost()?.endpoints[0] ?? ""}:${activeHost()?.port ?? 47879}`}
                 </Text>
               </View>
@@ -571,7 +572,7 @@ export function PairClientDialogBody(props: {
                   </If>
                   <Text
                     class={`${TYPE.caption} font-mono ${code().length === 6 ? "text-status-done" : "text-muted-foreground"}`}
-                    style={{ ...MONO_STYLE, fontVariant: ["tabular-nums"] }}
+                    style={{ ...monoStyle(), fontVariant: ["tabular-nums"] }}
                   >
                     {`${code().length}/6`}
                   </Text>
@@ -730,7 +731,7 @@ export function PairClientDialogBody(props: {
                 }
               }}
               class={`w-full rounded-[11px] border border-input bg-composer px-3 font-mono ${TYPE.small} text-foreground placeholder:text-muted-foreground ${compact() ? "h-11" : "h-9"}`}
-              style={{ ...MONO_STYLE, placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+              style={{ ...monoStyle(), placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
             />
             <If when={linkPreview() !== null}>
               <View class="flex-row items-center gap-1.5 pt-0.5">
@@ -776,7 +777,7 @@ export function PairClientDialogBody(props: {
                     placeholder="host.example.com:47879"
                     onChange={({ value }) => remoteAddress.set(value)}
                     class={`w-full rounded-[11px] border border-input bg-composer px-3 font-mono ${TYPE.small} text-foreground placeholder:text-muted-foreground ${compact() ? "h-11" : "h-9"}`}
-                    style={{ ...MONO_STYLE, placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
+                    style={{ ...monoStyle(), placeholderColor: token("muted-foreground"), caretColor: token("primary") }}
                   />
                 </View>
               }
@@ -941,7 +942,7 @@ export function AddTransportDialogBody(props: {
                 placeholder="mac-studio"
                 onChange={({ value }) => hostname.set(value)}
                 class={`rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-                style={MONO_STYLE}
+                style={monoStyle()}
               />
             </View>
             <View class="flex-col gap-1">
@@ -952,7 +953,7 @@ export function AddTransportDialogBody(props: {
                 placeholder="example.ts.net"
                 onChange={({ value }) => tailnet.set(value)}
                 class={`rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-                style={MONO_STYLE}
+                style={monoStyle()}
               />
             </View>
           </View>
@@ -967,7 +968,7 @@ export function AddTransportDialogBody(props: {
               placeholder="https://relay.example.com"
               onChange={({ value }) => url.set(value)}
               class={`rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-              style={MONO_STYLE}
+              style={monoStyle()}
             />
           </View>
           <View class="flex-col gap-1">
@@ -980,7 +981,7 @@ export function AddTransportDialogBody(props: {
               placeholder={t("navigator-transport-public-url-placeholder")}
               onChange={({ value }) => publicUrl.set(value)}
               class={`rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-              style={MONO_STYLE}
+              style={monoStyle()}
             />
           </View>
           <View class="flex-col gap-1">
@@ -992,7 +993,7 @@ export function AddTransportDialogBody(props: {
               placeholder={t("navigator-transport-relay-secret-placeholder")}
               onChange={({ value }) => secret.set(value)}
               class={`rounded-[10px] border border-input bg-composer px-3 font-mono text-foreground ${isCompactLayout() ? "h-11" : "h-9"}`}
-              style={MONO_STYLE}
+              style={monoStyle()}
             />
           </View>
           <View
@@ -1020,7 +1021,7 @@ export function AddTransportDialogBody(props: {
       </If>
 
       <If when={preview() !== null}>
-        <Text class={`${TYPE.caption} font-mono ${preview()?.hit ? "text-status-done" : "text-muted-foreground"}`} style={MONO_STYLE}>
+        <Text class={`${TYPE.caption} font-mono ${preview()?.hit ? "text-status-done" : "text-muted-foreground"}`} style={monoStyle()}>
           {preview()?.hit
             ? t("navigator-transport-dedup-reuse", {
                 name: preview()?.hit?.label ?? "",
@@ -1298,7 +1299,7 @@ export function UpgradeHostDialogBody(props: {
         <Text
           testID="host-upgrade-version-range"
           class={`${TYPE.caption} font-mono text-muted-foreground`}
-          style={{ ...MONO_STYLE, numberOfLines: 2 }}
+          style={{ ...monoStyle(), numberOfLines: 2 }}
         >
           {`${fmtVer(props.currentVersion)} → ${fmtVer(props.targetVersion)}`}
         </Text>
@@ -1346,7 +1347,7 @@ export function TailscaleAuthDialogBody(props: {
   return (
     <View testID="host-tailscale-auth-dialog" class="flex-col w-full gap-3">
       <View class="rounded-[12px] bg-inset/70 border border-border/50 px-3 py-2.5">
-        <Text class={`${TYPE.small} font-mono text-primary`} style={MONO_STYLE}>
+        <Text class={`${TYPE.small} font-mono text-primary`} style={monoStyle()}>
           {props.authUrl}
         </Text>
       </View>

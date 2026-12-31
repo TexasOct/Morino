@@ -167,9 +167,7 @@ impl Grid {
     }
 
     fn refocus_after_touch(&self) {
-        if let Some(api) = self.api() {
-            api.focus();
-        }
+        self.focus_sink();
     }
 }
 

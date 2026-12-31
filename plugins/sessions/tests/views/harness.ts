@@ -4,6 +4,7 @@ import { renderMockAddMenu } from "./mock-menu";
 import {
   emptyDraftSnapshot,
   emptySessionSnapshot,
+  emptySubagentSnapshot,
   emptyWorkspaceSessionsSnapshot,
   type DraftEmptySnapshotDto,
   type SessionBridgeCommand,
@@ -12,6 +13,7 @@ import {
   type SessionsBridgeAdapter,
   type SessionTranscriptDeltaDto,
   type SubagentHeaderSummaryDto,
+  type SubagentPanelSnapshotDto,
   type TranscriptRowDto,
   type VcsSummaryDto,
   type WorkspaceSessionsSnapshotDto,
@@ -30,21 +32,34 @@ export const TEST_SESSION_KEY = JSON.stringify({
   session: "session-1",
 });
 
+export const TEST_SUBAGENT_KEY = JSON.stringify({
+  session: JSON.parse(TEST_SESSION_KEY),
+  selector: {
+    kind: "child",
+    owner_session_uuid: "owner-1",
+    provider_id: "claude",
+    run_id: "run-1",
+  },
+});
+
 export interface MockSessionsController {
   adapter: SessionsBridgeAdapter;
   commands: SessionBridgeCommand[];
   copied: string[];
   hostActions: unknown[];
+  lastHostAction: () => string;
   setWorkspace(next: WorkspaceSessionsSnapshotDto): void;
   setSession(next: SessionConversationSnapshotDto): void;
   setHeader(next: VcsSummaryDto | null): void;
   setSubagents(next: SubagentHeaderSummaryDto | null): void;
+  setSubagentSnapshot(next: SubagentPanelSnapshotDto): void;
   setDraft(next: DraftEmptySnapshotDto): void;
   setImage(sectionKey: string, uri: string): void;
   setLocale(next: string): void;
   setLinkState(connected: boolean, phase: "connected" | "connecting" | "reconnecting" | "syncing" | "disconnected"): void;
   createHost(): HostContext;
   createPanelContext(): PanelRenderContext;
+  createSubagentPanelContext(subagentKeyJson?: string): PanelRenderContext;
 }
 
 const COMMON_EN: Record<string, string> = {
@@ -76,11 +91,13 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     linkedWorktree: true,
   };
   let subagents: SubagentHeaderSummaryDto | null = null;
+  let subagentPanel = emptySubagentSnapshot(TEST_SUBAGENT_KEY);
   let draft = emptyDraftSnapshot(TEST_WS_KEY);
   const images = new Map<string, string>();
   const commands: SessionBridgeCommand[] = [];
   const copied: string[] = [];
   const hostActions: unknown[] = [];
+  const lastHostAction = signal("");
   const activePanelId = signal<string>(TEST_SESSION_KEY);
 
   const bump = () => rev.update((n) => n + 1);
@@ -152,6 +169,7 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     workspaceSnapshot: () => ws,
     sessionHeader: () => header,
     sessionSubagents: () => subagents,
+    subagentSnapshot: () => subagentPanel,
     openSession: (): SessionReaderHandle => {
       let lastRows: TranscriptRowDto[] | null = null;
       let lastRev = 0;
@@ -300,6 +318,7 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     actions: {
       dispatch: async (action) => {
         hostActions.push(action);
+        lastHostAction.set(JSON.stringify(action));
         return true;
       },
       register: () => () => {},
@@ -360,11 +379,39 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     setDirty: () => {},
   });
 
+  const createSubagentPanelContext = (
+    subagentKeyJson = TEST_SUBAGENT_KEY,
+  ): PanelRenderContext => ({
+    host: createHost(),
+    instance: () => ({
+      id: `subagent:${subagentKeyJson}`,
+      resourceKey: `subagent:${subagentKeyJson}`,
+      kind: "subagent",
+      pluginId: "sessions",
+      title: subagentPanel.title || "Subagent",
+      workspaceKey: TEST_WS_KEY,
+      mountMode: "retained",
+      dirty: false,
+      status: subagentPanel.state === "running" ? "running" : "idle",
+    }),
+    dispatch: async (action) => {
+      hostActions.push(action);
+      lastHostAction.set(JSON.stringify(action));
+      return true;
+    },
+    active: () => true,
+    workspace: () => createHost().workspace.active(),
+    invoke: () => ({ ok: true, dataJson: "null", error: null }),
+    setTitle: () => {},
+    setDirty: () => {},
+  });
+
   return {
     adapter,
     commands,
     copied,
     hostActions,
+    lastHostAction: () => lastHostAction(),
     setWorkspace: (next) => {
       ws = next;
       bump();
@@ -380,6 +427,10 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     },
     setSubagents: (next) => {
       subagents = next;
+      bump();
+    },
+    setSubagentSnapshot: (next) => {
+      subagentPanel = next;
       bump();
     },
     setDraft: (next) => {
@@ -399,5 +450,6 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
     },
     createHost,
     createPanelContext,
+    createSubagentPanelContext,
   };
 }

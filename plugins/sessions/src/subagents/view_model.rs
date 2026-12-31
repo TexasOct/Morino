@@ -53,11 +53,40 @@ pub struct InspectionIntent {
     pub target: ObservationTarget,
     pub generation: u64,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SteerIntent {
+    pub scope: InspectionScope,
+    pub target: ObservationTarget,
+    pub message: String,
+    pub receipt_only: bool,
+    pub probe_request_id: Option<String>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChildSteerPhase {
+    #[default]
+    Idle,
+    Sending,
+    Queued,
+    Delivered,
+    Refused,
+    Unknown,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChildSteerView {
+    pub target: Option<ObservationTarget>,
+    pub request_id: Option<String>,
+    pub phase: ChildSteerPhase,
+    pub reason: Option<String>,
+    pub can_probe_receipt: bool,
+    pub message_preview: Option<String>,
+}
 #[derive(Clone, Default, PartialEq)]
 pub struct InspectionView {
     pub scope: Option<InspectionScope>,
     pub generation: u64,
     pub enabled: bool,
+    pub in_flight: bool,
+    pub subscribed: bool,
     pub target: Option<ObservationTarget>,
     pub status: String,
     pub error: Option<(ObservationTarget, String)>,
@@ -72,6 +101,8 @@ pub struct SubagentsView {
     pub observed: Option<Arc<ObservationSnapshot>>,
     pub connected: bool,
     pub inspection: InspectionView,
+    pub inspections: Vec<InspectionView>,
+    pub steerings: Vec<ChildSteerView>,
     pub saved: Vec<SavedEvidence>,
     pub protocol_error: Option<String>,
     pub history_error: Option<String>,
@@ -95,6 +126,8 @@ pub fn project(snapshot: &SessionSnapshot) -> SubagentsView {
         observed: observation.snapshot.clone().map(Arc::new),
         connected: observation.connected,
         inspection: Default::default(),
+        inspections: Vec::new(),
+        steerings: Vec::new(),
         saved: observation
             .saved_details
             .iter()

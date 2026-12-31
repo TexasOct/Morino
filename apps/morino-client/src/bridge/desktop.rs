@@ -223,8 +223,6 @@ impl MorinoHost {
             });
             #[cfg(not(target_os = "macos"))]
             {
-                #[cfg(any(target_os = "ios", target_os = "android"))]
-                morino_ui_kit::fonts::register_embedded_mobile_fonts();
                 set_interval(Duration::from_millis(500), move || {
                     let next = SystemEnvironmentSnapshot {
                         reduce_transparency: false,

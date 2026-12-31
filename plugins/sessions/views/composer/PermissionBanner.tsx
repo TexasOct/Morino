@@ -97,9 +97,7 @@ export function PermissionBanner(props: {
                     props.host,
                   );
                 }}
-                class={`flex-none flex-row items-center justify-center px-3 ${GLASS_CLASS.pill} ${MOTION_CLASS.button} ${pillHeight()} ${
-                  !perm().enabled ? "opacity-45" : "opacity-100"
-                }`}
+                class={`flex-none flex-row items-center justify-center px-3 ${GLASS_CLASS.pill} ${MOTION_CLASS.button} ${pillHeight()}`}
                 style={{ boxShadow: glassShadow() }}
               >
                 <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
@@ -135,7 +133,7 @@ export function PermissionBanner(props: {
                           props.host,
                         );
                       }}
-                      class={`${btnClass()} ${!perm().enabled ? "opacity-45" : "opacity-100"}`}
+                      class={btnClass()}
                       style={
                         !isAllowOnce() && !isRejectAlways()
                           ? { boxShadow: glassShadow() }

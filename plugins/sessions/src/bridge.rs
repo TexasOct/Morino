@@ -53,6 +53,7 @@ thread_local! {
     static BRIDGE_CACHE: RefCell<PlainBridgeCache> = RefCell::new(PlainBridgeCache::default());
     static TSX_READING_TOKENS: RefCell<HashMap<String, SessionKey>> = RefCell::new(HashMap::new());
     static TSX_OPEN_READERS: RefCell<HashMap<SessionKey, usize>> = RefCell::new(HashMap::new());
+    static TSX_SUBAGENT_KEYS: RefCell<HashSet<crate::window::identity::SubagentPanelKey>> = RefCell::new(HashSet::new());
     static TSX_DEMAND_DIRTY: Cell<bool> = const { Cell::new(false) };
     static BRIDGE_STATE_DIRTY: Cell<bool> = const { Cell::new(false) };
     static PENDING_COMMANDS: RefCell<VecDeque<String>> = RefCell::new(VecDeque::new());
@@ -99,8 +100,21 @@ fn ensure_active_composers(rt: &BridgeRuntime) {
 fn refresh_cache(rt: &BridgeRuntime) {
     ensure_active_composers(rt);
     let keys = active_session_keys();
-    let prev_sessions = BRIDGE_CACHE.with(|slot| std::mem::take(&mut slot.borrow_mut().sessions));
-    let next = cache::refresh_cache(rt, keys, prev_sessions);
+    let subagent_keys = TSX_SUBAGENT_KEYS.with(|set| {
+        let mut set = set.borrow_mut();
+        if set.len() > 64 {
+            set.retain(|k| keys.contains(&k.session));
+        }
+        set.clone()
+    });
+    let (prev_sessions, prev_subagents) = BRIDGE_CACHE.with(|slot| {
+        let mut cache = slot.borrow_mut();
+        (
+            std::mem::take(&mut cache.sessions),
+            std::mem::take(&mut cache.subagent_panels),
+        )
+    });
+    let next = cache::refresh_cache(rt, keys, subagent_keys, prev_sessions, prev_subagents);
     BRIDGE_CACHE.with(|slot| {
         *slot.borrow_mut() = next;
     });
@@ -148,6 +162,7 @@ pub(crate) fn clear_runtime() {
     }
     TSX_READING_TOKENS.with(|tokens| tokens.borrow_mut().clear());
     TSX_OPEN_READERS.with(|readers| readers.borrow_mut().clear());
+    TSX_SUBAGENT_KEYS.with(|set| set.borrow_mut().clear());
     TSX_DEMAND_DIRTY.with(|flag| flag.set(false));
     BRIDGE_STATE_DIRTY.with(|flag| flag.set(false));
     PENDING_COMMANDS.with(|queue| queue.borrow_mut().clear());
@@ -326,6 +341,15 @@ pub(crate) fn parse_session_key(raw: &str) -> Option<SessionKey> {
         return None;
     }
     serde_json::from_str::<SessionKey>(trimmed).ok()
+}
+
+pub(crate) fn parse_subagent_key(raw: &str) -> Option<crate::window::identity::SubagentPanelKey> {
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix("subagent:").unwrap_or(trimmed);
+    if stripped.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<crate::window::identity::SubagentPanelKey>(stripped).ok()
 }
 
 pub(crate) fn bump_subscriber() {
@@ -764,6 +788,58 @@ impl MorinoSessions {
         BRIDGE_CACHE.with(|slot| slot.borrow().subagents_by_session.get(&key).cloned())
     }
 
+    /// Projects the snapshot for one dedicated tiling subagent panel.
+    pub fn subagent_snapshot(subagent_key_json: String) -> types::SubagentPanelSnapshotDto {
+        let Some(key) = parse_subagent_key(&subagent_key_json) else {
+            return types::SubagentPanelSnapshotDto::unavailable(&subagent_key_json);
+        };
+        let added = TSX_SUBAGENT_KEYS.with(|set| set.borrow_mut().insert(key.clone()));
+        if added {
+            BRIDGE_STATE_DIRTY.with(|flag| flag.set(true));
+        }
+        if in_matching_engine() {
+            let (prev_pub, prev_memory) = BRIDGE_CACHE.with(|slot| {
+                slot.borrow()
+                    .subagent_panels
+                    .get(&key)
+                    .map(|entry| (entry.snapshot.publication, entry.steer_supported_memory))
+                    .unwrap_or((0, false))
+            });
+            if let Some((snapshot, images, steer_supported_memory)) =
+                with_runtime(|rt| projection::project_subagent_snapshot(rt, &key, prev_memory, prev_pub))
+            {
+                let mut final_snapshot = snapshot;
+                BRIDGE_CACHE.with(|slot| {
+                    let mut cache = slot.borrow_mut();
+                    let rows_changed = cache
+                        .subagent_panels
+                        .get(&key)
+                        .is_none_or(|e| e.snapshot.rows != final_snapshot.rows);
+                    if rows_changed {
+                        final_snapshot.publication = cache::next_subagent_pub();
+                    }
+                    cache.subagent_panels.insert(
+                        key.clone(),
+                        cache::CachedSubagentEntry {
+                            snapshot: final_snapshot.clone(),
+                            transcript_images: images,
+                            steer_supported_memory,
+                        },
+                    );
+                });
+                return final_snapshot;
+            }
+            return types::SubagentPanelSnapshotDto::unavailable(&subagent_key_json);
+        }
+        BRIDGE_CACHE.with(|slot| {
+            slot.borrow()
+                .subagent_panels
+                .get(&key)
+                .map(|entry| entry.snapshot.clone())
+                .unwrap_or_else(|| types::SubagentPanelSnapshotDto::unavailable(&subagent_key_json))
+        })
+    }
+
     /// Projects a full conversation snapshot for callers that do not keep a [`SessionReader`].
     pub fn session_snapshot(session_key_json: String) -> types::SessionConversationSnapshotDto {
         let Some(key) = parse_session_key(&session_key_json) else {
@@ -847,13 +923,29 @@ impl MorinoSessions {
 
     /// Returns a `data:<mime>;base64,...` URI for a transcript image section.
     pub fn image_data_uri(session_key_json: String, section_key: String) -> Option<String> {
-        let key = parse_session_key(&session_key_json)?;
+        if let Some(key) = parse_session_key(&session_key_json) {
+            if in_matching_engine() {
+                return with_runtime(|rt| projection::image_data_uri(rt, &key, &section_key))
+                    .flatten();
+            }
+            return BRIDGE_CACHE.with(|slot| {
+                let cache = slot.borrow();
+                let entry = cache.sessions.get(&key)?;
+                let (mime, bytes) = entry.transcript_images.get(&section_key)?;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                Some(format!("data:{mime};base64,{encoded}"))
+            });
+        }
+        let sub_key = parse_subagent_key(&session_key_json)?;
         if in_matching_engine() {
-            return with_runtime(|rt| projection::image_data_uri(rt, &key, &section_key)).flatten();
+            return with_runtime(|rt| {
+                projection::subagent_image_data_uri(rt, &sub_key, &section_key)
+            })
+            .flatten();
         }
         BRIDGE_CACHE.with(|slot| {
             let cache = slot.borrow();
-            let entry = cache.sessions.get(&key)?;
+            let entry = cache.subagent_panels.get(&sub_key)?;
             let (mime, bytes) = entry.transcript_images.get(&section_key)?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
             Some(format!("data:{mime};base64,{encoded}"))

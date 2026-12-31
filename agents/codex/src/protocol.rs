@@ -488,6 +488,12 @@ impl Projection {
                 if self.committed.contains(&key) {
                     return Ok(events);
                 }
+                // Async subagent activity can arrive after the parent turn has
+                // already settled; it is tracked by the subagent observer and
+                // must never fail or reopen the completed parent turn.
+                if item["type"] == "subAgentActivity" {
+                    return Ok(events);
+                }
                 // An output-only item or terminal snapshot already carries
                 // the source's result.
                 // Admit it directly as completion rather than injecting a

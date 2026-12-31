@@ -215,7 +215,6 @@ impl Candidate {
         self.owner == pending.owner
             && self.lease == pending.lease
             && self.request == pending.request
-            && self.source == pending.source
             && self.path == pending.path
             && self.session == pending.session
             && self.execution_leaf == pending.execution_leaf
@@ -456,14 +455,16 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         });
         // A refresh of the same target can use its last successful full batch while loading.
         for c in &candidates {
-            if self
+            if let Some(pending) = self
                 .state
                 .sessions
                 .child_history
                 .active
-                .iter()
-                .any(|p| c.matches(p))
+                .iter_mut()
+                .find(|p| c.matches(p))
             {
+                pending.source = c.source.clone();
+                pending.producer_error = c.producer_error.clone();
                 continue;
             }
             let batch = self

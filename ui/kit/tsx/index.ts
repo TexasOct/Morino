@@ -20,6 +20,7 @@ export {
   type AgentIconProps,
   type BadgeProps,
   type BrandLogoProps,
+  type BrandLogoTone,
   type ButtonProps,
   type ButtonSize,
   type ButtonVariant,
@@ -44,6 +45,7 @@ export {
 export { Collapsible, type CollapsibleProps } from "./Collapsible";
 export { ColorPicker, ColorSwatch, type HostColorPickerProps } from "./ColorPicker";
 export { Dialog, registerModalOcclusionHandler, useModalOcclusion } from "./Dialog";
+export { MenuGlassPrimer } from "./MenuGlassPrimer";
 export { SegmentedControl, type SegmentedControlProps, type SegmentedItem } from "./SegmentedControl";
 export { Select } from "./Select";
 export { createSheetTransition, type SheetTransition } from "./sheet";
@@ -53,6 +55,7 @@ export {
   CONTROL_SIZE,
   DESKTOP_TYPE,
   deviceSize,
+  FONTS,
   GLASS_CLASS,
   glassLiftedShadow,
   glassOverlayShadow,
@@ -82,6 +85,7 @@ export {
   TYPO,
   type AppearanceMode,
   type DeviceSize,
+  type FontTokens,
   type GlassOverlayKind,
   type MaterialHost,
   type MaterialWindowMode,

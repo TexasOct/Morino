@@ -124,6 +124,7 @@ pub struct SessionsFeature<O> {
     retained_service: Option<ServiceId>,
     retain_content: bool,
     connected: bool,
+    locale: SupportedLocale,
     locale_dirty: bool,
     activity_mode: ClientActivityMode,
     pub(super) mark_reads:
@@ -188,6 +189,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             retained_service: None,
             retain_content: false,
             connected: false,
+            locale: SupportedLocale::default(),
             locale_dirty: false,
             activity_mode: ClientActivityMode::ForegroundActive,
             mark_reads: HashMap::new(),
@@ -910,6 +912,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         self.session = sessions
             .inherit_custody(&mut self.retired_sessions, &mut self.draft_factory)
             .map_err(|error| error.to_string())?;
+        let _ = self.session.set_reading_locale(self.locale);
         self.session.attach_recovery(&backend, workspace);
         self.retired_sessions
             .retain(|owner| owner.has_permission_receipts() || owner.has_custody());
@@ -1160,6 +1163,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
     }
 
     fn on_locale_changed(&mut self, locale: SupportedLocale) {
+        self.locale = locale;
         self.inbox.mark_all_dirty();
         let mut changed = self.inbox.set_history_locale(locale);
         changed |= self.session.set_reading_locale(locale);
@@ -1216,6 +1220,11 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             }
         }
         if self.inbox.poll_inspections(
+            &mut self.session,
+            ctx.active_request,
+            self.published_service.as_ref(),
+            &self.snapshots,
+        ) | self.inbox.poll_steerings(
             &mut self.session,
             ctx.active_request,
             self.published_service.as_ref(),
@@ -1467,5 +1476,9 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
 
     pub(super) fn test_has_session(&self, key: &SessionKey) -> bool {
         self.state.sessions.iter().any(|row| &row.key == key)
+    }
+
+    pub(super) fn test_reading_locale(&self) -> SupportedLocale {
+        self.session.reading_locale()
     }
 }

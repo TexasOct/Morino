@@ -172,6 +172,19 @@ pub enum IconButtonTone {
     Danger,
 }
 
+/// Visual tone supported by the shared `BrandLogo` component.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
+pub enum BrandLogoTone {
+    /// High-contrast neutral brand mark (empty states, mobile headers).
+    #[default]
+    #[prop(rename = "brand")]
+    Brand,
+    /// Semantic chrome triad tinted to `ColorRole::IconActive` with 3-tier
+    /// alpha layering (1.0 / 0.65 / 0.38) and front-peak cutout mask, at 0.80 opacity.
+    #[prop(rename = "chrome")]
+    Chrome,
+}
+
 /// Surface role supported by the shared `Card` container.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
 pub enum CardSurface {
@@ -674,6 +687,29 @@ pub struct ShapeTokens {
     pub inline: f32,
 }
 
+/// Bundled font families, default CSS stacks, and base sizes exported from `ui/kit`.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct FontTokens {
+    /// Bundled UI Latin variable font family name (`Inter Variable`).
+    pub ui_latin: String,
+    /// Bundled UI and CJK fallback variable font family name (`Noto Sans SC`).
+    pub ui_cjk: String,
+    /// Bundled default monospace font family name (`Maple Mono NL CN`).
+    pub mono_primary: String,
+    /// Bundled 1-cell Nerd Font icon monospace family name (`Hack Nerd Font Mono`).
+    pub nerd_mono: String,
+    /// Default cross-platform CSS UI font-family stack.
+    pub ui_stack: String,
+    /// Default cross-platform CSS monospace font-family stack.
+    pub mono_stack: String,
+    /// Base UI font size in points.
+    pub ui_size: f32,
+    /// Base code and editor font size in points.
+    pub code_size: f32,
+    /// Base terminal font size in points.
+    pub terminal_size: f32,
+}
+
 /// Shared typography size/line-height table.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct TypographyTokens {
@@ -1052,6 +1088,21 @@ impl KitTokens {
         }
     }
 
+    /// Returns bundled font families, default CSS stacks, and base sizes.
+    pub fn fonts() -> FontTokens {
+        FontTokens {
+            ui_latin: crate::fonts::BUNDLED_UI_LATIN_FAMILY.to_owned(),
+            ui_cjk: crate::fonts::BUNDLED_UI_CJK_FAMILY.to_owned(),
+            mono_primary: crate::fonts::BUNDLED_MONO_FAMILY.to_owned(),
+            nerd_mono: crate::fonts::EMBEDDED_NERD_MONO_FAMILY.to_owned(),
+            ui_stack: crate::fonts::DEFAULT_UI_FONT_STACK.to_owned(),
+            mono_stack: crate::fonts::DEFAULT_MONO_FONT_STACK.to_owned(),
+            ui_size: typography::UI.size,
+            code_size: typography::CODE.size,
+            terminal_size: typography::TERMINAL.size,
+        }
+    }
+
     /// Returns typography size and line-height tokens.
     pub fn typography() -> TypographyTokens {
         TypographyTokens {
@@ -1304,6 +1355,22 @@ fn canonical_icon_key(name: &str) -> &str {
 
 const MORINO_MARK: &str = include_str!("../../../assets/icons/morino/morino-mark.svg");
 
+const MORINO_CHROME_MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <mask id="cutFront" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#FFFFFF"/>
+      <path d="M 224.00 192.12 Q 246.00 154.01 268.00 192.12 L 336.00 309.89 Q 358.00 348.00 314.00 348.00 L 178.00 348.00 Q 134.00 348.00 156.00 309.89 Z" fill="#000000"/>
+    </mask>
+  </defs>
+  <g transform="translate(256 252) scale(1.18) translate(-256 -256)">
+    <g mask="url(#cutFront)">
+      <path d="M 149.00 225.67 Q 162.00 203.15 175.00 225.67 L 213.00 291.48 Q 226.00 314.00 200.00 314.00 L 124.00 314.00 Q 98.00 314.00 111.00 291.48 Z" fill="#INK" fill-opacity="0.38"/>
+      <path d="M 313.00 213.95 Q 330.00 184.51 347.00 213.95 L 397.00 300.56 Q 414.00 330.00 380.00 330.00 L 280.00 330.00 Q 246.00 330.00 263.00 300.56 Z" fill="#INK" fill-opacity="0.65"/>
+    </g>
+    <path d="M 224.00 192.12 Q 246.00 154.01 268.00 192.12 L 336.00 309.89 Q 358.00 348.00 314.00 348.00 L 178.00 348.00 Q 134.00 348.00 156.00 309.89 Z" fill="#INK"/>
+  </g>
+</svg>"##;
+
 pub(crate) fn canonical_icon_markup(name: IconName) -> &'static str {
     let raw = <IconName as nsh_core::element::PropEnum>::js_name(&name);
     let key = canonical_icon_key(raw);
@@ -1314,6 +1381,14 @@ pub(crate) fn canonical_icon_markup(name: IconName) -> &'static str {
 
 pub(crate) fn morino_mark_svg(dark: bool) -> String {
     KitIcons::brand_mark(dark)
+}
+
+pub(crate) fn morino_chrome_mark_svg(rgb: u32) -> String {
+    let r = (rgb >> 16) & 0xff;
+    let g = (rgb >> 8) & 0xff;
+    let b = rgb & 0xff;
+    let hex = format!("#{r:02x}{g:02x}{b:02x}");
+    MORINO_CHROME_MARK.replace("#INK", &hex)
 }
 
 /// Product SVG icon registry exported from `morino-ui-kit`.
@@ -1490,6 +1565,7 @@ impl KitIcons {
 
 pub(crate) fn register(registry: &mut Registry) {
     registry
+        .assets(crate::fonts::BUNDLED_FONT_ASSETS)
         .module::<KitTokens>()
         .module::<KitMaterial>()
         .module::<KitIcons>();

@@ -1,4 +1,4 @@
-import { setUnifiedTypography, TYPO, type AppearanceMode, type ThemePresetId } from "@morino/kit";
+import { FONTS, setUnifiedTypography, TYPO, type AppearanceMode, type ThemePresetId } from "@morino/kit";
 import { effect, platform, setTheme, signal, token, type InputStyle, type TextStyle } from "nsh";
 import {
   type Accessor,
@@ -11,15 +11,36 @@ import {
 import { dispatch } from "@/host/actions";
 import { emitHostEvent } from "@/host/events";
 
+function resolveUiStack(next: Partial<PreferencesSnapshot>): string {
+  const stack = (next.uiFontStack ?? "").trim();
+  if (stack) return stack;
+  const family = (next.uiFontFamily ?? "").trim();
+  if (!family || family === "system-ui") return FONTS.uiStack;
+  return family.includes("system-ui") ? family : `${family}, ${FONTS.uiStack}`;
+}
+
+function resolveMonoStack(
+  stackField: string | undefined,
+  familyField: string | undefined,
+): string {
+  const stack = (stackField ?? "").trim();
+  if (stack) return stack;
+  const family = (familyField ?? "").trim();
+  if (!family || family.toLowerCase() === "monospace") return FONTS.monoStack;
+  return family.toLowerCase().includes("monospace") ? family : `${family}, ${FONTS.monoStack}`;
+}
+
 function syncUnifiedTypography(next: PreferencesSnapshot) {
-  const uiFontStack = (next.uiFontStack || next.uiFontFamily || "system-ui").trim() || "system-ui";
+  const uiFontStack = resolveUiStack(next);
   const uiFontScale =
     typeof next.uiFontScale === "number" && Number.isFinite(next.uiFontScale) && next.uiFontScale > 0
       ? next.uiFontScale
       : 1;
-  const rawMono = (next.fileFontFamily || next.terminalFontFamily || "monospace").trim() || "monospace";
-  const monoFontStack = rawMono.toLowerCase().includes("monospace") ? rawMono : `${rawMono}, monospace`;
-  const monoFontScale = (next.fileFontSize > 0 ? next.fileFontSize : 12) / 12;
+  const monoFontStack = resolveMonoStack(
+    next.fileFontStack || next.terminalFontStack,
+    next.fileFontFamily || next.terminalFontFamily,
+  );
+  const monoFontScale = (next.fileFontSize > 0 ? next.fileFontSize : FONTS.codeSize) / FONTS.codeSize;
   setUnifiedTypography({ uiFontStack, uiFontScale, monoFontStack, monoFontScale });
 }
 
@@ -62,19 +83,25 @@ let localeBound = false;
 let appliedThemeKey: string | null = null;
 
 export function uiFontStack(): string {
+  return resolveUiStack(getPreferences());
+}
+
+export function fileFontStack(): string {
   const prefs = getPreferences();
-  const stack = (prefs.uiFontStack ?? "").trim();
-  if (stack) return stack;
-  const family = (prefs.uiFontFamily ?? "").trim();
-  if (!family || family === "system-ui") return "system-ui";
-  return family.includes("system-ui") ? family : `${family}, system-ui`;
+  return resolveMonoStack(prefs.fileFontStack, prefs.fileFontFamily);
+}
+
+export function terminalFontStack(): string {
+  const prefs = getPreferences();
+  return resolveMonoStack(prefs.terminalFontStack, prefs.terminalFontFamily);
 }
 
 export function monoFontStack(): string {
   const prefs = getPreferences();
-  const family = (prefs.fileFontFamily || prefs.terminalFontFamily || "monospace").trim();
-  if (!family) return "monospace";
-  return family.toLowerCase().includes("monospace") ? family : `${family}, monospace`;
+  return resolveMonoStack(
+    prefs.fileFontStack || prefs.terminalFontStack,
+    prefs.fileFontFamily || prefs.terminalFontFamily,
+  );
 }
 
 export function uiFontScale(): number {
@@ -104,15 +131,18 @@ export function uiInputStyle(role: keyof typeof TYPO, extra?: InputStyle): Input
 
 export function applyRustTheme(next: PreferencesSnapshot) {
   syncUnifiedTypography(next);
-  const uiStack = (next.uiFontStack || next.uiFontFamily || "system-ui").trim() || "system-ui";
+  const uiStack = resolveUiStack(next);
+  const terminalStack = resolveMonoStack(next.terminalFontStack, next.terminalFontFamily);
+  const fileStack = resolveMonoStack(next.fileFontStack, next.fileFontFamily);
   const key = [
     next.preset,
     String(next.themeIntensity ?? 5),
     uiStack,
     String(next.uiFontScale ?? 1),
-    next.fileFontFamily,
-    String(next.fileFontSize ?? 12),
-    next.terminalFontFamily,
+    fileStack,
+    String(next.fileFontSize ?? FONTS.codeSize),
+    terminalStack,
+    String(next.terminalFontSize ?? FONTS.terminalSize),
   ].join("|");
   if (key === appliedThemeKey) return;
   const snapshot = MorinoPreferences.themeTokensWithIntensity(next.preset, next.themeIntensity ?? 5);
@@ -124,10 +154,10 @@ export function applyRustTheme(next: PreferencesSnapshot) {
   }
   const theme: Record<string, string> = {
     "font-ui": uiStack,
-    "font-file": next.fileFontFamily,
-    "font-terminal": next.terminalFontFamily,
+    "font-file": fileStack,
+    "font-terminal": terminalStack,
     "font-sans": uiStack,
-    "font-mono": next.terminalFontFamily || next.fileFontFamily,
+    "font-mono": terminalStack,
   };
   setTheme({ cssVars: { theme, light, dark } });
   appliedThemeKey = key;

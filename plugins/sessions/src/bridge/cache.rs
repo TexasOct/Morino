@@ -12,9 +12,15 @@ use std::{
 use morino_api::{SessionKey, WorkspaceKey};
 
 use super::{BridgeRuntime, projection, types};
+use crate::window::identity::SubagentPanelKey;
 
 static NEXT_META_REV: AtomicU64 = AtomicU64::new(1);
 static NEXT_TRANSCRIPT_REV: AtomicU64 = AtomicU64::new(1);
+static NEXT_SUBAGENT_PUB: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn next_subagent_pub() -> u64 {
+    NEXT_SUBAGENT_PUB.fetch_add(1, Ordering::Relaxed)
+}
 
 pub(super) fn next_meta_rev() -> u64 {
     NEXT_META_REV.fetch_add(1, Ordering::Relaxed)
@@ -37,6 +43,12 @@ pub(super) struct CachedSessionEntry {
     pub(super) composer_attachment_images: HashMap<String, (String, Arc<str>)>,
 }
 
+pub(super) struct CachedSubagentEntry {
+    pub(super) snapshot: types::SubagentPanelSnapshotDto,
+    pub(super) transcript_images: HashMap<String, (String, Arc<[u8]>)>,
+    pub(super) steer_supported_memory: bool,
+}
+
 /// Plain non-signal typed DTO cache read by synchronous `#[module]` / `#[class]`
 /// calls that execute on the engine thread outside the reactive runtime.
 #[derive(Default)]
@@ -48,6 +60,7 @@ pub(super) struct PlainBridgeCache {
     pub(super) workspace: types::WorkspaceSessionsSnapshotDto,
     pub(super) vcs_by_workspace: HashMap<WorkspaceKey, types::VcsSummaryDto>,
     pub(super) subagents_by_session: HashMap<SessionKey, types::SubagentHeaderSummaryDto>,
+    pub(super) subagent_panels: HashMap<SubagentPanelKey, CachedSubagentEntry>,
     pub(super) sessions: HashMap<SessionKey, CachedSessionEntry>,
     pub(super) default_draft: types::DraftEmptySnapshotDto,
 }
@@ -55,7 +68,9 @@ pub(super) struct PlainBridgeCache {
 pub(super) fn refresh_cache(
     rt: &BridgeRuntime,
     keys: HashSet<SessionKey>,
+    subagent_keys: HashSet<SubagentPanelKey>,
     mut prev_sessions: HashMap<SessionKey, CachedSessionEntry>,
+    mut prev_subagents: HashMap<SubagentPanelKey, CachedSubagentEntry>,
 ) -> PlainBridgeCache {
     let workspace = projection::project_workspace_snapshot(rt);
     let connected = workspace.connected;
@@ -168,9 +183,32 @@ pub(super) fn refresh_cache(
                 .collect()
         });
     for (row_key, view) in row_subagents {
-        if let Some(summary) = projection::project_subagents_summary(rt, &view) {
+        if let Some(summary) = projection::project_subagents_summary(rt, &row_key, &view) {
             subagents_by_session.insert(row_key, summary);
         }
+    }
+
+    let mut subagent_panels = HashMap::with_capacity(subagent_keys.len());
+    for sub_key in subagent_keys {
+        let prev = prev_subagents.remove(&sub_key);
+        let prev_pub = prev.as_ref().map_or(0, |e| e.snapshot.publication);
+        let prev_memory = prev.as_ref().is_some_and(|e| e.steer_supported_memory);
+        let (mut snapshot, images, steer_supported_memory) =
+            projection::project_subagent_snapshot(rt, &sub_key, prev_memory, prev_pub);
+        let rows_changed = prev
+            .as_ref()
+            .is_none_or(|e| e.snapshot.rows != snapshot.rows);
+        if rows_changed {
+            snapshot.publication = next_subagent_pub();
+        }
+        subagent_panels.insert(
+            sub_key,
+            CachedSubagentEntry {
+                snapshot,
+                transcript_images: images,
+                steer_supported_memory,
+            },
+        );
     }
 
     let default_draft = projection::project_draft_snapshot(rt, None);
@@ -183,6 +221,7 @@ pub(super) fn refresh_cache(
         workspace,
         vcs_by_workspace,
         subagents_by_session,
+        subagent_panels,
         sessions,
         default_draft,
     }

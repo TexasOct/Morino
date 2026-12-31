@@ -6,10 +6,14 @@ use morino_api::{
     SessionKey,
     commands::{ExtensionAnswer, PromptMode, QueueItemAction},
 };
-use morino_domain::session::{DraftMode, permission::PermissionDecision};
+use morino_domain::session::{
+    DraftMode,
+    permission::PermissionDecision,
+    subagents::observation::MAX_STEER_TEXT_BYTES,
+};
 use morino_ui_surface::plugin::HostCommand;
 
-use super::{BridgeRuntime, parse_session_key, types::*};
+use super::{BridgeRuntime, parse_session_key, parse_subagent_key, projection, types::*};
 use crate::{
     composer::protocol::{AttachmentPaste, CompletionEvent, EditorEvent, EditorMeasure},
     controller::{
@@ -17,7 +21,8 @@ use crate::{
     },
     message::navigation::Navigation,
     reading::history::{HistoryDemand, HistoryTrigger},
-    window::{ComposerHostContext, HostModel},
+    subagents::view_model::{InspectionIntent, InspectionScope, SteerIntent},
+    window::{ComposerHostContext, HostModel, identity},
 };
 
 pub(crate) fn ensure_composer_for_session(rt: &BridgeRuntime, key: &SessionKey) {
@@ -801,6 +806,174 @@ pub(crate) fn dispatch(rt: &BridgeRuntime, raw: &str) -> ActionResultDto {
         SessionBridgeCommand::ClearRenameStatus => {
             rt.binding.naming.clear_status();
             Ok(())
+        }
+        SessionBridgeCommand::InspectSubagent { subagent_key_json } => {
+            let Some(panel_key) = parse_subagent_key(&subagent_key_json) else {
+                return ActionResultDto::err("Invalid subagent key");
+            };
+            let Some(handle) = &rt.binding.handle else {
+                return ActionResultDto::err("Sessions worker unavailable");
+            };
+            let scope = rt.binding.scope.get_untracked();
+            let Some(service) = scope.service else {
+                return ActionResultDto::err("Host disconnected");
+            };
+            let prepared = rt.binding.window.store.with_untracked(|store| {
+                let row = store.row(&panel_key.session)?;
+                let generation = row.generation.filter(|g| *g != 0)?;
+                let incarnation = row.incarnation.filter(|i| *i != 0)?;
+                let rows = projection::subagent_rows_for_view(&row.subagents);
+                let child = identity::match_subagent_row(&rows, &panel_key.selector)?;
+                let target = child.observation.clone()?;
+                let insp_gen = projection::find_matching_inspection(&row.subagents, &target)
+                    .map_or(0, |insp| insp.generation);
+                Some((
+                    InspectionScope {
+                        connection: scope.request,
+                        lease: morino_api::identity::RuntimeLease {
+                            service: service.clone(),
+                            session: row.key.clone(),
+                            generation,
+                        },
+                        incarnation,
+                    },
+                    target,
+                    insp_gen,
+                ))
+            });
+            let Some((insp_scope, target, generation)) = prepared else {
+                return ActionResultDto::err("Subagent target is unavailable");
+            };
+            handle.mailbox().inspect_child(
+                scope.request,
+                InspectionIntent {
+                    scope: insp_scope,
+                    target,
+                    generation,
+                },
+            )
+        }
+        SessionBridgeCommand::UninspectSubagent { subagent_key_json } => {
+            let Some(panel_key) = parse_subagent_key(&subagent_key_json) else {
+                return ActionResultDto::err("Invalid subagent key");
+            };
+            let Some(handle) = &rt.binding.handle else {
+                return ActionResultDto::err("Sessions worker unavailable");
+            };
+            let scope = rt.binding.scope.get_untracked();
+            handle
+                .mailbox()
+                .uninspect_child(scope.request, panel_key.session, panel_key.selector)
+        }
+        SessionBridgeCommand::SteerSubagent {
+            subagent_key_json,
+            message,
+        } => {
+            let Some(panel_key) = parse_subagent_key(&subagent_key_json) else {
+                return ActionResultDto::err("Invalid subagent key");
+            };
+            if message.trim().is_empty() {
+                return ActionResultDto::err("Steer message cannot be empty");
+            }
+            if message.len() > MAX_STEER_TEXT_BYTES {
+                return ActionResultDto::err(format!(
+                    "Steer message exceeds the {MAX_STEER_TEXT_BYTES}-byte limit"
+                ));
+            }
+            let Some(handle) = &rt.binding.handle else {
+                return ActionResultDto::err("Sessions worker unavailable");
+            };
+            let scope = rt.binding.scope.get_untracked();
+            let Some(service) = scope.service else {
+                return ActionResultDto::err("Host disconnected");
+            };
+            let prepared = rt.binding.window.store.with_untracked(|store| {
+                let row = store.row(&panel_key.session)?;
+                let generation = row.generation.filter(|g| *g != 0)?;
+                let incarnation = row.incarnation.filter(|i| *i != 0)?;
+                let rows = projection::subagent_rows_for_view(&row.subagents);
+                let child = identity::match_subagent_row(&rows, &panel_key.selector)?;
+                if !child.steer_supported {
+                    return None;
+                }
+                let target = child.observation.clone()?;
+                Some((
+                    InspectionScope {
+                        connection: scope.request,
+                        lease: morino_api::identity::RuntimeLease {
+                            service: service.clone(),
+                            session: row.key.clone(),
+                            generation,
+                        },
+                        incarnation,
+                    },
+                    target,
+                ))
+            });
+            let Some((steer_scope, target)) = prepared else {
+                return ActionResultDto::err("Subagent steering is unavailable");
+            };
+            handle.mailbox().steer_child(
+                scope.request,
+                SteerIntent {
+                    scope: steer_scope,
+                    target,
+                    message,
+                    receipt_only: false,
+                    probe_request_id: None,
+                },
+            )
+        }
+        SessionBridgeCommand::ProbeSubagentSteerReceipt {
+            subagent_key_json,
+            request_id,
+        } => {
+            let Some(panel_key) = parse_subagent_key(&subagent_key_json) else {
+                return ActionResultDto::err("Invalid subagent key");
+            };
+            if request_id.trim().is_empty() {
+                return ActionResultDto::err("Missing steer request ID");
+            }
+            let Some(handle) = &rt.binding.handle else {
+                return ActionResultDto::err("Sessions worker unavailable");
+            };
+            let scope = rt.binding.scope.get_untracked();
+            let Some(service) = scope.service else {
+                return ActionResultDto::err("Host disconnected");
+            };
+            let prepared = rt.binding.window.store.with_untracked(|store| {
+                let row = store.row(&panel_key.session)?;
+                let generation = row.generation.filter(|g| *g != 0)?;
+                let incarnation = row.incarnation.filter(|i| *i != 0)?;
+                let rows = projection::subagent_rows_for_view(&row.subagents);
+                let child = identity::match_subagent_row(&rows, &panel_key.selector)?;
+                let target = child.observation.clone()?;
+                Some((
+                    InspectionScope {
+                        connection: scope.request,
+                        lease: morino_api::identity::RuntimeLease {
+                            service: service.clone(),
+                            session: row.key.clone(),
+                            generation,
+                        },
+                        incarnation,
+                    },
+                    target,
+                ))
+            });
+            let Some((steer_scope, target)) = prepared else {
+                return ActionResultDto::err("Subagent target is unavailable");
+            };
+            handle.mailbox().steer_child(
+                scope.request,
+                SteerIntent {
+                    scope: steer_scope,
+                    target,
+                    message: String::new(),
+                    receipt_only: true,
+                    probe_request_id: Some(request_id),
+                },
+            )
         }
     };
     super::bump_subscriber();

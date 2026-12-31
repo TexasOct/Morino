@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "fonts": [
+    {
+      "file": "InterVariable.woff2",
+      "family": "Inter Variable",
+      "size": 352240,
+      "sha256": "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3",
+      "url": "https://raw.githubusercontent.com/rsms/inter/v4.1/docs/font-files/InterVariable.woff2"
+    },
+    {
+      "file": "NotoSansSC-VF.ttf",
+      "family": "Noto Sans SC",
+      "size": 17773132,
+      "sha256": "d68bafcb48a2707749396aa12bbbd833cb70401f3a9a689fd2902c7e0d295964",
+      "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf"
+    },
+    {
+      "file": "MapleMonoNL-CN-Regular.ttf",
+      "family": "Maple Mono NL CN",
+      "size": 18569536,
+      "sha256": "bb49cab8933a24b3727ca41434bf2dff923dd45e87ffcccc7c35a83c3580c2ec",
+      "url": "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMonoNL-CN.zip",
+      "zip_entry": "MapleMonoNL-CN-Regular.ttf"
+    },
+    {
+      "file": "MapleMonoNL-CN-Bold.ttf",
+      "family": "Maple Mono NL CN",
+      "size": 18523152,
+      "sha256": "6944c8e4621837f4f288fd7413bcbcb3c177f4145af8a3948ec03732e466544a",
+      "url": "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMonoNL-CN.zip",
+      "zip_entry": "MapleMonoNL-CN-Bold.ttf"
+    },
+    {
+      "file": "HackNerdFontMono-Regular.ttf",
+      "family": "Hack Nerd Font Mono",
+      "size": 2778948,
+      "sha256": "e5aeb58577a8acf2b42083e4a07ce48bd53116fdd868636403cadb5b547351be",
+      "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/Hack.zip",
+      "zip_entry": "HackNerdFontMono-Regular.ttf"
+    },
+    {
+      "file": "HackNerdFontMono-Bold.ttf",
+      "family": "Hack Nerd Font Mono",
+      "size": 2787176,
+      "sha256": "7c2c76c26ff80fb546798b204ae519335573417c969eb3142d202298722d3832",
+      "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/Hack.zip",
+      "zip_entry": "HackNerdFontMono-Bold.ttf"
+    }
+  ]
+}

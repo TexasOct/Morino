@@ -45,6 +45,7 @@ pub enum ReadingStatus {
 pub struct ChildReading {
     pub rows: Arc<Vec<TranscriptRow>>,
     pub status: ReadingStatus,
+    pub unavailable_gap: Option<ChildReadingGap>,
     /// The previous correlated reading carried across an explicit refresh; the
     /// current request has not adopted its own reply yet.
     pub last_good: bool,
@@ -165,6 +166,7 @@ impl Reader {
             Some(gap) => ChildReading {
                 rows: Arc::new(Vec::new()),
                 status: ReadingStatus::Unavailable(unavailable(gap)),
+                unavailable_gap: Some(gap.clone()),
                 last_good: false,
             },
             None => {
@@ -220,6 +222,7 @@ impl Reader {
                 ChildReading {
                     rows,
                     status,
+                    unavailable_gap: None,
                     last_good: false,
                 }
             }
@@ -285,7 +288,9 @@ fn unavailable(gap: &ChildReadingGap) -> String {
 fn live_messages(child: &str, tail: &[ObservationStreamMessage]) -> Vec<LiveMessage> {
     tail.iter()
         .filter_map(|projection| {
-            let message = projection.normalized.as_ref()?.message.clone();
+            let message = crate::subagents::stream::resolve_stream_evidence(projection)
+                .message
+                .clone();
             let key = serde_json::to_string(&(
                 child,
                 projection.message_key.as_ref().unwrap_or(&projection.key),
@@ -733,5 +738,258 @@ mod tests {
         );
         // Replaying execution can refresh local timing, so the row-change verdict,
         // not an equal text/revision shortcut, remains the cache invalidation owner.
+    }
+
+    #[test]
+    fn wire_roundtripped_stream_without_normalized_projects_text_thinking_and_tools() {
+        use morino_domain::session::{
+            activity::ActivityState,
+            subagents::{
+                InspectionMessageKind,
+                observation::{ObservationStream, ObservationStreamPhase},
+            },
+        };
+        use morino_wire::conversation::subagents::WireObservationInspection;
+
+        let mut input = inspection(1);
+        input.history = None;
+        input.reply.history = None;
+        input.reply.stream = Some(ObservationStream {
+            attempt: "att-1".into(),
+            sequence: 2,
+            session_id: "child".into(),
+            committed_through: None,
+            task_entry_id: None,
+            task_message_key: None,
+            metadata: None,
+            content_loss: None,
+            messages: vec![
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some("thought:1".into()),
+                    block_offset: Some(0),
+                    tool_call_id: None,
+                    content: Some(vec![json!({"type": "thinking", "thinking": "checking state"})]),
+                    key: "thought:1".into(),
+                    role: "assistant".into(),
+                    kind: InspectionMessageKind::Text,
+                    text: "checking state".into(),
+                    name: None,
+                    is_error: false,
+                    phase: ObservationStreamPhase::Streaming,
+                    canonical_id: None,
+                },
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some("tool:t1".into()),
+                    block_offset: Some(0),
+                    tool_call_id: Some("t1".into()),
+                    content: None,
+                    key: "tool:t1".into(),
+                    role: "assistant".into(),
+                    kind: InspectionMessageKind::ToolCall,
+                    text: "{\"path\":\"README.md\"}".into(),
+                    name: Some("read".into()),
+                    is_error: false,
+                    phase: ObservationStreamPhase::Streaming,
+                    canonical_id: None,
+                },
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some("tool-res:t1".into()),
+                    block_offset: Some(0),
+                    tool_call_id: Some("t1".into()),
+                    content: None,
+                    key: "tool-res:t1".into(),
+                    role: "toolResult".into(),
+                    kind: InspectionMessageKind::ToolResult,
+                    text: "ok body".into(),
+                    name: Some("read".into()),
+                    is_error: false,
+                    phase: ObservationStreamPhase::Complete,
+                    canonical_id: None,
+                },
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some("agent:1".into()),
+                    block_offset: Some(0),
+                    tool_call_id: None,
+                    content: None,
+                    key: "agent:1".into(),
+                    role: "assistant".into(),
+                    kind: InspectionMessageKind::Text,
+                    text: "Final streamed answer".into(),
+                    name: None,
+                    is_error: false,
+                    phase: ObservationStreamPhase::Complete,
+                    canonical_id: None,
+                },
+            ],
+        });
+
+        let wire = WireObservationInspection::from(&input);
+        let roundtripped: ObservationInspection = wire.into();
+        assert!(
+            roundtripped
+                .reply
+                .stream
+                .as_ref()
+                .unwrap()
+                .messages
+                .iter()
+                .all(|m| m.normalized.is_none()),
+            "wire roundtrip strips normalized"
+        );
+
+        let mut reader = Reader::default();
+        assert!(reader.adopt(&roundtripped));
+        let reading = reader.reading().unwrap();
+        assert!(matches!(reading.status, ReadingStatus::LiveOnly { .. }));
+        let all_sections: Vec<_> = reading
+            .rows
+            .iter()
+            .flat_map(|row| std::iter::once(row).chain(row.children.iter()))
+            .flat_map(|row| &row.sections)
+            .map(|section| section.text.as_ref())
+            .collect();
+        assert!(all_sections.contains(&"checking state"));
+        assert!(all_sections.contains(&"ok body"));
+        assert!(all_sections.contains(&"Final streamed answer"));
+        assert!(
+            reading
+                .rows
+                .iter()
+                .flat_map(|row| std::iter::once(row).chain(row.children.iter()))
+                .any(|row| row.activity_state == Some(ActivityState::Succeeded))
+        );
+    }
+
+    #[test]
+    fn codex_wire_roundtripped_reasoning_and_command_stream_projects_rows() {
+        use morino_domain::session::{
+            activity::ActivityState,
+            subagents::{
+                InspectionMessageKind,
+                observation::{ObservationStream, ObservationStreamPhase},
+            },
+        };
+        use morino_wire::conversation::subagents::WireObservationInspection;
+
+        let mut input = inspection(1);
+        input.reply.target.identity.provider_id = "codex".into();
+        input.history = None;
+        input.reply.history = None;
+        input.reply.stream = Some(ObservationStream {
+            attempt: "child-codex".into(),
+            sequence: 3,
+            session_id: "child-codex".into(),
+            committed_through: None,
+            task_entry_id: None,
+            task_message_key: None,
+            metadata: None,
+            content_loss: None,
+            messages: vec![
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some("reason:r1".into()),
+                    block_offset: Some(0),
+                    tool_call_id: None,
+                    content: Some(vec![json!({"type": "thinking", "thinking": "Inspecting layout"})]),
+                    key: "reason:r1".into(),
+                    role: "assistant".into(),
+                    kind: InspectionMessageKind::Text,
+                    text: "Inspecting layout".into(),
+                    name: None,
+                    is_error: false,
+                    phase: ObservationStreamPhase::Complete,
+                    canonical_id: None,
+                },
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some("cmd:c1".into()),
+                    block_offset: Some(0),
+                    tool_call_id: Some("c1".into()),
+                    content: None,
+                    key: "cmd:c1".into(),
+                    role: "assistant".into(),
+                    kind: InspectionMessageKind::ToolCall,
+                    text: r#"{"command":"ls -la"}"#.into(),
+                    name: Some("shell".into()),
+                    is_error: false,
+                    phase: ObservationStreamPhase::Complete,
+                    canonical_id: None,
+                },
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some("cmd-out:c1".into()),
+                    block_offset: Some(0),
+                    tool_call_id: Some("c1".into()),
+                    content: None,
+                    key: "cmd-out:c1".into(),
+                    role: "toolResult".into(),
+                    kind: InspectionMessageKind::ToolResult,
+                    text: "Cargo.toml\n".into(),
+                    name: Some("shell".into()),
+                    is_error: false,
+                    phase: ObservationStreamPhase::Complete,
+                    canonical_id: None,
+                },
+                ObservationStreamMessage {
+                    normalized: None,
+                    raw_message: None,
+                    tool_event: None,
+                    message_key: Some("agent:a1".into()),
+                    block_offset: Some(0),
+                    tool_call_id: None,
+                    content: None,
+                    key: "agent:a1".into(),
+                    role: "assistant".into(),
+                    kind: InspectionMessageKind::Text,
+                    text: "Summary ready".into(),
+                    name: None,
+                    is_error: false,
+                    phase: ObservationStreamPhase::Complete,
+                    canonical_id: None,
+                },
+            ],
+        });
+
+        let roundtripped: ObservationInspection = WireObservationInspection::from(&input).into();
+        let mut reader = Reader::default();
+        assert!(reader.adopt(&roundtripped));
+        let reading = reader.reading().unwrap();
+        assert!(matches!(reading.status, ReadingStatus::LiveOnly { tail: 4 }));
+        let all_rows: Vec<_> = reading
+            .rows
+            .iter()
+            .flat_map(|row| std::iter::once(row).chain(row.children.iter()))
+            .collect();
+        let all_sections: Vec<_> = all_rows
+            .iter()
+            .flat_map(|row| &row.sections)
+            .map(|section| section.text.as_ref())
+            .collect();
+        assert!(all_sections.contains(&"Inspecting layout"));
+        assert!(all_sections.contains(&"Cargo.toml\n"));
+        assert!(all_sections.contains(&"Summary ready"));
+        assert!(
+            all_rows
+                .iter()
+                .any(|row| row.activity_state == Some(ActivityState::Succeeded))
+        );
     }
 }

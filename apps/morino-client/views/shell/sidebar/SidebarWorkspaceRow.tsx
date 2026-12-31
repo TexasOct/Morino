@@ -1,4 +1,4 @@
-import { ActionSheet, createSheetTransition, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, ICON_SIZE, ListRow, menuPopupClass, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
+import { ActionSheet, createSheetTransition, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, ICON_SIZE, ListRow, MenuGlassPrimer, menuPopupClass, MOTION, MOTION_CLASS, StatusDot, TYPE, type IconName, type StatusTone } from "@morino/kit";
 import { computed, effect, reduceMotion, signal, Text, token, View, type ViewRef } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { MorinoRuntime, type WorkspaceSummary } from "morino-client/native";
@@ -326,6 +326,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
+              <MenuGlassPrimer />
               <WorkspaceRowMenuItems ws={ws} />
             </ContextMenu>
           </If>
@@ -374,6 +375,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
+              <MenuGlassPrimer />
               <WorkspaceRowMenuItems ws={ws} />
             </Menu>
           </If>

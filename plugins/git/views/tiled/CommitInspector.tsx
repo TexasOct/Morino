@@ -1,4 +1,4 @@
-import { Button, Card, Icon, Spinner, TYPE } from "@morino/kit";
+import { Button, Card, Icon, Spinner, TYPE, unifiedMonoFontStack } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { batch, Scroll, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
@@ -247,7 +247,7 @@ export function CommitInspector(props: CommitInspectorProps) {
               </Text>
               <Text
                 class={`${TYPE.caption} text-muted-foreground`}
-                style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
+                style={{ fontFamily: unifiedMonoFontStack(), fontVariant: ["tabular-nums"] }}
               >
                 {changes()!.shortOid}
               </Text>
@@ -306,7 +306,7 @@ export function CommitInspector(props: CommitInspectorProps) {
                     >
                       <Text
                         class={`${TYPE.caption} text-primary`}
-                        style={{ fontFamily: "monospace", fontVariant: ["tabular-nums"] }}
+                        style={{ fontFamily: unifiedMonoFontStack(), fontVariant: ["tabular-nums"] }}
                       >
                         {parent().commit.oid.slice(0, 8)}
                       </Text>

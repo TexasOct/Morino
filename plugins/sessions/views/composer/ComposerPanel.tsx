@@ -205,19 +205,9 @@ export function ComposerPanel(props: {
       .catch(() => {});
   };
 
-  const showStop = () => {
-    const c = props.composer();
-    if (!c || !c.stopVisible) return false;
-    if (isTouchCompact()) return c.sendDisabled && !c.sendPending;
-    return true;
-  };
+  const showStop = () => Boolean(props.composer()?.stopVisible);
 
-  const showSend = () => {
-    const c = props.composer();
-    if (!c) return false;
-    if (isTouchCompact()) return !(c.stopVisible && c.sendDisabled && !c.sendPending);
-    return true;
-  };
+  const showSend = () => Boolean(props.composer());
 
   const hasShelf = () => {
     const c = props.composer();
@@ -333,7 +323,7 @@ export function ComposerPanel(props: {
               <View
                 class={`items-center justify-center ${GLASS_CLASS.pill} ${
                   isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
-                } ${props.composer()!.attachDisabled ? "opacity-45" : "opacity-100"}`}
+                }`}
                 style={{ boxShadow: glassShadow() }}
               >
                 <Icon
@@ -381,7 +371,7 @@ export function ComposerPanel(props: {
                   <View
                     class={`items-center justify-center ${GLASS_CLASS.pill} ${
                       isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
-                    } ${props.composer()!.stopDisabled || props.composer()!.stopUnavailable ? "opacity-45" : "opacity-100"}`}
+                    }`}
                     style={{ boxShadow: glassShadow() }}
                   >
                     <View
@@ -419,19 +409,10 @@ export function ComposerPanel(props: {
                   }`}
                 >
                   <View
-                    class={`items-center justify-center ${
+                    class={`items-center justify-center rounded-full bg-primary ${
                       isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
-                    } ${
-                      props.composer()!.sendDisabled && !props.composer()!.sendPending
-                        ? GLASS_CLASS.pill
-                        : "rounded-full bg-primary"
                     }`}
-                    style={{
-                      boxShadow:
-                        props.composer()!.sendDisabled && !props.composer()!.sendPending
-                          ? glassShadow()
-                          : glassLiftedShadow(),
-                    }}
+                    style={{ boxShadow: glassLiftedShadow() }}
                   >
                     <If
                       when={props.composer()!.sendPending}
@@ -439,11 +420,7 @@ export function ComposerPanel(props: {
                         <Icon
                           name="arrow-up"
                           size={isTouchCompact() ? 18 : 16}
-                          tintColor={token(
-                            props.composer()!.sendDisabled
-                              ? "icon"
-                              : "primary-foreground",
-                          )}
+                          tintColor={token("primary-foreground")}
                         />
                       }
                     >

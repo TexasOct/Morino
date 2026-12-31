@@ -52,4 +52,8 @@ pub trait SubagentObserver: Send {
         session: &SessionId,
         request: ObservationSteerRequest,
     ) -> Result<Receipt, AgentCommandError>;
+    /// Releases any live-push subscription associated with a previously dispatched
+    /// `inspect` request ID. Best-effort; adapters without push subscriptions keep
+    /// the default no-op.
+    fn unsubscribe(&mut self, _session: &SessionId, _request_id: &str) {}
 }

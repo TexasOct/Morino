@@ -1,7 +1,7 @@
 import { TYPE } from "@morino/kit";
 import type { JSX } from "nsh";
 import type { PanelInstance, PanelRenderContext, TabMenuEntry } from "@morino/sdk";
-import { glassOverlayStyle, glassPopupMacos, Icon, LAYOUT, MENU_CLASS, menuPopupClass, MOTION_CLASS, StatusDot, type IconName, type StatusTone } from "@morino/kit";
+import { glassOverlayStyle, glassPopupMacos, Icon, LAYOUT, MENU_CLASS, MenuGlassPrimer, menuPopupClass, MOTION_CLASS, StatusDot, type IconName, type StatusTone } from "@morino/kit";
 import { computed, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { CorePanelHeaderBadge, CorePanelHeaderLeading, CorePanelInlineEditor, CorePanelLeading } from "morino-client/native";
@@ -112,7 +112,7 @@ export function PaneHeader(props: {
           }`}
           style={{ opacity: paneCount() > 1 && !props.ctx.active() ? 0.68 : 1 }}
         >
-        <View class={compact() ? "flex-1 flex-row items-center gap-1 min-w-0" : "flex-row items-center gap-1 min-w-0 flex-none"}>
+        <View class={compact() ? "flex-1 flex-row items-center gap-1 min-w-0" : "flex-row items-center gap-1 min-w-0 shrink"}>
           <If
             when={inlineEditorActive()}
             else={
@@ -127,7 +127,7 @@ export function PaneHeader(props: {
                 class={`flex-row items-center overflow-hidden rounded-full ${MOTION_CLASS.row} ${
                   compact()
                     ? "h-[34px] flex-1 min-w-0 max-w-full px-0 gap-1.5"
-                    : "h-[30px] min-w-[120px] max-w-[290px] px-2.5 gap-1"
+                    : "h-[30px] min-w-[80px] shrink max-w-[290px] px-2.5 gap-1"
                 } ${!props.ctx.active() && tabHovered() ? "bg-foreground/5" : ""}`}
                 onMouseEnter={() => tabHovered.set(true)}
                 onMouseLeave={() => tabHovered.set(false)}
@@ -181,6 +181,7 @@ export function PaneHeader(props: {
             popupStartingClass={MOTION_CLASS.menuStartingDown}
             popupEndingClass={MOTION_CLASS.menuEndingDown}
           >
+            <MenuGlassPrimer />
             <MenuItem
               testID="tab-menu-close"
               disabled={isSurfaceBlocked()}
@@ -294,7 +295,7 @@ export function PaneHeader(props: {
           />
         </If>
 
-        <View class="flex-row items-center gap-1 flex-none">
+        <View class="flex-row items-center gap-1 min-w-0 shrink">
           <CorePanelHeaderBadge panelId={props.panel.id} />
           {pluginHeaderBadge}
           <If when={!compact()}>
@@ -319,6 +320,7 @@ export function PaneHeader(props: {
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
+              <MenuGlassPrimer />
               <MenuItem
                 testID="pane-menu-split-horizontal"
                 onSelect={() => void dispatch({ type: "SplitLeaf", leaf: props.leafId, axis: "horizontal" })}
@@ -417,6 +419,7 @@ export function PaneHeader(props: {
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
+              <MenuGlassPrimer />
               <Each of={switchLeaves()} key={(leaf) => leaf.id}>
                 {(leaf) => (
                   <MenuItem

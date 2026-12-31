@@ -1062,9 +1062,10 @@ fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
             ServiceContainer::default(),
         );
         super::with_runtime(|rt| {
+            let parent_key = sample_key();
             // Empty view stays hidden (None).
             assert_eq!(
-                projection::project_subagents_summary(rt, &SubagentsView::default()),
+                projection::project_subagents_summary(rt, &parent_key, &SubagentsView::default()),
                 None
             );
 
@@ -1154,13 +1155,18 @@ fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
                 connected: true,
                 ..SubagentsView::default()
             };
-            let summary = projection::project_subagents_summary(rt, &view).expect("summary");
+            let summary = projection::project_subagents_summary(rt, &parent_key, &view).expect("summary");
             assert_eq!(summary.total_count, 2);
             assert_eq!(summary.running_count, 1);
             assert_eq!(summary.status, "running");
             assert_eq!(summary.omitted_count, 3);
             assert_eq!(summary.items[0].current_tool.as_deref(), Some("read"));
             assert_eq!(summary.items[1].depth, 1);
+            assert!(
+                summary.items[0].panel_resource_key.starts_with("subagent:"),
+                "panelResourceKey must be prefixed for SurfaceCore"
+            );
+            assert!(!summary.items[0].can_steer);
 
             // Legacy snapshot fallback without observation reports error status.
             let legacy = SubagentSnapshot {
@@ -1200,7 +1206,7 @@ fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
                 ..SubagentsView::default()
             };
             let legacy_summary =
-                projection::project_subagents_summary(rt, &legacy_view).expect("legacy summary");
+                projection::project_subagents_summary(rt, &parent_key, &legacy_view).expect("legacy summary");
             assert_eq!(legacy_summary.total_count, 1);
             assert_eq!(legacy_summary.failed_count, 1);
             assert_eq!(legacy_summary.status, "error");
@@ -1212,13 +1218,521 @@ fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
                 ..SubagentsView::default()
             };
             let err_summary =
-                projection::project_subagents_summary(rt, &err_view).expect("error summary");
+                projection::project_subagents_summary(rt, &parent_key, &err_view).expect("error summary");
             assert_eq!(err_summary.total_count, 0);
             assert_eq!(err_summary.status, "error");
             assert_eq!(
                 err_summary.error.as_deref(),
                 Some("subagent channel unavailable")
             );
+
+            // Humanized machine labels, Partial counted as attention, error outranks attention,
+            // and terminal rows suppress stale current_tool values.
+            let aligned_obs = ObservationSnapshot {
+                kind: "morino.subagents.snapshot".into(),
+                inventory_mode: Some("independent-companion".into()),
+                version: 1,
+                owner_session_uuid: "parent".into(),
+                epoch: "ep-2".into(),
+                revision: 1,
+                coverage: ObservationCoverage {
+                    complete: false,
+                    modes: vec!["native-session".into()],
+                    limitations: Vec::new(),
+                },
+                roots: vec![
+                    ObservationNode {
+                        identity: ObservationIdentity {
+                            owner_session_uuid: "parent".into(),
+                            provider_id: "pi-session-observer".into(),
+                            run_id: "20a0be80-0fdf-4a8b-9f12-34567890abcd".into(),
+                            node_id: "cap-1".into(),
+                        },
+                        parent: None,
+                        kind: ObservationNodeKind::Agent,
+                        label: "subagent-scout-20a0be80-0fdf-4a8b-9f12-34567890abcd".into(),
+                        state: SubagentState::Partial,
+                        mode: Some("native-session".into()),
+                        execution: None,
+                        detached: false,
+                        workflow_key: None,
+                        predecessor: None,
+                        context: Some("Inspect firmware map".into()),
+                        runner: None,
+                        freshness: Some(ObservationFreshness::Live),
+                        controls: None,
+                        started_at: Some(1_000.0),
+                        updated_at: Some(2_000.0),
+                        ended_at: None,
+                        activity: Some(SubagentActivity {
+                            state: Some("partial".into()),
+                            current_tool: Some("read".into()),
+                            last_activity_at: Some(2_000.0),
+                            current_tool_started_at: None,
+                            turn_count: Some(1),
+                            tool_count: Some(2),
+                        }),
+                        host_step: None,
+                        children: Vec::new(),
+                    },
+                    ObservationNode {
+                        identity: ObservationIdentity {
+                            owner_session_uuid: "parent".into(),
+                            provider_id: "pi-session-observer".into(),
+                            run_id: "4dc75d10-bfcd-4531-9f12-34567890abcd".into(),
+                            node_id: "cap-2".into(),
+                        },
+                        parent: None,
+                        kind: ObservationNodeKind::Agent,
+                        label: "subagent-worker-4dc75d10-bfcd-4531-9f12-34567890abcd".into(),
+                        state: SubagentState::Failed,
+                        mode: Some("native-session".into()),
+                        execution: None,
+                        detached: false,
+                        workflow_key: None,
+                        predecessor: None,
+                        context: None,
+                        runner: None,
+                        freshness: Some(ObservationFreshness::Disconnected),
+                        controls: None,
+                        started_at: Some(1_000.0),
+                        updated_at: Some(3_000.0),
+                        ended_at: Some(3_000.0),
+                        activity: Some(SubagentActivity {
+                            state: Some("failed".into()),
+                            current_tool: Some("bash".into()),
+                            last_activity_at: Some(3_000.0),
+                            current_tool_started_at: None,
+                            turn_count: Some(2),
+                            tool_count: Some(4),
+                        }),
+                        host_step: None,
+                        children: Vec::new(),
+                    },
+                ],
+                active_executions: 0,
+                omitted: ObservationOmitted {
+                    roots: 0,
+                    nodes: 0,
+                    history: 0,
+                },
+                history_error: None,
+            };
+            let aligned_view = SubagentsView {
+                observed: Some(Arc::new(aligned_obs)),
+                connected: true,
+                ..SubagentsView::default()
+            };
+            let aligned = projection::project_subagents_summary(rt, &parent_key, &aligned_view).expect("aligned");
+            assert_eq!(aligned.attention_count, 1);
+            assert_eq!(aligned.failed_count, 1);
+            assert_eq!(aligned.status, "error");
+            assert_eq!(aligned.items[0].label, "Scout: Inspect firmware map");
+            assert_eq!(aligned.items[0].current_tool.as_deref(), Some("read"));
+            assert_eq!(aligned.items[1].label, "Worker");
+            assert_eq!(aligned.items[1].current_tool, None);
+        });
+        super::clear_runtime();
+    });
+    owner.dispose();
+}
+
+#[test]
+fn project_subagent_snapshot_gates_steer_composer_across_capabilities_disconnect_and_terminal() {
+    use morino_api::ServiceId;
+    use morino_domain::session::subagents::{
+        SubagentState,
+        observation::{
+            ObservationControls, ObservationCoverage, ObservationFreshness, ObservationIdentity,
+            ObservationNode, ObservationNodeKind, ObservationOmitted, ObservationSnapshot,
+        },
+    };
+    use morino_ui_core::runtime::scope::ScopeStamp;
+    use morino_ui_surface::plugin::{DemandLedger, ServiceContainer};
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    use crate::{
+        subagents::view_model::{ChildSteerPhase, ChildSteerView},
+        surface::SessionBinding,
+        window::identity::{SubagentPanelKey, SubagentSelector},
+    };
+
+    let parent_key = sample_key();
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let binding = SessionBinding::new(None);
+        binding.scope.set(ScopeStamp {
+            request: 1,
+            service: Some(ServiceId {
+                backend: parent_key.workspace.backend.clone(),
+                epoch: 1,
+            }),
+            workspace: Some(parent_key.workspace.clone()),
+        });
+        let build_row = |run_id: &str,
+                         state: SubagentState,
+                         freshness: ObservationFreshness,
+                         connected: bool,
+                         controls: Option<ObservationControls>,
+                         steer_view: Option<ChildSteerView>| {
+            let mut row = crate::reading::row::SessionRow::from_snapshot(
+                &crate::controller::test_snapshot(&parent_key),
+                Default::default(),
+                0,
+            );
+            row.subagents.connected = connected;
+            row.subagents.observed = Some(Arc::new(ObservationSnapshot {
+                kind: "morino.subagents.snapshot".into(),
+                inventory_mode: None,
+                version: 1,
+                owner_session_uuid: "owner".into(),
+                epoch: "ep-1".into(),
+                revision: 3,
+                coverage: ObservationCoverage {
+                    complete: true,
+                    modes: Vec::new(),
+                    limitations: Vec::new(),
+                },
+                roots: vec![ObservationNode {
+                    identity: ObservationIdentity {
+                        owner_session_uuid: "owner".into(),
+                        provider_id: "claude".into(),
+                        run_id: run_id.into(),
+                        node_id: run_id.into(),
+                    },
+                    parent: None,
+                    kind: ObservationNodeKind::Agent,
+                    label: "Auth Worker".into(),
+                    state,
+                    mode: None,
+                    execution: None,
+                    detached: false,
+                    workflow_key: None,
+                    predecessor: None,
+                    context: None,
+                    runner: None,
+                    freshness: Some(freshness),
+                    controls,
+                    started_at: None,
+                    updated_at: None,
+                    ended_at: None,
+                    activity: None,
+                    host_step: None,
+                    children: Vec::new(),
+                }],
+                active_executions: 1,
+                omitted: ObservationOmitted {
+                    roots: 0,
+                    nodes: 0,
+                    history: 0,
+                },
+                history_error: None,
+            }));
+            if let Some(sv) = steer_view {
+                row.subagents.steerings.push(sv);
+            }
+            row
+        };
+        let panel_key = SubagentPanelKey {
+            session: parent_key.clone(),
+            selector: SubagentSelector::Child {
+                owner_session_uuid: "owner".into(),
+                provider_id: "claude".into(),
+                run_id: "r1".into(),
+            },
+        };
+        super::install_runtime(binding.clone(), DemandLedger::default(), ServiceContainer::default());
+        super::with_runtime(|rt| {
+            // Non-steerable (Codex/ACP): composer completely hidden.
+            binding.window.store.update(|store| {
+                store.rows = vec![build_row(
+                    "r1",
+                    SubagentState::Running,
+                    ObservationFreshness::Live,
+                    true,
+                    Some(ObservationControls { steer: false }),
+                    None,
+                )];
+            });
+            let (non_steer, _, mem) = projection::project_subagent_snapshot(rt, &panel_key, false, 1);
+            assert!(!non_steer.steer.supported);
+            assert!(!non_steer.steer.visible);
+            assert!(!non_steer.steer.can_send);
+            assert!(!mem);
+
+            // Steerable + live + running: visible and sendable.
+            binding.window.store.update(|store| {
+                store.rows = vec![build_row(
+                    "r1",
+                    SubagentState::Running,
+                    ObservationFreshness::Live,
+                    true,
+                    Some(ObservationControls { steer: true }),
+                    None,
+                )];
+            });
+            let (steerable, _, mem) = projection::project_subagent_snapshot(rt, &panel_key, false, 2);
+            assert!(steerable.steer.supported);
+            assert!(steerable.steer.visible);
+            assert!(steerable.steer.can_send);
+            assert!(mem);
+
+            // Transient disconnect clears node.controls, but memory keeps composer visible & disabled.
+            binding.window.store.update(|store| {
+                store.rows = vec![build_row(
+                    "r1",
+                    SubagentState::Running,
+                    ObservationFreshness::Disconnected,
+                    false,
+                    None,
+                    None,
+                )];
+            });
+            let (disconnected, _, mem_after) =
+                projection::project_subagent_snapshot(rt, &panel_key, mem, 3);
+            assert!(disconnected.steer.supported);
+            assert!(disconnected.steer.visible);
+            assert!(!disconnected.steer.can_send);
+            assert!(disconnected.steer.disabled_reason.is_some());
+            assert!(mem_after);
+
+            // Terminal state without unsettled receipt hides composer and clears memory.
+            binding.window.store.update(|store| {
+                store.rows = vec![build_row(
+                    "r1",
+                    SubagentState::Complete,
+                    ObservationFreshness::Live,
+                    true,
+                    Some(ObservationControls { steer: true }),
+                    None,
+                )];
+            });
+            let (done, _, mem_done) =
+                projection::project_subagent_snapshot(rt, &panel_key, mem_after, 4);
+            assert!(!done.steer.visible);
+            assert!(!done.steer.can_send);
+            assert!(!mem_done);
+
+            // Terminal state with unknown receipt keeps receipt + probe visible.
+            let target = morino_domain::session::subagents::observation::ObservationTarget {
+                identity: ObservationIdentity {
+                    owner_session_uuid: "owner".into(),
+                    provider_id: "claude".into(),
+                    run_id: "r1".into(),
+                    node_id: "r1".into(),
+                },
+                epoch: "ep-1".into(),
+            };
+            binding.window.store.update(|store| {
+                store.rows = vec![build_row(
+                    "r1",
+                    SubagentState::Complete,
+                    ObservationFreshness::Live,
+                    true,
+                    Some(ObservationControls { steer: true }),
+                    Some(ChildSteerView {
+                        target: Some(target),
+                        request_id: Some("req-99".into()),
+                        phase: ChildSteerPhase::Unknown,
+                        reason: Some("timed out".into()),
+                        can_probe_receipt: true,
+                        message_preview: Some("check tests".into()),
+                    }),
+                )];
+            });
+            let (with_unknown, _, _) =
+                projection::project_subagent_snapshot(rt, &panel_key, false, 5);
+            assert!(with_unknown.steer.visible);
+            assert!(!with_unknown.steer.can_send);
+            assert!(
+                with_unknown
+                    .steer
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|r| r.can_probe_receipt && r.phase == "unknown")
+            );
+        });
+        super::clear_runtime();
+    });
+    owner.dispose();
+}
+
+#[test]
+fn project_subagent_snapshot_localizes_unavailable_gap_and_evidence_producer() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use morino_api::ServiceId;
+    use morino_domain::{
+        session::subagents::{
+            SubagentState,
+            observation::{
+                InspectProducer, ObservationCoverage, ObservationFreshness, ObservationIdentity,
+                ObservationNode, ObservationNodeKind, ObservationOmitted, ObservationSnapshot,
+                ObservationTarget,
+            },
+        },
+        settings::locale::SupportedLocale,
+    };
+    use morino_plugin_sdk::i18n::I18n;
+    use morino_ui_core::runtime::scope::ScopeStamp;
+    use morino_ui_surface::plugin::{DemandLedger, ServiceContainer};
+    use nsh_core::element::reactive::{Runtime, SignalEquals, create_root, signal_with};
+
+    use crate::{
+        subagents::{
+            evidence::ChildEvidence,
+            reading::{ChildReading, ReadingStatus},
+            stream::ChildReadingGap,
+            view_model::InspectionView,
+        },
+        surface::SessionBinding,
+        window::identity::{SubagentPanelKey, SubagentSelector},
+    };
+
+    crate::i18n::register();
+    let parent_key = sample_key();
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let binding = SessionBinding::new(None);
+        let locale = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::ZhCn))),
+            SignalEquals::Never,
+        );
+        *binding.locale.borrow_mut() = Some(locale.read_only());
+        binding.scope.set(ScopeStamp {
+            request: 1,
+            service: Some(ServiceId {
+                backend: parent_key.workspace.backend.clone(),
+                epoch: 1,
+            }),
+            workspace: Some(parent_key.workspace.clone()),
+        });
+        let target = ObservationTarget {
+            identity: ObservationIdentity {
+                owner_session_uuid: "owner".into(),
+                provider_id: "claude".into(),
+                run_id: "r-i18n".into(),
+                node_id: "r-i18n".into(),
+            },
+            epoch: "ep-1".into(),
+        };
+        let mut row = crate::reading::row::SessionRow::from_snapshot(
+            &crate::controller::test_snapshot(&parent_key),
+            Default::default(),
+            0,
+        );
+        row.subagents.connected = true;
+        row.subagents.observed = Some(Arc::new(ObservationSnapshot {
+            kind: "morino.subagents.snapshot".into(),
+            inventory_mode: None,
+            version: 1,
+            owner_session_uuid: "owner".into(),
+            epoch: "ep-1".into(),
+            revision: 1,
+            coverage: ObservationCoverage {
+                complete: true,
+                modes: Vec::new(),
+                limitations: Vec::new(),
+            },
+            roots: vec![ObservationNode {
+                identity: target.identity.clone(),
+                parent: None,
+                kind: ObservationNodeKind::Agent,
+                label: "Scout".into(),
+                state: SubagentState::Running,
+                mode: None,
+                execution: None,
+                detached: false,
+                workflow_key: None,
+                predecessor: None,
+                context: None,
+                runner: None,
+                freshness: Some(ObservationFreshness::Live),
+                controls: None,
+                started_at: None,
+                updated_at: None,
+                ended_at: None,
+                activity: None,
+                host_step: None,
+                children: Vec::new(),
+            }],
+            active_executions: 1,
+            omitted: ObservationOmitted {
+                roots: 0,
+                nodes: 0,
+                history: 0,
+            },
+            history_error: None,
+        }));
+        row.subagents.inspections.push(InspectionView {
+            scope: None,
+            target: Some(target),
+            enabled: true,
+            in_flight: false,
+            subscribed: false,
+            generation: 1,
+            status: String::new(),
+            reading: Some(Arc::new(ChildReading {
+                rows: Arc::new(Vec::new()),
+                status: ReadingStatus::Unavailable("raw english fallback".into()),
+                unavailable_gap: Some(ChildReadingGap::HistoryAbsent),
+                last_good: false,
+            })),
+            evidence: Some(Arc::new(ChildEvidence {
+                producer: InspectProducer::Capture,
+                model: None,
+                provider: None,
+                thinking: None,
+                facts: String::new(),
+                task: "task text".into(),
+                transcript_body: "assistant · message\nhello".into(),
+                transcript: "Bounded capture evidence (not the full conversation)\nassistant · message\nhello".into(),
+                output: "Unavailable".into(),
+                source: "{}".into(),
+            })),
+            error: None,
+        });
+        binding.window.store.update(|store| {
+            store.rows = vec![row];
+        });
+        let panel_key = SubagentPanelKey {
+            session: parent_key.clone(),
+            selector: SubagentSelector::Child {
+                owner_session_uuid: "owner".into(),
+                provider_id: "claude".into(),
+                run_id: "r-i18n".into(),
+            },
+        };
+        super::install_runtime(binding.clone(), DemandLedger::default(), ServiceContainer::default());
+        super::with_runtime(|rt| {
+            let (snap, _, _) = projection::project_subagent_snapshot(rt, &panel_key, false, 1);
+            assert_eq!(snap.reading_status, "unavailable");
+            assert!(
+                snap.reading_notice
+                    .as_deref()
+                    .is_some_and(|n| n.contains("未返回历史记录或实时消息流")),
+                "expected localized zh-CN gap notice, got {:?}",
+                snap.reading_notice
+            );
+            let ev = snap.evidence.expect("evidence");
+            assert!(
+                ev.transcript.starts_with("受限捕获证据（非完整对话）\n"),
+                "expected localized zh-CN evidence header, got {:?}",
+                ev.transcript
+            );
+
+            // Empty transcript body keeps the "Unavailable" sentinel so UI hides the card.
+            binding.window.store.update(|store| {
+                let insp = &mut store.rows[0].subagents.inspections[0];
+                let mut next = (**insp.evidence.as_ref().unwrap()).clone();
+                next.transcript_body = "Unavailable".into();
+                insp.evidence = Some(Arc::new(next));
+            });
+            let (snap_empty, _, _) = projection::project_subagent_snapshot(rt, &panel_key, false, 2);
+            assert_eq!(snap_empty.evidence.expect("evidence").transcript, "Unavailable");
         });
         super::clear_runtime();
     });

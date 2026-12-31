@@ -457,10 +457,10 @@ export function CodeSectionCard(props: {
             props.inSheet ? "px-3.5 py-2" : "px-3 py-1.5"
           }`}
         >
-          <View class="flex-row items-center gap-2 min-w-0 flex-1">
+          <View class="flex-row items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <If when={Boolean(label() || language())}>
               <Text
-                class={`${TYPE.secondary} font-medium text-muted-foreground truncate`}
+                class={`${TYPE.secondary} shrink min-w-0 font-medium text-muted-foreground truncate`}
                 style={scaleUiFont(
                   props.inSheet ? 12.5 : isTouchCompact() ? MOBILE_STREAM_TYPO.codeLabel.size : 11,
                   props.inSheet ? 17 : isTouchCompact() ? MOBILE_STREAM_TYPO.codeLabel.lineHeight : 16,
@@ -529,9 +529,10 @@ export function CodeSectionCard(props: {
         else={
           <View class="w-full min-w-0 flex-col">
             <Scroll
+              testID={`session-code-scroll-${props.section().key}`}
               horizontal
               scrollbar={false}
-              class="w-full min-w-0"
+              class="w-full min-w-0 overflow-hidden"
               contentClass={props.inSheet ? "p-3.5" : isTouchCompact() ? "p-2.5" : "p-3"}
             >
               <View selectable>
@@ -602,7 +603,7 @@ export function CodeSectionCard(props: {
                       }`}
                     >
                       <Text
-                        class={`min-w-[76px] max-w-[42%] flex-none font-mono text-muted-foreground ${
+                        class={`min-w-[76px] max-w-[42%] flex-none overflow-hidden font-mono text-muted-foreground ${
                           props.inSheet ? "text-[12.5px] leading-[18.5px]" : "text-[11.5px] leading-[17.5px]"
                         }`}
                         style={scaleMonoFont(
@@ -612,9 +613,9 @@ export function CodeSectionCard(props: {
                       >
                         {item().key}
                       </Text>
-                      <View selectable class="flex-1 min-w-0">
+                      <View selectable class="flex-1 min-w-0 overflow-hidden">
                         <Text
-                          class={`font-mono ${paramValueToneClass(item().primitiveKind)} ${
+                          class={`w-full min-w-0 font-mono ${paramValueToneClass(item().primitiveKind)} ${
                             props.inSheet ? "text-[13px] leading-[19px]" : "text-[12px] leading-[18px]"
                           }`}
                           style={scaleMonoFont(
@@ -633,14 +634,15 @@ export function CodeSectionCard(props: {
                       props.inSheet ? "px-3.5 py-2.5" : "px-3 py-2"
                     }`}
                   >
-                    <View class="flex-row items-center justify-between gap-2 min-w-0">
+                    <View class="flex-row items-center justify-between gap-2 min-w-0 overflow-hidden">
                       <Text
-                        class={`font-mono text-muted-foreground flex-1 min-w-0 ${
+                        class={`font-mono text-muted-foreground flex-1 min-w-0 overflow-hidden truncate ${
                           props.inSheet ? "text-[12.5px] leading-[18px]" : "text-[11.5px] leading-[17px]"
                         }`}
                         style={scaleMonoFont(
                           props.inSheet ? 12.5 : 11.5,
                           props.inSheet ? 18 : 17,
+                          { numberOfLines: 1 },
                         )}
                       >
                         {item().key}
@@ -655,9 +657,10 @@ export function CodeSectionCard(props: {
                       </If>
                     </View>
                     <Scroll
+                      testID={`session-param-scroll-${props.section().key}-${item().key}`}
                       horizontal
                       scrollbar={false}
-                      class="w-full min-w-0 rounded-[8px] border border-border/35 bg-inset"
+                      class="w-full min-w-0 overflow-hidden rounded-[8px] border border-border/35 bg-inset"
                       contentClass="p-2"
                     >
                       <View selectable>
@@ -700,7 +703,7 @@ export function SectionView(props: {
       : isInputSection(props.section(), trSession("session-input", undefined, props.host));
 
   return (
-    <View class="w-full min-w-0">
+    <View class={props.inSheet ? "w-full min-w-0" : "w-full min-w-0 overflow-hidden"}>
       <If when={props.section().kind === "markdown"}>
         <TextView
           markdown={props.section().text}
@@ -735,12 +738,12 @@ export function SectionView(props: {
         />
       </If>
       <If when={props.section().kind === "plain" && !props.section().hasImage && !props.section().file}>
-        <View selectable class="w-full min-w-0">
+        <View selectable class="w-full min-w-0 overflow-hidden">
           <Text
             class={
               props.compact
-                ? `${TYPE.bodySmall} text-muted-foreground`
-                : `${TYPE.body} text-foreground`
+                ? `${TYPE.bodySmall} w-full min-w-0 text-muted-foreground`
+                : `${TYPE.body} w-full min-w-0 text-foreground`
             }
             style={
               props.compact

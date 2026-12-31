@@ -250,7 +250,17 @@ impl RuntimeSupervisor {
     fn normalize_polled_events(&mut self, events: Vec<RuntimeEvent>) -> Vec<AgentEnvelope> {
         events
             .into_iter()
-            .map(|event| {
+            .filter_map(|event| {
+                if let RuntimeEventKind::Record(DecodedRecord::Response(response)) = &event.kind
+                    && let Some(id) = &response.id
+                    && self.ignored_uninspect_receipts.remove(&(
+                        event.session_id.clone(),
+                        event.generation,
+                        id.clone(),
+                    ))
+                {
+                    return None;
+                }
                 let accepted = if let RuntimeEventKind::Record(DecodedRecord::Response(response)) =
                     &event.kind
                 {
@@ -285,13 +295,17 @@ impl RuntimeSupervisor {
                     self.agent_pending.retain(|(id, generation, _), _| {
                         id != &event.session_id || *generation != event.generation
                     });
+                    self.ignored_uninspect_receipts
+                        .retain(|(id, generation, _)| {
+                            id != &event.session_id || *generation != event.generation
+                        });
                 }
                 let native = self
                     .native_sessions
                     .get(&(event.session_id.clone(), event.generation))
                     .map(|native| native.session_id.0.clone())
                     .unwrap_or_else(|| event.session_id.0.clone());
-                normalize_native_event(event, accepted.as_deref(), &native)
+                Some(normalize_native_event(event, accepted.as_deref(), &native))
             })
             .flat_map(|envelope| {
                 let AgentEnvelope {

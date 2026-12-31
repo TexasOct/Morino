@@ -1,0 +1,729 @@
+//! Canvas + selectable-text row renderer for the in-tree NSH terminal grid.
+//!
+//! Plain text rows emit zero canvas nodes. Rows carrying explicit backgrounds,
+//! geometric Powerline/shade/block/box-drawing glyphs, underlines, strikethrough,
+//! or the cursor paint a single pixel-snapped vector canvas underneath
+//! selectable text runs, keeping geometric characters invisible in text so drag
+//! selection and copy preserve the exact Unicode stream without double-drawing.
+
+use std::{cell::RefCell, collections::HashMap};
+
+use alacritty_terminal::vte::ansi::{CursorShape, NamedColor};
+use nsh_base::TerminalColor;
+use nsh_core::{
+    canvas::{FillRule, LineCap, LineJoin},
+    element::{Painter, canvas, measure_text},
+    prelude::*,
+};
+
+use super::{
+    DARK_ANSI_COLORS, LIGHT_ANSI_COLORS,
+    super::{
+        emulator::{RenderedCell, RenderedCursor, RenderedRow, RenderedStyle, UnderlineStyle},
+        glyphs::{self, CellRect, DrawOp, GlyphMetrics, PathCmd, SeamBleed},
+        presentation::Theme,
+    },
+};
+
+#[inline]
+pub(super) fn to_rgb(hex: u32) -> [u8; 3] {
+    [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8]
+}
+
+#[inline]
+pub(super) fn to_hsla([r, g, b]: [u8; 3]) -> Hsla {
+    nsh_core::Color::rgba(r, g, b, 255).into()
+}
+
+#[inline]
+pub(super) fn to_hsla_alpha([r, g, b]: [u8; 3], alpha: f32) -> Hsla {
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    nsh_core::Color::rgba(r, g, b, a).into()
+}
+
+/// 256-color fallback table matching xterm's cube and grayscale ramp.
+fn indexed_rgb(index: u8) -> [u8; 3] {
+    match index {
+        0..=15 => to_rgb(DARK_ANSI_COLORS[usize::from(index)]),
+        16..=231 => {
+            let n = index - 16;
+            let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+            [level(n / 36), level((n / 6) % 6), level(n % 6)]
+        }
+        _ => {
+            let v = 8 + (index - 232) * 10;
+            [v, v, v]
+        }
+    }
+}
+
+/// WCAG relative luminance contrast ink for characters under a solid block cursor.
+pub(super) fn cursor_contrast_fg(cursor_rgb: [u8; 3]) -> [u8; 3] {
+    let luminance = cursor_rgb.map(|channel| {
+        let value = f64::from(channel) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let light = luminance[0] * 0.2126 + luminance[1] * 0.7152 + luminance[2] * 0.0722;
+    if light > 0.179 { [0; 3] } else { [255; 3] }
+}
+
+/// Resolved theme + ANSI + dynamic OSC palette for one frame.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ResolvedPalette {
+    pub(super) foreground: [u8; 3],
+    pub(super) background: [u8; 3],
+    pub(super) cursor: [u8; 3],
+    pub(super) selection: [u8; 3],
+    pub(super) ansi: [[u8; 3]; 16],
+    overrides: [Option<[u8; 3]>; 269],
+}
+
+impl ResolvedPalette {
+    pub(super) fn new(is_dark: bool, overrides: [Option<[u8; 3]>; 269]) -> Self {
+        Self::from_theme(Theme::for_current_preset(is_dark), is_dark, overrides)
+    }
+
+    pub(super) fn from_theme(
+        theme: Theme,
+        is_dark: bool,
+        overrides: [Option<[u8; 3]>; 269],
+    ) -> Self {
+        let base = if is_dark {
+            DARK_ANSI_COLORS
+        } else {
+            LIGHT_ANSI_COLORS
+        };
+        let ansi = std::array::from_fn(|i| overrides[i].unwrap_or_else(|| to_rgb(base[i])));
+        Self {
+            foreground: overrides[NamedColor::Foreground as usize].unwrap_or(theme.foreground),
+            background: overrides[NamedColor::Background as usize].unwrap_or(theme.background),
+            cursor: overrides[NamedColor::Cursor as usize].unwrap_or(theme.foreground),
+            selection: theme.selection,
+            ansi,
+            overrides,
+        }
+    }
+
+    pub(super) fn color_rgb(&self, color: TerminalColor) -> [u8; 3] {
+        match color {
+            TerminalColor::Rgb(r, g, b) => [r, g, b],
+            TerminalColor::Indexed(n) => {
+                let index = usize::from(n);
+                if index < 16 {
+                    self.ansi[index]
+                } else {
+                    self.overrides
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .unwrap_or_else(|| indexed_rgb(n))
+                }
+            }
+        }
+    }
+
+    /// Resolves `(foreground_rgb, optional_background_rgb)` after SGR 7 inverse.
+    pub(super) fn resolve_colors(&self, style: RenderedStyle) -> ([u8; 3], Option<[u8; 3]>) {
+        let fg = style
+            .fg
+            .map(|c| self.color_rgb(c))
+            .unwrap_or(self.foreground);
+        let bg = style.bg.map(|c| self.color_rgb(c));
+        if style.inverse {
+            (bg.unwrap_or(self.background), Some(fg))
+        } else {
+            (fg, bg)
+        }
+    }
+}
+
+/// Snaps a column's left edge to the nearest physical device pixel.
+#[inline]
+pub(super) fn snap_x(col: u16, cell_width: f32, dpr: f32) -> f32 {
+    let scale = if dpr.is_finite() && dpr > 0.0 {
+        dpr
+    } else {
+        1.0
+    };
+    (f32::from(col) * cell_width * scale).round() / scale
+}
+
+#[inline]
+fn snap_y(y: f32, dpr: f32) -> f32 {
+    let scale = if dpr.is_finite() && dpr > 0.0 {
+        dpr
+    } else {
+        1.0
+    };
+    (y * scale).round() / scale
+}
+
+/// Coalesces adjacent cells sharing the same explicit background into `(start, end, rgb)` runs.
+pub(super) fn background_runs(
+    cells: &[RenderedCell],
+    palette: &ResolvedPalette,
+) -> Vec<(u16, u16, [u8; 3])> {
+    let mut runs: Vec<(u16, u16, [u8; 3])> = Vec::new();
+    for cell in cells {
+        let (_, Some(bg)) = palette.resolve_colors(cell.style) else {
+            continue;
+        };
+        let end = cell.col.saturating_add(u16::from(cell.width.max(1)));
+        if let Some(last) = runs.last_mut()
+            && last.1 == cell.col
+            && last.2 == bg
+        {
+            last.1 = end;
+        } else {
+            runs.push((cell.col, end, bg));
+        }
+    }
+    runs
+}
+
+/// Computes neighbor-color bleed flags for one geometric glyph at index `idx`.
+pub(super) fn seam_bleed(
+    cells: &[RenderedCell],
+    idx: usize,
+    fg_rgb: [u8; 3],
+    palette: &ResolvedPalette,
+) -> SeamBleed {
+    let cell = &cells[idx];
+    let left = idx
+        .checked_sub(1)
+        .and_then(|prev| cells.get(prev))
+        .is_some_and(|prev| {
+            prev.col.saturating_add(u16::from(prev.width.max(1))) == cell.col
+                && palette.resolve_colors(prev.style).1 == Some(fg_rgb)
+        });
+    let cell_end = cell.col.saturating_add(u16::from(cell.width.max(1)));
+    let right = cells.get(idx + 1).is_some_and(|next| {
+        next.col == cell_end && palette.resolve_colors(next.style).1 == Some(fg_rgb)
+    });
+    SeamBleed { left, right }
+}
+
+#[inline]
+fn is_cell_geometric(cell: &RenderedCell) -> bool {
+    cell.width == 1 && cell.zerowidth.is_none() && !cell.style.hidden && glyphs::is_geometric(cell.c)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CursorPaint {
+    pub(super) cursor: RenderedCursor,
+    pub(super) focused: bool,
+    pub(super) visible: bool,
+}
+
+#[inline]
+fn is_under_block_cursor(cell: &RenderedCell, cursor: Option<CursorPaint>) -> bool {
+    let Some(cursor) = cursor else {
+        return false;
+    };
+    if !cursor.focused || !cursor.visible || cursor.cursor.shape != CursorShape::Block {
+        return false;
+    }
+    let cell_end = cell.col.saturating_add(u16::from(cell.width.max(1)));
+    cursor.cursor.col >= cell.col && cursor.cursor.col < cell_end
+}
+
+pub(super) fn row_needs_canvas(row: &RenderedRow, cursor: Option<CursorPaint>) -> bool {
+    if cursor.is_some_and(|c| c.visible) {
+        return true;
+    }
+    row.cells.iter().any(|cell| {
+        cell.style.bg.is_some()
+            || cell.style.inverse
+            || cell.style.underline != UnderlineStyle::None
+            || cell.style.strikethrough
+            || is_cell_geometric(cell)
+    })
+}
+
+fn apply_path_cmds(mut painter: Painter, cmds: &[PathCmd]) -> Painter {
+    painter = painter.begin_path();
+    for cmd in cmds {
+        painter = match *cmd {
+            PathCmd::MoveTo(x, y) => painter.move_to(x, y),
+            PathCmd::LineTo(x, y) => painter.line_to(x, y),
+            PathCmd::CubicTo(x1, y1, x2, y2, x, y) => {
+                painter.bezier_curve_to(point(px(x1), px(y1)), point(px(x2), px(y2)), point(px(x), px(y)))
+            }
+            PathCmd::Close => painter.close_path(),
+        };
+    }
+    painter
+}
+
+fn paint_ops(mut painter: Painter, ops: &[DrawOp], color: Hsla) -> Painter {
+    for op in ops {
+        painter = match op {
+            DrawOp::FillRect(x, y, w, h) => painter.fill_color(color).fill_rect(*x, *y, *w, *h),
+            DrawOp::FillPath(cmds) => apply_path_cmds(painter, cmds)
+                .fill_color(color)
+                .fill_with(FillRule::NonZero),
+            DrawOp::StrokePath {
+                cmds,
+                width,
+                round_cap,
+            } => apply_path_cmds(painter, cmds)
+                .stroke_color(color)
+                .line_width(*width)
+                .line_cap(if *round_cap {
+                    LineCap::Round
+                } else {
+                    LineCap::Butt
+                })
+                .line_join(LineJoin::Round)
+                .stroke(),
+        };
+    }
+    painter
+}
+
+fn paint_decorations(
+    mut painter: Painter,
+    style: RenderedStyle,
+    rect: CellRect,
+    ink: Hsla,
+    dpr: f32,
+) -> Painter {
+    let CellRect { x0, y0, x1, y1 } = rect;
+    let h = y1 - y0;
+    let thickness = (1.0_f32 * dpr).round().max(1.0) / dpr;
+
+    if style.underline != UnderlineStyle::None {
+        let base_y = snap_y(y1 - thickness - 1.0, dpr).max(y0);
+        match style.underline {
+            UnderlineStyle::None => {}
+            UnderlineStyle::Single => {
+                painter = painter
+                    .fill_color(ink)
+                    .fill_rect(x0, base_y, x1 - x0, thickness);
+            }
+            UnderlineStyle::Double => {
+                let top_y = (base_y - thickness * 2.0).max(y0);
+                painter = painter
+                    .fill_color(ink)
+                    .fill_rect(x0, top_y, x1 - x0, thickness)
+                    .fill_rect(x0, base_y, x1 - x0, thickness);
+            }
+            UnderlineStyle::Curly => {
+                let amp = (h * 0.08).clamp(1.0, 2.0);
+                let cy = (y1 - amp - 0.5).max(y0 + amp);
+                let mid = (x0 + x1) * 0.5;
+                let cmds = vec![
+                    PathCmd::MoveTo(x0, cy),
+                    PathCmd::CubicTo(x0 + (mid - x0) * 0.5, cy - amp, mid - (mid - x0) * 0.5, cy - amp, mid, cy),
+                    PathCmd::CubicTo(mid + (x1 - mid) * 0.5, cy + amp, x1 - (x1 - mid) * 0.5, cy + amp, x1, cy),
+                ];
+                painter = apply_path_cmds(painter, &cmds)
+                    .stroke_color(ink)
+                    .line_width(thickness)
+                    .line_cap(LineCap::Round)
+                    .line_join(LineJoin::Round)
+                    .stroke();
+            }
+            UnderlineStyle::Dotted | UnderlineStyle::Dashed => {
+                let dash = if style.underline == UnderlineStyle::Dotted {
+                    1.0_f32
+                } else {
+                    2.0_f32
+                };
+                let mut x = x0;
+                while x < x1 {
+                    let run = dash.min(x1 - x);
+                    painter = painter.fill_color(ink).fill_rect(x, base_y, run, thickness);
+                    x += dash * 2.0;
+                }
+            }
+        }
+    }
+
+    if style.strikethrough {
+        let strike_y = snap_y(y0 + (h - thickness) * 0.5, dpr);
+        painter = painter
+            .fill_color(ink)
+            .fill_rect(x0, strike_y, x1 - x0, thickness);
+    }
+
+    painter
+}
+
+fn build_row_painter(
+    row: &RenderedRow,
+    cell_width: f32,
+    line_height: f32,
+    font_size: f32,
+    dpr: f32,
+    palette: &ResolvedPalette,
+    cursor: Option<CursorPaint>,
+) -> Painter {
+    let mut painter = Painter::new();
+
+    // 1a. Coalesced pixel-snapped cell backgrounds.
+    for (start, end, rgb) in background_runs(&row.cells, palette) {
+        let x0 = snap_x(start, cell_width, dpr);
+        let x1 = snap_x(end, cell_width, dpr);
+        if x1 > x0 {
+            painter = painter
+                .fill_color(to_hsla(rgb))
+                .fill_rect(x0, 0.0, x1 - x0, line_height);
+        }
+    }
+
+    // 1b. Focused solid block cursor before glyphs and text.
+    if let Some(c) = cursor
+        && c.focused
+        && c.visible
+        && c.cursor.shape == CursorShape::Block
+    {
+        let span = if c.cursor.wide { 2 } else { 1 };
+        let x0 = snap_x(c.cursor.col, cell_width, dpr);
+        let x1 = snap_x(c.cursor.col.saturating_add(span), cell_width, dpr);
+        if x1 > x0 {
+            painter = painter
+                .fill_color(to_hsla(palette.cursor))
+                .fill_rect(x0, 0.0, x1 - x0, line_height);
+        }
+    }
+
+    // 1c. Geometric Powerline, shade, block, and box-drawing glyphs.
+    let metrics = GlyphMetrics { font_size, dpr };
+    let mut ops = Vec::new();
+    for (idx, cell) in row.cells.iter().enumerate() {
+        if !is_cell_geometric(cell) {
+            continue;
+        }
+        let (mut fg_rgb, _) = palette.resolve_colors(cell.style);
+        let bleed = seam_bleed(&row.cells, idx, fg_rgb, palette);
+        if is_under_block_cursor(cell, cursor) {
+            fg_rgb = cursor_contrast_fg(palette.cursor);
+        }
+        let alpha = if cell.style.dim { 0.6 } else { 1.0 };
+        let color = to_hsla_alpha(fg_rgb, alpha);
+        let rect = CellRect {
+            x0: snap_x(cell.col, cell_width, dpr),
+            y0: 0.0,
+            x1: snap_x(cell.col.saturating_add(1), cell_width, dpr),
+            y1: line_height,
+        };
+        ops.clear();
+        if glyphs::emit_glyph(cell.c, rect, metrics, bleed, &mut ops) {
+            painter = paint_ops(painter, &ops, color);
+        }
+    }
+
+    // 1d. Underlines (including SGR 58 color & variants) and strikethrough.
+    for cell in &row.cells {
+        if cell.style.underline == UnderlineStyle::None && !cell.style.strikethrough {
+            continue;
+        }
+        let (mut fg_rgb, _) = palette.resolve_colors(cell.style);
+        if is_under_block_cursor(cell, cursor) {
+            fg_rgb = cursor_contrast_fg(palette.cursor);
+        }
+        let ink_rgb = cell
+            .style
+            .underline_color
+            .map(|c| palette.color_rgb(c))
+            .unwrap_or(fg_rgb);
+        let alpha = if cell.style.dim { 0.6 } else { 1.0 };
+        let rect = CellRect {
+            x0: snap_x(cell.col, cell_width, dpr),
+            y0: 0.0,
+            x1: snap_x(
+                cell.col.saturating_add(u16::from(cell.width.max(1))),
+                cell_width,
+                dpr,
+            ),
+            y1: line_height,
+        };
+        painter = paint_decorations(painter, cell.style, rect, to_hsla_alpha(ink_rgb, alpha), dpr);
+    }
+
+    // 1e. Non-block and unfocused cursors.
+    if let Some(c) = cursor
+        && c.visible
+    {
+        let span = if c.cursor.wide { 2 } else { 1 };
+        let x0 = snap_x(c.cursor.col, cell_width, dpr);
+        let x1 = snap_x(c.cursor.col.saturating_add(span), cell_width, dpr);
+        if !c.focused || c.cursor.shape == CursorShape::HollowBlock {
+            let color = to_hsla_alpha(palette.cursor, 0.65);
+            let inset = 0.5_f32;
+            let cmds = vec![
+                PathCmd::MoveTo(x0 + inset, inset),
+                PathCmd::LineTo(x1 - inset, inset),
+                PathCmd::LineTo(x1 - inset, line_height - inset),
+                PathCmd::LineTo(x0 + inset, line_height - inset),
+                PathCmd::Close,
+            ];
+            painter = apply_path_cmds(painter, &cmds)
+                .stroke_color(color)
+                .line_width(1.0)
+                .line_cap(LineCap::Butt)
+                .line_join(LineJoin::Miter)
+                .stroke();
+        } else {
+            match c.cursor.shape {
+                CursorShape::Beam => {
+                    let beam_w = snap_y(2.0, dpr).max(1.0 / dpr);
+                    painter = painter
+                        .fill_color(to_hsla(palette.cursor))
+                        .fill_rect(x0, 0.0, beam_w, line_height);
+                }
+                CursorShape::Underline => {
+                    let bar_h = snap_y(2.0, dpr).max(1.0 / dpr);
+                    painter = painter.fill_color(to_hsla(palette.cursor)).fill_rect(
+                        x0,
+                        line_height - bar_h,
+                        (x1 - x0).max(1.0),
+                        bar_h,
+                    );
+                }
+                CursorShape::Block | CursorShape::HollowBlock | CursorShape::Hidden => {}
+            }
+        }
+    }
+
+    painter
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RunStyle {
+    fg: Option<[u8; 3]>,
+    bold: bool,
+    italic: bool,
+    dim: bool,
+    transparent: bool,
+}
+
+struct TextRun {
+    text: String,
+    style: RunStyle,
+}
+
+struct Segment {
+    x: f32,
+    spacing: f32,
+    runs: Vec<TextRun>,
+}
+
+nsh_core::pooled_thread_local! {
+    static ADVANCES: RefCell<HashMap<(String, String), f32>> = RefCell::new(HashMap::new());
+}
+
+fn measure_advance(font: &str, grapheme: &str) -> f32 {
+    let key = (font.to_owned(), grapheme.to_owned());
+    if let Some(width) = ADVANCES.with_borrow(|cache| cache.get(&key).copied()) {
+        return width;
+    }
+    let width = measure_text(font, grapheme).0;
+    ADVANCES.with_borrow_mut(|cache| {
+        if cache.len() >= 4096 {
+            cache.clear();
+        }
+        cache.insert(key, width);
+    });
+    width
+}
+
+fn build_segments(
+    row: &RenderedRow,
+    cell_width: f32,
+    palette: &ResolvedPalette,
+    cursor: Option<CursorPaint>,
+    mut advance: impl FnMut(&str) -> f32,
+) -> Vec<Segment> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Kind {
+        Narrow,
+        Fitted { advance_hundredths: i32, cells: usize },
+    }
+    let mut out: Vec<(Kind, bool, u16, Segment)> = Vec::new();
+    let mut grapheme = String::new();
+    for cell in &row.cells {
+        grapheme.clear();
+        if cell.style.hidden {
+            grapheme.push_str(if cell.width == 2 { "  " } else { " " });
+        } else {
+            grapheme.push(cell.c);
+            if let Some(zw) = cell.zerowidth.as_deref() {
+                grapheme.extend(zw.iter().copied());
+            }
+        }
+        let width = usize::from(cell.width.max(1));
+        let kind = if width < 2 && grapheme.is_ascii() {
+            Kind::Narrow
+        } else {
+            let drawn = advance(&grapheme);
+            if width < 2 && (drawn - cell_width).abs() <= cell_width * 0.01 {
+                Kind::Narrow
+            } else {
+                Kind::Fitted {
+                    advance_hundredths: (drawn * 100.0).round() as i32,
+                    cells: width,
+                }
+            }
+        };
+        let contiguous = out
+            .last()
+            .is_some_and(|(k, closed, end_col, _)| *k == kind && !*closed && *end_col == cell.col);
+        if !contiguous {
+            let (x, spacing) = match kind {
+                Kind::Narrow => (cell_width * f32::from(cell.col), 0.0),
+                Kind::Fitted {
+                    advance_hundredths,
+                    cells,
+                } => {
+                    let spacing = cells as f32 * cell_width - advance_hundredths as f32 / 100.0;
+                    (cell_width * f32::from(cell.col) + spacing * 0.5, spacing)
+                }
+            };
+            out.push((
+                kind,
+                false,
+                cell.col,
+                Segment {
+                    x,
+                    spacing,
+                    runs: Vec::new(),
+                },
+            ));
+        }
+        let (_, closed, end_col, segment) = out.last_mut().expect("segment");
+        let transparent = is_cell_geometric(cell);
+        let run_style = if transparent {
+            RunStyle {
+                fg: None,
+                bold: false,
+                italic: false,
+                dim: false,
+                transparent: true,
+            }
+        } else if cell.style.hidden {
+            RunStyle {
+                fg: None,
+                bold: false,
+                italic: false,
+                dim: false,
+                transparent: true,
+            }
+        } else {
+            let (mut fg_rgb, _) = palette.resolve_colors(cell.style);
+            let under_cursor = is_under_block_cursor(cell, cursor);
+            if under_cursor {
+                fg_rgb = cursor_contrast_fg(palette.cursor);
+            }
+            let explicit_fg = if !under_cursor
+                && !cell.style.inverse
+                && cell.style.fg.is_none()
+                && fg_rgb == palette.foreground
+            {
+                None
+            } else {
+                Some(fg_rgb)
+            };
+            RunStyle {
+                fg: explicit_fg,
+                bold: cell.style.bold,
+                italic: cell.style.italic,
+                dim: cell.style.dim,
+                transparent: false,
+            }
+        };
+        match segment.runs.last_mut() {
+            Some(last) if last.style == run_style => last.text.push_str(&grapheme),
+            _ => segment.runs.push(TextRun {
+                text: grapheme.clone(),
+                style: run_style,
+            }),
+        }
+        *closed = kind != Kind::Narrow && grapheme.ends_with('\u{200D}');
+        *end_col = cell.col.saturating_add(u16::from(cell.width.max(1)));
+    }
+    out.into_iter().map(|(_, _, _, segment)| segment).collect()
+}
+
+fn style_text(mut el: Text, style: RunStyle) -> Text {
+    if style.transparent {
+        el = el.text_color(AdaptiveColor::TRANSPARENT);
+    } else if let Some(rgb) = style.fg {
+        el = el.text_color(to_hsla(rgb));
+    }
+    if style.bold {
+        el = el.font_weight(FontWeight::BOLD);
+    }
+    if style.italic {
+        el = el.italic();
+    }
+    el
+}
+
+fn segment_view(mut runs: Vec<TextRun>) -> Text {
+    if runs.len() == 1 && !runs[0].style.dim {
+        let run = runs.pop().expect("one run");
+        return style_text(text(run.text), run.style);
+    }
+    text("").children(
+        runs.into_iter()
+            .map(|run| {
+                let mut el = style_text(text(run.text), run.style);
+                if run.style.dim && !run.style.transparent {
+                    el = el.opacity(0.6);
+                }
+                el.into_element()
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Renders one terminal row: optional canvas layer plus selectable text segments.
+pub(super) fn render_row(
+    row: &RenderedRow,
+    font_css: &str,
+    cell_width: f32,
+    line_height: f32,
+    font_size: f32,
+    dpr: f32,
+    palette: &ResolvedPalette,
+    cursor: Option<CursorPaint>,
+) -> Vec<AnyElement> {
+    let mut children = Vec::new();
+    if row_needs_canvas(row, cursor) {
+        let painter = build_row_painter(row, cell_width, line_height, font_size, dpr, palette, cursor);
+        children.push(
+            canvas(painter)
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::None)
+                .into_element(),
+        );
+    }
+    let segments = build_segments(row, cell_width, palette, cursor, |g| {
+        measure_advance(font_css, g)
+    });
+    if segments.is_empty() {
+        children.push(text("").select_text().into_element());
+    } else {
+        let selection_bg = to_hsla_alpha(palette.selection, 0.72);
+        children.extend(segments.into_iter().enumerate().map(|(i, segment)| {
+            let (x, spacing) = (segment.x, segment.spacing);
+            segment_view(segment.runs)
+                .select_text()
+                .selection_color(selection_bg)
+                .whitespace_nowrap()
+                .when(i > 0, |t| t.continues_text(true))
+                .absolute()
+                .left(px(x))
+                .when(spacing != 0.0, |t| t.letter_spacing(px(spacing)))
+                .into_element()
+        }));
+    }
+    children
+}

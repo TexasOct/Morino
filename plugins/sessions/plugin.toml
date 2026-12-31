@@ -29,3 +29,20 @@ primary_candidate  = true
 requires_backend   = true
 singleton          = false
 slot               = "tiling"
+
+[[panels]]
+close_order_weight = 15
+drag_policy        = "movable"
+header_divider     = "none"
+icon               = "bot"
+kind               = "subagent"
+listed_in_sidebar  = false
+min_height         = 180
+min_width          = 320
+mount_mode         = "retained"
+occludes_native    = false
+persisted          = false
+primary_candidate  = false
+requires_backend   = true
+singleton          = false
+slot               = "tiling"

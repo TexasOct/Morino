@@ -426,7 +426,11 @@ export function WorkFooterRow(props: {
         >
           <If when={reveal.mountBody()}>
             <View
-              class={`w-full min-w-0 flex-col gap-2 pt-1.5 ${isTouchCompact() ? "pl-1.5" : "pl-2"}`}
+              class={
+                isTouchCompact()
+                  ? "w-full min-w-0 flex-col overflow-hidden gap-2 pt-1.5 px-1.5"
+                  : "w-full min-w-0 flex-col overflow-hidden gap-2 pt-1.5 px-2"
+              }
               style={reveal.contentTransitionStyle()}
             >
               <Each of={props.row().children} key={(child) => child.id}>
@@ -539,13 +543,31 @@ export function DisclosureRow(props: {
   const showVisibleStatus = () =>
     Boolean(visual().visibleStatus) && !(isGroup() && !expanded());
 
+  const renderDisclosureChildren = () => (
+    <>
+      <Each of={props.row().children} key={(child) => child.id}>
+        {(child) => props.renderRow(child, props.depth + 1) as never}
+      </Each>
+      <Each of={props.row().sections} key={(s) => s.key}>
+        {(s) => (
+          <SectionView
+            sessionKeyJson={props.sessionKeyJson}
+            section={s}
+            compact
+            host={props.host}
+          />
+        )}
+      </Each>
+    </>
+  );
+
   return (
     <If
       when={!visual().statusOnly}
       else={
         <View
           testID={`session-row-activity-${props.row().id}`}
-          class={`w-full min-w-0 flex-row items-center gap-2 bg-foreground/4 ${
+          class={`w-full min-w-0 flex-row items-center overflow-hidden gap-2 bg-foreground/4 ${
             isTouchCompact()
               ? "min-h-[40px] rounded-[12px] px-3 py-2"
               : "min-h-[28px] rounded-[8px] px-2 py-1"
@@ -557,7 +579,7 @@ export function DisclosureRow(props: {
             tintColor={token("icon")}
           />
           <Text
-            class={`${isTouchCompact() ? "text-[12px] leading-[17px]" : "text-[12.75px] leading-[19.75px]"} text-muted-foreground flex-1 truncate`}
+            class={`${isTouchCompact() ? "text-[12px] leading-[17px]" : "text-[12.75px] leading-[19.75px]"} text-muted-foreground flex-1 min-w-0 truncate`}
             style={scaleUiFont(
               isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.size : 12.75,
               isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.lineHeight : 19.75,
@@ -579,7 +601,7 @@ export function DisclosureRow(props: {
     >
       <View
         testID={`session-row-activity-${props.row().id}`}
-        class={`w-full min-w-0 flex-col transition-colors duration-[180ms] ease-out motion-reduce:transition-none ${surfaceContainerClass()}`}
+        class={`w-full min-w-0 flex-col overflow-hidden transition-colors duration-[180ms] ease-out motion-reduce:transition-none ${surfaceContainerClass()}`}
       >
         <If when={Boolean(props.row().title || props.row().status || props.row().workStartedAtMs !== null)}>
           <View ref={reveal.setHeaderRef} class="w-full min-w-0 flex-col">
@@ -605,7 +627,7 @@ export function DisclosureRow(props: {
             onMouseLeave={() => {
               if (hoveredRowId() === props.row().id) hoveredRowId.set(null);
             }}
-            class={`w-full flex-row items-center ${rowGeometryClass()} ${
+            class={`w-full min-w-0 overflow-hidden flex-row items-center ${rowGeometryClass()} ${
               isTouchCompact()
                 ? groupedChild() || !rowHasFill()
                   ? "rounded-[8px]"
@@ -622,12 +644,16 @@ export function DisclosureRow(props: {
                 tintColor={token(iconToneToken(visual().iconTone, emphasized()))}
               />
             </View>
-            <View class="flex-1 flex-row items-center min-w-0 gap-[4px]">
+            <View class="flex-1 flex-row items-center min-w-0 overflow-hidden gap-[4px]">
               <Text
                 class={`${
                   isTouchCompact() ? "text-[12px] leading-[17px]" : "text-[12.75px] leading-[19.75px]"
                 } ${titleToneClass(visual().titleTone, emphasized())} ${
-                  isGroup() ? "flex-1 truncate" : "flex-none"
+                  isGroup()
+                    ? "flex-1 min-w-0 truncate"
+                    : props.row().summary
+                      ? "flex-none max-w-[55%] min-w-0 truncate"
+                      : "shrink min-w-0 truncate"
                 }`}
                 style={scaleUiFont(
                   isTouchCompact() ? MOBILE_STREAM_TYPO.disclosureTitle.size : 12.75,
@@ -642,11 +668,11 @@ export function DisclosureRow(props: {
                   class={
                     visual().summaryMono
                       ? isTouchCompact()
-                        ? "font-mono text-[11.5px] leading-[16.5px] text-muted-foreground flex-1 min-w-0 truncate"
-                        : "font-mono text-[12px] leading-[18.6px] text-muted-foreground flex-1 min-w-0 truncate"
+                        ? "font-mono text-[11.5px] leading-[16.5px] text-muted-foreground shrink min-w-0 truncate"
+                        : "font-mono text-[12px] leading-[18.6px] text-muted-foreground shrink min-w-0 truncate"
                       : isTouchCompact()
-                        ? "text-[12px] leading-[17px] text-muted-foreground/80 flex-1 min-w-0 truncate"
-                        : "text-[12.75px] leading-[19.75px] text-muted-foreground/80 flex-1 min-w-0 truncate"
+                        ? "text-[12px] leading-[17px] text-muted-foreground/80 shrink min-w-0 truncate"
+                        : "text-[12.75px] leading-[19.75px] text-muted-foreground/80 shrink min-w-0 truncate"
                   }
                   style={
                     visual().summaryMono
@@ -666,7 +692,9 @@ export function DisclosureRow(props: {
                 </Text>
               </If>
               <If when={props.row().repeatCount > 1}>
-                <Badge tone="muted" label={`×${props.row().repeatCount}`} />
+                <View class="flex-none">
+                  <Badge tone="muted" label={`×${props.row().repeatCount}`} />
+                </View>
               </If>
             </View>
             <View class="flex-row items-center gap-[4px] flex-none">
@@ -680,24 +708,24 @@ export function DisclosureRow(props: {
               </If>
               <If when={showVisibleStatus()}>
                 <Text
-                  class={`${metaTextClass()} ${
+                  class={`${metaTextClass()} max-w-[140px] truncate ${
                     visual().statusTone === "error"
                       ? statusToneClass("error")
                       : "text-muted-foreground/75"
                   }`}
-                  style={{ fontVariant: ["tabular-nums"] }}
+                  style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}
                 >
                   {visual().visibleStatus}
                 </Text>
               </If>
               <If when={Boolean(visual().visibleActivityStatus)}>
                 <Text
-                  class={`${metaTextClass()} ${
+                  class={`${metaTextClass()} max-w-[140px] truncate ${
                     visual().statusTone === "error"
                       ? statusToneClass("error")
                       : "text-muted-foreground/75"
                   }`}
-                  style={{ fontVariant: ["tabular-nums"] }}
+                  style={{ fontVariant: ["tabular-nums"], numberOfLines: 1 }}
                 >
                   {visual().visibleActivityStatus}
                 </Text>
@@ -760,57 +788,74 @@ export function DisclosureRow(props: {
                 <If
                   when={isGroup()}
                   else={
-                    <View
-                      class={`w-full min-w-0 flex-col ${
-                        groupedChild()
-                          ? "ml-[13px] pl-[10px] border-l border-border/55 pt-[4px] pb-[6px] gap-[6px]"
-                          : `gap-2 pt-1 pb-1.5 ${isTouchCompact() ? "pl-1" : "pl-2"}`
-                      }`}
+                    <If
+                      when={groupedChild()}
+                      else={
+                        <View
+                          testID={`session-disclosure-body-${props.row().id}`}
+                          class={
+                            isTouchCompact()
+                              ? "w-full min-w-0 flex-col overflow-hidden gap-2 pt-1 pb-1.5 px-1"
+                              : "w-full min-w-0 flex-col overflow-hidden gap-2 pt-1 pb-1.5 px-2"
+                          }
+                        >
+                          {renderDisclosureChildren()}
+                        </View>
+                      }
                     >
-                      <Each of={props.row().children} key={(child) => child.id}>
-                        {(child) =>
-                          props.renderRow(child, props.depth + 1) as never
+                      <View
+                        class={
+                          isTouchCompact()
+                            ? "w-full min-w-0 flex-col pl-[15px] pr-[8px]"
+                            : "w-full min-w-0 flex-col pl-[13px] pr-[6px]"
                         }
-                      </Each>
-                      <Each of={props.row().sections} key={(s) => s.key}>
-                        {(s) => (
-                          <SectionView
-                            sessionKeyJson={props.sessionKeyJson}
-                            section={s}
-                            compact
-                            host={props.host}
-                          />
-                        )}
-                      </Each>
-                    </View>
+                      >
+                        <View
+                          testID={`session-disclosure-body-${props.row().id}`}
+                          class="w-full min-w-0 flex-col overflow-hidden border-l border-border/55 pl-[10px] pt-[4px] pb-[6px] gap-[6px]"
+                        >
+                          {renderDisclosureChildren()}
+                        </View>
+                      </View>
+                    </If>
                   }
                 >
                   <Scroll
+                    testID={`session-group-scroll-${props.row().id}`}
                     scrollbar
                     class="w-full min-w-0 flex-none"
+                    contentClass={
+                      isTouchCompact()
+                        ? "w-full min-w-0 flex-col gap-[2px] pb-[6px] px-[4px]"
+                        : "w-full min-w-0 flex-col gap-[2px] pb-[6px] px-[6px]"
+                    }
                     style={{ maxHeight: MESSAGE_STYLE.toolGroupMaxHeight }}
                   >
-                    <View
-                      class={`w-full min-w-0 flex-col gap-[2px] pb-[6px] ${
-                        isTouchCompact() ? "px-[4px]" : "px-[6px]"
-                      }`}
-                    >
-                      <Each of={props.row().children} key={(child) => child.id}>
-                        {(child) =>
-                          props.renderRow(child, props.depth + 1) as never
+                    <Each of={props.row().children} key={(child) => child.id}>
+                      {(child) =>
+                        props.renderRow(child, props.depth + 1) as never
+                      }
+                    </Each>
+                    <If when={props.row().sections.length > 0}>
+                      <View
+                        class={
+                          isTouchCompact()
+                            ? "w-full min-w-0 flex-col gap-[6px] px-[8px]"
+                            : "w-full min-w-0 flex-col gap-[6px] px-[6px]"
                         }
-                      </Each>
-                      <Each of={props.row().sections} key={(s) => s.key}>
-                        {(s) => (
-                          <SectionView
-                            sessionKeyJson={props.sessionKeyJson}
-                            section={s}
-                            compact
-                            host={props.host}
-                          />
-                        )}
-                      </Each>
-                    </View>
+                      >
+                        <Each of={props.row().sections} key={(s) => s.key}>
+                          {(s) => (
+                            <SectionView
+                              sessionKeyJson={props.sessionKeyJson}
+                              section={s}
+                              compact
+                              host={props.host}
+                            />
+                          )}
+                        </Each>
+                      </View>
+                    </If>
                   </Scroll>
                 </If>
               </View>

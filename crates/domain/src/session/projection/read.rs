@@ -1,14 +1,26 @@
 //! Shared immutable predicates for the reducer and its observer projection.
 use super::{
     ActivityItem, ActivityState, BTreeMap, ConversationPhase, ConversationSnapshot,
-    SessionLiveness, SubagentSnapshot,
+    RetainedObservation, SessionLiveness, SubagentSnapshot,
 };
+
+pub(super) fn has_active_observed_subagents(observation: &RetainedObservation) -> bool {
+    observation.connected
+        && observation
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.active_executions > 0)
+}
 
 pub(super) fn has_retained_extension_work(
     liveness: Option<SessionLiveness>,
     uncertain: bool,
     subagents: Option<&SubagentSnapshot>,
+    observation: &RetainedObservation,
 ) -> bool {
+    if has_active_observed_subagents(observation) {
+        return true;
+    }
     if let Some(liveness) = liveness {
         if liveness.active {
             return true;
@@ -57,6 +69,7 @@ impl ConversationSnapshot {
             self.session_liveness,
             self.subagent_status_uncertain,
             self.subagents.as_ref(),
+            &self.subagent_observation,
         )
     }
 }

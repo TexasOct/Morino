@@ -80,7 +80,7 @@ test("public registration loads independent child extension; exact public commit
     assert.equal(detail.history.leafId, "actual-entry");
     assert.equal(detail.history.sessionFile, undefined, "socket evidence grants no filesystem read authority");
     assert.equal(detail.history.executionLeafId, undefined, "settled is not a plugin attempt boundary");
-    assert.equal(detail.status, "paused", "settled is not successful execution completion");
+    assert.equal(detail.status, "complete", "settled after assistant reply marks completion");
     // The SDK can compact missing tool-result receipts; never associate by position.
     const first = { role: "toolResult", toolCallId: "first", toolName: "read", content: [] };
     const second = { role: "toolResult", toolCallId: "second", toolName: "read", content: [] };
@@ -119,7 +119,7 @@ test("public registration loads independent child extension; exact public commit
     assert.equal(wired.producer, "capture", "a captured reply names its producer");
     await child.emit("session_shutdown");
     await wait(() => observer.snapshot().roots[0].freshness === "disconnected");
-    assert.equal(observer.snapshot().roots[0].state, "paused");
+    assert.equal(observer.snapshot().roots[0].state, "complete");
     await assert.rejects(parent.commands.get("morino-subagents-steer").handler("", parent.ctx));
   } finally {
     await child.emit("session_shutdown"); await parent.emit("session_shutdown"); pending();
@@ -291,4 +291,131 @@ test("socket frames are bounded individually, authenticated and tied to one capt
       } finally { invalid.destroy(); }
     }
   } finally { socket?.destroy(); await parent.emit("session_shutdown"); fs.rmSync(temp, { recursive: true, force: true }); }
+});
+
+test("agent_end, terminal stopReasons, machine session names, and runtime metrics align with Morino states", async () => {
+  const temp = fs.mkdtempSync(join(tmpdir(), "morino-observer-align-"));
+  const parent = api("owner", producer(temp)), observer = parentObserver(parent.pi, registerChildren);
+  const child = api("align-child");
+  try {
+    await parent.emit("session_start");
+    const path = globalThis[Symbol.for("morino.test.required")].extensions[0].path;
+    (await import(pathToFileURL(path).href)).default(child.pi);
+    child.setSessionName("subagent-scout-20a0be80-0fdf-4a8b-9f12-34567890abcd");
+    await child.emit("session_start");
+    await wait(() => observer.snapshot().roots.length === 1);
+    assert.equal(observer.snapshot().roots[0].state, "queued");
+    assert.equal(observer.snapshot().roots[0].label, "scout");
+    assert.equal(typeof observer.snapshot().roots[0].startedAt, "number");
+
+    await child.emit("agent_start");
+    const user = { role: "user", content: [{ type: "text", text: "<task>\n# Audit state machine\nDetails follow." }] };
+    await child.emit("message_start", { message: user });
+    child.setEntries([{ type: "message", id: "u1", parentId: null, message: user }]);
+    await child.emit("tool_execution_start", { toolCallId: "t1", toolName: "read" });
+    await child.emit("tool_execution_end", { toolCallId: "t1", toolName: "read" });
+    const assistant = { role: "assistant", content: [{ type: "text", text: "Done." }], stopReason: "stop" };
+    await child.emit("message_start", { message: assistant });
+    child.setEntries([
+      { type: "message", id: "u1", parentId: null, message: user },
+      { type: "message", id: "a1", parentId: "u1", message: assistant },
+    ]);
+    await child.emit("turn_end", { message: assistant, messageEntryId: "a1", toolResults: [], toolResultEntryIds: [] });
+    await child.emit("agent_end", { willRetry: true, messages: [assistant] });
+    await wait(() => observer.snapshot().roots[0].state === "running");
+    assert.equal(observer.snapshot().roots[0].label, "scout: Audit state machine");
+    assert.equal(observer.snapshot().roots[0].activity.turnCount, 1);
+    assert.equal(observer.snapshot().roots[0].activity.toolCount, 1);
+
+    await child.emit("agent_end", { willRetry: false, messages: [assistant] });
+    await wait(() => observer.snapshot().roots[0].state === "complete");
+    assert.equal(typeof observer.snapshot().roots[0].endedAt, "number");
+    assert.equal(observer.snapshot().roots[0].activity.currentTool, undefined);
+
+    const errAssistant = { role: "assistant", content: [], stopReason: "error", errorMessage: "boom" };
+    await child.emit("agent_start");
+    await child.emit("agent_end", { willRetry: false, messages: [errAssistant] });
+    await wait(() => observer.snapshot().roots[0].state === "failed");
+
+    const abortedAssistant = { role: "assistant", content: [], stopReason: "aborted" };
+    await child.emit("agent_start");
+    await child.emit("agent_end", { willRetry: false, messages: [abortedAssistant] });
+    await wait(() => observer.snapshot().roots[0].state === "stopped");
+
+    // Shutdown while running without a terminal assistant message marks stopped.
+    await child.emit("agent_start");
+    child.setEntries([{ type: "message", id: "u1", parentId: null, message: user }]);
+    await wait(() => observer.snapshot().roots[0].state === "running");
+    await child.emit("session_shutdown");
+    await wait(() => observer.snapshot().roots[0].freshness === "disconnected");
+    assert.equal(observer.snapshot().roots[0].state, "stopped");
+  } finally {
+    await child.emit("session_shutdown"); await parent.emit("session_shutdown");
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("single morino-subagents-inspect subscribes to live pushes, ignores sibling changes, and uninspect stops pushes", async () => {
+  const temp = fs.mkdtempSync(join(tmpdir(), "morino-observer-push-"));
+  const parent = api("owner", producer(temp)), observer = parentObserver(parent.pi, registerChildren);
+  bridge(parent.pi, observer);
+  const pending = parent.pi.events.on("subagents:rpc:v1:request", request => {
+    parent.pi.events.emit(`subagents:rpc:v1:reply:${request.requestId}`, {
+      version: 1,
+      requestId: request.requestId,
+      method: request.method,
+      success: true,
+      data: request.method === "ping" ? { capabilities: {} } : {},
+    });
+  });
+  const childA = api("child-a");
+  const childB = api("child-b");
+  const detailPushes = () =>
+    parent.widgets
+      .filter((entry) => entry.key === "morino-subagents-inspect" && Array.isArray(entry.lines))
+      .map((entry) => JSON.parse(entry.lines[0].slice("MORINO_SUBAGENTS_INSPECT_JSON:".length)));
+  try {
+    await parent.emit("session_start");
+    const path = globalThis[Symbol.for("morino.test.required")].extensions[0].path;
+    const childExt = (await import(pathToFileURL(path).href)).default;
+    childExt(childA.pi);
+    childExt(childB.pi);
+    await childA.emit("session_start");
+    await childB.emit("session_start");
+    await wait(() => observer.snapshot().roots.length === 2);
+
+    const snap = observer.snapshot();
+    const nodeA = snap.roots.find((root) => root.identity.sessionId === "child-a" || root.label.includes("child-a")) ?? snap.roots[0];
+    const targetA = { ...nodeA.identity, epoch: snap.epoch };
+    const req = { requestId: "sub-push-1", target: targetA, limit: 100 };
+    const encoded = Buffer.from(JSON.stringify(req), "utf8").toString("base64url");
+    await parent.commands.get("morino-subagents-inspect").handler(encoded, parent.ctx);
+    assert.equal(detailPushes().length, 1);
+    assert.equal(detailPushes()[0].requestId, "sub-push-1");
+
+    // Stream an update on child A -> pushes automatically with the same requestId.
+    await childA.emit("agent_start");
+    await childA.emit("message_start", { message: { role: "assistant", content: [{ type: "text", text: "alpha-1" }] } });
+    await wait(() => detailPushes().length >= 2);
+    assert.equal(detailPushes().at(-1).requestId, "sub-push-1");
+    const countAfterA = detailPushes().length;
+
+    // Sibling update on child B must not spuriously re-push child A.
+    await childB.emit("agent_start");
+    await childB.emit("message_start", { message: { role: "assistant", content: [{ type: "text", text: "beta-1" }] } });
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    assert.equal(detailPushes().length, countAfterA);
+
+    // Unsubscribe stops further pushes for child A.
+    await parent.commands.get("morino-subagents-uninspect").handler("sub-push-1", parent.ctx);
+    await childA.emit("message_start", { message: { role: "assistant", content: [{ type: "text", text: "alpha-2" }] } });
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    assert.equal(detailPushes().length, countAfterA);
+  } finally {
+    pending();
+    await childA.emit("session_shutdown");
+    await childB.emit("session_shutdown");
+    await parent.emit("session_shutdown");
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

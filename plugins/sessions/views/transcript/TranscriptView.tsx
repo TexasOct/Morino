@@ -10,7 +10,7 @@ import {
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { effect, List, signal, Text, token, View, type ListRef } from "nsh";
+import { effect, List, signal, Text, token, View, type JSX, type ListRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { trSession } from "../state/i18n";
 import { dispatchSessionCommand } from "../state/store";
@@ -38,6 +38,9 @@ const USER_INPUT_GRACE_MS = 300;
 export function TranscriptView(props: {
   snapshot: () => SessionConversationSnapshotDto;
   host?: HostContext;
+  readOnlyNavigation?: boolean;
+  headerBanner?: () => JSX.Element | null;
+  emptyFallback?: () => JSX.Element | null;
 }) {
   let listRef: ListRef | null = null;
   let scrollOffsetY = 0;
@@ -56,6 +59,7 @@ export function TranscriptView(props: {
     dragging || coasting || now < userInputUntil;
 
   const syncFollow = (follow: boolean) => {
+    if (props.readOnlyNavigation) return;
     const snap = props.snapshot();
     if (!snap.history.detached && !snap.history.hasNewer) {
       dispatchSessionCommand(
@@ -186,6 +190,7 @@ export function TranscriptView(props: {
   });
 
   const dispatchOlder = () => {
+    if (props.readOnlyNavigation) return;
     const snap = props.snapshot();
     dispatchSessionCommand(
       {
@@ -200,6 +205,7 @@ export function TranscriptView(props: {
   };
 
   const requestEarlier = () => {
+    if (props.readOnlyNavigation) return;
     const snap = props.snapshot();
     if (!snap.history.hasEarlier || snap.history.load !== "idle") return;
     if (atLatest() && contentHeight > viewportHeight + AT_LATEST_TOLERANCE) return;
@@ -207,6 +213,7 @@ export function TranscriptView(props: {
   };
 
   const retryEarlier = () => {
+    if (props.readOnlyNavigation) return;
     const snap = props.snapshot();
     if (!snap.history.hasEarlier || snap.history.load === "loading") return;
     dispatchOlder();
@@ -220,14 +227,16 @@ export function TranscriptView(props: {
     userInputUntil = 0;
     setAtLatest(true);
     programmaticUntil = Date.now() + 400;
-    dispatchSessionCommand(
-      {
-        type: "navigateMessages",
-        sessionKeyJson: snap.sessionKeyJson,
-        action: isDetachedOrBehind ? "jumpLatest" : "follow",
-      },
-      props.host,
-    );
+    if (!props.readOnlyNavigation) {
+      dispatchSessionCommand(
+        {
+          type: "navigateMessages",
+          sessionKeyJson: snap.sessionKeyJson,
+          action: isDetachedOrBehind ? "jumpLatest" : "follow",
+        },
+        props.host,
+      );
+    }
     listRef?.scrollToEnd({ animated: true });
   };
 
@@ -239,10 +248,16 @@ export function TranscriptView(props: {
   const columnClass = () => "w-full min-w-0 mx-auto px-[16px]";
 
   const hasHistoryHeader = () =>
-    history().load !== "idle" || history().detached || history().stale;
+    Boolean(props.headerBanner?.()) ||
+    history().load !== "idle" ||
+    history().detached ||
+    history().stale;
 
   const historyHeader = () => (
-    <View class={`${columnClass()} items-center py-2`} style={{ maxWidth: MESSAGE_STYLE.readingMaxWidth }}>
+    <View class={`${columnClass()} items-center py-2 gap-1.5`} style={{ maxWidth: MESSAGE_STYLE.readingMaxWidth }}>
+      <If when={Boolean(props.headerBanner?.())}>
+        {props.headerBanner?.()}
+      </If>
       <If when={history().load === "loading"}>
         <View testID="session-history-loading" class="flex-row items-center gap-2 py-1">
           <Spinner size={14} />
@@ -284,8 +299,10 @@ export function TranscriptView(props: {
   );
 
   const emptyTranscript = () =>
-    rows().length === 0 &&
-    (props.snapshot().status === "loading" || props.snapshot().status === "disconnected");
+    props.emptyFallback
+      ? rows().length === 0
+      : rows().length === 0 &&
+        (props.snapshot().status === "loading" || props.snapshot().status === "disconnected");
 
   const disconnectedIdle = () =>
     props.snapshot().status === "disconnected" ||
@@ -295,28 +312,35 @@ export function TranscriptView(props: {
     <View class="relative flex-1 min-w-0 min-h-0 flex-col">
       <If when={emptyTranscript()}>
         <If
-          when={disconnectedIdle()}
+          when={Boolean(props.emptyFallback)}
           else={
-            <View
-              testID="session-transcript-loading"
-              class="flex-1 flex-row items-center justify-center gap-2"
+            <If
+              when={disconnectedIdle()}
+              else={
+                <View
+                  testID="session-transcript-loading"
+                  class="flex-1 flex-row items-center justify-center gap-2"
+                >
+                  <Spinner size={16} />
+                  <Text class={`${TYPE.bodySmall} text-muted-foreground`}>
+                    {trSession("session-reading-loading", undefined, props.host)}
+                  </Text>
+                </View>
+              }
             >
-              <Spinner size={16} />
-              <Text class={`${TYPE.bodySmall} text-muted-foreground`}>
-                {trSession("session-reading-loading", undefined, props.host)}
-              </Text>
-            </View>
+              <View
+                testID="session-transcript-empty"
+                class="flex-1 flex-row items-center justify-center gap-2 px-6"
+              >
+                <Icon name="message-square" size={16} tintColor={token("muted-foreground")} />
+                <Text class={`${TYPE.bodySmall} text-muted-foreground text-center`}>
+                  {trSession("session-error-disconnected", undefined, props.host)}
+                </Text>
+              </View>
+            </If>
           }
         >
-          <View
-            testID="session-transcript-empty"
-            class="flex-1 flex-row items-center justify-center gap-2 px-6"
-          >
-            <Icon name="message-square" size={16} tintColor={token("muted-foreground")} />
-            <Text class={`${TYPE.bodySmall} text-muted-foreground text-center`}>
-              {trSession("session-error-disconnected", undefined, props.host)}
-            </Text>
-          </View>
+          {props.emptyFallback?.()}
         </If>
       </If>
 

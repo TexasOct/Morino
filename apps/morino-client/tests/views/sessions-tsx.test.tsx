@@ -111,6 +111,213 @@ test("TSX session sidebar, header chips, and empty draft render and respond", as
   await app.waitFor("1");
   await app.press("id:shell-subagents-none");
   await app.waitUntil(() => app.count("id:pane-header-subagents-pill") === 0);
+
+  // Per-item archiving, bulk archive-all, restore, hiding when all archived, and auto-reveal on resume.
+  await app.press("id:shell-subagents-archivable");
+  await app.waitFor("id:pane-header-subagents-pill");
+  await app.waitFor("1/4");
+  await app.press("id:pane-header-subagents-pill");
+  await app.waitFor("id:pane-header-subagents-card");
+  await app.waitFor("Scout: Active scan");
+  await app.waitFor("Scout: Schema check");
+  await app.waitFor("Worker: Build patch");
+  await app.waitFor("Reviewer: Auth audit");
+  if (app.count("id:subagent-pill-archive-run-1") !== 0) {
+    throw new Error("running subagent must not expose an archive button");
+  }
+  await app.waitFor("id:subagent-pill-archive-done-1");
+  await app.waitFor("id:subagent-pill-archive-fail-1");
+  await app.waitFor("id:subagent-pill-archive-pause-1");
+
+  // Archive one completed item and confirm counts + restore affordance update (and no OpenPanel).
+  await app.press("id:subagent-pill-archive-done-1");
+  await app.waitUntil(() => app.count("id:subagent-pill-item-done-1") === 0);
+  if (app.shows("OpenPanel:subagent:appendToStage:subagent")) {
+    throw new Error("archiving a subagent must not open its panel");
+  }
+  await app.waitFor("1/3");
+  await app.waitFor("1 archived");
+  await app.waitFor("id:subagents-pill-restore");
+
+  // Restore brings the archived item back.
+  await app.press("id:subagents-pill-restore");
+  await app.waitFor("id:subagent-pill-item-done-1");
+  await app.waitFor("1/4");
+
+  // Archive all removes complete, failed, and paused while keeping running visible.
+  await app.press("id:subagents-pill-archive-all");
+  await app.waitUntil(() => app.count("id:subagent-pill-item-done-1") === 0);
+  await app.waitUntil(() => app.count("id:subagent-pill-item-fail-1") === 0);
+  await app.waitUntil(() => app.count("id:subagent-pill-item-pause-1") === 0);
+  await app.waitFor("id:subagent-pill-item-run-1");
+  await app.waitFor("3 archived");
+
+  // Resuming a previously archived item automatically reveals it again.
+  await app.press("id:shell-subagents-resume-paused");
+  await app.waitFor("id:pane-header-subagents-pill");
+  await app.press("id:pane-header-subagents-pill");
+  await app.waitFor("id:subagent-pill-item-pause-1");
+
+  // Clicking a subagent row opens its panel inside the current split group (`appendToStage`).
+  await app.waitFor("id:subagent-pill-open-pause-1");
+  await app.press("id:subagent-pill-open-pause-1");
+  await app.waitFor("OpenPanel:subagent:appendToStage:subagent");
+
+  // Archiving the last remaining non-running item hides the header pill completely.
+  await app.press("id:shell-subagents-done");
+  await app.waitFor("id:pane-header-subagents-pill");
+  await app.press("id:pane-header-subagents-pill");
+  await app.waitFor("id:subagent-pill-archive-root-1");
+  await app.press("id:subagent-pill-archive-root-1");
+  await app.waitUntil(() => app.count("id:pane-header-subagents-pill") === 0);
+});
+
+test("SubagentPane shares TranscriptView, falls back to evidence, and strictly gates simplified steer composer", async () => {
+  const app = await open("./fixtures/SessionsSubagentHarness.tsx", {
+    width: 920,
+    height: 700,
+    platform: "macos",
+  });
+
+  // Shared transcript rows + header badges render identically to SessionPane.
+  await app.waitFor("id:subagent-pane");
+  await app.waitFor("id:subagent-header-status");
+  await app.waitFor("id:subagent-header-parent");
+  await app.waitFor("id:subagent-header-refresh");
+  await app.waitFor("id:session-transcript-list");
+  await app.waitFor("Audit authentication flow.");
+  await app.waitFor("Found 2 token checks.");
+
+  // Non-steerable subagent hides composer completely.
+  if (app.count("id:subagent-steer-composer") !== 0) {
+    throw new Error("non-steerable subagent must not render a steer composer");
+  }
+
+  // Subscribes once on open without polling when observationRevision/toolCount/turnCount advance.
+  await app.waitFor("text:inspectCount:1");
+  await app.press("id:subagent-mode-live-delta");
+  await app.wait(120);
+  await app.waitFor("text:inspectCount:1");
+  await app.press("id:subagent-mode-non-steerable");
+
+  // Refresh button dispatches inspectSubagent; parent chip opens parent session in split group.
+  await app.press("id:subagent-header-refresh");
+  await app.waitFor("inspect");
+  await app.waitFor("text:inspectCount:2");
+  await app.press("id:subagent-header-parent");
+  await app.waitFor("OpenPanel:session:appendToStage:session");
+
+  // Rotating targetEpoch re-subscribes once.
+  await app.press("id:subagent-mode-rotate-epoch");
+  await app.waitFor("text:inspectCount:3");
+
+  // Reconnecting after disconnect re-subscribes once.
+  await app.press("id:subagent-mode-disconnected");
+  await app.wait(50);
+  await app.press("id:subagent-mode-reconnect");
+  await app.waitFor("text:inspectCount:4");
+
+  // Dual-pane ref counting: uninspectSubagent fires only when the last mounted pane closes.
+  await app.press("id:subagent-toggle-secondary");
+  await app.wait(50);
+  await app.press("id:subagent-toggle-primary");
+  await app.wait(50);
+  await app.waitFor("text:uninspectCount:0");
+  await app.press("id:subagent-toggle-secondary");
+  await app.waitFor("text:uninspectCount:1");
+  await app.press("id:subagent-toggle-primary");
+  await app.waitFor("id:subagent-pane");
+
+  // Steerable subagent renders ONLY simplified input + send (no attach/selectors/stop/queue).
+  await app.press("id:subagent-mode-steerable");
+  await app.waitFor("id:subagent-steer-composer");
+  await app.waitFor("id:subagent-steer-input");
+  await app.waitFor("id:subagent-steer-send");
+  for (const forbidden of [
+    "id:session-composer-attach",
+    "id:session-composer-stop",
+    "id:session-queue-stack",
+  ]) {
+    if (app.count(forbidden) !== 0) {
+      throw new Error(`subagent steer composer must omit ${forbidden}`);
+    }
+  }
+
+  // Sending dispatches steerSubagent and clears input.
+  await app.type("id:subagent-steer-input", "Focus on refresh tokens");
+  await app.press("id:subagent-steer-send");
+  await app.waitFor("text:steer:Focus on refresh tokens");
+
+  // Byte limit blocks sending oversized messages.
+  await app.press("id:subagent-mode-steerable-small-limit");
+  await app.type("id:subagent-steer-input", "1234567890");
+  await app.waitFor("id:subagent-steer-limit-error");
+
+  // Transient disconnect preserves draft and shows disabled hint.
+  await app.press("id:subagent-mode-disconnected");
+  await app.waitFor("id:subagent-steer-disabled-hint");
+  await app.waitFor("Connection lost; draft saved locally");
+
+  // Unknown receipt renders receipt bar and dispatches receipt-only probe.
+  await app.press("id:subagent-mode-unknown-receipt");
+  await app.waitFor("id:subagent-steer-receipt");
+  await app.waitFor("id:subagent-steer-probe");
+  await app.press("id:subagent-steer-probe");
+  await app.waitFor("text:probe:req-7");
+
+  // Terminal state hides composer completely.
+  await app.press("id:subagent-mode-terminal");
+  await app.waitUntil(() => app.count("id:subagent-steer-composer") === 0);
+
+  // Bounded evidence fallback renders when canonical transcript rows are empty.
+  await app.press("id:subagent-mode-evidence");
+  await app.waitFor("id:subagent-evidence-view");
+  await app.waitFor("Check JWT expiry");
+  await app.waitFor("Bounded preview transcript");
+  await app.waitFor("All checks green");
+
+  // Narrow split-pane header with long model/parent metadata must never overlap badges or escape header bounds.
+  await app.press("id:subagent-mode-overflow-stress");
+  await app.waitFor("id:subagent-header-status");
+  await app.waitFor("id:subagent-header-parent");
+  await app.waitFor("id:subagent-header-refresh");
+  await app.wait(120);
+  type LayoutNode = ReturnType<Awaited<ReturnType<typeof open>>["layoutTree"]>[number];
+  const findNode = (nodes: LayoutNode[], testID: string): LayoutNode | null => {
+    for (const node of nodes) {
+      if (node.testID === testID) return node;
+      const hit = findNode(node.children, testID);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const tree = app.layoutTree();
+  const headerBox = findNode(tree, "subagent-fixture-header")?.frame;
+  const statusBox = findNode(tree, "subagent-header-status")?.frame;
+  const parentBox = findNode(tree, "subagent-header-parent")?.frame;
+  const refreshBox = findNode(tree, "subagent-header-refresh")?.frame;
+  if (!headerBox || !statusBox || !parentBox || !refreshBox) {
+    throw new Error("expected header badge bounds to be measurable");
+  }
+  const eps = 1;
+  if (statusBox.x + statusBox.width > parentBox.x + eps) {
+    throw new Error(
+      `subagent-header-status overlaps parent pill: status=${JSON.stringify(statusBox)}, parent=${JSON.stringify(parentBox)}`,
+    );
+  }
+  if (parentBox.x + parentBox.width > refreshBox.x + eps) {
+    throw new Error(
+      `subagent-header-parent overlaps refresh button: parent=${JSON.stringify(parentBox)}, refresh=${JSON.stringify(refreshBox)}`,
+    );
+  }
+  if (
+    statusBox.x < headerBox.x - eps ||
+    refreshBox.x + refreshBox.width > headerBox.x + headerBox.width + eps
+  ) {
+    throw new Error(
+      `subagent header badges escape header bounds: header=${JSON.stringify(headerBox)}, status=${JSON.stringify(statusBox)}, refresh=${JSON.stringify(refreshBox)}`,
+    );
+  }
 });
 
 test("TSX composer renders queue, permission, extension, selectors, completion, context meter, and dispatches commands", async () => {
@@ -387,4 +594,182 @@ test("split panes share a single fullscreen image lightbox overlay", async () =>
   await app.waitFor("id:session-lightbox-close");
   await app.press("id:session-lightbox-close");
   await app.waitUntil(() => app.count("id:session-image-lightbox") === 0);
+});
+
+test("group item headers, expanded prose, code cards, markdown, and nested rows stay strictly within group card bounds", async () => {
+  type TreeNode = ReturnType<Awaited<ReturnType<typeof open>>["layoutTree"]>[number];
+  const findById = (nodes: TreeNode[], testID: string): TreeNode | null => {
+    for (const node of nodes) {
+      if (node.testID === testID) return node;
+      const hit = findById(node.children, testID);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const collectTexts = (node: TreeNode, out: TreeNode[] = []): TreeNode[] => {
+    if (node.type === "text") out.push(node);
+    for (const child of node.children) collectTexts(child, out);
+    return out;
+  };
+  const assertContained = (
+    root: TreeNode,
+    outerLeft: number,
+    outerRight: number,
+    label: string,
+    verticalScrollIds: Set<string>,
+    includeRoot = false,
+  ) => {
+    const walk = (node: TreeNode, path: string) => {
+      const nodeLabel = node.testID ? `${path}/${node.testID}` : `${path}/${node.type}`;
+      if (node.frame.width > 0 && node.frame.height > 0) {
+        if (node.frame.x < outerLeft - 0.5) {
+          throw new Error(
+            `${label}: ${nodeLabel} overflows left edge (x=${node.frame.x}, min=${outerLeft})`,
+          );
+        }
+        const right = node.frame.x + node.frame.width;
+        if (right > outerRight + 0.5) {
+          throw new Error(
+            `${label}: ${nodeLabel} overflows right edge (right=${right}, max=${outerRight}, width=${node.frame.width})`,
+          );
+        }
+      }
+      if (node.type === "scroll" && (!node.testID || !verticalScrollIds.has(node.testID))) {
+        return;
+      }
+      for (const child of node.children) walk(child, nodeLabel);
+    };
+    if (includeRoot) {
+      walk(root, root.testID ?? root.type);
+    } else {
+      const rootLabel = root.testID ?? root.type;
+      for (const child of root.children) walk(child, rootLabel);
+    }
+  };
+
+  const checkDesktopBounds = async (
+    app: Awaited<ReturnType<typeof open>>,
+    label: string,
+  ) => {
+    const tree = app.layoutTree();
+    const card = findById(tree, "session-row-activity-1:2b");
+    if (!card) throw new Error(`${label}: missing group card session-row-activity-1:2b`);
+    const outerLeft = card.frame.x;
+    const outerRight = card.frame.x + card.frame.width - 1;
+    const expectedBodyRight = card.frame.x + card.frame.width - 12;
+
+    assertContained(
+      card,
+      outerLeft,
+      outerRight,
+      label,
+      new Set(["session-group-scroll-1:2b"]),
+    );
+
+    for (const id of [
+      "session-disclosure-body-1:2b:think",
+      "session-disclosure-body-1:2b:tool",
+      "session-disclosure-body-1:2b:md",
+      "session-disclosure-body-1:2b:nested",
+    ]) {
+      const body = findById(tree, id);
+      if (!body) throw new Error(`${label}: missing ${id}`);
+      const bodyRight = body.frame.x + body.frame.width;
+      if (bodyRight > expectedBodyRight + 0.5) {
+        throw new Error(
+          `${label}: ${id} right edge ${bodyRight} exceeds symmetric inset limit ${expectedBodyRight}`,
+        );
+      }
+    }
+
+    const thinkBody = findById(tree, "session-disclosure-body-1:2b:think");
+    if (!thinkBody) throw new Error(`${label}: missing thinking body`);
+    const thinkTexts = collectTexts(thinkBody).filter((n) => n.frame.width > 0);
+    if (thinkTexts.length === 0) {
+      throw new Error(`${label}: expected thinking text nodes`);
+    }
+    const proseNode = thinkTexts[0];
+    if (proseNode.frame.x + proseNode.frame.width > expectedBodyRight + 0.5) {
+      throw new Error(
+        `${label}: thinking prose right edge ${proseNode.frame.x + proseNode.frame.width} exceeds ${expectedBodyRight}`,
+      );
+    }
+    if (proseNode.frame.height <= 30) {
+      throw new Error(
+        `${label}: expected thinking prose to wrap onto multiple lines (height=${proseNode.frame.height})`,
+      );
+    }
+  };
+
+  // Desktop wide and narrow split viewports.
+  const desktop = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 900,
+    height: 720,
+    platform: "macos",
+  });
+  await desktop.waitFor("id:session-transcript-list");
+  await desktop.press("id:session-disclosure-1:2b");
+  await desktop.waitFor("id:session-disclosure-1:2b:think");
+  await desktop.press("id:session-disclosure-1:2b:think");
+  await desktop.waitFor("id:session-disclosure-body-1:2b:think");
+  await desktop.press("id:session-disclosure-1:2b:md");
+  await desktop.waitFor("id:session-disclosure-body-1:2b:md");
+  await desktop.press("id:session-disclosure-1:2b:tool");
+  await desktop.waitFor("id:session-disclosure-body-1:2b:tool");
+  await desktop.press("id:session-disclosure-1:2b:nested");
+  await desktop.waitFor("id:session-disclosure-body-1:2b:nested");
+  await desktop.wait(360);
+  await checkDesktopBounds(desktop, "desktop-900");
+
+  await desktop.setViewport(580, 720);
+  await desktop.wait(200);
+  await checkDesktopBounds(desktop, "desktop-580");
+
+  await desktop.setViewport(840, 720);
+  await desktop.press("id:transcript-toggle-split");
+  await desktop.waitUntil(() => desktop.count("id:session-transcript-list") === 2);
+  await desktop.wait(200);
+  await checkDesktopBounds(desktop, "desktop-split-420");
+
+  // Mobile iOS group card and single-item Model Sheet bounds.
+  const mobile = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+  });
+  await mobile.waitFor("id:session-transcript-list");
+  await mobile.press("id:session-disclosure-1:2b");
+  await mobile.waitFor("id:session-disclosure-1:2b:tool");
+  await mobile.wait(360);
+  const mobileTree = mobile.layoutTree();
+  const mobileCard = findById(mobileTree, "session-row-activity-1:2b");
+  if (!mobileCard) throw new Error("mobile: missing session-row-activity-1:2b");
+  assertContained(
+    mobileCard,
+    mobileCard.frame.x,
+    mobileCard.frame.x + mobileCard.frame.width - 1,
+    "mobile-390-group",
+    new Set(["session-group-scroll-1:2b"]),
+  );
+
+  await mobile.press("id:session-disclosure-1:2b:tool");
+  await mobile.waitFor("id:session-activity-sheet");
+  await mobile.waitFor("id:session-section-params-1:2b:tool:in");
+  await mobile.wait(240);
+  const sheetTree = mobile.layoutTree();
+  const sheet = findById(sheetTree, "session-activity-sheet");
+  if (!sheet) throw new Error("mobile: missing session-activity-sheet");
+  const sheetLeft = sheet.frame.x;
+  const sheetRight = sheet.frame.x + sheet.frame.width;
+  for (const id of [
+    "session-activity-sheet-title",
+    "session-activity-sheet-meta",
+    "session-activity-sheet-overview",
+    "session-section-params-1:2b:tool:in",
+    "session-code-scroll-1:2b:tool:out",
+  ]) {
+    const node = findById(sheetTree, id);
+    if (!node) throw new Error(`mobile-sheet: missing ${id}`);
+    assertContained(node, sheetLeft, sheetRight, `mobile-sheet:${id}`, new Set(), true);
+  }
 });

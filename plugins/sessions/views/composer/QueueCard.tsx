@@ -2,11 +2,11 @@ import {
   GLASS_CLASS,
   glassShadow,
   Icon,
-  IconButton,
   isTouchCompact,
   MOTION_CLASS,
   scaleUiRole,
   TYPE,
+  type IconName,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
 import { effect, Scroll, signal, Text, token, View } from "nsh";
@@ -14,6 +14,34 @@ import { Button as BaseButton, Tooltip } from "nsh/base";
 import { trSession } from "../state/i18n";
 import { dispatchSessionCommand } from "../state/store";
 import type { QueueCardDto, QueueSnapshotDto } from "../state/types";
+
+function QueueIconButton(props: {
+  testID?: string;
+  icon: IconName;
+  tone?: "muted" | "danger";
+  label: string;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <BaseButton
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      disabled={props.disabled}
+      hitSlop={isTouchCompact() ? 6 : undefined}
+      onPress={props.onPress}
+      class={`flex-none items-center justify-center rounded-full hover:bg-foreground/7 active:bg-foreground/11 ${MOTION_CLASS.iconButton} ${
+        isTouchCompact() ? "w-[32px] h-[32px]" : "w-[26px] h-[26px]"
+      }`}
+    >
+      <Icon
+        name={props.icon}
+        size={isTouchCompact() ? 15 : 13}
+        tintColor={token(props.tone === "danger" ? "destructive" : "icon")}
+      />
+    </BaseButton>
+  );
+}
 
 interface CachedCardActions {
   mutable: boolean;
@@ -170,7 +198,7 @@ export function QueueCard(props: {
                   }}
                   class={`flex-none flex-row items-center justify-center rounded-full bg-primary px-3 ${MOTION_CLASS.button} ${
                     isTouchCompact() ? "h-[32px]" : "h-[26px]"
-                  } ${!props.queue().resumable || props.queue().busy ? "opacity-45" : "opacity-100"}`}
+                  }`}
                 >
                   <Text class={`${TYPE.secondary} font-medium text-primary-foreground`} style={scaleUiRole("secondary")}>
                     {trSession("session-queue-resume", undefined, props.host)}
@@ -190,7 +218,7 @@ export function QueueCard(props: {
                   }}
                   class={`flex-none flex-row items-center justify-center px-2.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button} ${
                     isTouchCompact() ? "h-[32px]" : "h-[26px]"
-                  } ${!props.queue().clearable || props.queue().busy ? "opacity-45" : "opacity-100"}`}
+                  }`}
                   style={{ boxShadow: glassShadow() }}
                 >
                   <Text class={`${TYPE.secondary} text-muted-foreground`} style={scaleUiRole("secondary")}>
@@ -285,7 +313,7 @@ export function QueueCard(props: {
                           onPress={() => act(card(), "sendNow")}
                           class={`flex-none items-center justify-center mr-0.5 ${GLASS_CLASS.pill} ${MOTION_CLASS.button} ${
                             isTouchCompact() ? "h-[28px] px-2.5" : "h-[24px] px-2"
-                          } ${controlsDisabled() ? "opacity-40" : "opacity-100"}`}
+                          }`}
                           style={{ boxShadow: glassShadow() }}
                         >
                           <Icon
@@ -296,10 +324,9 @@ export function QueueCard(props: {
                         </BaseButton>
                       </If>
                       <If when={visible().mutable}>
-                        <IconButton
+                        <QueueIconButton
                           testID={`session-queue-edit-${card().id}`}
                           icon="pencil"
-                          size="sm"
                           tone="muted"
                           label={trSession("session-queue-edit", undefined, props.host)}
                           disabled={controlsDisabled()}
@@ -310,9 +337,8 @@ export function QueueCard(props: {
                         />
                       </If>
                       <If when={visible().canMoveUp && visible().mutable}>
-                        <IconButton
+                        <QueueIconButton
                           icon="arrow-up"
-                          size="sm"
                           tone="muted"
                           label={trSession("session-queue-move-up", undefined, props.host)}
                           disabled={controlsDisabled()}
@@ -320,9 +346,8 @@ export function QueueCard(props: {
                         />
                       </If>
                       <If when={visible().canMoveDown && visible().mutable}>
-                        <IconButton
+                        <QueueIconButton
                           icon="arrow-down"
-                          size="sm"
                           tone="muted"
                           label={trSession("session-queue-move-down", undefined, props.host)}
                           disabled={controlsDisabled()}
@@ -330,9 +355,8 @@ export function QueueCard(props: {
                         />
                       </If>
                       <If when={visible().mutable}>
-                        <IconButton
+                        <QueueIconButton
                           icon="trash"
-                          size="sm"
                           tone="danger"
                           label={trSession("session-queue-delete", undefined, props.host)}
                           disabled={controlsDisabled()}

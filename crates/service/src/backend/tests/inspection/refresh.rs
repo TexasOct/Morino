@@ -875,3 +875,92 @@ fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
             .is_none()
     );
 }
+
+#[test]
+fn pushed_inspection_updates_in_place_and_cancel_unsubscribes_adapter() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "push-sub");
+    seed(&mut h, &key);
+    let target = seed_observation(&mut h, &key, "epoch");
+    let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
+    let request = ObservationInspectRequest {
+        request_id: "push-req-1".into(),
+        target: target.clone(),
+        limit: 50,
+    };
+    let wrapped = SubagentInspectionRequest::Observation(request.clone());
+    h.worker.register_child_reader(&lease, &wrapped).unwrap();
+    let push = |h: &mut Harness, text: &str, rev: u64| {
+        let raw = serde_json::json!({
+            "kind": "morino.subagents.inspect-reply",
+            "version": 1,
+            "requestId": "push-req-1",
+            "target": target,
+            "revision": rev,
+            "fields": { "task": "absent", "transcript": "available", "output": "available" },
+            "truncated": { "task": false, "messages": 0, "finalOutput": false, "transcript": false },
+            "messages": [{ "role": "assistant", "kind": "text", "text": text }],
+            "finalOutput": text
+        });
+        let inspection = ObservationInspection {
+            history: None,
+            reply: serde_json::from_value(raw.clone()).unwrap(),
+            source: raw.to_string(),
+        };
+        let event = morino_agent_protocol::AgentEnvelope {
+            session_id: key.session.clone(),
+            generation: lease.generation,
+            observation: morino_agent_protocol::AgentObservation::synthetic(),
+            kind: morino_agent_protocol::AgentEvent::Session(
+                morino_domain::session::event::SessionEvent::Subagents(
+                    morino_domain::session::subagents::SubagentEvent::Observation(
+                        morino_domain::session::subagents::observation::ObservationEvent::Inspection(
+                            Some(Box::new(inspection)),
+                        ),
+                    ),
+                ),
+            ),
+        };
+        assert!(h.worker.admit_child_reply(&event));
+        h.worker
+            .state
+            .sessions
+            .sessions
+            .get_mut(&key.session)
+            .unwrap()
+            .conversation_mut()
+            .subagent_observation
+            .apply(
+                morino_domain::session::subagents::observation::ObservationEvent::Inspection(
+                    Some(Box::new(ObservationInspection {
+                        history: None,
+                        reply: serde_json::from_value(raw.clone()).unwrap(),
+                        source: raw.to_string(),
+                    })),
+                ),
+            );
+    };
+    push(&mut h, "delta-1", 1);
+    push(&mut h, "delta-2", 2);
+    let inspections = &h.worker.state.sessions.sessions[&key.session]
+        .conversation()
+        .subagent_observation
+        .inspections;
+    assert_eq!(inspections.len(), 1, "repeated pushes replace in place");
+    assert_eq!(
+        inspections.back().unwrap().reply.final_output.as_deref(),
+        Some("delta-2")
+    );
+
+    h.worker
+        .cancel_inspection_discovery(lease, "push-req-1")
+        .unwrap();
+    assert!(!h.worker.has_child_reader(
+        &h.worker.state.services.runtime.lease(&key.session).unwrap(),
+        "push-req-1"
+    ));
+    assert_eq!(
+        h.trace.lock().unwrap().unsubscribed,
+        vec![(key.session.clone(), "push-req-1".to_owned())]
+    );
+}

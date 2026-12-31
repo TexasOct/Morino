@@ -6,6 +6,7 @@ import {
   glassPopupMacos,
   glassShadow,
   Icon,
+  MenuGlassPrimer,
   menuPopupClass,
   MOTION_CLASS,
   StatusDot,
@@ -264,6 +265,7 @@ export function HostPill() {
       popupStartingClass={MOTION_CLASS.menuStartingUp}
       popupEndingClass={MOTION_CLASS.menuEndingUp}
     >
+      <MenuGlassPrimer />
       <View class="px-[10px] pt-[5px] pb-[6px]">
         <Text
           class={`${TYPE.secondary} font-medium text-muted-foreground`}
@@ -272,112 +274,126 @@ export function HostPill() {
           {t("navigator-host-menu-title")}
         </Text>
       </View>
-      <MenuItem
-        testID="host-menu-all"
-        checked={allSelected()}
-        onSelect={() => {
-          if (isSurfaceBlocked()) return;
-          void dispatch({ type: "SetHostFilter", hostKey: null });
-        }}
-        class={`flex-row items-center gap-2.5 rounded-[7px] px-2.5 py-[6px] ${MOTION_CLASS.row} ${
-          allSelected()
-            ? "bg-selected-row shadow-sm"
-            : "hover:bg-foreground/6 focus:bg-foreground/6"
-        }`}
-      >
-        <View class="w-[16px] h-[16px] items-center justify-center flex-none">
-          <Icon
-            name="server"
-            size={14}
-            tintColor={token(allSelected() ? "icon-active" : "icon")}
-          />
-        </View>
-        <View class="flex-1 min-w-0 flex-col gap-[1.5px]">
-          <Text
-            class={`${TYPE.menu} ${allSelected() ? "text-foreground" : "text-popover-foreground/90"}`}
-            style={uiTypeStyle("menu", {
-              fontWeight: allSelected() ? 550 : undefined,
-              numberOfLines: 1,
-            })}
-          >
-            {t("navigator-host-all")}
-          </Text>
-          <Text
-            class={`${TYPE.workspaceMetadata} font-normal text-muted-foreground`}
-            style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
-          >
-            {t("navigator-host-all-summary", { count: hosts().length })}
-          </Text>
-        </View>
-      </MenuItem>
-      <Each of={hosts()} key={(host) => host.key}>
-        {(host) => {
-          const isSelected = () => getHostFilter() === host().key;
-          const idx = () => {
-            const extra = host() as typeof host extends () => infer T ? T & { hostIndex?: number } : never;
-            if (typeof extra.hostIndex === "number") return extra.hostIndex;
-            const found = hosts().findIndex((h) => h.key === host().key);
-            return found >= 0 ? found : 0;
-          };
-          const isLocal = () => {
-            const extra = host() as typeof host extends () => infer T ? T & { isLocal?: boolean } : never;
-            return extra.isLocal === true || host().endpointKind === "local";
-          };
-          const subtitle = () => {
-            const roleText = t(isLocal() ? "navigator-host-local" : "navigator-host-remote");
-            const statusText = t(hostMenuPhaseLabelKey(host().phase));
-            const extra = host() as typeof host extends () => infer T ? T & { activityStale?: boolean | null } : never;
-            if (host().phase === "connected" && extra.activityStale === true) {
-              return `${roleText} · ${statusText} · ${t("navigator-host-activity-stale")}`;
-            }
-            return `${roleText} · ${statusText}`;
-          };
-          return (
-            <MenuItem
-              testID={`host-menu-item-${host().key}`}
-              checked={isSelected()}
-              onSelect={() => {
-                if (isSurfaceBlocked()) return;
-                void dispatch({ type: "SetHostFilter", hostKey: host().key });
-              }}
-              class={`flex-row items-center gap-2.5 rounded-[7px] px-2.5 py-[6px] ${MOTION_CLASS.row} ${
-                isSelected()
-                  ? "bg-selected-row shadow-sm"
-                  : "hover:bg-foreground/6 focus:bg-foreground/6"
-              }`}
+      <View class="flex-col gap-[2px]">
+        <MenuItem
+          testID="host-menu-all"
+          checked={allSelected()}
+          onSelect={() => {
+            if (isSurfaceBlocked()) return;
+            void dispatch({ type: "SetHostFilter", hostKey: null });
+          }}
+          class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[6px] ${MOTION_CLASS.row} ${
+            allSelected()
+              ? "bg-foreground/12 hover:bg-foreground/14 focus:bg-foreground/14"
+              : "hover:bg-foreground/8 focus:bg-foreground/8"
+          }`}
+        >
+          <View class="w-[16px] h-[16px] items-center justify-center flex-none">
+            <Icon
+              name="server"
+              size={14}
+              tintColor={token(allSelected() ? "icon-active" : "icon")}
+            />
+          </View>
+          <View class="flex-1 min-w-0 flex-col gap-[1.5px]">
+            <Text
+              class={`min-w-0 truncate ${TYPE.menu} ${allSelected() ? "text-foreground" : "text-popover-foreground/90"}`}
+              style={uiTypeStyle("menu", {
+                fontWeight: allSelected() ? 550 : undefined,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              })}
             >
-              <View class="w-[16px] h-[16px] items-center justify-center flex-none">
-                <View
-                  class="rounded-full"
-                  style={{
-                    width: 7,
-                    height: 7,
-                    backgroundColor: resolveHostDotColor(host().color, idx(), colorScheme() === "dark"),
-                    opacity: host().connected ? 1 : 0.45,
-                  }}
-                />
-              </View>
-              <View class="flex-1 min-w-0 flex-col gap-[1.5px]">
-                <Text
-                  class={`${TYPE.menu} ${isSelected() ? "text-foreground" : "text-popover-foreground/90"}`}
-                  style={uiTypeStyle("menu", {
-                    fontWeight: isSelected() ? 550 : undefined,
-                    numberOfLines: 1,
-                  })}
-                >
-                  {host().hostname || host().label}
-                </Text>
-                <Text
-                  class={`${TYPE.workspaceMetadata} font-normal text-muted-foreground`}
-                  style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1 })}
-                >
-                  {subtitle()}
-                </Text>
-              </View>
-            </MenuItem>
-          );
-        }}
-      </Each>
+              {t("navigator-host-all")}
+            </Text>
+            <Text
+              class={`min-w-0 truncate ${TYPE.workspaceMetadata} font-normal text-muted-foreground`}
+              style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1, textOverflow: "ellipsis" })}
+            >
+              {t("navigator-host-all-summary", { count: hosts().length })}
+            </Text>
+          </View>
+          <If when={allSelected()}>
+            <View class="flex-none">
+              <Icon name="check" size={13} tintColor={token("icon-active")} />
+            </View>
+          </If>
+        </MenuItem>
+        <Each of={hosts()} key={(host) => host.key}>
+          {(host) => {
+            const isSelected = () => getHostFilter() === host().key;
+            const idx = () => {
+              const extra = host() as typeof host extends () => infer T ? T & { hostIndex?: number } : never;
+              if (typeof extra.hostIndex === "number") return extra.hostIndex;
+              const found = hosts().findIndex((h) => h.key === host().key);
+              return found >= 0 ? found : 0;
+            };
+            const isLocal = () => {
+              const extra = host() as typeof host extends () => infer T ? T & { isLocal?: boolean } : never;
+              return extra.isLocal === true || host().endpointKind === "local";
+            };
+            const subtitle = () => {
+              const roleText = t(isLocal() ? "navigator-host-local" : "navigator-host-remote");
+              const statusText = t(hostMenuPhaseLabelKey(host().phase));
+              const extra = host() as typeof host extends () => infer T ? T & { activityStale?: boolean | null } : never;
+              if (host().phase === "connected" && extra.activityStale === true) {
+                return `${roleText} · ${statusText} · ${t("navigator-host-activity-stale")}`;
+              }
+              return `${roleText} · ${statusText}`;
+            };
+            return (
+              <MenuItem
+                testID={`host-menu-item-${host().key}`}
+                checked={isSelected()}
+                onSelect={() => {
+                  if (isSurfaceBlocked()) return;
+                  void dispatch({ type: "SetHostFilter", hostKey: host().key });
+                }}
+                class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[6px] ${MOTION_CLASS.row} ${
+                  isSelected()
+                    ? "bg-foreground/12 hover:bg-foreground/14 focus:bg-foreground/14"
+                    : "hover:bg-foreground/8 focus:bg-foreground/8"
+                }`}
+              >
+                <View class="w-[16px] h-[16px] items-center justify-center flex-none">
+                  <View
+                    class="rounded-full"
+                    style={{
+                      width: 7,
+                      height: 7,
+                      backgroundColor: resolveHostDotColor(host().color, idx(), colorScheme() === "dark"),
+                      opacity: host().connected ? 1 : 0.45,
+                    }}
+                  />
+                </View>
+                <View class="flex-1 min-w-0 flex-col gap-[1.5px]">
+                  <Text
+                    class={`min-w-0 truncate ${TYPE.menu} ${isSelected() ? "text-foreground" : "text-popover-foreground/90"}`}
+                    style={uiTypeStyle("menu", {
+                      fontWeight: isSelected() ? 550 : undefined,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    })}
+                  >
+                    {host().hostname || host().label}
+                  </Text>
+                  <Text
+                    class={`min-w-0 truncate ${TYPE.workspaceMetadata} font-normal text-muted-foreground`}
+                    style={uiTypeStyle("workspaceMetadata", { numberOfLines: 1, textOverflow: "ellipsis" })}
+                  >
+                    {subtitle()}
+                  </Text>
+                </View>
+                <If when={isSelected()}>
+                  <View class="flex-none">
+                    <Icon name="check" size={13} tintColor={token("icon-active")} />
+                  </View>
+                </If>
+              </MenuItem>
+            );
+          }}
+        </Each>
+      </View>
       <MenuSeparator class="my-[5px] mx-[6px] h-px bg-border/55" />
       <MenuItem
         testID="host-manage-open"
@@ -385,7 +401,7 @@ export function HostPill() {
         onSelect={() => {
           if (!isSurfaceBlocked()) void dispatch({ type: "RequestManageHosts" });
         }}
-        class={`flex-row items-center gap-2.5 rounded-[7px] px-2.5 py-[6px] ${MOTION_CLASS.row} hover:bg-foreground/8 focus:bg-foreground/8`}
+        class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[6px] ${MOTION_CLASS.row} hover:bg-foreground/8 focus:bg-foreground/8`}
       >
         <View class="w-[16px] h-[16px] items-center justify-center flex-none">
           <Icon name="settings-2" size={14} tintColor={token("icon")} />

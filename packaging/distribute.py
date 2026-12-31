@@ -144,14 +144,21 @@ def collect_notices(stage, native=None, *, target=None):
     bundled.mkdir()
     for filename in ("README.md", "LICENSE-lezer-markdown", "LICENSE-lezer-common-highlight"):
         shutil.copy2(pi_markdown / filename, bundled / filename)
-    hack_font = ROOT / "assets/fonts/hack-nerd-font-mono"
-    font_notices = notices / "hack-nerd-font-mono"
-    font_notices.mkdir()
-    for filename in ("README.md", "LICENSE.md"):
-        shutil.copy2(hack_font / filename, font_notices / filename)
+    for font_dir in (
+        "inter",
+        "noto-sans-sc",
+        "maple-mono-nl-cn",
+        "hack-nerd-font-mono",
+    ):
+        font_src = ROOT / "assets/fonts" / font_dir
+        font_notices = notices / font_dir
+        font_notices.mkdir()
+        for filename in ("README.md", "LICENSE.md"):
+            shutil.copy2(font_src / filename, font_notices / filename)
     (notices / "README.txt").write_text(
         "Cargo dependency graph inventory and available upstream notices, plus "
-        "the notices for the bundled Pi Markdown parser and Hack Nerd Font Mono. "
+        "the notices for the bundled Pi Markdown parser and bundled fonts "
+        "(Inter Variable, Noto Sans SC, Maple Mono NL CN, and Hack Nerd Font Mono). "
         "The Cargo graph includes workspace/development dependencies; not an "
         "exact binary SBOM. License expressions are upstream metadata, not a "
         "legal redistribution approval.\n"

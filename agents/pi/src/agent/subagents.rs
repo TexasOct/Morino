@@ -88,6 +88,38 @@ impl SubagentObserver for RuntimeSupervisor {
     ) -> Result<Receipt, AgentCommandError> {
         dispatch(self, id, SubagentAction::Steer(request))
     }
+    fn unsubscribe(&mut self, id: &SessionId, request_id: &str) {
+        let Ok(command) = subagents::observation::uninspect_command(request_id) else {
+            return;
+        };
+        let RuntimeStatus::Running { generation } = self.status(id) else {
+            return;
+        };
+        if self.agent_pending.iter().any(|((sid, entry_gen, _), kind)| {
+            sid == id
+                && *entry_gen == generation
+                && matches!(
+                    kind.as_str(),
+                    "prompt" | "reload" | "new_session" | "switch_session"
+                )
+        }) {
+            return;
+        }
+        if let Ok(receipt) = self.send_command(id, command) {
+            if self.ignored_uninspect_receipts.len() >= 64 {
+                let mut ignored = std::mem::take(&mut self.ignored_uninspect_receipts);
+                ignored.retain(|(sid, entry_gen, _)| {
+                    matches!(self.status(sid), RuntimeStatus::Running { generation: cur } if cur == *entry_gen)
+                });
+                if ignored.len() >= 64 {
+                    ignored.clear();
+                }
+                self.ignored_uninspect_receipts = ignored;
+            }
+            self.ignored_uninspect_receipts
+                .insert((id.clone(), generation, receipt));
+        }
+    }
 }
 
 pub fn command_inventory(data: &Value) -> Result<CommandInventory, String> {

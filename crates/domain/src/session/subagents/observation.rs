@@ -430,7 +430,7 @@ impl RetainedObservation {
                 self.history_error = None;
             }
             ObservationEvent::Snapshot(None) => self.disconnect(),
-            ObservationEvent::Inspection(Some(inspection)) => {
+            ObservationEvent::Inspection(Some(mut inspection)) => {
                 let target = &inspection.reply.target;
                 if !self.connected
                     || !self.snapshot.as_ref().is_some_and(|snapshot| {
@@ -439,6 +439,37 @@ impl RetainedObservation {
                     })
                 {
                     return;
+                }
+                if let Some(previous) = self.inspections.iter().find(|previous| {
+                    previous.reply.request_id == inspection.reply.request_id
+                        && previous.reply.target == inspection.reply.target
+                }) {
+                    match (&previous.reply.stream, &inspection.reply.stream) {
+                        (Some(prev_stream), Some(next_stream))
+                            if prev_stream.attempt == next_stream.attempt
+                                && prev_stream.session_id == next_stream.session_id
+                                && next_stream.sequence < prev_stream.sequence =>
+                        {
+                            return;
+                        }
+                        (None, None) if inspection.reply.revision < previous.reply.revision => {
+                            return;
+                        }
+                        _ => {}
+                    }
+                    if inspection.history.is_none()
+                        && let Some(prev_batch) = previous.history.as_ref()
+                        && let (Some(prev_h), Some(next_h)) =
+                            (&previous.reply.history, &inspection.reply.history)
+                        && prev_h.session_id == next_h.session_id
+                        && prev_h.execution_leaf_id == next_h.execution_leaf_id
+                        && ((prev_h.locator.is_some() && prev_h.locator == next_h.locator)
+                            || (prev_h.locator.is_none()
+                                && next_h.locator.is_none()
+                                && prev_h.leaf_id == next_h.leaf_id))
+                    {
+                        inspection.history = Some(prev_batch.clone());
+                    }
                 }
                 self.inspections
                     .retain(|previous| previous.reply.request_id != inspection.reply.request_id);
@@ -590,5 +621,96 @@ mod tests {
             retained.control_receipts[0].state,
             ControlDeliveryState::Queued
         );
+    }
+
+    #[test]
+    fn inspection_apply_rejects_regressed_sequence_and_preserves_hydrated_history() {
+        use crate::session::history::HistoryBatch;
+        let make_snapshot = |epoch: &str, revision: u64| {
+            ObservationEvent::Snapshot(Some(Box::new(ObservationSnapshot {
+                kind: OBSERVATION_KIND.into(),
+                inventory_mode: None,
+                version: 1,
+                owner_session_uuid: "owner".into(),
+                epoch: epoch.into(),
+                revision,
+                coverage: ObservationCoverage {
+                    complete: true,
+                    modes: Vec::new(),
+                    limitations: Vec::new(),
+                },
+                roots: Vec::new(),
+                active_executions: 0,
+                omitted: ObservationOmitted {
+                    roots: 0,
+                    nodes: 0,
+                    history: 0,
+                },
+                history_error: None,
+            })))
+        };
+        let make_inspection = |seq: u64, rev: u64, text: &str, batch: Option<HistoryBatch>| {
+            let reply: ObservationInspectReply = serde_json::from_value(serde_json::json!({
+                "kind": OBSERVATION_INSPECTION_KIND,
+                "version": 1,
+                "requestId": "req-mono",
+                "target": {
+                    "ownerSessionUuid": "owner",
+                    "providerId": "provider",
+                    "runId": "run",
+                    "nodeId": "node",
+                    "epoch": "epoch-1"
+                },
+                "revision": rev,
+                "fields": { "task": "absent", "transcript": "available", "output": "available" },
+                "truncated": { "task": false, "messages": 0, "finalOutput": false, "transcript": false },
+                "history": {
+                    "version": 1,
+                    "sessionId": "child-1",
+                    "leafId": "leaf-1",
+                    "executionLeafId": "leaf-1",
+                    "entries": [],
+                    "truncated": { "earlier": false, "oversizedRecords": 0, "malformedRecords": 0, "partialRecords": 0 }
+                },
+                "stream": {
+                    "attempt": "att-1",
+                    "sequence": seq,
+                    "sessionId": "child-1",
+                    "messages": [{
+                        "key": "m1",
+                        "role": "assistant",
+                        "kind": "text",
+                        "text": text,
+                        "name": null,
+                        "phase": "streaming",
+                        "canonicalId": null
+                    }]
+                }
+            }))
+            .unwrap();
+            ObservationEvent::Inspection(Some(Box::new(ObservationInspection {
+                history: batch,
+                reply,
+                source: text.into(),
+            })))
+        };
+        let hydrated = HistoryBatch {
+            leaf_id: Some("leaf-1".into()),
+            entries: Vec::new(),
+            usage: None,
+            hooks: Vec::new(),
+            hook_retention: None,
+        };
+        let mut retained = RetainedObservation::default();
+        retained.apply(make_snapshot("epoch-1", 1));
+        retained.apply(make_inspection(5, 5, "newer", Some(hydrated.clone())));
+        // Regressed sequence is ignored.
+        retained.apply(make_inspection(4, 9, "stale", None));
+        assert_eq!(retained.inspections.len(), 1);
+        assert_eq!(retained.inspections[0].source, "newer");
+        // Newer push with matching history identity preserves hydrated batch.
+        retained.apply(make_inspection(6, 6, "newest", None));
+        assert_eq!(retained.inspections[0].source, "newest");
+        assert_eq!(retained.inspections[0].history, Some(hydrated));
     }
 }

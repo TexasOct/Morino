@@ -1,13 +1,13 @@
-//! NSH's own `Terminal` fed from the daemon PTY.
+//! Morino's NSH-native terminal grid fed from the daemon PTY.
 //!
-//! The component (nsh-base) owns the hard parts: keyboard bindings, IME
-//! composition, selection and copy, cursor drawing, resize settling and the
-//! virtualized scrollback. This adapter only moves bytes: the controller's raw
-//! journal into `TerminalApi::write_bytes`, and the component's `Data`/`Resize`
-//! events back through the worker. A second alacritty parse in the controller
-//! still owns status, title and OSC 52; none of that is duplicated here.
+//! Renders terminal rows directly with `nsh_core` primitives: a per-row vector
+//! `canvas` (only on rows carrying explicit backgrounds, geometric glyphs,
+//! decorations, or the cursor) layered underneath selectable text runs. This
+//! gives seamless full-cell Powerline/shade/block/box-drawing rendering,
+//! pixel-snapped coalesced backgrounds, DECSCUSR cursor shapes, SGR 58
+//! underline styles/colors, and preset-aware palettes across all platforms.
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fmt::Display,
     fs::OpenOptions,
     rc::Rc,
@@ -16,10 +16,9 @@ use std::{
 };
 
 use morino_ui_kit::file_links::{FileOpenSink, LinkTarget};
-use nsh_base::{
-    Terminal, TerminalAnsi, TerminalApi, TerminalEmulatorFactory, TerminalEvent, TerminalPalette,
-    TerminalProps,
-};
+#[cfg(test)]
+use nsh_base::{TerminalAnsi, TerminalPalette};
+use nsh_base::{TerminalEmulator, TerminalSize, input};
 
 use super::{
     PanelFocus, TerminalFont,
@@ -29,16 +28,25 @@ use super::{
     presentation::GRID_INSET,
     protocol::{self, Button, Command, Event, Frame, MouseKind},
 };
-use crate::{termini::Stream, view::presentation::Theme};
+use crate::termini::Stream;
+#[cfg(test)]
+use crate::view::presentation::Theme;
+
+mod keys;
 mod paste;
+mod row;
+mod sink;
 mod touch_keys;
 
 use alacritty_terminal::term::TermMode;
 use nsh_core::{
     NodeId,
-    element::{ComponentRef, ImageSrc, Prop, component_ref, image},
+    element::{ImageSrc, image},
     prelude::*,
 };
+
+const SCROLLBACK_LINES: usize = 5_000;
+const RESIZE_SETTLE: Duration = Duration::from_millis(80);
 
 pub(super) fn grid_container() -> View {
     view()
@@ -47,6 +55,7 @@ pub(super) fn grid_container() -> View {
         .min_w(px(0.0))
         .min_h(px(0.0))
         .p(px(GRID_INSET))
+        .font_feature_settings("'liga' 0, 'calt' 0")
 }
 
 /// How long a fresh grid waits for a compact snapshot before replaying raw
@@ -82,20 +91,17 @@ fn line_height(natural: f32, size: f32, scale: f32, ratio: f32) -> f32 {
     (natural.max(1.0) * scale * ratio).ceil() / ratio
 }
 
-const DARK_ANSI_COLORS: [u32; 16] = [
+pub(super) const DARK_ANSI_COLORS: [u32; 16] = [
     0x1b1d23, 0xcc4444, 0x58a65c, 0xbf941b, 0x477dcc, 0x9a59b5, 0x299a9d, 0xc8c8c8, 0x70757d,
     0xee6666, 0x7dca7d, 0xe5c15c, 0x78a3ef, 0xc78cdd, 0x61c4c4, 0xf5f5f5,
 ];
 
-const LIGHT_ANSI_COLORS: [u32; 16] = [
+pub(super) const LIGHT_ANSI_COLORS: [u32; 16] = [
     0x1b1d23, 0xc93535, 0x157f45, 0x8f6400, 0x1c62b8, 0x9132a8, 0x0b7f88, 0x4b5563, 0x6b7280,
     0xd9383a, 0x178a4c, 0xa87100, 0x2563eb, 0xa844c2, 0x0e8aa7, 0x27303f,
 ];
 
-fn rgb_hex(rgb: [u8; 3]) -> u32 {
-    (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])
-}
-
+#[cfg(test)]
 fn nsh_terminal_palette(is_dark: bool) -> TerminalPalette {
     let theme = Theme::new(is_dark);
     let colors = if is_dark {
@@ -104,22 +110,26 @@ fn nsh_terminal_palette(is_dark: bool) -> TerminalPalette {
         LIGHT_ANSI_COLORS
     };
     let mut palette = TerminalPalette::default();
-    palette.foreground = Some(nsh_core::color::rgb(rgb_hex(theme.foreground)).into());
+    palette.foreground = Some(row::to_hsla(theme.foreground));
     palette.background = None;
     palette.ansi = Some(TerminalAnsi::from(
-        colors.map(|hex| nsh_core::color::rgb(hex).into()),
+        colors.map(|hex| row::to_hsla(row::to_rgb(hex))),
     ));
     palette
 }
 
 fn css(font: &TerminalFont) -> String {
-    let family = font.family.clone().unwrap_or_else(|| "monospace".into());
+    let default_stack = morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK;
+    let family = font
+        .family
+        .clone()
+        .unwrap_or_else(|| default_stack.to_owned());
     let families = nsh_core::css_font_families(&family);
     format!(
         "{}px {}",
         font.effective_size(),
         if families.is_empty() {
-            "monospace"
+            default_stack
         } else {
             &families
         }
@@ -131,8 +141,8 @@ fn metrics(font: &TerminalFont) -> Metrics {
     let width = text.width.0 / 10.0;
     let size = font.effective_size() as f32;
     Metrics {
-        // nsh-base uses this same fractional advance and NSH snaps each shared
-        // boundary at layout time. Rounding the pitch here alone causes drift.
+        // Keep the fractional advance and snap shared cell boundaries at paint
+        // time so text runs and canvas fills never accumulate drift.
         cell_width: if width.is_finite() && width > 0.0 {
             width
         } else {
@@ -182,23 +192,6 @@ pub(crate) fn estimate_terminal_size(
     }
 }
 
-/// Pinned nsh-base resizes its emulator from the list's layout event, not
-/// from reactive font metrics. Change the list's *local* origin by two
-/// points when its pitch changes, cancelling that inset on the terminal
-/// element. This wakes the layout listener without moving the visible grid,
-/// losing selection/scrollback, or bypassing the emulator's resize settle.
-fn relayout_inset(measured: Memo<Metrics>) -> Memo<f32> {
-    let inset = Cell::new(0.0);
-    let previous = Cell::new(measured.get_untracked());
-    computed(move || {
-        let next = measured.get();
-        if previous.replace(next) != next {
-            inset.set(2.0 - inset.get());
-        }
-        inset.get()
-    })
-}
-
 fn debug_line(message: impl Display) {
     if std::env::var_os("MORINO_TERMINAL_DEBUG").is_none() {
         return;
@@ -233,12 +226,24 @@ pub(super) struct Grid {
     blocked: Rc<dyn Fn() -> bool>,
     active: Rc<dyn Fn() -> bool>,
     file_open: Option<FileOpenSink>,
-    terminal: ComponentRef<Terminal>,
+    list: ElementRef,
+    sink: ElementRef,
+    owner: Owner,
+    emu: Rc<RefCell<AlacrittyEmulator>>,
+    rev: Signal<u64>,
+    rows_frame: Signal<Bounds<Points>>,
+    emu_size: Cell<Option<TerminalSize>>,
+    pending_resize: Cell<Option<(TerminalSize, nsh_core::time::Instant)>>,
+    sink_focused: Signal<bool>,
+    sink_ready: Cell<bool>,
+    pending_focus: Cell<bool>,
+    sink_text: RefCell<sink::SinkText>,
+    composition: Signal<Option<String>>,
+    input_rev: Signal<u64>,
     stream: Option<Arc<Stream>>,
     epoch: Cell<u64>,
     offset: Cell<usize>,
     consumed_clear: Cell<bool>,
-    local_clear: Rc<Cell<bool>>,
     clipboard_serial: Cell<u64>,
     setup: Cell<bool>,
     metrics: Cell<Metrics>,
@@ -251,14 +256,12 @@ pub(super) struct Grid {
     sequence: Cell<u64>,
     /// A press reported to a mouse-tracking program; its motion follows.
     captured: Cell<bool>,
-    /// The component instance the journal was replayed into; a remount (a
-    /// workspace switch) starts a fresh emulator that needs the journal again.
+    /// The list instance the journal was replayed into; a remount starts fresh.
     node: Cell<Option<NodeId>>,
-    /// Whether the journal replay for the mounted component is still waiting
-    /// on its settled geometry. Cleared after the first usable size agrees with
-    /// the controller grid; later collapses of a running grid never pause it.
+    /// Whether the journal replay for the mounted grid is still waiting on its
+    /// settled geometry.
     pending_replay: Cell<bool>,
-    /// The component node whose resize event produced `settled_cells`.
+    /// The list node whose resize settled `settled_cells`.
     settled_node: Cell<Option<NodeId>>,
     /// Waiting for a compact snapshot epoch: (epoch before the request, time).
     awaiting_snapshot: Cell<Option<(u64, Instant)>>,
@@ -275,12 +278,20 @@ pub(super) struct Grid {
     /// The cursor is in its on phase (a ~530ms blink while focused).
     cursor_on: Signal<bool>,
     blink_ticks: Cell<u8>,
+    /// Coalesces reactive pump wakeups outside effect execution.
+    pump_scheduled: Cell<bool>,
 }
 
 impl Grid {
     pub(super) fn new(inputs: Inputs) -> Rc<Self> {
         let initial = metrics(&inputs.font.as_ref().map(|font| font()).unwrap_or_default());
         let stream = mailbox::termini(inputs.worker.mount());
+        let shell = Arc::default();
+        let emu = Rc::new(RefCell::new(AlacrittyEmulator::with_shell(
+            TerminalSize::default(),
+            SCROLLBACK_LINES,
+            Arc::clone(&shell),
+        )));
         Rc::new(Self {
             notice: inputs.notice,
             worker: inputs.worker,
@@ -290,12 +301,24 @@ impl Grid {
             blocked: inputs.blocked,
             active: inputs.active,
             file_open: inputs.file_open,
-            terminal: component_ref(),
+            list: element_ref(),
+            sink: element_ref(),
+            owner: Owner::current(),
+            emu,
+            rev: signal(0),
+            rows_frame: signal(Bounds::default()),
+            emu_size: Cell::new(None),
+            pending_resize: Cell::new(None),
+            sink_focused: signal(false),
+            sink_ready: Cell::new(false),
+            pending_focus: Cell::new(false),
+            sink_text: RefCell::default(),
+            composition: signal(None),
+            input_rev: signal(0),
             stream,
             epoch: Cell::new(0),
             offset: Cell::new(0),
             consumed_clear: Cell::new(false),
-            local_clear: Rc::default(),
             clipboard_serial: Cell::new(0),
             setup: Cell::new(false),
             metrics: Cell::new(initial),
@@ -311,16 +334,172 @@ impl Grid {
             awaiting_snapshot: Cell::new(None),
             replay_fallback: Cell::new(None),
             suppress_enter: Cell::new(0),
-            shell: Arc::default(),
+            shell,
             finished_serial: Cell::new(0),
             wheel_leftover: Cell::new(0.0),
             cursor_on: signal(true),
             blink_ticks: Cell::new(33),
+            pump_scheduled: Cell::new(false),
         })
     }
 
     fn font(&self) -> TerminalFont {
         self.font.as_ref().map(|font| font()).unwrap_or_default()
+    }
+
+    fn screen_size(&self, emu: &AlacrittyEmulator) -> TerminalSize {
+        emu.screen_size().or(self.emu_size.get()).unwrap_or_default()
+    }
+
+    fn feed_emu(&self, bytes: &[u8]) {
+        let mut emu = self.emu.borrow_mut();
+        emu.feed(bytes);
+        let _ = emu.take_events();
+        drop(emu);
+        self.rev.update(|r| *r += 1);
+    }
+
+    fn schedule_pump(self: &Rc<Self>) {
+        if self.pump_scheduled.replace(true) {
+            return;
+        }
+        let grid = Rc::downgrade(self);
+        self.owner.run(|| {
+            set_timeout(Duration::ZERO, move || {
+                let Some(grid) = grid.upgrade() else { return };
+                grid.pump_scheduled.set(false);
+                grid.pump();
+            });
+        });
+    }
+
+    fn focus_sink(&self) {
+        self.pending_focus.set(true);
+        self.focus_if_ready();
+    }
+
+    fn focus_if_ready(&self) {
+        let frame = self.rows_frame.get_untracked();
+        if self.pending_focus.get()
+            && self.sink_ready.get()
+            && self.sink.node().is_some()
+            && frame.size.width.0 > 0.0
+            && frame.size.height.0 > 0.0
+        {
+            self.pending_focus.set(false);
+            self.sink.focus();
+        }
+    }
+
+    fn clear_input(&self) {
+        let typed = self.sink_text.borrow().sent.encode_utf16().count() as u32;
+        if typed > 0 {
+            self.sink_text.borrow_mut().clearing = true;
+            self.sink.set_selection(0, typed);
+            self.sink.insert_text("");
+        }
+    }
+
+    fn typed(&self, data: &str) {
+        if data.is_empty() {
+            return;
+        }
+        self.input_rev.update(|r| *r += 1);
+        self.cursor_on.set(true);
+        self.blink_ticks.set(33);
+        self.list.scroll_to_end(false);
+        self.send(Command::Text(data.to_owned()));
+    }
+
+    fn sink_changed(&self, text: &str) {
+        let typed = self.sink_text.borrow_mut().changed(text);
+        if typed == "\r" && self.suppress_enter.get() > 0 {
+            debug_line("nsh-terminal drop enter echo");
+            return;
+        }
+        self.typed(&typed);
+    }
+
+    fn sink_composed(&self, composition: &Composition) {
+        self.composition
+            .set(composition.composing.then(|| composition.text.clone()));
+        if composition.composing && !composition.text.is_empty() {
+            self.list.scroll_to_end(false);
+        }
+        let typed = self.sink_text.borrow_mut().composed(composition.composing);
+        self.typed(&typed);
+    }
+
+    fn sink_key(&self, key: &str) {
+        let empty = {
+            let sink = self.sink_text.borrow();
+            sink.sent.is_empty() && !sink.composing
+        };
+        if key == "Backspace" && empty {
+            self.typed(&sink::BACKSPACE.to_string());
+        }
+    }
+
+    fn paste_text(&self, text: &str) {
+        let bracketed = self.emu.borrow().modes().bracketed_paste;
+        self.typed(&keys::encode_paste(text, bracketed));
+    }
+
+    fn fit_cells(self: &Rc<Self>, frame: Bounds<Points>, metrics: Metrics) {
+        if metrics.cell_width <= 0.0
+            || metrics.line_height <= 0.0
+            || frame.size.width.0 < metrics.cell_width
+            || frame.size.height.0 < metrics.line_height
+        {
+            return;
+        }
+        let (cols, rows) = metrics.cells(frame.size);
+        let size = TerminalSize::new(cols as u16, rows as u16);
+        if self.emu_size.get().is_none() {
+            self.apply_emu_size(size);
+            return;
+        }
+        if self.emu_size.get() == Some(size) {
+            self.pending_resize.set(None);
+            return;
+        }
+        let at = nsh_core::time::now() + RESIZE_SETTLE;
+        if self.pending_resize.replace(Some((size, at))).is_none() {
+            self.resize_after(RESIZE_SETTLE);
+        }
+    }
+
+    fn resize_after(self: &Rc<Self>, delay: Duration) {
+        let grid = Rc::downgrade(self);
+        self.owner.run(|| {
+            set_timeout(delay, move || {
+                let Some(grid) = grid.upgrade() else { return };
+                let Some((size, at)) = grid.pending_resize.get() else {
+                    return;
+                };
+                let left = at.saturating_duration_since(nsh_core::time::now());
+                if left.is_zero() {
+                    grid.pending_resize.set(None);
+                    grid.apply_emu_size(size);
+                } else {
+                    grid.resize_after(left);
+                }
+            });
+        });
+    }
+
+    fn apply_emu_size(&self, size: TerminalSize) {
+        if self.emu_size.get() == Some(size) {
+            return;
+        }
+        self.emu_size.set(Some(size));
+        self.emu.borrow_mut().resize(size);
+        self.rev.update(|r| *r += 1);
+        let cols = u32::from(size.cols);
+        let rows = u32::from(size.rows);
+        self.settled_cells.set(Some((cols, rows)));
+        self.settled_node.set(self.list.node());
+        self.resize_from(cols, rows);
     }
 
     /// Route a click on a visible link region. The current frame is resolved
@@ -375,10 +554,6 @@ impl Grid {
     }
 
     /// Paste an image, file URLs, or plain text from the system clipboard.
-    ///
-    /// The terminal component's own paste event carries text only, so a
-    /// clipboard image would be lost there. Claiming Cmd+V before the component
-    /// lets the image path side channel reach the program as a normal paste.
     fn paste_clipboard(self: &Rc<Self>) {
         let Some(frame) = self.frame() else { return };
         let target = (frame.mount, frame.generation);
@@ -412,10 +587,6 @@ impl Grid {
         self.focus.as_ref().is_none_or(PanelFocus::has_keyboard)
     }
 
-    fn api(&self) -> Option<Rc<TerminalApi>> {
-        self.terminal.api::<TerminalApi>()
-    }
-
     fn send_resize(&self, size: Size) -> bool {
         let Some(frame) = self.frame() else {
             return false;
@@ -444,18 +615,14 @@ impl Grid {
         }
     }
 
-    /// Moves the journal's new bytes into the component, resetting its parser on
+    /// Moves the journal's new bytes into the emulator, resetting its parser on
     /// a gap so no suffix is fed into stale modes.
     fn pump(&self) {
         self.flush_resize();
-        let Some(api) = self.api() else { return };
         let Some(stream) = self.stream.as_ref() else {
             return;
         };
-        // A remounted component owns a fresh emulator. Start from the current
-        // screen snapshot instead of replaying the raw history journal frame
-        // by frame; agents paint their whole transcript again otherwise.
-        let node = self.terminal.node();
+        let node = self.list.node();
         if let Some(node) = node {
             let previous = self.node.replace(Some(node));
             if previous != Some(node) {
@@ -471,15 +638,6 @@ impl Grid {
                     debug_line("nsh-terminal remount replay");
                 }
             }
-            // A fresh component's emulator starts at the default 80x24 grid, and
-            // a collapsed first layout leaves that default in place (the
-            // Alacritty adapter ignores unusable sizes). Replaying a snapshot
-            // encoded for the real columns into that grid wraps and loses
-            // alternate-screen rows before layout settles the size, and an
-            // identical PTY resize is not resent to make the program redraw.
-            // Hold the journal until this component settles a usable geometry
-            // and the controller grid has taken that same size (or the terminal
-            // has already settled and can no longer resize).
             if self.pending_replay.get() {
                 let settled = self.worker.is_terminal_settled();
                 let usable_settled = self.settled_node.get() == Some(node)
@@ -546,10 +704,8 @@ impl Grid {
                     || self.replay_fallback.get() == Some(epoch)
                     || (!read.missed && marker_len <= DIRECT_REPLAY_MAX_BYTES);
                 if !allowed {
-                    // A fresh parser epoch is large raw history: request a
-                    // compact snapshot and wait instead of painting history.
                     if !pending.is_empty() {
-                        api.write_bytes(&pending);
+                        self.feed_emu(&pending);
                         pending.clear();
                     }
                     stream.request_snapshot();
@@ -559,7 +715,7 @@ impl Grid {
                     return;
                 }
                 if !pending.is_empty() {
-                    api.write_bytes(&pending);
+                    self.feed_emu(&pending);
                     pending.clear();
                 }
                 self.replay_fallback.set(None);
@@ -569,7 +725,7 @@ impl Grid {
                 self.sent.set(None);
                 self.deferred.set(None);
                 debug_line(format_args!("nsh-terminal replay epoch {epoch}"));
-                api.reset();
+                self.feed_emu(b"\x1bc");
             }
             if !read.bytes.is_empty() {
                 if total == 0 {
@@ -585,14 +741,11 @@ impl Grid {
             self.offset.set(read.offset);
             if read.clear_after {
                 if !pending.is_empty() {
-                    api.write_bytes(&pending);
+                    self.feed_emu(&pending);
                     pending.clear();
                 }
-                // The upstream API has no local-mutation entry point. An empty
-                // local write invalidates the view; the adapter sees this flag
-                // synchronously without feeding anything to its VT parser.
-                self.local_clear.set(true);
-                api.write_bytes(&[]);
+                self.emu.borrow_mut().clear_local();
+                self.rev.update(|r| *r += 1);
                 self.consumed_clear.set(true);
                 break;
             }
@@ -606,12 +759,10 @@ impl Grid {
             }
         }
         if !pending.is_empty() {
-            api.write_bytes(&pending);
+            self.feed_emu(&pending);
         }
     }
 
-    /// Tells the program its size again, so a remounted view's emulator is
-    /// repainted by the program rather than staying blank.
     fn resend_resize(&self) {
         if let Some((columns, rows)) = self.settled_cells.get() {
             self.resize_from(columns, rows);
@@ -621,9 +772,6 @@ impl Grid {
     }
 
     fn resize_from(&self, columns: u32, rows: u32) {
-        // NSH clamps an unlaid-out or collapsed viewport to one cell. The
-        // Alacritty adapter keeps its last real size in that case; do not
-        // shrink the controller grid or tell the program to redraw either.
         if columns < 2 || rows < 2 {
             self.deferred.set(None);
             return;
@@ -647,10 +795,6 @@ impl Grid {
         self.apply_resize(size);
     }
 
-    /// Hands the program one PTY resize. NSH already settles layout changes
-    /// before resizing its emulator and emitting `TerminalEvent::Resize`, so
-    /// the child process must receive the same geometry immediately rather than
-    /// lagging behind an already-reflowed display grid.
     fn apply_resize(&self, size: Size) {
         if self.worker.known_size() == Some(size) {
             self.deferred.set(None);
@@ -672,7 +816,6 @@ impl Grid {
         }
     }
 
-    /// Flushes a resize that arrived before the first frame from the worker.
     fn flush_resize(&self) {
         let Some(size) = self.deferred.get() else {
             return;
@@ -687,7 +830,6 @@ impl Grid {
         self.apply_resize(size);
     }
 
-    /// The cell under a pointer position, clamped to the reported grid.
     fn cell_in(&self, position: Point<Points>, columns: u16, rows: u16) -> (u16, u16) {
         cell_at_position(
             position,
@@ -698,8 +840,6 @@ impl Grid {
         )
     }
 
-    /// The program asked for the mouse (mode 1000/1002/1003); local selection
-    /// and scrolling then belong to it.
     fn tracking(&self) -> Option<Arc<Frame>> {
         let frame = self.frame()?;
         TermMode::from_bits_retain(frame.mode)
@@ -711,9 +851,7 @@ impl Grid {
         if (self.blocked)() {
             return;
         }
-        if let Some(api) = self.api() {
-            api.focus();
-        }
+        self.focus_sink();
         let Some(frame) = self.tracking() else { return };
         let (column, row) = self.cell_in(event.position, frame.columns, frame.rows);
         self.captured.set(true);
@@ -793,8 +931,6 @@ impl Grid {
         });
     }
 
-    /// A command the shell marked finished (OSC 133) over the threshold is a
-    /// desktop notification when the terminal is not the focused content.
     fn poll_shell(&self) {
         let (finished, cwd) = {
             let shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
@@ -827,15 +963,12 @@ impl Grid {
         }
     }
 
-    /// Whether the program is on the alternate screen (full-screen TUI).
     fn alt_screen(&self) -> bool {
         self.frame().is_some_and(|frame| {
             TermMode::from_bits_retain(frame.mode).contains(TermMode::ALT_SCREEN)
         })
     }
 
-    /// A full-screen program that asked for no mouse owns its own scrolling:
-    /// the wheel becomes arrow keys, as modern terminals do.
     fn wheel_fallback(&self, event: &WheelEvent) {
         if self.tracking().is_some() || !self.alt_screen() {
             return;
@@ -875,14 +1008,14 @@ impl Grid {
             let grid = self.clone();
             effect(move || {
                 if grid.notice.get().is_some() {
-                    grid.pump();
+                    grid.schedule_pump();
                 }
             });
         }
         {
             let grid = self.clone();
-            let timer_task: Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
-                Rc::new(std::cell::RefCell::new(None));
+            let timer_task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+                Rc::new(RefCell::new(None));
             let cleanup_task = Rc::clone(&timer_task);
             cleanup(move || {
                 if let Some(handle) = cleanup_task.borrow_mut().take() {
@@ -895,15 +1028,14 @@ impl Grid {
                 }
                 let is_active = (grid.active)();
                 if is_active {
+                    grid.schedule_pump();
                     let grid = grid.clone();
-                    untracked(|| grid.pump());
                     let handle = set_interval(Duration::from_millis(16), move || {
                         grid.pump();
                         grid.suppress_enter
                             .set(grid.suppress_enter.get().saturating_sub(1));
                         grid.poll_shell();
-                        // Blink only while this terminal owns the keyboard.
-                        if grid.terminal_focused() {
+                        if grid.terminal_focused() && grid.sink_focused.get() && !reduce_motion() {
                             let left = grid.blink_ticks.get().saturating_sub(1);
                             grid.blink_ticks.set(left);
                             if left == 0 {
@@ -917,15 +1049,17 @@ impl Grid {
                     });
                     *timer_task.borrow_mut() = Some(handle);
                 } else {
-                    let grid = grid.clone();
-                    untracked(|| {
-                        if !grid.cursor_on.get_untracked() {
-                            grid.cursor_on.set(true);
-                        }
-                        grid.blink_ticks.set(33);
+                    grid.blink_ticks.set(33);
+                    let weak = Rc::downgrade(&grid);
+                    grid.owner.run(|| {
+                        set_timeout(Duration::ZERO, move || {
+                            let Some(grid) = weak.upgrade() else { return };
+                            if !grid.cursor_on.get_untracked() {
+                                grid.cursor_on.set(true);
+                            }
+                        });
                     });
-                    // Back off parked terminals past NSH's 1s idle-GC/raster-pool
-                    // quiet window while still observing background OSC 133 events.
+                    let grid = grid.clone();
                     let handle = set_interval(Duration::from_millis(1500), move || {
                         grid.pump();
                         grid.poll_shell();
@@ -956,11 +1090,46 @@ impl Grid {
                     let Some(grid) = grid.upgrade().filter(|_| alive.get()) else {
                         return false;
                     };
-                    let Some(api) = grid.api() else { return false };
-                    api.focus();
+                    grid.focus_sink();
                     true
                 },
             );
+        }
+        // Standard xterm keybindings while the hidden input owns keyboard focus.
+        {
+            let grid = self.clone();
+            effect(move || {
+                if !(grid.active)() || (grid.blocked)() || !grid.sink_focused.get() {
+                    return;
+                }
+                for (binding, bytes) in keys::bindings(apple_keys()) {
+                    let grid = grid.clone();
+                    on_key_with(
+                        &binding,
+                        KeyOptions {
+                            when: nsh_core::keymap::When::Always,
+                            repeat: true,
+                            for_focus: true,
+                            ..Default::default()
+                        },
+                        move |_| {
+                            if !(grid.active)() || (grid.blocked)() || !grid.sink_focused.get() {
+                                return;
+                            }
+                            let modes = grid.emu.borrow().modes();
+                            let data = bytes.encode(modes);
+                            if data == "\r" && grid.suppress_enter.get() > 0 {
+                                debug_line("nsh-terminal drop enter echo");
+                                return;
+                            }
+                            grid.typed(&data);
+                            if data == "\r" {
+                                grid.clear_input();
+                            }
+                        },
+                    );
+                }
+            });
         }
         let grid = self.clone();
         effect(move || {
@@ -1000,15 +1169,11 @@ impl Grid {
                 );
             }
         });
-        // Enter with a modifier is the terminal's own key: agent input boxes
-        // use Shift+Enter for a newline. The controller's encoder decides the
-        // bytes from the program's modes (kitty CSI-u when negotiated, else
-        // the legacy carriage return).
         for (binding, shift, alt) in [("shift+enter", true, false), ("alt+enter", false, true)] {
             let grid = self.clone();
             on_key_with(
                 binding,
-                nsh_core::element::KeyOptions {
+                KeyOptions {
                     when: nsh_core::keymap::When::Always,
                     repeat: true,
                     for_focus: true,
@@ -1034,19 +1199,11 @@ impl Grid {
     }
 
     pub(super) fn view(self: &Rc<Self>) -> AnyElement {
-        let shell = self.shell.clone();
-        let local_clear = self.local_clear.clone();
-        provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
-            Box::new(
-                AlacrittyEmulator::with_shell(size, scrollback, shell.clone())
-                    .with_local_clear(local_clear.clone()),
-            )
-        }));
         let grid = self.clone();
         let font = computed(move || grid.font());
+        let font_css = computed(move || css(&font.get()));
         let measured = computed(move || metrics(&font.get()));
         let pane = signal(None::<nsh_core::Size<Points>>);
-        let inset = relayout_inset(measured);
         let top_offset = computed(move || {
             let metrics = measured.get();
             pane.get().map_or(0.0, |size| {
@@ -1059,47 +1216,170 @@ impl Grid {
             offset_grid.top_offset.set(top_offset.get());
         });
         let previous_metrics = Cell::new(measured.get_untracked());
-        let grid = self.clone();
+        let resize_grid = self.clone();
         effect(move || {
             let next = measured.get();
-            grid.metrics.set(next);
-            // NSH only emits Resize when the settled counts change. A new
-            // pitch can still require a PTY update for the same cell counts.
-            if previous_metrics.replace(next) != next
-                && let (Some(pane), Some((columns, rows))) =
-                    (pane.get_untracked(), grid.settled_cells.get())
-                && next.cells(pane) == (columns, rows)
-            {
-                grid.resize_from(columns, rows);
+            resize_grid.metrics.set(next);
+            if previous_metrics.replace(next) != next {
+                let grid = Rc::downgrade(&resize_grid);
+                resize_grid.owner.run(|| {
+                    set_timeout(Duration::ZERO, move || {
+                        let Some(grid) = grid.upgrade() else { return };
+                        let frame = grid.rows_frame.get_untracked();
+                        grid.fit_cells(frame, next);
+                        if frame.size.width.0 > 0.0
+                            && let Some((columns, rows)) = grid.settled_cells.get()
+                            && next.cells(frame.size) == (columns, rows)
+                        {
+                            grid.resize_from(columns, rows);
+                        }
+                    });
+                });
             }
         });
-        let events = {
+        // Dynamic OSC color overrides update when `rev` advances.
+        let palette = {
             let grid = self.clone();
-            move |event: &TerminalEvent| match event {
-                TerminalEvent::Data(data) => {
-                    debug_line(format_args!("nsh-terminal data {:?}", data));
-                    // Shift/Alt+Enter: the input may also commit a newline;
-                    // the key bytes were already sent.
-                    if data.as_ref() == "\r" && grid.suppress_enter.get() > 0 {
-                        // Both the component's Enter binding and the input's
-                        // commit may echo the modified Enter: drop them all
-                        // until the window closes.
-                        debug_line("nsh-terminal drop enter echo");
-                        return;
-                    }
-                    grid.send(Command::Text(data.to_string()));
-                }
-                TerminalEvent::Resize(columns, rows) => {
-                    grid.settled_cells.set(Some((*columns, *rows)));
-                    grid.settled_node.set(grid.terminal.node());
-                    grid.resize_from(*columns, *rows);
-                }
-                TerminalEvent::TitleChange(_) | TerminalEvent::Bell => {}
+            computed(move || {
+                grid.rev.get();
+                let is_dark = dark();
+                let overrides = grid.emu.borrow().color_overrides();
+                Rc::new(row::ResolvedPalette::new(is_dark, overrides))
+            })
+        };
+        // Track cursor position independently of blink ticks so blinking only
+        // invalidates the single row holding the cursor.
+        let cursor_state = {
+            let grid = self.clone();
+            computed(move || {
+                grid.rev.get();
+                let emu = grid.emu.borrow();
+                let rows = grid.screen_size(&emu).rows;
+                let first_screen = emu.line_count().checked_sub(usize::from(rows))?;
+                let cursor = emu.rendered_cursor()?;
+                Some((first_screen + usize::from(cursor.row), cursor))
+            })
+        };
+        let caret_row_col = {
+            let grid = self.clone();
+            computed(move || {
+                grid.rev.get();
+                let emu = grid.emu.borrow();
+                let rows = grid.screen_size(&emu).rows;
+                let first_screen = emu.line_count().checked_sub(usize::from(rows))?;
+                let at = emu.cursor_position();
+                Some((first_screen + usize::from(at.row), at.col))
+            })
+        };
+        let count = {
+            let grid = self.clone();
+            move || {
+                grid.rev.get();
+                grid.emu.borrow().line_count()
             }
         };
-        // Decoded images from the byte journal, under the glyphs. Placement is in
-        // screen cells; while the component's local scrollback is scrolled the
-        // overlay keeps screen coordinates (documented limitation).
+        let row_grid = self.clone();
+        let rows = list(count, move |at: Position| {
+            let index = at.index();
+            let grid = row_grid.clone();
+            let rendered = computed(move || {
+                grid.rev.get();
+                grid.emu.borrow().rendered_row(index)
+            });
+            let row_cursor = {
+                let blink = row_grid.cursor_on;
+                let focused = row_grid.sink_focused;
+                let composing = row_grid.composition;
+                let focus_owner = row_grid.focus.clone();
+                computed(move || {
+                    if composing.with(Option::is_some) {
+                        return None;
+                    }
+                    let (row_idx, cursor) = cursor_state.get()?;
+                    if row_idx != index {
+                        return None;
+                    }
+                    let is_focused = focused.get()
+                        && focus_owner
+                            .as_ref()
+                            .is_none_or(PanelFocus::has_keyboard);
+                    let visible = !is_focused || blink.get();
+                    Some(row::CursorPaint {
+                        cursor,
+                        focused: is_focused,
+                        visible,
+                    })
+                })
+            };
+            let composing_here = {
+                let composition = row_grid.composition;
+                computed(move || {
+                    let (row_idx, col) = caret_row_col.get()?;
+                    if row_idx != index {
+                        return None;
+                    }
+                    composition
+                        .get()
+                        .filter(|text| !text.is_empty())
+                        .map(|text| (col, text))
+                })
+            };
+            view()
+                .h(move || Length::from(px(measured.get().line_height)))
+                .justify_center()
+                .child(dynamic(move || {
+                    let m = measured.get();
+                    let f = font.get();
+                    let css = font_css.get();
+                    let dpr = pixel_ratio();
+                    let row_data = rendered.get();
+                    let pal = palette.get();
+                    let cur = row_cursor.get();
+                    row::render_row(
+                        &row_data,
+                        &css,
+                        m.cell_width,
+                        m.line_height,
+                        f.effective_size() as f32,
+                        dpr,
+                        &pal,
+                        cur,
+                    )
+                }))
+                .child(when(
+                    move || composing_here.with(Option::is_some),
+                    move || {
+                        let bg = move || row::to_hsla(palette.get().background);
+                        view()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(move || {
+                                let col = composing_here
+                                    .get()
+                                    .map_or(0, |(col, _)| col);
+                                Length::from(px(measured.get().cell_width * f32::from(col)))
+                            })
+                            .justify_center()
+                            .bg(bg)
+                            .pointer_events(PointerEvents::None)
+                            .child(
+                                text(move || {
+                                    SharedString::from(
+                                        composing_here
+                                            .get()
+                                            .map_or_else(String::new, |(_, text)| text),
+                                    )
+                                })
+                                .underline(),
+                            )
+                    },
+                ))
+        })
+        .element_ref(&self.list)
+        .alignment(ListAlignment::Bottom)
+        .estimated_item_size(px(measured.get_untracked().line_height));
+        // Decoded images from the byte journal, under the glyphs.
         let pictures = {
             let grid = self.clone();
             computed(move || {
@@ -1149,61 +1429,112 @@ impl Grid {
                 .children(layer)
                 .into_element()
         });
-        let terminal = Terminal::element(TerminalProps {
-            scrollback: Prop::new(5_000),
-            font_family: Prop::bind(move || {
-                Some(
-                    font.get()
-                        .family
-                        .unwrap_or_else(|| "monospace".into())
-                        .into(),
-                )
-            }),
-            font_size: Prop::bind(move || px(font.get().effective_size() as f32)),
-            line_height: Prop::bind(move || px(measured.get().line_height)),
-            accessibility_label: Prop::new(Some(SharedString::from("Terminal"))),
-            cursor_class: Prop::new(None),
-            cursor_style: {
-                let blink = self.cursor_on;
-                let focused = self.focus.clone();
-                Prop::bind(move || {
-                    let keep = focused
-                        .as_ref()
-                        .is_none_or(|focused| !focused.has_keyboard());
-                    if !(keep || blink.get()) {
-                        return nsh_core::element::Style::default();
-                    }
-                    let fg = Theme::new(dark()).foreground;
-                    nsh_core::element::Style::default().with(
-                        nsh_core::StyleKey::BackgroundColor,
-                        nsh_core::PropertyValue::Color(Some(nsh_core::Color::rgba(
-                            fg[0], fg[1], fg[2], 140,
-                        ))),
+        let sink_el = {
+            let grid = self.clone();
+            let place = {
+                let grid = self.clone();
+                computed(move || {
+                    grid.rev.get();
+                    let emu = grid.emu.borrow();
+                    let at = emu.cursor_position();
+                    let frame = grid.rows_frame.get();
+                    let lh = measured.get().line_height;
+                    let cw = measured.get().cell_width;
+                    let rows = f32::from(grid.screen_size(&emu).rows);
+                    let above = (frame.size.height.0 - lh * rows).max(0.0);
+                    point(
+                        px(frame.origin.x.0 + cw * f32::from(at.col)),
+                        px(frame.origin.y.0 + above + lh * f32::from(at.row)),
                     )
                 })
-            },
-            cursor_blink: Prop::new(false),
-            read_only: Prop::new(false),
-            palette: Prop::bind(move || Some(nsh_terminal_palette(dark()))),
-            // Committed text only: the desktop input methods compose characters,
-            // so sending their letters as they change would send and erase them.
-            send_composing: Prop::new(false),
-        })
-        .component_ref(&self.terminal)
-        .on_event(events)
-        .flex_1()
-        .w_full()
-        .min_h(px(0.0))
-        .pt(move || px(inset.get()))
-        .mt(move || px(-inset.get()));
-        // While the program tracks the mouse, a transparent layer reports
-        // clicks, drags and the wheel; otherwise the component keeps local
-        // selection and its own scrollback scrolling.
+            };
+            let layout_grid = self.clone();
+            let change_grid = self.clone();
+            let compose_grid = self.clone();
+            let paste_grid = self.clone();
+            let key_grid = self.clone();
+            let submit_grid = self.clone();
+            let focus_grid = self.clone();
+            let blur_grid = self.clone();
+            let retire_grid = self.clone();
+            cleanup(move || {
+                retire_grid.pending_focus.set(false);
+                retire_grid.sink_ready.set(false);
+            });
+            input()
+                .on_layout(move |b: &Bounds<Points>| {
+                    layout_grid
+                        .sink_ready
+                        .set(b.size.width.0 > 0.0 && b.size.height.0 > 0.0);
+                    layout_grid.focus_if_ready();
+                })
+                .element_ref(&grid.sink)
+                .absolute()
+                .left(move || Length::from(place.get().x))
+                .top(move || Length::from(place.get().y))
+                .w(px(1.0))
+                .h(move || Length::from(px(measured.get().line_height)))
+                .pointer_events(PointerEvents::None)
+                .p_0()
+                .border(px(0.0))
+                .bg(AdaptiveColor::TRANSPARENT)
+                .text_color(AdaptiveColor::TRANSPARENT)
+                .opacity(0.02)
+                .caret(false)
+                .auto_correct(false)
+                .auto_capitalize(AutoCapitalize::None)
+                .paste_behavior(PasteBehavior::Report)
+                .submit_behavior(SubmitBehavior::Submit)
+                .value(String::new())
+                .label(SharedString::from("Terminal"))
+                .on_change(move |text: &str| change_grid.sink_changed(text))
+                .on_composition_change(move |c: &Composition| compose_grid.sink_composed(c))
+                .on_paste(move |p: &PasteEvent| paste_grid.paste_text(&p.text))
+                .on_key_press(move |k: &str| key_grid.sink_key(k))
+                .on_submit(move |_: &str| {
+                    submit_grid.typed("\r");
+                    submit_grid.clear_input();
+                })
+                .on_focus(move || focus_grid.sink_focused.set(true))
+                .on_blur(move || blur_grid.sink_focused.set(false))
+        };
+        let layout_grid = self.clone();
+        let press_grid = self.clone();
+        let terminal = view()
+            .flex_1()
+            .w_full()
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .font_family(move || {
+                SharedString::from(
+                    font.get()
+                        .family
+                        .unwrap_or_else(|| {
+                            morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()
+                        }),
+                )
+            })
+            .text_size(move || Length::from(px(font.get().effective_size() as f32)))
+            .text_color(move || row::to_hsla(palette.get().foreground))
+            .on_press(move |_: &PressEvent| press_grid.focus_sink())
+            .focusable(false)
+            .child(
+                rows.selectable(true)
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .on_layout(move |b: &Bounds<Points>| {
+                        if layout_grid.rows_frame.get_untracked() != *b {
+                            layout_grid.rows_frame.set(*b);
+                        }
+                        layout_grid.focus_if_ready();
+                        layout_grid.fit_cells(*b, measured.get_untracked());
+                    }),
+            )
+            .child(sink_el);
+        // Mouse reporting / OSC 8 + plain file links overlay.
         let tracking = {
             let grid = self.clone();
             computed(move || {
-                // Only mouse reporting owns the pointer; alternate screen
-                // alone must leave selection to the terminal component.
                 grid.notice.get();
                 grid.tracking().is_some()
             })
@@ -1289,7 +1620,7 @@ impl Grid {
                 .on_wheel(wheel)
                 .into_element()
         });
-        let grid = self.clone();
+        let wheel_grid = self.clone();
         view()
             .relative()
             .flex_1()
@@ -1300,7 +1631,7 @@ impl Grid {
                     pane.set(Some(bounds.size));
                 }
             })
-            .on_wheel(move |event: &WheelEvent| grid.wheel_fallback(event))
+            .on_wheel(move |event: &WheelEvent| wheel_grid.wheel_fallback(event))
             .child(pictures)
             .child(terminal)
             .child(overlay)
@@ -1336,7 +1667,7 @@ fn cell_at_position(
 /// A pane's PTY geometry: rows, columns, cell width, cell height.
 type Size = (u16, u16, u16, u16);
 
-/// The grid geometry a fresh component may replay into: its own settled size,
+/// The grid geometry a fresh grid may replay into: its own settled size,
 /// usable (not the collapsed 1-cell viewport), and already matched by the
 /// controller grid so a snapshot encoded there fits without wrapping.
 fn replay_geometry(
@@ -1359,8 +1690,7 @@ fn replay_geometry(
     Some((columns, rows))
 }
 
-/// Fractional space above the bottom-aligned grid rows, matching
-/// `nsh_base::Terminal`'s own sink placement.
+/// Fractional space above the bottom-aligned grid rows.
 fn top_offset_height(height: f32, viewport_rows: u32, line_height: f32) -> f32 {
     (height - viewport_rows as f32 * line_height).max(0.0)
 }

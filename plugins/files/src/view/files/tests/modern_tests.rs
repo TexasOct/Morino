@@ -276,7 +276,9 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
                     assert_eq!(text.spans[0].style.font_size, Points(13.0));
                     assert_eq!(
                         text.spans[0].style.font_family,
-                        Some(nsh_core::FontFamily::new("system-ui"))
+                        Some(nsh_core::FontFamily::new(
+                            morino_ui_kit::design::typography::FILE_TREE_FAMILY
+                        ))
                     );
                 }
                 texts.insert(text.text.clone(), id);

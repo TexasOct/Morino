@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fmt,
     path::PathBuf,
     sync::{
@@ -684,6 +684,7 @@ pub struct RuntimeSupervisor {
     generations: HashMap<SessionId, u64>,
     pending: HashMap<(SessionId, String), String>,
     pub(crate) agent_pending: HashMap<(SessionId, u64, String), String>,
+    pub(crate) ignored_uninspect_receipts: HashSet<(SessionId, u64, String)>,
     pub(crate) native_sessions: HashMap<(SessionId, u64), NativeSessionIdentity>,
     deferred_events: VecDeque<(RuntimeEvent, usize)>,
     /// Sum of the charges of the deferred events; kept in step with the deque by
@@ -725,6 +726,7 @@ impl RuntimeSupervisor {
             generations: HashMap::new(),
             pending: HashMap::new(),
             agent_pending: HashMap::new(),
+            ignored_uninspect_receipts: HashSet::new(),
             native_sessions: HashMap::new(),
             deferred_events: Default::default(),
             deferred_event_bytes: 0,

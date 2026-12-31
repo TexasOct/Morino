@@ -8,7 +8,7 @@ use morino_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button},
     style::{
         self, ColorRole, ModernStyled, space,
-        typography::{CODE, UI},
+        typography::{CODE, TERMINAL, UI},
         weight,
     },
 };
@@ -320,7 +320,8 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
     let resolved = panel.resolved_font_size(target);
     let default = match target {
         FontTarget::Unified | FontTarget::Ui => UI.size,
-        FontTarget::File | FontTarget::Terminal => CODE.size,
+        FontTarget::File => CODE.size,
+        FontTarget::Terminal => TERMINAL.size,
     } as u8;
     let size = move || resolved.get().unwrap_or(default);
     let prefix = match target {
@@ -441,6 +442,7 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
                 .min_w(px(0.0))
                 .text_size(px(SETTINGS_ROW.size))
                 .line_height(px(SETTINGS_ROW.line_height))
+                .tabular_nums()
                 .text_center()
                 .focus(|s| s.bg(style::focus_surface())),
         )

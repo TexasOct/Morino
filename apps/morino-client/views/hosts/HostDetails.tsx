@@ -1,5 +1,5 @@
 import { Badge, GLASS_CLASS, glassShadow, Icon, MOTION_CLASS, SegmentedControl, Spinner, TYPE } from "@morino/kit";
-import { Text, token, View } from "nsh";
+import { platform, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
 import { isCompactLayout, t } from "@/state";
@@ -8,6 +8,7 @@ import {
   formatLatencyMs,
   hasLatency,
   hostStatusPill,
+  isLocalDesktopAppDaemon,
   latencyTone,
   latencyToneTextClass,
   latencyToneToken,
@@ -299,6 +300,8 @@ export function HostDetails(props: {
       ? "nightly"
       : "stable";
   const channelDisabled = () => !connected() || props.blocked() || updateBusy();
+  const showUpdateSection = () =>
+    !isLocalDesktopAppDaemon(props.target(), host(), props.update(), platform.desktop);
 
   return (
     <View class="flex-col w-full gap-4">
@@ -456,80 +459,82 @@ export function HostDetails(props: {
           disabled={props.blocked() || !connected()}
           onPress={() => props.onOpenAgents(props.target())}
         />
-        <View class="h-px w-full bg-border/35" />
-        <View
-          testID="host-detail-version"
-          class={`flex-row w-full items-center gap-2.5 px-4 py-2.5 ${isCompactLayout() ? "min-h-[48px]" : "min-h-[44px]"}`}
-        >
-          <Icon name="tag" size={14} tintColor={token("icon")} />
-          <View class="flex-col flex-1 min-w-0 gap-0.5">
+        <If when={showUpdateSection()}>
+          <View class="h-px w-full bg-border/35" />
+          <View
+            testID="host-detail-version"
+            class={`flex-row w-full items-center gap-2.5 px-4 py-2.5 ${isCompactLayout() ? "min-h-[48px]" : "min-h-[44px]"}`}
+          >
+            <Icon name="tag" size={14} tintColor={token("icon")} />
+            <View class="flex-col flex-1 min-w-0 gap-0.5">
+              <Text
+                class={`${TYPE.workspace} font-medium text-foreground whitespace-nowrap`}
+                style={{ numberOfLines: 1 }}
+              >
+                {t("navigator-host-version")}
+              </Text>
+              <Text
+                testID="host-detail-version-value"
+                accessibilityLabel={versionText()}
+                class={`${TYPE.caption} font-mono text-muted-foreground`}
+                style={{
+                  fontVariant: ["tabular-nums"],
+                  fontFamily: "var(--font-terminal, var(--font-mono, monospace))",
+                  numberOfLines: 1,
+                }}
+              >
+                {versionText()}
+              </Text>
+            </View>
+            <VersionControl
+              host={host}
+              update={props.update}
+              connected={connected}
+              blocked={props.blocked}
+              onCheckUpdate={() => props.onCheckUpdate(props.target())}
+              onOpenUpgrade={(ver) => props.onOpenUpgrade(props.target(), ver)}
+            />
+          </View>
+          <View class="h-px w-full bg-border/35" />
+          <View
+            testID="host-detail-update-channel"
+            class={`flex-row w-full items-center gap-2.5 px-4 py-2.5 ${isCompactLayout() ? "min-h-[48px]" : "min-h-[44px]"}`}
+          >
+            <Icon name="replace" size={14} tintColor={token("icon")} />
             <Text
-              class={`${TYPE.workspace} font-medium text-foreground whitespace-nowrap`}
+              class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground whitespace-nowrap`}
               style={{ numberOfLines: 1 }}
             >
-              {t("navigator-host-version")}
+              {t("navigator-host-update-channel")}
             </Text>
-            <Text
-              testID="host-detail-version-value"
-              accessibilityLabel={versionText()}
-              class={`${TYPE.caption} font-mono text-muted-foreground`}
-              style={{
-                fontVariant: ["tabular-nums"],
-                fontFamily: "var(--font-terminal, var(--font-mono, monospace))",
-                numberOfLines: 1,
+            <SegmentedControl
+              class={isCompactLayout() ? "w-[204px]" : "w-[196px]"}
+              items={[
+                {
+                  value: "stable",
+                  label: t("navigator-host-update-channel-stable"),
+                  icon: "circle-check",
+                  testID: "host-update-channel-stable",
+                },
+                {
+                  value: "nightly",
+                  label: t("navigator-host-update-channel-nightly"),
+                  icon: "moon",
+                  testID: "host-update-channel-nightly",
+                },
+              ]}
+              value={updateChannel}
+              onChange={(next) => {
+                if (!channelDisabled()) props.onSetUpdateChannel(props.target(), next);
               }}
-            >
-              {versionText()}
-            </Text>
+              disabled={channelDisabled}
+            />
           </View>
-          <VersionControl
-            host={host}
-            update={props.update}
-            connected={connected}
-            blocked={props.blocked}
-            onCheckUpdate={() => props.onCheckUpdate(props.target())}
-            onOpenUpgrade={(ver) => props.onOpenUpgrade(props.target(), ver)}
-          />
-        </View>
-        <View class="h-px w-full bg-border/35" />
-        <View
-          testID="host-detail-update-channel"
-          class={`flex-row w-full items-center gap-2.5 px-4 py-2.5 ${isCompactLayout() ? "min-h-[48px]" : "min-h-[44px]"}`}
-        >
-          <Icon name="replace" size={14} tintColor={token("icon")} />
-          <Text
-            class={`flex-1 min-w-0 ${TYPE.workspace} font-medium text-foreground whitespace-nowrap`}
-            style={{ numberOfLines: 1 }}
-          >
-            {t("navigator-host-update-channel")}
-          </Text>
-          <SegmentedControl
-            class={isCompactLayout() ? "w-[204px]" : "w-[196px]"}
-            items={[
-              {
-                value: "stable",
-                label: t("navigator-host-update-channel-stable"),
-                icon: "circle-check",
-                testID: "host-update-channel-stable",
-              },
-              {
-                value: "nightly",
-                label: t("navigator-host-update-channel-nightly"),
-                icon: "moon",
-                testID: "host-update-channel-nightly",
-              },
-            ]}
-            value={updateChannel}
-            onChange={(next) => {
-              if (!channelDisabled()) props.onSetUpdateChannel(props.target(), next);
-            }}
-            disabled={channelDisabled}
-          />
-        </View>
+        </If>
       </View>
 
       {/* Update check / apply error banner when connected */}
-      <If when={connected() && props.update()?.state.state === "failed"}>
+      <If when={showUpdateSection() && connected() && props.update()?.state.state === "failed"}>
         <View
           testID="host-update-error"
           class="flex-row items-center gap-2 rounded-[10px] border border-status-warning/40 bg-status-warning/10 px-3 py-2.5"

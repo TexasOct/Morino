@@ -36,6 +36,7 @@ setWorkspaceSnapshotForTest({
       latencyMs: 1.4,
       appVersion: "0.2.0",
       updateChannel: "stable",
+      installMode: "standalone_supervised",
     },
   ],
   projects: [

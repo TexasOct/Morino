@@ -437,6 +437,26 @@ export function installModeLabel(mode: string | null | undefined): string {
   }
 }
 
+/**
+ * Returns true when viewing the desktop app's own local daemon (bundled desktop
+ * build or unmanaged local dev daemon), whose version and update channel are
+ * managed by the desktop app's Settings → About & Updates rather than Host Details.
+ * Independently supervised (`standalone_supervised`) and containerized (`container`)
+ * local daemons remain manageable here, as do all remote hosts and mobile views.
+ */
+export function isLocalDesktopAppDaemon(
+  target: HostTarget,
+  host: HostSummary | null,
+  update: HostUpdateSnapshot | null,
+  isDesktop: boolean,
+): boolean {
+  if (!isDesktop) return false;
+  const isLocal = target.kind === "local" || host?.isLocal === true;
+  if (!isLocal) return false;
+  const mode = (update?.installMode || host?.installMode || "").trim().toLowerCase();
+  return mode !== "standalone_supervised" && mode !== "container";
+}
+
 export function normalizeVersionLabel(raw: string | null | undefined): string {
   if (!raw) return "—";
   return raw.startsWith("v") ? raw : `v${raw}`;

@@ -325,7 +325,7 @@ export function HostManager() {
             {/* Desktop Master–Detail Workbench (760 × 560) + layered sub-dialog overlay */}
             <View class="flex-row w-[760px] max-w-full h-[560px] max-h-full">
               {/* Left host rail (224px) */}
-              <View class="flex-col flex-none w-[224px] h-full min-h-0 bg-shell border-r border-border/35">
+              <View class="flex-col flex-none w-[224px] h-full min-h-0 bg-inset/80 border-r border-border/65">
                 <View class="flex-row flex-none items-center gap-2 px-4 pt-3.5 pb-2.5">
                   <Icon name="server" size={13.5} tintColor={token("icon")} />
                   <Text class={`${TYPE.workspace} font-semibold text-foreground flex-1`} style={{ numberOfLines: 1 }}>
@@ -360,7 +360,7 @@ export function HostManager() {
               </View>
 
               {/* Right detail pane: borderless header, NO duplicate host label on details */}
-              <View class="flex-col flex-1 min-w-0 min-h-0 h-full bg-popover">
+              <View class="flex-col flex-1 min-w-0 min-h-0 h-full bg-popover/90">
                 <View class="flex-row flex-none items-center justify-between gap-2 h-[42px] pl-[18px] pr-[14px]">
                   <If
                     when={isDetailSubpage(page())}

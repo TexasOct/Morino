@@ -15,6 +15,7 @@ import {
   hostPhaseTone,
   hostStatusPill,
   installModeLabel,
+  isLocalDesktopAppDaemon,
   latencyTone,
   latencyToneTextClass,
   newAgentPresetDraft,
@@ -534,4 +535,80 @@ test("mobile host rail uses glass touch menu button without overlapping latency 
   await app.waitFor("id:host-row-action-remove-prof-fedora");
   await app.press("id:host-row-action-edit-prof-fedora");
   await app.waitFor("id:host-edit-dialog");
+});
+
+test("isLocalDesktopAppDaemon hides update section only for local desktop app daemons", () => {
+  const localHost = (installMode?: string) => host({ isLocal: true, installMode });
+  const remoteHost = (installMode?: string) => host({ key: "prof-1", isLocal: false, primary: false, installMode });
+  const upd = (installMode: string) => ({
+    currentVersion: "0.1.0",
+    channel: "stable",
+    target: "aarch64-apple-darwin",
+    installMode,
+    canUpgrade: false,
+    state: { state: "idle" as const },
+    lastCheckedAtUnix: null,
+  });
+
+  check(isLocalDesktopAppDaemon({ kind: "local" }, localHost("bundled_desktop"), null, true), "bundled desktop local");
+  check(isLocalDesktopAppDaemon({ kind: "local" }, localHost("standalone_unsupervised"), null, true), "unmanaged local");
+  check(isLocalDesktopAppDaemon({ kind: "local" }, localHost("external"), null, true), "external local");
+  check(isLocalDesktopAppDaemon({ kind: "local" }, localHost(""), null, true), "empty mode local");
+  check(isLocalDesktopAppDaemon({ kind: "local" }, localHost("standalone_supervised"), upd("bundled_desktop"), true), "update snapshot overrides mode");
+
+  check(!isLocalDesktopAppDaemon({ kind: "local" }, localHost("standalone_supervised"), null, true), "supervised local visible");
+  check(!isLocalDesktopAppDaemon({ kind: "local" }, localHost("container"), null, true), "container local visible");
+  check(!isLocalDesktopAppDaemon({ kind: "remote", profileId: "prof-1" }, remoteHost("bundled_desktop"), null, true), "remote desktop visible");
+  check(!isLocalDesktopAppDaemon({ kind: "local" }, localHost("bundled_desktop"), null, false), "mobile visible");
+});
+
+test("host details hides version, update channel, and update error banner for bundled local desktop daemon", async () => {
+  const emptyPairingState = JSON.stringify({
+    discovering: false,
+    permission_state: "granted",
+    hosts: [],
+    waiting_host: null,
+    completed_host: null,
+    error: null,
+  });
+  const app = await open("./fixtures/HostManagerHarness.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoHosts.loadProfiles": () =>
+          JSON.stringify({ ok: true, revision: 1, local_color: "preset:green", profiles: [] }),
+        "MorinoHosts.transportsGet": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.pairingStatus": () =>
+          JSON.stringify({ ok: true, status: { devices: [], pending: null, active: null } }),
+        "MorinoHosts.pairingBegin": () => JSON.stringify({ ok: false, error: "offline" }),
+        "MorinoHosts.pairingCancel": () => true,
+        "MorinoHosts.hostAgentsGet": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.hostUpdateStatus": () =>
+          JSON.stringify({
+            ok: true,
+            update: {
+              current_version: "0.1.0",
+              channel: "stable",
+              target: "aarch64-apple-darwin",
+              install_mode: "bundled_desktop",
+              can_upgrade: false,
+              state: { state: "failed", message: "update public key is not configured on this daemon" },
+              last_checked_at_unix: null,
+            },
+          }),
+        "MorinoHosts.defaultDeviceName": "Test Mac",
+        "MorinoHosts.clientPairingReset": true,
+        "MorinoHosts.clientPairingDiscover": emptyPairingState,
+        "MorinoHosts.clientPairingPoll": emptyPairingState,
+      },
+    },
+  });
+  await app.waitFor("id:host-manager-dialog");
+  await app.waitFor("id:host-detail-agents");
+  await app.waitFor("id:host-detail-version", { state: "gone" });
+  check(app.count("id:host-detail-version") === 0, "version row hidden for bundled desktop local daemon");
+  check(app.count("id:host-detail-update-channel") === 0, "update channel hidden for bundled desktop local daemon");
+  check(app.count("id:host-update-error") === 0, "update error banner hidden for bundled desktop local daemon");
 });

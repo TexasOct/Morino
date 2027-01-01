@@ -17,12 +17,13 @@ use morino_api::{
     events::{Bootstrap, EventHub},
     notifications::{
         NotificationBaseline, NotificationCommandOutcome, NotificationDelta, NotificationError,
-        NotificationIntent, NotificationSink,
+        NotificationIntent, NotificationSink, PushDeliveryJob, PushDispatcher,
     },
 };
 use morino_domain::notification::{
-    NotificationDisposition, NotificationId, NotificationKey, NotificationProducer,
-    NotificationRecord, NotificationResolution,
+    MAX_PUSH_REGISTRATIONS, NotificationDisposition, NotificationId, NotificationKey,
+    NotificationProducer, NotificationRecord, NotificationResolution, PushClientActivity,
+    PushPlatform, PushRegistration,
 };
 use morino_store::notifications::{
     NotificationJournal, NotificationJournalDocument, prune_records,
@@ -39,7 +40,8 @@ struct EngineState {
     records: Vec<NotificationRecord>,
     index: HashMap<(NotificationProducer, String), usize>,
     reconciled_producers: HashSet<String>,
-    push_registrations: Vec<morino_domain::notification::PushRegistration>,
+    push_registrations: Vec<PushRegistration>,
+    origin_presence: HashMap<u64, (String, PushClientActivity)>,
     last_journal_error: Option<String>,
 }
 
@@ -64,6 +66,7 @@ impl EngineState {
             index,
             reconciled_producers: HashSet::new(),
             push_registrations: doc.push_registrations,
+            origin_presence: HashMap::new(),
             last_journal_error: None,
         }
     }
@@ -223,12 +226,43 @@ impl PersistWorker {
     }
 }
 
+fn presence_rank(activity: PushClientActivity) -> u8 {
+    match activity {
+        PushClientActivity::Parked => 0,
+        PushClientActivity::BackgroundGrace => 1,
+        PushClientActivity::VisibleUnfocused => 2,
+        PushClientActivity::ForegroundActive => 3,
+    }
+}
+
+fn effective_presence(
+    device_id: &str,
+    origin_presence: &HashMap<u64, (String, PushClientActivity)>,
+) -> PushClientActivity {
+    origin_presence
+        .values()
+        .filter(|(dev, _)| dev == device_id)
+        .map(|(_, activity)| *activity)
+        .max_by_key(|activity| presence_rank(*activity))
+        .unwrap_or(PushClientActivity::Parked)
+}
+
+fn should_push(record: &NotificationRecord, presence: PushClientActivity) -> bool {
+    match presence {
+        PushClientActivity::ForegroundActive | PushClientActivity::VisibleUnfocused => false,
+        PushClientActivity::BackgroundGrace => record.disposition == NotificationDisposition::Task,
+        PushClientActivity::Parked => true,
+    }
+}
+
 /// Process-wide backend notification service.
 pub struct NotificationService {
     service: ServiceId,
     state: Arc<Mutex<EngineState>>,
     hub: EventHub<NotificationBaseline, NotificationDelta>,
     persist: Option<PersistWorker>,
+    allow_loopback_push_http: AtomicBool,
+    push_dispatcher: Mutex<Option<Arc<dyn PushDispatcher>>>,
     stopped: AtomicBool,
 }
 
@@ -294,6 +328,8 @@ impl NotificationService {
             state,
             hub,
             persist,
+            allow_loopback_push_http: AtomicBool::new(false),
+            push_dispatcher: Mutex::new(None),
             stopped: AtomicBool::new(false),
         })
     }
@@ -426,9 +462,185 @@ impl NotificationService {
         NotificationCommandOutcome { changed }
     }
 
+    /// Removes all visible non-pending notifications (`Event` and already-resolved
+    /// `Task` items) while keeping active unresolved `Task` records intact.
+    pub fn clear_recent(&self) -> NotificationCommandOutcome {
+        let (pruned, next_baseline, changed) = {
+            let mut state = self.state.lock_or_recover();
+            let mut kept = Vec::with_capacity(state.records.len());
+            let mut pruned = Vec::new();
+            let current_epoch = self.service.epoch;
+            for record in std::mem::take(&mut state.records) {
+                let visible = state.is_visible(&record, current_epoch);
+                if !visible || record.is_pending_task() {
+                    kept.push(record);
+                } else {
+                    pruned.push(record.id);
+                }
+            }
+            state.records = kept;
+            let changed = pruned.len();
+            if changed > 0 {
+                state.rebuild_index();
+            }
+            let baseline = state.visible_baseline(&self.service);
+            (pruned, baseline, changed)
+        };
+        if changed > 0 {
+            self.mark_dirty();
+            self.publish_deltas(next_baseline, vec![NotificationDelta::Pruned { ids: pruned }]);
+        }
+        NotificationCommandOutcome { changed }
+    }
+
+    pub fn set_allow_loopback_push_http(&self, allow: bool) {
+        self.allow_loopback_push_http.store(allow, Ordering::Release);
+    }
+
+    pub fn set_push_dispatcher(&self, dispatcher: Option<Arc<dyn PushDispatcher>>) {
+        *self.push_dispatcher.lock_or_recover() = dispatcher;
+    }
+
+    pub fn register_push(
+        &self,
+        device_id: String,
+        platform: PushPlatform,
+        gateway_url: String,
+        send_token: String,
+    ) -> Result<NotificationCommandOutcome, NotificationError> {
+        let registration = PushRegistration {
+            device_id,
+            platform,
+            gateway_url,
+            send_token,
+            updated_at_ms: now_ms(),
+        };
+        let allow_loopback = self.allow_loopback_push_http.load(Ordering::Acquire);
+        registration
+            .validate(allow_loopback)
+            .map_err(NotificationError::InvalidIntent)?;
+        {
+            let mut state = self.state.lock_or_recover();
+            if let Some(existing) = state
+                .push_registrations
+                .iter_mut()
+                .find(|entry| entry.device_id == registration.device_id)
+            {
+                *existing = registration;
+            } else {
+                state.push_registrations.push(registration);
+                while state.push_registrations.len() > MAX_PUSH_REGISTRATIONS {
+                    if let Some((oldest_idx, _)) = state
+                        .push_registrations
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, entry)| entry.updated_at_ms)
+                    {
+                        state.push_registrations.remove(oldest_idx);
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        self.mark_dirty();
+        Ok(NotificationCommandOutcome { changed: 1 })
+    }
+
+    pub fn unregister_push(&self, device_id: &str) -> NotificationCommandOutcome {
+        let removed = {
+            let mut state = self.state.lock_or_recover();
+            let before = state.push_registrations.len();
+            state
+                .push_registrations
+                .retain(|entry| entry.device_id != device_id);
+            state.origin_presence.retain(|_, (dev, _)| dev != device_id);
+            before != state.push_registrations.len()
+        };
+        if removed {
+            self.mark_dirty();
+            NotificationCommandOutcome { changed: 1 }
+        } else {
+            NotificationCommandOutcome { changed: 0 }
+        }
+    }
+
+    /// Removes a push registration only when both `device_id` and `send_token` still match.
+    pub fn prune_push_registration(&self, device_id: &str, send_token: &str) -> bool {
+        let removed = {
+            let mut state = self.state.lock_or_recover();
+            let before = state.push_registrations.len();
+            state
+                .push_registrations
+                .retain(|entry| !(entry.device_id == device_id && entry.send_token == send_token));
+            before != state.push_registrations.len()
+        };
+        if removed {
+            self.mark_dirty();
+        }
+        removed
+    }
+
+    pub fn push_registrations(&self) -> Vec<PushRegistration> {
+        self.state.lock_or_recover().push_registrations.clone()
+    }
+
+    pub fn set_origin_connected_if_absent(&self, origin: u64, device_id: String) {
+        self.state
+            .lock_or_recover()
+            .origin_presence
+            .entry(origin)
+            .or_insert((device_id, PushClientActivity::ForegroundActive));
+    }
+
+    pub fn set_origin_presence(
+        &self,
+        origin: u64,
+        device_id: String,
+        activity: PushClientActivity,
+    ) {
+        self.state
+            .lock_or_recover()
+            .origin_presence
+            .insert(origin, (device_id, activity));
+    }
+
+    pub fn clear_origin_presence(&self, origin: u64) {
+        self.state.lock_or_recover().origin_presence.remove(&origin);
+    }
+
+    /// Re-validates right before an HTTP send attempt that the registration and
+    /// unread/unresolved notification revision are still current.
+    pub fn is_push_still_pending(
+        &self,
+        device_id: &str,
+        send_token: &str,
+        id: &NotificationId,
+        revision: u64,
+    ) -> bool {
+        let state = self.state.lock_or_recover();
+        let registration_live = state
+            .push_registrations
+            .iter()
+            .any(|entry| entry.device_id == device_id && entry.send_token == send_token);
+        if !registration_live {
+            return false;
+        }
+        state.records.iter().any(|record| {
+            &record.id == id
+                && !record.is_resolved()
+                && !record.is_read()
+                && record.revision == revision
+        })
+    }
+
     pub fn shutdown(&self) {
         if self.stopped.swap(true, Ordering::AcqRel) {
             return;
+        }
+        let dispatcher = self.push_dispatcher.lock_or_recover().take();
+        if let Some(dispatcher) = dispatcher {
+            dispatcher.shutdown();
         }
         if let Some(persist) = &self.persist {
             persist.shutdown();
@@ -468,7 +680,7 @@ impl NotificationSink for NotificationService {
         let now = now_ms();
         let key_tuple = (intent.key.producer.clone(), intent.key.dedupe_key.clone());
 
-        let (id, deltas, next_baseline, dirty) = {
+        let (id, deltas, next_baseline, push_jobs, dirty) = {
             let mut state = self.state.lock_or_recover();
             let mut deltas = Vec::new();
             let (id, changed) = if let Some(&idx) = state.index.get(&key_tuple) {
@@ -549,14 +761,52 @@ impl NotificationSink for NotificationService {
                 }
                 (id, true)
             };
+            let push_jobs = if changed {
+                let mut jobs = Vec::new();
+                for delta in &deltas {
+                    if let NotificationDelta::Upsert {
+                        record,
+                        deliverable: true,
+                    } = delta
+                        && !record.is_resolved()
+                    {
+                        for reg in &state.push_registrations {
+                            let presence =
+                                effective_presence(&reg.device_id, &state.origin_presence);
+                            if should_push(record, presence) {
+                                jobs.push(PushDeliveryJob {
+                                    registration: reg.clone(),
+                                    backend_id: self.service.backend.clone(),
+                                    notification_id: record.id.clone(),
+                                    revision: record.revision,
+                                    template: record.template,
+                                    disposition: record.disposition,
+                                    severity: record.severity,
+                                    created_at_ms: record.created_at_ms,
+                                });
+                            }
+                        }
+                    }
+                }
+                jobs
+            } else {
+                Vec::new()
+            };
             let baseline = changed.then(|| state.visible_baseline(&self.service));
-            (id, deltas, baseline, changed)
+            (id, deltas, baseline, push_jobs, changed)
         };
 
         if dirty {
             self.mark_dirty();
             if let Some(baseline) = next_baseline {
                 self.publish_deltas(baseline, deltas);
+            }
+            if !push_jobs.is_empty()
+                && let Some(dispatcher) = self.push_dispatcher.lock_or_recover().clone()
+            {
+                for job in push_jobs {
+                    dispatcher.enqueue(job);
+                }
             }
         }
         Ok(id)
@@ -812,5 +1062,289 @@ mod tests {
             .unwrap();
         assert_eq!(svc.baseline().records[0].id, id);
         svc.shutdown();
+    }
+
+    #[test]
+    fn push_registration_validates_evicts_persists_and_prunes_by_token_cas() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("notifications");
+        let svc = NotificationService::open(service("b1", 1), Some(dir.clone()));
+
+        // Loopback HTTP rejected unless explicitly allowed.
+        assert!(
+            svc.register_push(
+                "dev-0".into(),
+                morino_domain::notification::PushPlatform::Apns,
+                "http://127.0.0.1:8080".into(),
+                "tok-0".into(),
+            )
+            .is_err()
+        );
+
+        // Register MAX + 2 distinct devices and verify bounded eviction.
+        for i in 0..(morino_domain::notification::MAX_PUSH_REGISTRATIONS + 2) {
+            svc.register_push(
+                format!("dev-{i}"),
+                morino_domain::notification::PushPlatform::Fcm,
+                "https://relay.example.com".into(),
+                format!("tok-{i}"),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            svc.push_registrations().len(),
+            morino_domain::notification::MAX_PUSH_REGISTRATIONS
+        );
+
+        // Updating an existing device replaces token in place.
+        let keep = svc.push_registrations()[0].device_id.clone();
+        svc.register_push(
+            keep.clone(),
+            morino_domain::notification::PushPlatform::Apns,
+            "https://relay.example.com".into(),
+            "tok-rotated".into(),
+        )
+        .unwrap();
+        // CAS prune with stale token must NOT remove the rotated entry.
+        assert!(!svc.prune_push_registration(&keep, "tok-stale"));
+        assert!(
+            svc.push_registrations()
+                .iter()
+                .any(|r| r.device_id == keep && r.send_token == "tok-rotated")
+        );
+        // CAS prune with current token removes it.
+        assert!(svc.prune_push_registration(&keep, "tok-rotated"));
+        assert!(!svc.push_registrations().iter().any(|r| r.device_id == keep));
+
+        // Remaining registrations persist across restart.
+        let remaining = svc.push_registrations().len();
+        svc.shutdown();
+        let reopened = NotificationService::open(service("b1", 2), Some(dir));
+        assert_eq!(reopened.push_registrations().len(), remaining);
+        reopened.shutdown();
+    }
+
+    #[test]
+    fn push_arbitration_respects_presence_modes_and_multi_origin_precedence() {
+        use std::sync::{Arc, Mutex};
+
+        use morino_api::notifications::{PushDeliveryJob, PushDispatcher};
+        use morino_domain::notification::{PushClientActivity, PushPlatform};
+
+        #[derive(Default)]
+        struct RecordingDispatcher(Mutex<Vec<PushDeliveryJob>>);
+        impl PushDispatcher for RecordingDispatcher {
+            fn enqueue(&self, job: PushDeliveryJob) {
+                self.0.lock().unwrap().push(job);
+            }
+            fn shutdown(&self) {}
+        }
+
+        let dispatcher = Arc::new(RecordingDispatcher::default());
+        let svc = NotificationService::open(service("b1", 1), None);
+        svc.set_push_dispatcher(Some(dispatcher.clone()));
+        svc.register_push(
+            "dev-a".into(),
+            PushPlatform::Apns,
+            "https://relay.example.com".into(),
+            "tok-a".into(),
+        )
+        .unwrap();
+
+        let task = |key: &str| {
+            intent(
+                key,
+                NotificationTemplate::SessionPermissionNeeded,
+                NotificationSeverity::Warning,
+                NotificationDisposition::Task,
+                None,
+            )
+        };
+        let event = |key: &str| {
+            intent(
+                key,
+                NotificationTemplate::SessionTurnCompleted,
+                NotificationSeverity::Success,
+                NotificationDisposition::Event,
+                None,
+            )
+        };
+
+        // No active origin => Parked => both Task and Event push.
+        svc.raise(task("t1")).unwrap();
+        svc.raise(event("e1")).unwrap();
+        assert_eq!(dispatcher.0.lock().unwrap().len(), 2);
+
+        // ForegroundActive origin suppresses both Task and Event.
+        svc.set_origin_presence(1, "dev-a".into(), PushClientActivity::ForegroundActive);
+        svc.raise(task("t2")).unwrap();
+        svc.raise(event("e2")).unwrap();
+        assert_eq!(dispatcher.0.lock().unwrap().len(), 2);
+
+        // BackgroundGrace pushes Task only, not Event.
+        svc.set_origin_presence(1, "dev-a".into(), PushClientActivity::BackgroundGrace);
+        svc.raise(task("t3")).unwrap();
+        svc.raise(event("e3")).unwrap();
+        assert_eq!(dispatcher.0.lock().unwrap().len(), 3);
+
+        // Multi-origin precedence: second ForegroundActive origin overrides BackgroundGrace.
+        svc.set_origin_presence(2, "dev-a".into(), PushClientActivity::ForegroundActive);
+        svc.raise(task("t4")).unwrap();
+        assert_eq!(dispatcher.0.lock().unwrap().len(), 3);
+
+        // Clearing foreground origin falls back to origin 1's BackgroundGrace.
+        svc.clear_origin_presence(2);
+        svc.raise(task("t5")).unwrap();
+        assert_eq!(dispatcher.0.lock().unwrap().len(), 4);
+
+        // VisibleUnfocused suppresses both.
+        svc.set_origin_presence(1, "dev-a".into(), PushClientActivity::VisibleUnfocused);
+        svc.raise(task("t6")).unwrap();
+        assert_eq!(dispatcher.0.lock().unwrap().len(), 4);
+
+        svc.shutdown();
+    }
+
+    #[test]
+    fn push_pre_send_check_cancels_when_resolved_read_superseded_or_rotated() {
+        use morino_domain::notification::PushPlatform;
+
+        let svc = NotificationService::open(service("b1", 1), None);
+        svc.register_push(
+            "dev-1".into(),
+            PushPlatform::Apns,
+            "https://relay.example.com".into(),
+            "tok-1".into(),
+        )
+        .unwrap();
+
+        let i1 = intent(
+            "p1",
+            NotificationTemplate::SessionPermissionNeeded,
+            NotificationSeverity::Warning,
+            NotificationDisposition::Task,
+            None,
+        );
+        let id = svc.raise(i1.clone()).unwrap();
+        assert!(svc.is_push_still_pending("dev-1", "tok-1", &id, 1));
+        assert!(!svc.is_push_still_pending("dev-1", "tok-1", &id, 2));
+        assert!(!svc.is_push_still_pending("dev-1", "tok-wrong", &id, 1));
+
+        // Marking read cancels pending push.
+        svc.mark_read(&id, true).unwrap();
+        assert!(!svc.is_push_still_pending("dev-1", "tok-1", &id, 2));
+
+        // Substantive update + resolve cancels pending push.
+        let i2 = intent(
+            "p1",
+            NotificationTemplate::SessionPermissionNeeded,
+            NotificationSeverity::Error,
+            NotificationDisposition::Task,
+            Some("urgent"),
+        );
+        svc.raise(i2).unwrap();
+        svc.resolve(i1.key, NotificationResolution::SourceResolved);
+        assert!(!svc.is_push_still_pending("dev-1", "tok-1", &id, 3));
+
+        // Token rotation cancels old token check.
+        let i3 = intent(
+            "p2",
+            NotificationTemplate::SessionTurnFailed,
+            NotificationSeverity::Error,
+            NotificationDisposition::Event,
+            None,
+        );
+        let id2 = svc.raise(i3).unwrap();
+        assert!(svc.is_push_still_pending("dev-1", "tok-1", &id2, 1));
+        svc.register_push(
+            "dev-1".into(),
+            PushPlatform::Apns,
+            "https://relay.example.com".into(),
+            "tok-2".into(),
+        )
+        .unwrap();
+        assert!(!svc.is_push_still_pending("dev-1", "tok-1", &id2, 1));
+        assert!(svc.is_push_still_pending("dev-1", "tok-2", &id2, 1));
+        svc.shutdown();
+    }
+
+    #[test]
+    fn clear_recent_prunes_events_and_resolved_tasks_keeps_pending_and_persists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let svc = NotificationService::open(service("b1", 1), Some(dir.clone()));
+        let sub = svc.subscribe(None).unwrap();
+
+        let pending_id = svc
+            .raise(intent(
+                "pending-task",
+                NotificationTemplate::SessionPermissionNeeded,
+                NotificationSeverity::Warning,
+                NotificationDisposition::Task,
+                None,
+            ))
+            .unwrap();
+        let resolved_intent = intent(
+            "resolved-task",
+            NotificationTemplate::SessionInputNeeded,
+            NotificationSeverity::Info,
+            NotificationDisposition::Task,
+            None,
+        );
+        let resolved_id = svc.raise(resolved_intent.clone()).unwrap();
+        svc.resolve(resolved_intent.key, NotificationResolution::SourceResolved);
+        let unread_event_id = svc
+            .raise(intent(
+                "unread-event",
+                NotificationTemplate::SessionTurnCompleted,
+                NotificationSeverity::Success,
+                NotificationDisposition::Event,
+                None,
+            ))
+            .unwrap();
+        let read_event_id = svc
+            .raise(intent(
+                "read-event",
+                NotificationTemplate::SessionTurnFailed,
+                NotificationSeverity::Error,
+                NotificationDisposition::Event,
+                None,
+            ))
+            .unwrap();
+        svc.mark_read(&read_event_id, true).unwrap();
+
+        let outcome = svc.clear_recent();
+        assert_eq!(outcome.changed, 3);
+        let baseline = svc.baseline();
+        assert_eq!(baseline.records.len(), 1);
+        assert_eq!(baseline.records[0].id, pending_id);
+        assert_eq!(baseline.pending_count, 1);
+        assert_eq!(baseline.unread_count, 1);
+
+        let mut saw_pruned = false;
+        while let Ok(SubscriptionPoll::Event(ev)) = sub.subscription.try_poll() {
+            if let NotificationDelta::Pruned { ids } = ev.value {
+                assert!(ids.contains(&resolved_id));
+                assert!(ids.contains(&unread_event_id));
+                assert!(ids.contains(&read_event_id));
+                assert!(!ids.contains(&pending_id));
+                saw_pruned = true;
+            }
+        }
+        assert!(saw_pruned, "expected NotificationDelta::Pruned on open subscription");
+
+        // Clearing again is a no-op.
+        assert_eq!(svc.clear_recent().changed, 0);
+
+        // Cleared state persists across journal flush and reopen.
+        svc.shutdown();
+        let reopened = NotificationService::open(service("b1", 2), Some(dir));
+        let mut active_keys = HashSet::new();
+        active_keys.insert("pending-task".to_owned());
+        reopened.reconcile("sessions", &active_keys);
+        let after = reopened.baseline();
+        assert_eq!(after.records.len(), 1);
+        assert_eq!(after.records[0].id, pending_id);
+        reopened.shutdown();
     }
 }

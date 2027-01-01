@@ -43,6 +43,7 @@ mod backend;
 mod cli;
 mod health;
 mod ipc;
+mod push;
 mod local_tls;
 mod logging;
 mod metadata;

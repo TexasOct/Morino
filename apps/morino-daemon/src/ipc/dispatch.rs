@@ -103,7 +103,7 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         OPERATION_FILE_CREATE => crate::backend::files::answer_create(state, origin, request),
         OPERATION_FILE_ACCESS => crate::backend::files::answer(state, origin, request),
         OPERATION_SURFACE_MUTATE => state.surface.answer_mutate(request),
-        OPERATION_NOTIFICATIONS_COMMAND => notifications::command(state, request),
+        OPERATION_NOTIFICATIONS_COMMAND => notifications::command(state, origin, request),
         OPERATION_GIT_BEGIN
         | OPERATION_GIT_RUN
         | OPERATION_GIT_CANCEL

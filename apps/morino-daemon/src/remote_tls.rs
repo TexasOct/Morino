@@ -2537,6 +2537,7 @@ pub(crate) fn revoke(state: &DaemonState, request: &OperationRequest) -> Outcome
     let Ok(req) = serde_json::from_value::<WirePairingRevoke>(request.arguments.clone()) else {
         return failed(WireBackendError::invalid("invalid pairing revoke request"));
     };
+    let device_id = req.device_id.clone();
     match state
         .check_host_service(req.schema, &req.service)
         .and_then(|()| {
@@ -2545,7 +2546,12 @@ pub(crate) fn revoke(state: &DaemonState, request: &OperationRequest) -> Outcome
                 reply,
             })
         }) {
-        Ok(result) => completed(&result),
+        Ok(result) => {
+            if result.revoked {
+                let _ = state.notifications.unregister_push(&device_id);
+            }
+            completed(&result)
+        }
         Err(error) => failed(error),
     }
 }

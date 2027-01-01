@@ -9,16 +9,22 @@ use std::{
 };
 
 use morino_api::{
-    BackendId, ErrorCode, ServiceId,
+    BackendId, Command, CommandResult, ErrorCode, RequestPoll, ServiceId,
+    commands::PromptMode,
     notifications::NotificationBaseline,
     observe::{Baseline, Interest, Status},
 };
-use morino_client::{LocalDaemon, RemoteClient, RemoteError};
+use morino_client::{
+    LocalDaemon, RemoteClient, RemoteError, RemoteWorkspace,
+    daemon::ProfileEndpoint,
+    service_tests::{Connection, PairInput, pair_with_host},
+};
 use morino_domain::{
     notification::{
         NotificationArgs, NotificationDisposition, NotificationId, NotificationKey,
         NotificationProducer, NotificationRecord, NotificationResolution, NotificationResource,
-        NotificationSeverity, NotificationTarget, NotificationTemplate,
+        NotificationSeverity, NotificationTarget, NotificationTemplate, PushClientActivity,
+        PushPlatform,
     },
     workspace::WorkspaceId,
 };
@@ -29,13 +35,16 @@ use morino_ui_core::ipc::{
 };
 use morino_wire::{
     WIRE_SCHEMA_VERSION,
-    ids::{WireBackendId, WireServiceId},
+    catalog::WireWorkspaceDefinition,
+    ids::{WireBackendId, WirePath, WireServiceId},
     lifecycle::WireSubscriptionEventBody,
     notifications::{
-        FEATURE_NOTIFICATIONS, OPERATION_NOTIFICATIONS_COMMAND, OPERATION_OBSERVE_NOTIFICATIONS,
-        WireNotificationCommand, WireNotificationCommandReply, WireNotificationCommandRequest,
+        FEATURE_NOTIFICATIONS, FEATURE_NOTIFICATIONS_PUSH, OPERATION_NOTIFICATIONS_COMMAND,
+        OPERATION_OBSERVE_NOTIFICATIONS, WireNotificationCommand, WireNotificationCommandReply,
+        WireNotificationCommandRequest,
     },
     observe::{Receiver, WireChange, WireDelivery},
+    pairing::{OPERATION_PAIRING_REVOKE, WirePairingRevoke, WirePairingRevokeResult},
 };
 
 fn now_ms() -> u64 {
@@ -407,4 +416,465 @@ fn notifications_reconcile_persist_reject_wrong_backend_and_broadcast_read_state
         stale_after.resolution,
         Some(NotificationResolution::ReconciledStale)
     );
+}
+
+#[test]
+fn paired_device_push_registration_outbox_410_pruning_and_revocation() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicU16, Ordering},
+        },
+    };
+
+    let program = std::env::var_os("MORINO_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let dir = tempfile::Builder::new()
+        .prefix("morino-push-e2e-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let project_dir = dir.path().join("push-project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let project_root = project_dir.canonicalize().unwrap();
+    std::fs::write(project_root.join("README.md"), "# Push Demo\n").unwrap();
+
+    // Local mock push gateway returning configurable HTTP status.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let gateway_url = format!("http://{}", listener.local_addr().unwrap());
+    let next_status = Arc::new(AtomicU16::new(200));
+    let stop_gateway = Arc::new(AtomicBool::new(false));
+    let captured: Arc<Mutex<Vec<(String, Option<String>, serde_json::Value)>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let gateway_thread = thread::spawn({
+        let next_status = Arc::clone(&next_status);
+        let stop_gateway = Arc::clone(&stop_gateway);
+        let captured = Arc::clone(&captured);
+        move || {
+            while !stop_gateway.load(Ordering::Acquire) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = vec![0u8; 8192];
+                let mut total = 0usize;
+                let mut header_end = None;
+                let mut content_length = 0usize;
+                loop {
+                    let Ok(n) = stream.read(&mut buf[total..]) else {
+                        break;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    total += n;
+                    if header_end.is_none()
+                        && let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&buf[..pos]);
+                        for line in headers.lines().skip(1) {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.trim().eq_ignore_ascii_case("content-length")
+                            {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && total >= end + content_length
+                    {
+                        break;
+                    }
+                }
+                if let Some(end) = header_end {
+                    let header_str = String::from_utf8_lossy(&buf[..end - 4]);
+                    let mut lines = header_str.lines();
+                    let request_line = lines.next().unwrap_or_default().to_owned();
+                    let authorization = lines.find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.trim()
+                            .eq_ignore_ascii_case("authorization")
+                            .then(|| v.trim().to_owned())
+                    });
+                    let body = serde_json::from_slice(&buf[end..end + content_length])
+                        .unwrap_or(serde_json::Value::Null);
+                    captured
+                        .lock()
+                        .unwrap()
+                        .push((request_line, authorization, body));
+                    let status = next_status.load(Ordering::Acquire);
+                    let resp = format!(
+                        "HTTP/1.1 {status} Mock\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                }
+            }
+        }
+    });
+
+    let socket_a = dir.path().join("a.sock");
+    let socket_b = dir.path().join("b.sock");
+    let data_b = dir.path().join("data-b");
+    let _daemon_a = SpawnedDaemon::from_local(
+        LocalDaemon::start(
+            program.clone(),
+            &socket_a,
+            dir.path().join("data-a"),
+            None,
+            "push-e2e-a",
+            "test",
+        )
+        .unwrap(),
+    );
+    let daemon_b = SpawnedDaemon::from_local(
+        LocalDaemon::start_with_environment(
+            program,
+            &socket_b,
+            &data_b,
+            None,
+            "push-e2e-b",
+            "test",
+            &[
+                ("MORINO_DAEMON_FIXTURE_AGENT", "1"),
+                ("MORINO_PUSH_ALLOW_LOOPBACK_HTTP", "1"),
+                ("HOME", dir.path().to_str().unwrap()),
+            ],
+        )
+        .unwrap(),
+    );
+
+    // 1. Daemon advertises notifications.push.v1; local Unix client is rejected for push registration.
+    let hello_b = morino_client::hello_for_socket(&socket_b, "local-check", "test").unwrap();
+    let (local_b, boot_b) =
+        RemoteClient::connect_with_output(morino_transport::connect_unix(&socket_b).unwrap(), &hello_b, None)
+            .unwrap();
+    assert!(
+        boot_b
+            .capabilities
+            .features
+            .iter()
+            .any(|f| f == FEATURE_NOTIFICATIONS_PUSH),
+        "daemon must advertise {FEATURE_NOTIFICATIONS_PUSH}"
+    );
+    let service_b = boot_b.service.to_api().unwrap();
+    for rejected_cmd in [
+        WireNotificationCommand::RegisterPush {
+            platform: PushPlatform::Apns,
+            gateway_url: gateway_url.clone(),
+            send_token: "tok-local".into(),
+        },
+        WireNotificationCommand::UnregisterPush,
+    ] {
+        let err = send_command(&local_b, &service_b, rejected_cmd)
+            .expect_err("unix client must not register/unregister device push");
+        match err {
+            RemoteError::Operation(e) => assert_eq!(e.code, ErrorCode::Rejected),
+            other => panic!("expected Rejected, got {other:?}"),
+        }
+    }
+    drop(local_b);
+
+    let control_b = daemon_b.control();
+    control_b
+        .register_project(&project_root, "Secret Push Project", None)
+        .unwrap();
+    control_b
+        .select_project_agent(&project_root, "fixture")
+        .unwrap();
+    let ws = control_b
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-push".into(),
+            project: WirePath::from_path(&project_root).unwrap(),
+            checkout: None,
+            name: "Secret Workspace Title".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+
+    // 2. Pair a real mTLS device against daemon_b.
+    let pairing = control_b.pairing_begin(&service_b).unwrap();
+    let client_dir = dir.path().join("client");
+    std::fs::create_dir_all(&client_dir).unwrap();
+    let pair_dir = client_dir.join("paired-credentials");
+    let pair_input = PairInput {
+        endpoints: vec!["127.0.0.1".into()],
+        port: pairing.port,
+        pin: pairing.pin.clone(),
+        code: Some(pairing.code.clone()),
+        token: None,
+        device_name: "Push Phone".into(),
+        user_override: None,
+    };
+    let pair_thread = thread::spawn(move || pair_with_host(pair_input, &pair_dir));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let request_id = loop {
+        let status = control_b.pairing_status(&service_b).unwrap();
+        if let Some(pending) = status
+            .pending
+            .iter()
+            .find(|p| p.device_name == "Push Phone")
+        {
+            break pending.request_id.clone();
+        }
+        assert!(Instant::now() < deadline, "pairing approval timed out");
+        thread::sleep(Duration::from_millis(25));
+    };
+    control_b
+        .pairing_decide(&service_b, request_id, true)
+        .unwrap();
+    let completed = pair_thread.join().unwrap().unwrap();
+    let device_id = match &completed.draft.endpoint {
+        ProfileEndpoint::PairedTls { device_id, .. } => device_id.clone(),
+        other => panic!("expected PairedTls, got {other:?}"),
+    };
+
+    let connection = Connection::start_isolated(socket_a, client_dir).unwrap();
+    let wait_snapshot =
+        |predicate: &dyn Fn(&morino_ui_workspace::snapshot::Snapshot) -> bool, label: &str| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Some(model) = connection.take() {
+                    assert!(model.error.is_none(), "worker failed at {label}: {:?}", model.error);
+                    if predicate(&model) {
+                        return model;
+                    }
+                }
+                assert!(Instant::now() < deadline, "snapshot deadline: {label}");
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+    wait_snapshot(&|m| m.connected, "daemon_a connected");
+    connection
+        .add_paired_and_connect(completed.draft, completed.expected_backend)
+        .unwrap()
+        .recv_timeout(Duration::from_secs(15))
+        .unwrap()
+        .unwrap();
+    wait_snapshot(
+        &|m| {
+            m.daemon_for_backend(&ws.backend)
+                .is_some_and(|row| row.connected && row.workspaces.iter().any(|w| w.key == ws))
+        },
+        "paired host connected",
+    );
+    let select_req = connection.select(ws.clone()).unwrap();
+    wait_snapshot(
+        &|m| {
+            m.request == select_req
+                && m.status == morino_ui_workspace::snapshot::Status::Observing
+                && m.selected.as_ref() == Some(&ws)
+        },
+        "paired workspace observing",
+    );
+    let lane = connection.workspace_lane(&ws).expect("paired lane");
+
+    // 3. Register push on paired lane and mark client Parked.
+    let reg_reply = send_command(
+        lane.client(),
+        &service_b,
+        WireNotificationCommand::RegisterPush {
+            platform: PushPlatform::Apns,
+            gateway_url: gateway_url.clone(),
+            send_token: "tok-e2e-1".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(reg_reply.changed, 1);
+    let presence_reply = send_command(
+        lane.client(),
+        &service_b,
+        WireNotificationCommand::ReportPresence {
+            activity: PushClientActivity::Parked,
+        },
+    )
+    .unwrap();
+    assert_eq!(presence_reply.changed, 1);
+
+    // Trigger a real fixture permission Task via a separate local Unix workspace client.
+    let complete = |handle: morino_api::RequestHandle<CommandResult>| -> CommandResult {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            match handle.try_poll() {
+                Ok(RequestPoll::Ready(res)) => return res.expect("command outcome"),
+                Err(err) => panic!("command failed: {err:?}"),
+                Ok(RequestPoll::Pending) => {
+                    assert!(Instant::now() < deadline, "command deadline");
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+    };
+    let unix_ws = RemoteWorkspace::open_key(
+        &socket_b,
+        ws.clone(),
+        morino_protocol::ClientIdentity {
+            name: "trigger".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let backend = unix_ws.backend();
+    let CommandResult::SessionCreated(session_1) = complete(
+        backend
+            .command(Command::CreateSession {
+                workspace: ws.clone(),
+            })
+            .unwrap(),
+    ) else {
+        panic!("expected SessionCreated");
+    };
+    complete(
+        backend
+            .command(Command::OpenSession {
+                session: session_1.clone(),
+            })
+            .unwrap(),
+    );
+    complete(
+        backend
+            .command(Command::Prompt {
+                session: session_1,
+                text: "Ask for permission".into(),
+                mode: PromptMode::Prompt,
+            })
+            .unwrap(),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while captured.lock().unwrap().is_empty() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 1, "expected 1 push delivery");
+        let (line, auth, body) = &reqs[0];
+        assert_eq!(line, "POST /v1/push/send HTTP/1.1");
+        assert_eq!(auth.as_deref(), Some("Bearer tok-e2e-1"));
+        let obj = body.as_object().unwrap();
+        assert_eq!(
+            obj.get("template").and_then(|v| v.as_str()),
+            Some("session_permission_needed")
+        );
+        assert_eq!(
+            obj.get("disposition").and_then(|v| v.as_str()),
+            Some("task")
+        );
+        for forbidden in [
+            "workspace_label",
+            "session_label",
+            "summary",
+            "detail_code",
+            "send_token",
+            "device_id",
+        ] {
+            assert!(!obj.contains_key(forbidden), "leaked field {forbidden}");
+        }
+    }
+
+    // 4. Switch mock gateway to 410 Gone, trigger second permission Task, verify CAS pruning.
+    next_status.store(410, Ordering::Release);
+    let CommandResult::SessionCreated(session_2) = complete(
+        backend
+            .command(Command::CreateSession {
+                workspace: ws.clone(),
+            })
+            .unwrap(),
+    ) else {
+        panic!("expected second SessionCreated");
+    };
+    complete(
+        backend
+            .command(Command::OpenSession {
+                session: session_2.clone(),
+            })
+            .unwrap(),
+    );
+    complete(
+        backend
+            .command(Command::Prompt {
+                session: session_2,
+                text: "Ask for permission".into(),
+                mode: PromptMode::Prompt,
+            })
+            .unwrap(),
+    );
+    let journal =
+        NotificationJournal::open(data_b.join("notifications"), service_b.backend.as_str().into())
+            .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if captured.lock().unwrap().len() >= 2
+            && let Ok(Some(doc)) = journal.load()
+            && !doc.push_registrations.iter().any(|r| r.device_id == device_id)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "expected 410 Gone to prune push registration");
+        thread::sleep(Duration::from_millis(30));
+    }
+
+    // 5. Re-register, revoke paired device, and confirm push registration is immediately cleared.
+    let rereg = send_command(
+        lane.client(),
+        &service_b,
+        WireNotificationCommand::RegisterPush {
+            platform: PushPlatform::Fcm,
+            gateway_url,
+            send_token: "tok-e2e-2".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(rereg.changed, 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(Some(doc)) = journal.load()
+            && doc
+                .push_registrations
+                .iter()
+                .any(|r| r.device_id == device_id && r.send_token == "tok-e2e-2")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "re-registration did not persist");
+        thread::sleep(Duration::from_millis(30));
+    }
+
+    let revoked: WirePairingRevokeResult = control_b
+        .client()
+        .call(
+            OPERATION_PAIRING_REVOKE,
+            serde_json::to_value(WirePairingRevoke {
+                schema: WIRE_SCHEMA_VERSION,
+                service: (&service_b).into(),
+                device_id: device_id.clone(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(revoked.revoked);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(Some(doc)) = journal.load()
+            && doc.push_registrations.is_empty()
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "revoke did not clear push registration");
+        thread::sleep(Duration::from_millis(30));
+    }
+
+    unix_ws.shutdown().unwrap();
+    connection.stop();
+    stop_gateway.store(true, Ordering::Release);
+    let _ = gateway_thread.join();
 }

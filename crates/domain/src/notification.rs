@@ -379,6 +379,25 @@ impl NotificationRecord {
     }
 }
 
+/// Maximum push registrations stored per daemon journal.
+pub const MAX_PUSH_REGISTRATIONS: usize = 64;
+/// Maximum byte length for a paired device identifier in a push registration.
+pub const MAX_PUSH_DEVICE_ID_LEN: usize = 128;
+/// Maximum byte length for a gateway `send_token`.
+pub const MAX_PUSH_TOKEN_LEN: usize = 512;
+/// Maximum byte length for a push gateway base URL.
+pub const MAX_PUSH_GATEWAY_URL_LEN: usize = 512;
+
+/// Client activity state reported for push/local delivery arbitration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushClientActivity {
+    ForegroundActive,
+    VisibleUnfocused,
+    BackgroundGrace,
+    Parked,
+}
+
 /// Mobile remote push platform for forward-compatible journal persistence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -396,6 +415,59 @@ pub struct PushRegistration {
     pub gateway_url: String,
     pub send_token: String,
     pub updated_at_ms: u64,
+}
+
+impl PushRegistration {
+    /// Validates field bounds, header safety, and HTTPS transport policy.
+    pub fn validate(&self, allow_loopback_http: bool) -> Result<(), String> {
+        if self.device_id.is_empty()
+            || self.device_id.len() > MAX_PUSH_DEVICE_ID_LEN
+            || self
+                .device_id
+                .chars()
+                .any(|ch| ch.is_control() || ch.is_whitespace())
+        {
+            return Err("invalid push registration device_id".into());
+        }
+        if self.send_token.is_empty()
+            || self.send_token.len() > MAX_PUSH_TOKEN_LEN
+            || !self
+                .send_token
+                .bytes()
+                .all(|b| (0x21..=0x7e).contains(&b))
+        {
+            return Err("invalid push registration send_token".into());
+        }
+        if self.gateway_url.is_empty()
+            || self.gateway_url.len() > MAX_PUSH_GATEWAY_URL_LEN
+            || !self
+                .gateway_url
+                .bytes()
+                .all(|b| (0x21..=0x7e).contains(&b))
+        {
+            return Err("invalid push registration gateway_url".into());
+        }
+        let valid_scheme = if let Some(rest) = self.gateway_url.strip_prefix("https://") {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            !authority.is_empty()
+        } else if allow_loopback_http {
+            let rest = self
+                .gateway_url
+                .strip_prefix("http://127.0.0.1:")
+                .or_else(|| self.gateway_url.strip_prefix("http://localhost:"))
+                .or_else(|| self.gateway_url.strip_prefix("http://[::1]:"));
+            rest.is_some_and(|after_colon| {
+                let port = after_colon.split(['/', '?', '#']).next().unwrap_or("");
+                !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+            })
+        } else {
+            false
+        };
+        if !valid_scheme {
+            return Err("push gateway_url must use https://".into());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -487,5 +559,66 @@ mod tests {
             record.disposition,
             &target,
         ));
+    }
+
+    #[test]
+    fn push_registration_validates_bounds_headers_and_scheme() {
+        let valid = PushRegistration {
+            device_id: "dev-1".into(),
+            platform: PushPlatform::Apns,
+            gateway_url: "https://relay.example.com".into(),
+            send_token: "tok_abc-123".into(),
+            updated_at_ms: 1,
+        };
+        assert!(valid.validate(false).is_ok());
+
+        let loopback = PushRegistration {
+            gateway_url: "http://127.0.0.1:8787".into(),
+            ..valid.clone()
+        };
+        assert!(loopback.validate(false).is_err());
+        assert!(loopback.validate(true).is_ok());
+
+        let ipv6_loopback = PushRegistration {
+            gateway_url: "http://[::1]:9000/prefix".into(),
+            ..valid.clone()
+        };
+        assert!(ipv6_loopback.validate(false).is_err());
+        assert!(ipv6_loopback.validate(true).is_ok());
+
+        let crlf_token = PushRegistration {
+            send_token: "tok\r\nX-Injected: 1".into(),
+            ..valid.clone()
+        };
+        assert!(crlf_token.validate(true).is_err());
+
+        let bad_device = PushRegistration {
+            device_id: "bad device".into(),
+            ..valid.clone()
+        };
+        assert!(bad_device.validate(true).is_err());
+
+        let empty_https = PushRegistration {
+            gateway_url: "https://".into(),
+            ..valid.clone()
+        };
+        assert!(empty_https.validate(true).is_err());
+
+        let remote_http = PushRegistration {
+            gateway_url: "http://evil.example.com:8080".into(),
+            ..valid
+        };
+        assert!(remote_http.validate(true).is_err());
+
+        for activity in [
+            PushClientActivity::ForegroundActive,
+            PushClientActivity::VisibleUnfocused,
+            PushClientActivity::BackgroundGrace,
+            PushClientActivity::Parked,
+        ] {
+            let encoded = serde_json::to_string(&activity).unwrap();
+            let decoded: PushClientActivity = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, activity);
+        }
     }
 }

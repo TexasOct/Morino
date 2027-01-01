@@ -13,7 +13,7 @@ use crate::{
     ipc::outcome::{completed, failed},
 };
 
-pub(super) fn command(state: &DaemonState, request: &OperationRequest) -> Outcome {
+pub(super) fn command(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
     let payload: WireNotificationCommandRequest =
         match serde_json::from_value(request.arguments.clone()) {
             Ok(payload) => payload,
@@ -37,6 +37,41 @@ pub(super) fn command(state: &DaemonState, request: &OperationRequest) -> Outcom
     let result = match payload.command.into_api() {
         NotificationCommand::MarkRead { id, read } => state.notifications.mark_read(&id, read),
         NotificationCommand::MarkAllRead => Ok(state.notifications.mark_all_read()),
+        NotificationCommand::ClearRecent => Ok(state.notifications.clear_recent()),
+        NotificationCommand::RegisterPush {
+            platform,
+            gateway_url,
+            send_token,
+        } => {
+            let Some(device_id) = state.paired_device_id(origin) else {
+                return failed(WireBackendError::new(
+                    WireErrorCode::Rejected,
+                    "push registration requires a paired device connection",
+                ));
+            };
+            state
+                .notifications
+                .register_push(device_id, platform, gateway_url, send_token)
+        }
+        NotificationCommand::UnregisterPush => {
+            let Some(device_id) = state.paired_device_id(origin) else {
+                return failed(WireBackendError::new(
+                    WireErrorCode::Rejected,
+                    "push unregistration requires a paired device connection",
+                ));
+            };
+            Ok(state.notifications.unregister_push(&device_id))
+        }
+        NotificationCommand::ReportPresence { activity } => {
+            if let Some(device_id) = state.paired_device_id(origin) {
+                state
+                    .notifications
+                    .set_origin_presence(origin, device_id, activity);
+                Ok(morino_api::notifications::NotificationCommandOutcome { changed: 1 })
+            } else {
+                Ok(morino_api::notifications::NotificationCommandOutcome { changed: 0 })
+            }
+        }
     };
     match result {
         Ok(outcome) => completed(&WireNotificationCommandReply::from(outcome)),

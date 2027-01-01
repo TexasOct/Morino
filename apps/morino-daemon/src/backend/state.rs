@@ -224,6 +224,14 @@ impl DaemonState {
             service.clone(),
             Some(owner.paths().root().join("notifications")),
         );
+        let allow_loopback_push_http =
+            std::env::var_os("MORINO_PUSH_ALLOW_LOOPBACK_HTTP").is_some_and(|v| v == "1");
+        notifications.set_allow_loopback_push_http(allow_loopback_push_http);
+        let push_dispatcher = crate::push::DaemonPushOutbox::start(
+            Arc::clone(&notifications),
+            crate::push::PushOutboxConfig::default_for_daemon(allow_loopback_push_http),
+        );
+        notifications.set_push_dispatcher(Some(push_dispatcher));
         let pty = PtyService::with_resume_root_and_container(
             owner.paths().root().join("daemon-pty-resume-v1"),
             container,

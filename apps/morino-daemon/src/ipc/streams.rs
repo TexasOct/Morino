@@ -130,7 +130,7 @@ impl StreamRegistry {
                 None
             }
             OPERATION_OBSERVE_NOTIFICATIONS => {
-                notifications::open(state, request, writer, self);
+                notifications::open(state, origin, request, writer, self);
                 None
             }
             OPERATION_OBSERVE_GIT_OVERVIEW => {

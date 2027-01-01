@@ -6,10 +6,12 @@ use morino_api::{
     BackendId,
     notifications::{
         NotificationBaseline, NotificationCommand, NotificationCommandOutcome, NotificationDelta,
+        PushDeliveryJob,
     },
 };
 use morino_domain::notification::{
-    NotificationId, NotificationRecord, NotificationResolution,
+    NotificationDisposition, NotificationId, NotificationRecord, NotificationResolution,
+    NotificationSeverity, NotificationTemplate, PushClientActivity, PushPlatform,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +21,8 @@ use crate::{
 };
 
 pub const FEATURE_NOTIFICATIONS: &str = "notifications.v1";
+pub const FEATURE_NOTIFICATIONS_PUSH: &str = "notifications.push.v1";
+pub const PUSH_SEND_SCHEMA_VERSION: u32 = 1;
 pub const OPERATION_OBSERVE_NOTIFICATIONS: &str = "observe.notifications";
 pub const OPERATION_NOTIFICATIONS_COMMAND: &str = "notifications.command";
 
@@ -225,12 +229,25 @@ pub fn apply_delta(baseline: &mut NotificationBaseline, delta: &NotificationDelt
         .count();
 }
 
-/// Backend-scoped notification read-state command payload.
+/// Backend-scoped notification read-state and mobile push command payload.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WireNotificationCommand {
-    MarkRead { id: NotificationId, read: bool },
+    MarkRead {
+        id: NotificationId,
+        read: bool,
+    },
     MarkAllRead,
+    ClearRecent,
+    RegisterPush {
+        platform: PushPlatform,
+        gateway_url: String,
+        send_token: String,
+    },
+    UnregisterPush,
+    ReportPresence {
+        activity: PushClientActivity,
+    },
 }
 
 impl From<&NotificationCommand> for WireNotificationCommand {
@@ -241,6 +258,20 @@ impl From<&NotificationCommand> for WireNotificationCommand {
                 read: *read,
             },
             NotificationCommand::MarkAllRead => Self::MarkAllRead,
+            NotificationCommand::ClearRecent => Self::ClearRecent,
+            NotificationCommand::RegisterPush {
+                platform,
+                gateway_url,
+                send_token,
+            } => Self::RegisterPush {
+                platform: *platform,
+                gateway_url: gateway_url.clone(),
+                send_token: send_token.clone(),
+            },
+            NotificationCommand::UnregisterPush => Self::UnregisterPush,
+            NotificationCommand::ReportPresence { activity } => Self::ReportPresence {
+                activity: *activity,
+            },
         }
     }
 }
@@ -250,6 +281,50 @@ impl WireNotificationCommand {
         match self {
             Self::MarkRead { id, read } => NotificationCommand::MarkRead { id, read },
             Self::MarkAllRead => NotificationCommand::MarkAllRead,
+            Self::ClearRecent => NotificationCommand::ClearRecent,
+            Self::RegisterPush {
+                platform,
+                gateway_url,
+                send_token,
+            } => NotificationCommand::RegisterPush {
+                platform,
+                gateway_url,
+                send_token,
+            },
+            Self::UnregisterPush => NotificationCommand::UnregisterPush,
+            Self::ReportPresence { activity } => NotificationCommand::ReportPresence { activity },
+        }
+    }
+}
+
+/// Minimal privacy-safe HTTP payload sent by daemon to `POST /v1/push/send`.
+/// Intentionally omits workspace labels, session labels, summaries, and approval credentials.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePushSendRequest {
+    pub schema: u32,
+    pub backend_id: String,
+    pub notification_id: NotificationId,
+    pub revision: u64,
+    pub template: NotificationTemplate,
+    pub disposition: NotificationDisposition,
+    pub severity: NotificationSeverity,
+    pub collapse_id: String,
+    pub created_at_ms: u64,
+}
+
+impl From<&PushDeliveryJob> for WirePushSendRequest {
+    fn from(job: &PushDeliveryJob) -> Self {
+        Self {
+            schema: PUSH_SEND_SCHEMA_VERSION,
+            backend_id: job.backend_id.as_str().to_owned(),
+            notification_id: job.notification_id.clone(),
+            revision: job.revision,
+            template: job.template,
+            disposition: job.disposition,
+            severity: job.severity,
+            collapse_id: job.collapse_id(),
+            created_at_ms: job.created_at_ms,
         }
     }
 }
@@ -339,5 +414,54 @@ mod tests {
 
         let wrong_backend = BackendId::parse("b2").unwrap();
         assert!(decoded.to_api(&wrong_backend).is_err());
+    }
+
+    #[test]
+    fn wire_push_commands_and_send_request_roundtrip_with_minimal_fields() {
+        let commands = [
+            NotificationCommand::ClearRecent,
+            NotificationCommand::RegisterPush {
+                platform: PushPlatform::Fcm,
+                gateway_url: "https://relay.example.com".into(),
+                send_token: "tok-123".into(),
+            },
+            NotificationCommand::UnregisterPush,
+            NotificationCommand::ReportPresence {
+                activity: PushClientActivity::BackgroundGrace,
+            },
+        ];
+        for cmd in &commands {
+            let wire = WireNotificationCommand::from(cmd);
+            let encoded = serde_json::to_value(&wire).unwrap();
+            let decoded: WireNotificationCommand = serde_json::from_value(encoded).unwrap();
+            assert_eq!(&decoded.into_api(), cmd);
+        }
+
+        let job = PushDeliveryJob {
+            registration: morino_domain::notification::PushRegistration {
+                device_id: "dev-1".into(),
+                platform: PushPlatform::Apns,
+                gateway_url: "https://relay.example.com".into(),
+                send_token: "secret-send-token".into(),
+                updated_at_ms: 100,
+            },
+            backend_id: BackendId::parse("b1").unwrap(),
+            notification_id: NotificationId::parse("n-7").unwrap(),
+            revision: 3,
+            template: NotificationTemplate::SessionPermissionNeeded,
+            disposition: NotificationDisposition::Task,
+            severity: NotificationSeverity::Warning,
+            created_at_ms: 999,
+        };
+        let req = WirePushSendRequest::from(&job);
+        let json = serde_json::to_value(&req).unwrap();
+        let obj = json.as_object().unwrap();
+        assert_eq!(obj.len(), 9);
+        assert_eq!(req.collapse_id, "morino:b1:n-7");
+        for forbidden in ["workspace_label", "session_label", "summary", "send_token", "device_id"] {
+            assert!(!obj.contains_key(forbidden), "unexpected field {forbidden}");
+        }
+        let decoded: WirePushSendRequest = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded, req);
     }
 }

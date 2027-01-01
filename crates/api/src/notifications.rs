@@ -8,7 +8,7 @@ use std::{
 use morino_domain::notification::{
     NotificationArgs, NotificationDisposition, NotificationId, NotificationKey,
     NotificationRecord, NotificationResolution, NotificationSeverity, NotificationTarget,
-    NotificationTemplate,
+    NotificationTemplate, PushClientActivity, PushPlatform, PushRegistration,
 };
 
 use crate::identity::BackendId;
@@ -93,11 +93,54 @@ pub enum NotificationDelta {
     },
 }
 
-/// Backend-scoped user command for notification read state.
+/// Backend-scoped user command for notification read state and mobile push registration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NotificationCommand {
-    MarkRead { id: NotificationId, read: bool },
+    MarkRead {
+        id: NotificationId,
+        read: bool,
+    },
     MarkAllRead,
+    ClearRecent,
+    RegisterPush {
+        platform: PushPlatform,
+        gateway_url: String,
+        send_token: String,
+    },
+    UnregisterPush,
+    ReportPresence {
+        activity: PushClientActivity,
+    },
+}
+
+/// Privacy-minimized push delivery job enqueued for one registered mobile device.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PushDeliveryJob {
+    pub registration: PushRegistration,
+    pub backend_id: BackendId,
+    pub notification_id: NotificationId,
+    pub revision: u64,
+    pub template: NotificationTemplate,
+    pub disposition: NotificationDisposition,
+    pub severity: NotificationSeverity,
+    pub created_at_ms: u64,
+}
+
+impl PushDeliveryJob {
+    /// Stable collapse identifier namespaced by backend and notification id.
+    pub fn collapse_id(&self) -> String {
+        format!(
+            "morino:{}:{}",
+            self.backend_id.as_str(),
+            self.notification_id.as_str()
+        )
+    }
+}
+
+/// Non-blocking host adapter that sends privacy-minimized push requests to a gateway.
+pub trait PushDispatcher: Send + Sync {
+    fn enqueue(&self, job: PushDeliveryJob);
+    fn shutdown(&self);
 }
 
 /// Outcome returned by `notifications.command`.

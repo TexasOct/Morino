@@ -34,6 +34,7 @@ const POLL: Duration = Duration::from_millis(250);
 
 pub(super) fn open(
     state: &Arc<DaemonState>,
+    origin: u64,
     request: OperationRequest,
     writer: &Writer,
     streams: &StreamRegistry,
@@ -91,7 +92,7 @@ pub(super) fn open(
         let slots = streams.clone();
         async move {
             if started.await.is_ok() {
-                run(state, open, writer, stop.clone(), notify, &slots).await;
+                run(state, origin, open, writer, stop.clone(), notify, &slots).await;
             }
             slots.remove_if_same(subscription, &stop);
         }
@@ -101,14 +102,35 @@ pub(super) fn open(
     }
 }
 
+struct PresenceGuard {
+    state: Arc<DaemonState>,
+    origin: u64,
+}
+
+impl Drop for PresenceGuard {
+    fn drop(&mut self) {
+        self.state.notifications.clear_origin_presence(self.origin);
+    }
+}
+
 async fn run(
     state: Arc<DaemonState>,
+    origin: u64,
     open: Open,
     writer: Writer,
     stop: Arc<AtomicBool>,
     notify: Arc<Notify>,
     slots: &StreamRegistry,
 ) {
+    let _presence = state.paired_device_id(origin).map(|device_id| {
+        state
+            .notifications
+            .set_origin_connected_if_absent(origin, device_id);
+        PresenceGuard {
+            state: Arc::clone(&state),
+            origin,
+        }
+    });
     let subscription = open.stream.subscription.0.get();
     let sender = task::Delivery {
         writer: &writer,

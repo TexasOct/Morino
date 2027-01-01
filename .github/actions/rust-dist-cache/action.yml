@@ -2,6 +2,18 @@ name: Rust dist dependency cache
 description: Restore (and optionally save on main) shared Cargo dependency caches.
 
 inputs:
+  r2-bucket:
+    description: Private R2 cache bucket
+    required: false
+  r2-endpoint:
+    description: R2 S3 endpoint
+    required: false
+  r2-access-key:
+    description: Bucket-scoped access key ID
+    required: false
+  r2-secret-key:
+    description: Bucket-scoped secret access key
+    required: false
   scope:
     description: Stable cache domain shared across warmup and consumer jobs
     required: true
@@ -15,9 +27,12 @@ inputs:
     default: morino-v1
 
 outputs:
+  r2-hit:
+    description: Exact R2 snapshot hit
+    value: ${{ steps.r2.outputs.hit }}
   cache-hit:
     description: Exact cache key hit
-    value: ${{ endsWith(inputs.scope, '-nsh') && steps.restore-nsh.outputs.cache-hit || steps.rust-cache.outputs.cache-hit }}
+    value: ${{ steps.r2.outputs.hit || steps.restore-nsh.outputs.cache-hit || steps.rust-cache.outputs.cache-hit }}
   cache-key:
     description: Resolved primary cache key for -nsh scopes
     value: ${{ steps.resolve-nsh.outputs.cache-key }}
@@ -39,9 +54,21 @@ runs:
           --prefix "${{ inputs.prefix }}" \
           --github-output "$GITHUB_OUTPUT" \
           --github-env "$GITHUB_ENV"
-    - name: Restore NSH and Cargo cache
+    - name: Restore NSH and Cargo cache from R2
+      id: r2
+      if: ${{ endsWith(inputs.scope, '-nsh') && inputs.r2-access-key != '' && inputs.r2-secret-key != '' }}
+      shell: bash
+      continue-on-error: true
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.r2-access-key }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-key }}
+        R2_BUCKET: ${{ inputs.r2-bucket }}
+        R2_ENDPOINT: ${{ inputs.r2-endpoint }}
+        CACHE_KEY: ${{ steps.resolve-nsh.outputs.cache-key }}
+      run: bash "${{ github.action_path }}/r2.sh" restore
+    - name: Restore legacy NSH and Cargo cache
       id: restore-nsh
-      if: ${{ endsWith(inputs.scope, '-nsh') }}
+      if: ${{ endsWith(inputs.scope, '-nsh') && !steps.r2.outputs.matched }}
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         key: ${{ steps.resolve-nsh.outputs.cache-key }}
@@ -52,7 +79,7 @@ runs:
       shell: bash
       env:
         REQUESTED: ${{ steps.resolve-nsh.outputs.cache-key }}
-        MATCHED: ${{ steps.restore-nsh.outputs.cache-matched-key }}
+        MATCHED: ${{ steps.r2.outputs.matched || steps.restore-nsh.outputs.cache-matched-key }}
         STARTED: ${{ steps.resolve-nsh.outputs.started }}
       run: |
         result=miss

@@ -373,12 +373,14 @@ class ReleaseGates(unittest.TestCase):
 
         for nsh_job in ("macos-arm64", "android-arm64", "ios-arm64"):
             self.assertIn("nsh_cache.py prune", warmup_jobs[nsh_job])
-            self.assertIn("uses: actions/cache/save@", warmup_jobs[nsh_job])
+            self.assertIn("r2.sh save", warmup_jobs[nsh_job])
+            self.assertIn("steps.cache.outputs.r2-hit != 'true'", warmup_jobs[nsh_job])
 
         cache_action = (
             workflows.parent / "actions" / "rust-dist-cache" / "action.yml"
         ).read_text(encoding="utf-8")
         self.assertIn("nsh_cache.py\" resolve", cache_action)
+        self.assertIn("r2.sh\" restore", cache_action)
         self.assertIn("uses: actions/cache/restore@", cache_action)
         self.assertIn("Swatinem/rust-cache@", cache_action)
 

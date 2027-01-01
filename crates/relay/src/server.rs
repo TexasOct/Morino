@@ -16,7 +16,7 @@ use std::{
 };
 
 use tokio::{
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
     sync::{Mutex, mpsc, oneshot, watch},
 };
 
@@ -29,6 +29,7 @@ use crate::{
         PATH_HOST_STANDBY, PATH_HOST_STREAM_PREFIX, PATH_P2P_SIGNAL, PING_TEXT, PONG_TEXT,
         RelayServerMode, StreamPurpose,
     },
+    push::{MAX_PUSH_BODY_BYTES, PATH_PUSH_REGISTER, PATH_PUSH_SEND, PushGateway},
     ws::{WsFrame, compute_ws_accept, read_frame, read_http_headers, write_frame},
 };
 
@@ -49,6 +50,7 @@ pub struct RelayServerConfig {
     pub nonce_ttl_grace_secs: u64,
     pub handshake_timeout: Duration,
     pub wait_host_timeout: Duration,
+    pub push_gateway: Option<Arc<PushGateway>>,
 }
 
 impl RelayServerConfig {
@@ -64,6 +66,7 @@ impl RelayServerConfig {
             nonce_ttl_grace_secs: 120,
             handshake_timeout: Duration::from_secs(10),
             wait_host_timeout: Duration::from_secs(10),
+            push_gateway: None,
         }
     }
 }
@@ -318,6 +321,7 @@ impl RelayServer {
         let mut auth_header = String::new();
         let mut ws_key = String::new();
         let mut is_ws_upgrade = false;
+        let mut content_length: usize = 0;
         for line in lines {
             if let Some((name, val)) = line.split_once(':') {
                 let lower = name.trim().to_ascii_lowercase();
@@ -327,6 +331,8 @@ impl RelayServer {
                     ws_key = val.trim().to_owned();
                 } else if lower == "upgrade" && val.trim().eq_ignore_ascii_case("websocket") {
                     is_ws_upgrade = true;
+                } else if lower == "content-length" {
+                    content_length = val.trim().parse::<usize>().unwrap_or(usize::MAX);
                 }
             }
         }
@@ -339,6 +345,98 @@ impl RelayServer {
             } else {
                 let _ =
                     send_http(&mut writer, 405, "Method Not Allowed", "method not allowed").await;
+            }
+            return;
+        }
+
+        if path == PATH_PUSH_REGISTER || path == PATH_PUSH_SEND {
+            let Some(gateway) = self.inner.config.push_gateway.clone() else {
+                let _ = send_http_json(
+                    &mut writer,
+                    503,
+                    r#"{"error":"push gateway not configured"}"#,
+                )
+                .await;
+                return;
+            };
+            let now = unix_now();
+            if path == PATH_PUSH_REGISTER {
+                match method {
+                    "POST" => {
+                        let body = match read_http_body(
+                            &mut reader,
+                            content_length,
+                            self.inner.config.handshake_timeout,
+                        )
+                        .await
+                        {
+                            Ok(body) => body,
+                            Err((code, msg)) => {
+                                let _ = send_http_json(
+                                    &mut writer,
+                                    code,
+                                    &format!(r#"{{"error":"{msg}"}}"#),
+                                )
+                                .await;
+                                return;
+                            }
+                        };
+                        let (code, json) = gateway.handle_register(&auth_header, &body, now);
+                        let _ = send_http_json(&mut writer, code, &json).await;
+                    }
+                    "DELETE" => {
+                        let (code, json) = gateway.handle_unregister(&auth_header);
+                        let _ = send_http_json(&mut writer, code, &json).await;
+                    }
+                    _ => {
+                        let _ = send_http_json(
+                            &mut writer,
+                            405,
+                            r#"{"error":"method not allowed"}"#,
+                        )
+                        .await;
+                    }
+                }
+                return;
+            }
+            if method != "POST" {
+                let _ =
+                    send_http_json(&mut writer, 405, r#"{"error":"method not allowed"}"#).await;
+                return;
+            }
+            let body = match read_http_body(
+                &mut reader,
+                content_length,
+                self.inner.config.handshake_timeout,
+            )
+            .await
+            {
+                Ok(body) => body,
+                Err((code, msg)) => {
+                    let _ = send_http_json(&mut writer, code, &format!(r#"{{"error":"{msg}"}}"#))
+                        .await;
+                    return;
+                }
+            };
+            match gateway.prepare_send(&auth_header, &body, now) {
+                Ok((target, payload, send_token_hash)) => {
+                    let registration_id = target.registration_id.clone();
+                    let upstream = gateway.upstream();
+                    let outcome =
+                        tokio::task::spawn_blocking(move || upstream.send(&target, &payload))
+                            .await
+                            .unwrap_or_else(|_| {
+                                crate::push::PushUpstreamOutcome::UpstreamError(
+                                    "upstream task panicked".to_owned(),
+                                )
+                            });
+                    let (code, json) =
+                        gateway.complete_send(&registration_id, &send_token_hash, outcome);
+                    let _ = send_http_json(&mut writer, code, &json).await;
+                }
+                Err((code, json)) => {
+                    let _ = send_http_json(&mut writer, code, &json).await;
+                }
             }
             return;
         }
@@ -1229,6 +1327,62 @@ where
     let _ = writer.shutdown().await;
 }
 
+async fn read_http_body<S>(
+    reader: &mut ReadHalf<S>,
+    content_length: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>, (u16, &'static str)>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if content_length > MAX_PUSH_BODY_BYTES {
+        return Err((413, "payload too large"));
+    }
+    let mut body = vec![0u8; content_length];
+    if content_length > 0 {
+        tokio::time::timeout(timeout, reader.read_exact(&mut body))
+            .await
+            .map_err(|_| (408, "request body timeout"))?
+            .map_err(|_| (400, "incomplete request body"))?;
+    }
+    Ok(body)
+}
+
+fn http_reason(code: u16) -> &'static str {
+    match code {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        410 => "Gone",
+        413 => "Payload Too Large",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        _ => "Error",
+    }
+}
+
+async fn send_http_json<S>(
+    writer: &mut WriteHalf<S>,
+    code: u16,
+    body: &str,
+) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let reason = http_reason(code);
+    let resp = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    writer.write_all(resp.as_bytes()).await?;
+    writer.flush().await
+}
+
 async fn send_http_head<S>(
     writer: &mut WriteHalf<S>,
     code: u16,
@@ -1622,5 +1776,156 @@ mod tests {
             .expect("replayed nonce must fail");
         assert_eq!(replay_err.kind(), io::ErrorKind::PermissionDenied);
         drop(ws);
+    }
+
+    #[tokio::test]
+    async fn push_gateway_http_lifecycle_and_disabled_503() {
+        use std::sync::{Arc, Mutex};
+
+        use crate::push::{
+            PUSH_SCHEMA_VERSION, PushGateway, PushGatewayConfig, PushRegisterRequest,
+            PushRegisterResponse, PushSendPayload, PushUpstream, PushUpstreamOutcome,
+            RegisteredPushTarget, RelayPushPlatform,
+        };
+
+        async fn http_call(
+            addr: &str,
+            method: &str,
+            path: &str,
+            auth: Option<&str>,
+            body: &str,
+        ) -> (u16, String) {
+            let mut tcp = TcpStream::connect(addr).await.unwrap();
+            let auth_line = auth
+                .map(|v| format!("Authorization: {v}\r\n"))
+                .unwrap_or_default();
+            let req = format!(
+                "{method} {path} HTTP/1.1\r\nHost: localhost\r\n{auth_line}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            tcp.write_all(req.as_bytes()).await.unwrap();
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                match tcp.read(&mut chunk).await {
+                    Ok(0) => break,
+                    Ok(n) => raw.extend_from_slice(&chunk[..n]),
+                    Err(err) if err.kind() == io::ErrorKind::ConnectionReset && !raw.is_empty() => {
+                        break;
+                    }
+                    Err(err) => panic!("http_call read failed: {err}"),
+                }
+            }
+            let resp = String::from_utf8(raw).unwrap();
+            let (head, resp_body) = resp.split_once("\r\n\r\n").unwrap();
+            let code: u16 = head
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            (code, resp_body.to_owned())
+        }
+
+        // Disabled gateway returns 503.
+        let disabled = spawn_test_relay("secret-push-off", 0).await;
+        let disabled_addr = disabled.url.strip_prefix("http://").unwrap();
+        let (code, _) = http_call(disabled_addr, "POST", "/v1/push/send", None, "{}").await;
+        assert_eq!(code, 503);
+
+        // Enabled gateway with controllable upstream.
+        struct TestUpstream(Mutex<PushUpstreamOutcome>);
+        impl PushUpstream for TestUpstream {
+            fn send(
+                &self,
+                _target: &RegisteredPushTarget,
+                _payload: &PushSendPayload,
+            ) -> PushUpstreamOutcome {
+                self.0.lock().unwrap().clone()
+            }
+        }
+        let upstream = Arc::new(TestUpstream(Mutex::new(PushUpstreamOutcome::Delivered)));
+        let gateway = Arc::new(PushGateway::new(PushGatewayConfig::default(), upstream.clone()).unwrap());
+        let mut cfg = RelayServerConfig::new(b"secret-push-on".to_vec());
+        cfg.standby_target = 0;
+        cfg.push_gateway = Some(gateway);
+        let server = RelayServer::new(cfg).unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (stop_tx, mut stop_rx) = watch::channel(false);
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    () = async { let _ = stop_rx.wait_for(|v| *v).await; } => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok((stream, _)) => {
+                            let srv = server.clone();
+                            tokio::spawn(async move { srv.serve_stream(stream).await });
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        });
+
+        let reg_body = serde_json::to_string(&PushRegisterRequest {
+            schema: PUSH_SCHEMA_VERSION,
+            platform: RelayPushPlatform::Apns,
+            device_token: "apns-tcp-1".into(),
+            environment: crate::push::ApnsEnvironment::Sandbox,
+            rotate_send_token: false,
+        })
+        .unwrap();
+        let send_body = serde_json::to_string(&PushSendPayload {
+            schema: PUSH_SCHEMA_VERSION,
+            backend_id: "b-tcp".into(),
+            notification_id: "n-tcp".into(),
+            revision: 1,
+            template: "session_permission_needed".into(),
+            disposition: "task".into(),
+            severity: "warning".into(),
+            collapse_id: "morino:b-tcp:n-tcp".into(),
+            created_at_ms: 1,
+        })
+        .unwrap();
+
+        let (code, body) = http_call(&addr, "POST", "/v1/push/register", None, &reg_body).await;
+        assert_eq!(code, 200, "{body}");
+        let reg1: PushRegisterResponse = serde_json::from_str(&body).unwrap();
+        let send1 = format!("Bearer {}", reg1.send_token.unwrap());
+        let (code, body) = http_call(&addr, "POST", "/v1/push/send", Some(&send1), &send_body).await;
+        assert_eq!(code, 200, "{body}");
+
+        // Upstream InvalidToken triggers 410 and prunes entry.
+        *upstream.0.lock().unwrap() = PushUpstreamOutcome::InvalidToken;
+        let (code, _) = http_call(&addr, "POST", "/v1/push/send", Some(&send1), &send_body).await;
+        assert_eq!(code, 410);
+
+        // Re-register -> DELETE -> subsequent send returns 410.
+        *upstream.0.lock().unwrap() = PushUpstreamOutcome::Delivered;
+        let (code, body) = http_call(&addr, "POST", "/v1/push/register", None, &reg_body).await;
+        assert_eq!(code, 200, "{body}");
+        let reg2: PushRegisterResponse = serde_json::from_str(&body).unwrap();
+        let manage2 = format!("Bearer {}", reg2.manage_token.unwrap());
+        let send2 = format!("Bearer {}", reg2.send_token.unwrap());
+        let (code, _) = http_call(&addr, "DELETE", "/v1/push/register", Some(&manage2), "").await;
+        assert_eq!(code, 200);
+        let (code, _) = http_call(&addr, "POST", "/v1/push/send", Some(&send2), &send_body).await;
+        assert_eq!(code, 410);
+
+        // Oversized Content-Length rejected cleanly with 413.
+        let mut tcp = TcpStream::connect(&addr).await.unwrap();
+        tcp.write_all(b"POST /v1/push/send HTTP/1.1\r\nHost: localhost\r\nContent-Length: 99999\r\n\r\n")
+            .await
+            .unwrap();
+        let mut resp = String::new();
+        tcp.read_to_string(&mut resp).await.unwrap();
+        assert!(resp.starts_with("HTTP/1.1 413 "), "got: {resp}");
+
+        stop_tx.send_replace(true);
     }
 }

@@ -129,6 +129,16 @@ WantedBy=multi-user.target
    }
    ```
 
+## Push Gateway (`/v1/push/*`, optional)
+
+The Cloudflare Worker deployment also provides a zero-trust Push Gateway backed by sharded SQLite Durable Objects (`PUSH_REGISTRY`, keyed by the first two hex chars of `registration_id`) and Web Crypto ES256/RS256 signing. Native `morino-relay-server` exposes the same HTTP contract (`crates/relay/src/push.rs`) when `RelayServerConfig::push_gateway` is set.
+
+- `POST /v1/push/register` — registers a device token and returns `{ registration_id, send_token, manage_token }` (or refreshes/rotates with `Authorization: Bearer <manage_token>`).
+- `DELETE /v1/push/register` — deletes a registration using `Authorization: Bearer <manage_token>`.
+- `POST /v1/push/send` — called by `morino-daemon` with `Authorization: Bearer <send_token>` and minimal routing metadata only (no workspace/session labels or summaries). Returns `410 Gone` on revoked, rotated, or upstream-unregistered tokens so daemons prune automatically.
+- If no APNs/FCM credentials (and not `PUSH_DRY_RUN=true`) are configured, `/v1/push/*` returns `503` without affecting WebSocket/P2P relay traffic.
+- Optional Worker secrets/vars: `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC`, `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL`, `FCM_PRIVATE_KEY`, `PUSH_REQUIRE_RELAY_AUTH` (`true` to require `MorinoRelayV1` client auth on initial registration), `PUSH_RATE_LIMIT_PER_MIN` (default `60`), `PUSH_DRY_RUN` (`true` for local testing).
+
 ## Verify
 
 Target (`daemon-backend`): `L1/relay-server/bin`.

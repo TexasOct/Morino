@@ -7,6 +7,10 @@
       {
         "name": "RELAY_ROOM",
         "class_name": "RelayRoom"
+      },
+      {
+        "name": "PUSH_REGISTRY",
+        "class_name": "PushRegistry"
       }
     ]
   },
@@ -14,6 +18,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["RelayRoom"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["PushRegistry"]
     }
   ],
   "observability": {

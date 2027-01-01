@@ -1,2 +1,12 @@
 # Generate a local secret with: openssl rand -base64 32
 RELAY_SECRET=replace-with-32-byte-random-secret
+
+# Optional Push Gateway (Cloudflare Worker): omit to return 503 on /v1/push/*.
+# Set PUSH_DRY_RUN=true in wrangler vars for local testing without provider keys.
+# APNS_KEY_ID=ABCDE12345
+# APNS_TEAM_ID=TEAMID1234
+# APNS_TOPIC=app.morino.client
+# APNS_KEY_P8="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+# FCM_PROJECT_ID=morino-app
+# FCM_CLIENT_EMAIL=firebase-adminsdk@morino-app.iam.gserviceaccount.com
+# FCM_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"

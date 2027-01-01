@@ -12,6 +12,9 @@
 #![cfg(target_arch = "wasm32")]
 mod auth;
 mod protocol;
+mod push;
+
+pub use push::PushRegistry;
 
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -87,6 +90,15 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         })
         .get_async("/v1/p2p/signal", |req, ctx| async move {
             route_verified(req, &ctx.env, &[RelayRole::Client], None).await
+        })
+        .post_async("/v1/push/register", |req, ctx| async move {
+            push::handle_register(req, &ctx.env).await
+        })
+        .delete_async("/v1/push/register", |req, ctx| async move {
+            push::handle_unregister(req, &ctx.env).await
+        })
+        .post_async("/v1/push/send", |req, ctx| async move {
+            push::handle_send(req, &ctx.env).await
         })
         .run(req, env)
         .await

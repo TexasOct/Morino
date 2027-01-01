@@ -424,12 +424,16 @@ export function PaneHeader(props: {
                     disabled={isSurfaceBlocked()}
                     checked={getFocusedLeafId() === leaf().id}
                     onSelect={() => void dispatch({ type: "FocusLeaf", leaf: leaf().id })}
-                    class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
+                    class={`flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] ${
+                      getFocusedLeafId() === leaf().id
+                        ? "bg-selected-row"
+                        : "hover:bg-glass-fill-hover focus:bg-glass-fill-hover"
+                    }`}
                   >
                     <Icon
                       name={getFocusedLeafId() === leaf().id ? "check" : "columns-2"}
                       size={13}
-                      tintColor={token(getFocusedLeafId() === leaf().id ? "icon-active" : "icon")}
+                      tintColor={token(getFocusedLeafId() === leaf().id ? "primary" : "icon")}
                     />
                     <Text class={`${TYPE.menu} text-popover-foreground`} style={uiTypeStyle("menu", { numberOfLines: 1 })}>{leafTitle(leaf().id)}</Text>
                   </MenuItem>

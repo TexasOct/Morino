@@ -1,8 +1,6 @@
 //! Shared visual styles for native Markdown; never rewrites the document.
 use morino_ui_kit::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space,
-    surface::{BADGE, INLINE_CODE_FILL},
-    typography, weight,
+    self, ColorRole, ModernStyled, dimension, shape, space, typography, weight,
 };
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
@@ -116,7 +114,7 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
         code: part(
             typed_adaptive(typography::INLINE_CODE, typography::MOBILE_INLINE_CODE)
                 .text_color(style::color(ColorRole::InlineCode))
-                .bg(style::neutral(INLINE_CODE_FILL))
+                .bg(style::tint(ColorRole::Raised, 0.55))
                 .px(px(dimension::INLINE_CODE_X))
                 .py(px(dimension::INLINE_CODE_Y))
                 .rounded(px(shape::INLINE)),
@@ -179,13 +177,13 @@ fn reading_styles_with<F: Fn() -> style::TypeRole + Copy + 'static>(
                 .rounded(px(shape::MEDIA))
                 .overflow_hidden()
                 .border(px(dimension::BORDER))
-                .border_color(style::surface_border()),
+                .border_color(style::color(ColorRole::Border)),
         ),
-        table_head: part(base().bg(style::neutral(BADGE))),
+        table_head: part(base().bg(style::tint(ColorRole::Raised, 0.45))),
         table_cell: part(
             base()
                 .border_r(px(0.0))
-                .border_b_color(style::surface_border())
+                .border_b_color(style::color(ColorRole::Border))
                 .px(px(dimension::READING_INSET_X))
                 .py(px(space::XS)),
         ),

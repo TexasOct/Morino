@@ -609,78 +609,153 @@ fn every_new_recipe_has_the_published_additive_signature() {
 
 #[test]
 fn card_recipes_resolve_material_and_appearance_in_all_four_quadrants() {
-    use nsh_core::{element::Environment, platform::Appearance};
+    use nsh_core::{
+        element::Environment,
+        platform::{Appearance, Os},
+    };
 
-    for dark in [false, true] {
-        for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
-            let size = nsh_core::Size::new(Points(800.0), Points(600.0));
-            let mut core = Core::new(ApproxTextEngine, size);
-            core.set_environment(Environment {
-                dark,
-                idiom: nsh_core::platform::Idiom::Desktop,
-                window: size,
-                ..Default::default()
-            });
-            core.set_appearance(if dark {
-                Appearance::Dark
-            } else {
-                Appearance::Light
-            });
-            match mode {
-                SurfaceMode::Solid => {
-                    core.mount_root(&Root::new::<SolidSurfaceRecipeFixture>(|| ()))
-                }
-                SurfaceMode::Vibrancy => {
-                    core.mount_root(&Root::new::<VibrantSurfaceRecipeFixture>(|| ()))
-                }
-            };
-            let mut ids = HashMap::new();
-            let mut styles = HashMap::new();
-            for item in core.commit().unwrap().items {
-                match item {
-                    MountItem::ViewProps { id, props } => {
-                        if let Some(test_id) = props.test_id {
-                            ids.insert(test_id.to_string(), id);
-                        }
-                    }
-                    MountItem::ViewStyle { id, style } => {
-                        styles.insert(id, *style);
-                    }
-                    _ => {}
-                }
-            }
-            for (name, role) in [
-                ("card-recipe", SurfaceRole::Card),
-                ("menu-recipe", SurfaceRole::Popover),
-                ("overlay-recipe", SurfaceRole::Popover),
-                ("modal-recipe", SurfaceRole::Modal),
-            ] {
-                let actual = &styles[&ids[name]];
-                assert_eq!(actual.border_radius.0, shape::CARD);
-                assert!(!actual.borders.is_visible());
-                let expected_bg = if mode == SurfaceMode::Vibrancy
-                    && matches!(name, "menu-recipe" | "overlay-recipe")
-                {
-                    assert_eq!(actual.glass_effect, nsh_core::GlassEffect::Regular);
-                    assert!(actual.continuous_corners);
-                    let glass = glass_overlay_adaptive(GlassOverlayToken::MenuFill, None);
-                    if dark { glass.dark } else { glass.light }.into()
+    for os in [Os::Ios, Os::MacOs] {
+        for dark in [false, true] {
+            for mode in [SurfaceMode::Solid, SurfaceMode::Vibrancy] {
+                let size = nsh_core::Size::new(Points(800.0), Points(600.0));
+                let mut core = Core::new(ApproxTextEngine, size);
+                core.set_environment(Environment {
+                    dark,
+                    os,
+                    idiom: nsh_core::platform::Idiom::Desktop,
+                    window: size,
+                    ..Default::default()
+                });
+                core.set_appearance(if dark {
+                    Appearance::Dark
                 } else {
-                    let intensity = crate::design::material::shell_tint(Default::default());
-                    let paint = crate::design::surfaces::palette(mode, role, intensity).fill
-                        [usize::from(dark)];
-                    nsh_core::color::rgb(paint.rgb)
-                        .to_hsla()
-                        .alpha(paint.alpha)
-                        .into()
+                    Appearance::Light
+                });
+                match mode {
+                    SurfaceMode::Solid => {
+                        core.mount_root(&Root::new::<SolidSurfaceRecipeFixture>(|| ()))
+                    }
+                    SurfaceMode::Vibrancy => {
+                        core.mount_root(&Root::new::<VibrantSurfaceRecipeFixture>(|| ()))
+                    }
                 };
-                assert_eq!(
-                    actual.background_color, expected_bg,
-                    "{name}: {mode:?}, dark={dark}"
-                );
+                let mut ids = HashMap::new();
+                let mut styles = HashMap::new();
+                for item in core.commit().unwrap().items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(test_id) = props.test_id {
+                                ids.insert(test_id.to_string(), id);
+                            }
+                        }
+                        MountItem::ViewStyle { id, style } => {
+                            styles.insert(id, *style);
+                        }
+                        _ => {}
+                    }
+                }
+                for (name, role) in [
+                    ("card-recipe", SurfaceRole::Card),
+                    ("menu-recipe", SurfaceRole::Popover),
+                    ("overlay-recipe", SurfaceRole::Popover),
+                    ("modal-recipe", SurfaceRole::Modal),
+                ] {
+                    let actual = &styles[&ids[name]];
+                    assert_eq!(actual.border_radius.0, shape::CARD);
+                    assert!(!actual.borders.is_visible());
+                    let expected_bg = if mode == SurfaceMode::Vibrancy
+                        && matches!(name, "menu-recipe" | "overlay-recipe")
+                    {
+                        assert_eq!(actual.glass_effect, nsh_core::GlassEffect::Regular);
+                        assert!(actual.continuous_corners);
+                        let token = if name == "menu-recipe" && os == Os::MacOs {
+                            GlassOverlayToken::Fallback
+                        } else {
+                            GlassOverlayToken::MenuFill
+                        };
+                        let glass = glass_overlay_adaptive(token, None);
+                        if dark { glass.dark } else { glass.light }.into()
+                    } else {
+                        let intensity = crate::design::material::shell_tint(Default::default());
+                        let paint = crate::design::surfaces::palette(mode, role, intensity).fill
+                            [usize::from(dark)];
+                        nsh_core::color::rgb(paint.rgb)
+                            .to_hsla()
+                            .alpha(paint.alpha)
+                            .into()
+                    };
+                    assert_eq!(
+                        actual.background_color, expected_bg,
+                        "{name}: {os:?}, {mode:?}, dark={dark}"
+                    );
+                }
             }
         }
     }
+}
+
+#[test]
+fn menu_glass_tokens_track_preset_hue_intensity_and_neutral_original() {
+    use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
+
+    let token_pair = |preset: ThemePreset, intensity: u8, name: &str| {
+        let vars = theme_css_vars_with_intensity(
+            Some(preset),
+            ThemeIntensity::clamped(intensity),
+        );
+        vars.into_iter()
+            .find(|(k, _, _)| *k == name)
+            .map(|(_, light, dark)| (light, dark))
+            .expect(name)
+    };
+    let chroma = |hex: &str| {
+        let r = u8::from_str_radix(&hex[1..3], 16).unwrap() as i32;
+        let g = u8::from_str_radix(&hex[3..5], 16).unwrap() as i32;
+        let b = u8::from_str_radix(&hex[5..7], 16).unwrap() as i32;
+        r.max(g).max(b) - r.min(g).min(b)
+    };
+
+    for name in [
+        "glass-menu-tint",
+        "glass-menu-fill",
+        "glass-overlay-fallback",
+        "glass-edge",
+    ] {
+        let (orig_l, orig_d) = token_pair(ThemePreset::Original, 5, name);
+        assert!(
+            chroma(&orig_l) <= 4 && chroma(&orig_d) <= 4,
+            "Original {name} should stay neutral: {orig_l} / {orig_d}"
+        );
+        for preset in [
+            ThemePreset::Blue,
+            ThemePreset::Rose,
+            ThemePreset::Amber,
+            ThemePreset::Green,
+        ] {
+            let (l1, d1) = token_pair(preset, 1, name);
+            let (l5, d5) = token_pair(preset, 5, name);
+            let (l9, d9) = token_pair(preset, 9, name);
+            assert_ne!((l5.as_str(), d5.as_str()), (orig_l.as_str(), orig_d.as_str()), "{preset:?} {name}");
+            assert_ne!((l1.as_str(), d1.as_str()), (l5.as_str(), d5.as_str()), "{preset:?} {name} level 1 vs 5");
+            assert_ne!((l9.as_str(), d9.as_str()), (l5.as_str(), d5.as_str()), "{preset:?} {name} level 9 vs 5");
+            assert!(
+                chroma(&l9) >= chroma(&l5) && chroma(&l5) >= chroma(&l1),
+                "{preset:?} {name} light chroma should scale with intensity: {l1} {l5} {l9}"
+            );
+            assert!(
+                chroma(&d9) >= chroma(&d5) && chroma(&d5) >= chroma(&d1),
+                "{preset:?} {name} dark chroma should scale with intensity: {d1} {d5} {d9}"
+            );
+        }
+    }
+
+    let blue_l5 = token_pair(ThemePreset::Blue, 5, "glass-overlay-fallback").0;
+    let rose_l5 = token_pair(ThemePreset::Rose, 5, "glass-overlay-fallback").0;
+    let amber_l5 = token_pair(ThemePreset::Amber, 5, "glass-overlay-fallback").0;
+    let green_l5 = token_pair(ThemePreset::Green, 5, "glass-overlay-fallback").0;
+    assert!(chroma(&blue_l5) >= 16, "Blue menu fallback should stay visibly blue: {blue_l5}");
+    assert_ne!(blue_l5, rose_l5);
+    assert_ne!(amber_l5, green_l5);
 }
 
 #[component]

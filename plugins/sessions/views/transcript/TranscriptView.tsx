@@ -10,7 +10,7 @@ import {
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { effect, List, signal, Text, token, View, type JSX, type ListRef } from "nsh";
+import { effect, keyboardFrame, List, platform, signal, Text, token, View, type JSX, type ListRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { trSession } from "../state/i18n";
 import { dispatchSessionCommand } from "../state/store";
@@ -189,6 +189,22 @@ export function TranscriptView(props: {
     }
   });
 
+  // Keep the latest message visible above the composer when the mobile software keyboard opens.
+  effect(() => {
+    const kb = keyboardFrame().height;
+    if (platform.desktop || kb <= 0) return;
+    const snap = props.snapshot();
+    if (
+      atLatest() &&
+      !snap.history.detached &&
+      !snap.history.hasNewer &&
+      snap.rows.length > 0
+    ) {
+      programmaticUntil = Date.now() + 350;
+      listRef?.scrollToEnd({ animated: false });
+    }
+  });
+
   const dispatchOlder = () => {
     if (props.readOnlyNavigation) return;
     const snap = props.snapshot();
@@ -355,6 +371,7 @@ export function TranscriptView(props: {
               class="flex-1 min-w-0 min-h-0"
               contentClass={isTouchCompact() ? "pt-1.5 pb-5" : "pt-4 pb-6"}
             bounces={false}
+            keyboardDismissMode={isTouchCompact() ? "interactive" : undefined}
             fadingEdgeLength={{
               start: LAYOUT.readingFadeTop,
               end: LAYOUT.readingFadeBottom,

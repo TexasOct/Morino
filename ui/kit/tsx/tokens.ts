@@ -228,10 +228,10 @@ export const MENU_CLASS = {
   popup: "rounded-[14px] p-[6px] gap-[2px]",
   list: "gap-[2px]",
   search:
-    "h-[30px] w-full rounded-[8px] border-[0.5px] border-glass-edge bg-foreground/6 px-2.5 mb-[4px] text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:border-border/80 focus:bg-foreground/9",
-  item: "group flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] text-[12.9px] leading-[18px] text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/8 focus:bg-foreground/8",
-  itemSelected: "bg-foreground/10 text-foreground font-medium",
-  separator: "my-[4px] mx-[6px] h-px bg-foreground/10",
+    "h-[30px] w-full rounded-[8px] border-[0.5px] border-glass-edge bg-glass-fill px-2.5 mb-[4px] text-[12.5px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none transition-colors duration-[110ms] ease-out motion-reduce:transition-none focus:border-border/80 focus:bg-glass-fill-hover",
+  item: "group flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] text-[12.9px] leading-[18px] text-popover-foreground transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-glass-fill-hover focus:bg-glass-fill-hover",
+  itemSelected: "bg-selected-row text-foreground font-medium",
+  separator: "my-[4px] mx-[6px] h-px bg-border/65",
 } as const;
 
 export type GlassOverlayKind = "menu" | "popover" | "dialog" | "sheet";
@@ -323,7 +323,7 @@ export function glassOverlayStyle(kind: GlassOverlayKind = "menu", extra?: ViewS
     }
     return {
       borderCurve: "continuous",
-      backgroundColor: token("glass-menu-tint"),
+      backgroundColor: token("glass-overlay-fallback"),
       borderWidth: 0.5,
       borderColor: token("glass-edge"),
       boxShadow: glassOverlayShadow(kind),
@@ -396,7 +396,7 @@ export function glassPopupMacos(): MacOSProps | undefined {
   }
   return {
     backdrop: {
-      material: "menu",
+      material: "hudWindow",
       blending: "behindWindow",
       state: "active",
     },

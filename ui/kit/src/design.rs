@@ -173,7 +173,7 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::GitLaneRose => (0x974b70, 0xd9a0bc),
         ColorRole::Overlay => (0xf1f7fc, 0x253440),
         ColorRole::WindowEdge => (0xc1d5e2, 0x344959),
-        ColorRole::UserMessage => (0xa9c9e4, 0x365b78),
+        ColorRole::UserMessage => (0xd5e6f3, 0x2f4759),
         ColorRole::UserMessageBorder => (0x183245, 0xd3ebff),
         ColorRole::AttachmentRemove => (0x142430, 0x142430),
         ColorRole::AttachmentRemoveInk => (0xffffff, 0xffffff),
@@ -372,7 +372,7 @@ pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalet
             input_inactive: cp(0xf6fafe, 0x2b3842),
             composer_border: cp(0xd0dfe9, 0x465a68),
             window_edge: cp(0xc1d5e2, 0x344959),
-            user_message: cp(0xa9c9e4, 0x365b78),
+            user_message: cp(0xd5e6f3, 0x2f4759),
             ink: cp(0x143149, 0xd3ebff),
         },
         Some(ThemePreset::Indigo) => SurfacePalette {
@@ -392,7 +392,7 @@ pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalet
             input_inactive: cp(0xf7f8fd, 0x2d3141),
             composer_border: cp(0xd2d6e7, 0x484e66),
             window_edge: cp(0xc5cbe1, 0x373d56),
-            user_message: cp(0xc3cae7, 0x3d4876),
+            user_message: cp(0xdbe0f2, 0x343c57),
             ink: cp(0x1a2242, 0xd9dffa),
         },
         Some(ThemePreset::Violet) => SurfacePalette {
@@ -412,7 +412,7 @@ pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalet
             input_inactive: cp(0xf8f7fd, 0x332d41),
             composer_border: cp(0xd8d2e7, 0x514866),
             window_edge: cp(0xcec5e1, 0x403756),
-            user_message: cp(0xcfc5e8, 0x4f3d78),
+            user_message: cp(0xe2dcf4, 0x3e3458),
             ink: cp(0x261943, 0xe2d9fa),
         },
         Some(ThemePreset::Rose) => SurfacePalette {
@@ -432,7 +432,7 @@ pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalet
             input_inactive: cp(0xfdf7f9, 0x402d33),
             composer_border: cp(0xe7d2d9, 0x664851),
             window_edge: cp(0xe1c5ce, 0x563740),
-            user_message: cp(0xe7c5cf, 0x703b4b),
+            user_message: cp(0xefd8df, 0x52343e),
             ink: cp(0x421a26, 0xf9d9e3),
         },
         Some(ThemePreset::Amber) => SurfacePalette {
@@ -452,7 +452,7 @@ pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalet
             input_inactive: cp(0xfdfaf7, 0x40382d),
             composer_border: cp(0xe7ded2, 0x655948),
             window_edge: cp(0xe1d5c5, 0x554938),
-            user_message: cp(0xe2d1b8, 0x614e33),
+            user_message: cp(0xefe3d2, 0x4f412f),
             ink: cp(0x42311a, 0xf9ecd9),
         },
         Some(ThemePreset::Green) => SurfacePalette {
@@ -472,7 +472,7 @@ pub(crate) const fn surface_palette(preset: Option<ThemePreset>) -> SurfacePalet
             input_inactive: cp(0xf7fcf7, 0x2f402d),
             composer_border: cp(0xd5e6d3, 0x4b6548),
             window_edge: cp(0xc8e0c6, 0x3a5538),
-            user_message: cp(0xbde1ba, 0x376133),
+            user_message: cp(0xd9edd7, 0x344d32),
             ink: cp(0x1e411b, 0xdcf9d9),
         },
     }
@@ -494,14 +494,45 @@ pub(crate) const fn surface_palette_with_intensity(
         Some(ThemePreset::Original) | None => return base,
         Some(_) => {}
     }
-    const SURFACE_FACTORS: [i32; 9] = [200, 400, 600, 800, 1000, 1240, 1480, 1720, 1960];
-    const CANVAS_FACTORS: [i32; 9] = [200, 400, 600, 800, 1000, 1160, 1320, 1480, 1620];
-    const MESSAGE_FACTORS: [i32; 9] = [250, 450, 650, 820, 1000, 1140, 1280, 1400, 1500];
-    let idx = (level - 1) as usize;
-    let s = SURFACE_FACTORS[idx];
-    let c = CANVAS_FACTORS[idx];
-    let m = MESSAGE_FACTORS[idx];
+    const SOFT_FACTORS: [i32; 4] = [120, 320, 540, 770];
+    const SURFACE_HIGH: [i32; 4] = [1240, 1480, 1720, 1960];
+    const CANVAS_HIGH: [i32; 4] = [1160, 1320, 1480, 1620];
+    const TOOL_GROUP_DYE: [i32; 4] = [65, 130, 195, 260];
+    const CARD_DYE: [i32; 4] = [75, 150, 225, 300];
+    const INSET_DYE: [i32; 4] = [85, 170, 255, 340];
+    const HOVER_DYE: [i32; 4] = [95, 190, 285, 380];
+    const RAISED_DYE: [i32; 4] = [110, 220, 330, 440];
+    const USER_MESSAGE_DYE: [i32; 4] = [140, 280, 420, 560];
+    const RAISED_DARK_HIGH: [i32; 4] = [1160, 1320, 1480, 1640];
+    const USER_MESSAGE_DARK_HIGH: [i32; 4] = [1200, 1400, 1600, 1800];
     let neutral = surface_palette(Some(ThemePreset::Original));
+    if level < morino_domain::settings::appearance::ThemeIntensity::DEFAULT_LEVEL {
+        let f = SOFT_FACTORS[(level - 1) as usize];
+        return SurfacePalette {
+            sky_top: tint_pair(neutral.sky_top, base.sky_top, f),
+            shell: tint_pair(neutral.shell, base.shell, f),
+            sky_warm: tint_pair(neutral.sky_warm, base.sky_warm, f),
+            pane: tint_pair(neutral.pane, base.pane, f),
+            pane_vib: tint_pair(neutral.pane_vib, base.pane_vib, f),
+            chrome: tint_pair(neutral.chrome, base.chrome, f),
+            tool_group: tint_pair(neutral.tool_group, base.tool_group, f),
+            card: tint_pair(neutral.card, base.card, f),
+            inset: tint_pair(neutral.inset, base.inset, f),
+            hover: tint_pair(neutral.hover, base.hover, f),
+            raised: tint_pair(neutral.raised, base.raised, f),
+            selected_row: tint_pair(neutral.selected_row, base.selected_row, f),
+            input_active: tint_pair(neutral.input_active, base.input_active, f),
+            input_inactive: tint_pair(neutral.input_inactive, base.input_inactive, f),
+            composer_border: tint_pair(neutral.composer_border, base.composer_border, f),
+            window_edge: tint_pair(neutral.window_edge, base.window_edge, f),
+            user_message: tint_pair(neutral.user_message, base.user_message, f),
+            ink: tint_pair(neutral.ink, base.ink, f),
+        };
+    }
+    let hi = (level - 6) as usize;
+    let s = SURFACE_HIGH[hi];
+    let c = CANVAS_HIGH[hi];
+    let dye_light = tint_rgb(neutral.shell.light, base.shell.light, 2800);
     SurfacePalette {
         sky_top: tint_pair(neutral.sky_top, base.sky_top, s),
         shell: tint_pair(neutral.shell, base.shell, s),
@@ -509,17 +540,35 @@ pub(crate) const fn surface_palette_with_intensity(
         pane: tint_pair(neutral.pane, base.pane, c),
         pane_vib: tint_pair(neutral.pane_vib, base.pane_vib, c),
         chrome: tint_pair(neutral.chrome, base.chrome, s),
-        tool_group: tint_pair(neutral.tool_group, base.tool_group, s),
-        card: tint_pair(neutral.card, base.card, s),
-        inset: tint_pair(neutral.inset, base.inset, s),
-        hover: tint_pair(neutral.hover, base.hover, s),
-        raised: tint_pair(neutral.raised, base.raised, s),
+        tool_group: enrich_stream_pair(
+            neutral.tool_group,
+            base.tool_group,
+            dye_light,
+            TOOL_GROUP_DYE[hi],
+            s,
+        ),
+        card: enrich_stream_pair(neutral.card, base.card, dye_light, CARD_DYE[hi], s),
+        inset: enrich_stream_pair(neutral.inset, base.inset, dye_light, INSET_DYE[hi], s),
+        hover: enrich_stream_pair(neutral.hover, base.hover, dye_light, HOVER_DYE[hi], s),
+        raised: enrich_stream_pair(
+            neutral.raised,
+            base.raised,
+            dye_light,
+            RAISED_DYE[hi],
+            RAISED_DARK_HIGH[hi],
+        ),
         selected_row: tint_pair(neutral.selected_row, base.selected_row, s),
         input_active: tint_pair(neutral.input_active, base.input_active, c),
         input_inactive: tint_pair(neutral.input_inactive, base.input_inactive, c),
         composer_border: tint_pair(neutral.composer_border, base.composer_border, s),
         window_edge: tint_pair(neutral.window_edge, base.window_edge, s),
-        user_message: tint_pair(neutral.user_message, base.user_message, m),
+        user_message: enrich_stream_pair(
+            neutral.user_message,
+            base.user_message,
+            dye_light,
+            USER_MESSAGE_DYE[hi],
+            USER_MESSAGE_DARK_HIGH[hi],
+        ),
         ink: tint_pair(neutral.ink, base.ink, c),
     }
 }
@@ -554,6 +603,19 @@ const fn tint_pair(neutral: ColorPair, base: ColorPair, milli: i32) -> ColorPair
     ColorPair {
         light: tint_rgb(neutral.light, base.light, milli),
         dark: tint_rgb(neutral.dark, base.dark, milli),
+    }
+}
+
+const fn enrich_stream_pair(
+    neutral: ColorPair,
+    base: ColorPair,
+    dye_light: u32,
+    light_weight: i32,
+    dark_factor: i32,
+) -> ColorPair {
+    ColorPair {
+        light: tint_rgb(base.light, dye_light, light_weight),
+        dark: tint_rgb(neutral.dark, base.dark, dark_factor),
     }
 }
 
@@ -2144,6 +2206,178 @@ mod tests {
             super::surface_palette(None),
             super::surface_palette(Some(ThemePreset::Original))
         );
+    }
+
+    #[test]
+    fn user_message_stays_harmonious_and_readable_across_presets_and_intensities() {
+        use morino_domain::settings::appearance::ThemeIntensity;
+
+        fn luminance(hex: u32) -> f32 {
+            let channel = |shift: u32| {
+                let value = ((hex >> shift) & 0xff) as f32 / 255.0;
+                if value <= 0.039_28 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        fn contrast(a: u32, b: u32) -> f32 {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+        fn chroma(hex: u32) -> i32 {
+            let r = ((hex >> 16) & 0xff) as i32;
+            let g = ((hex >> 8) & 0xff) as i32;
+            let b = (hex & 0xff) as i32;
+            r.max(g).max(b) - r.min(g).min(b)
+        }
+
+        let text = color(ColorRole::Text);
+        for preset in ThemePreset::ALL {
+            for level in ThemeIntensity::MIN..=ThemeIntensity::MAX {
+                let surfaces =
+                    super::surface_palette_with_intensity(Some(preset), ThemeIntensity::clamped(level));
+                assert!(
+                    contrast(text.light, surfaces.user_message.light) >= 8.0,
+                    "{preset:?} level {level} light user bubble contrast too low"
+                );
+                assert!(
+                    contrast(text.dark, surfaces.user_message.dark) >= 6.0,
+                    "{preset:?} level {level} dark user bubble contrast too low"
+                );
+            }
+
+            if preset != ThemePreset::Original {
+                let surfaces = super::surface_palette_with_intensity(
+                    Some(preset),
+                    ThemeIntensity::clamped(ThemeIntensity::DEFAULT_LEVEL),
+                );
+                let msg_chroma = chroma(surfaces.user_message.light);
+                assert!(
+                    msg_chroma <= 32,
+                    "{preset:?} light user bubble chroma too high: {msg_chroma}"
+                );
+                let msg_lum = luminance(surfaces.user_message.light);
+                let shell_lum = luminance(surfaces.shell.light);
+                let pane_lum = luminance(surfaces.pane.light);
+                assert!(
+                    msg_lum >= shell_lum - 0.02 && msg_lum <= pane_lum,
+                    "{preset:?} light user bubble lum {msg_lum:.3} outside [{:.3}, {pane_lum:.3}]",
+                    shell_lum - 0.02
+                );
+                let pane_sep = contrast(surfaces.pane.light, surfaces.user_message.light);
+                assert!(
+                    pane_sep >= 1.15,
+                    "{preset:?} light user bubble too close to pane: {pane_sep:.3}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stream_surfaces_scale_monotonically_without_bleaching_across_intensities() {
+        use morino_domain::settings::appearance::ThemeIntensity;
+
+        fn luminance(hex: u32) -> f32 {
+            let channel = |shift: u32| {
+                let value = ((hex >> shift) & 0xff) as f32 / 255.0;
+                if value <= 0.039_28 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        fn contrast(a: u32, b: u32) -> f32 {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+        fn chroma(hex: u32) -> i32 {
+            let r = ((hex >> 16) & 0xff) as i32;
+            let g = ((hex >> 8) & 0xff) as i32;
+            let b = (hex & 0xff) as i32;
+            r.max(g).max(b) - r.min(g).min(b)
+        }
+
+        let text = color(ColorRole::Text);
+        let colored = [
+            ThemePreset::Blue,
+            ThemePreset::Indigo,
+            ThemePreset::Violet,
+            ThemePreset::Rose,
+            ThemePreset::Amber,
+            ThemePreset::Green,
+        ];
+        let roles: [(&str, fn(super::SurfacePalette) -> super::ColorPair); 6] = [
+            ("tool_group", |p| p.tool_group),
+            ("card", |p| p.card),
+            ("inset", |p| p.inset),
+            ("hover", |p| p.hover),
+            ("raised", |p| p.raised),
+            ("user_message", |p| p.user_message),
+        ];
+
+        for preset in colored {
+            for (name, pick) in roles {
+                let mut prev_light_chroma = -1;
+                let mut prev_dark_chroma = -1;
+                let mut prev_light_lum = 2.0_f32;
+                let mut c1 = 0;
+                let mut c5 = 0;
+                let mut c9 = 0;
+
+                for level in ThemeIntensity::MIN..=ThemeIntensity::MAX {
+                    let pair = pick(super::surface_palette_with_intensity(
+                        Some(preset),
+                        ThemeIntensity::clamped(level),
+                    ));
+                    let l_chroma = chroma(pair.light);
+                    let d_chroma = chroma(pair.dark);
+                    let l_lum = luminance(pair.light);
+                    assert!(
+                        l_chroma >= prev_light_chroma,
+                        "{preset:?} {name} light chroma regressed at L{level}: {prev_light_chroma} -> {l_chroma}"
+                    );
+                    assert!(
+                        d_chroma >= prev_dark_chroma,
+                        "{preset:?} {name} dark chroma regressed at L{level}: {prev_dark_chroma} -> {d_chroma}"
+                    );
+                    if level >= 6 {
+                        assert!(
+                            l_lum <= prev_light_lum + 1e-4,
+                            "{preset:?} {name} light luminance bleached at L{level}: {prev_light_lum:.4} -> {l_lum:.4}"
+                        );
+                    }
+                    let l_contrast = contrast(text.light, pair.light);
+                    let d_contrast = contrast(text.dark, pair.dark);
+                    assert!(
+                        l_contrast >= 8.5,
+                        "{preset:?} {name} L{level} light contrast too low: {l_contrast:.2}"
+                    );
+                    assert!(
+                        d_contrast >= 6.0,
+                        "{preset:?} {name} L{level} dark contrast too low: {d_contrast:.2}"
+                    );
+                    if level == 1 {
+                        c1 = l_chroma;
+                    } else if level == 5 {
+                        c5 = l_chroma;
+                    } else if level == 9 {
+                        c9 = l_chroma;
+                    }
+                    prev_light_chroma = l_chroma;
+                    prev_dark_chroma = d_chroma;
+                    prev_light_lum = l_lum;
+                }
+                assert!(
+                    c9 > c5 && c5 > c1,
+                    "{preset:?} {name} should strictly gain light chroma across L1/L5/L9: {c1} {c5} {c9}"
+                );
+            }
+        }
     }
 
     #[test]

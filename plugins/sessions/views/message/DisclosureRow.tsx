@@ -499,7 +499,7 @@ export function DisclosureRow(props: {
       return `bg-status-warning/12 ${isTouchCompact() ? "rounded-[12px]" : "rounded-[10px]"}`;
     }
     if (s === "group" && expanded()) {
-      return `bg-foreground/4 border border-border/45 hover:border-foreground/15 ${
+      return `bg-inset/65 border border-border/55 hover:border-foreground/15 ${
         isTouchCompact() ? "rounded-[12px]" : "rounded-[10px]"
       }`;
     }
@@ -513,7 +513,7 @@ export function DisclosureRow(props: {
 
   const standaloneCollapsedSurface = () =>
     visual().surface === "inset" && disclosable() && !expanded() && !hovered()
-      ? `bg-foreground/4 ${isTouchCompact() ? "rounded-[12px]" : "rounded-[8px]"}`
+      ? `bg-inset/65 ${isTouchCompact() ? "rounded-[12px]" : "rounded-[8px]"}`
       : "";
 
   const rowHasFill = () =>
@@ -567,7 +567,7 @@ export function DisclosureRow(props: {
       else={
         <View
           testID={`session-row-activity-${props.row().id}`}
-          class={`w-full min-w-0 flex-row items-center overflow-hidden gap-2 bg-foreground/4 ${
+          class={`w-full min-w-0 flex-row items-center overflow-hidden gap-2 bg-inset/65 ${
             isTouchCompact()
               ? "min-h-[40px] rounded-[12px] px-3 py-2"
               : "min-h-[28px] rounded-[8px] px-2 py-1"

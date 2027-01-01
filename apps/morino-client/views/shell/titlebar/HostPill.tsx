@@ -165,7 +165,7 @@ export function HostPill() {
               </Text>
             </View>
             <If when={allSelected()}>
-              <Icon name="check" size={16} tintColor={token("icon-active")} />
+              <Icon name="check" size={16} tintColor={token("primary")} />
             </If>
           </BaseButton>
           <Each of={hosts()} key={(host) => host.key}>
@@ -229,7 +229,7 @@ export function HostPill() {
                     </Text>
                   </View>
                   <If when={isSelected()}>
-                    <Icon name="check" size={16} tintColor={token("icon-active")} />
+                    <Icon name="check" size={16} tintColor={token("primary")} />
                   </If>
                 </BaseButton>
               );
@@ -282,8 +282,8 @@ export function HostPill() {
           }}
           class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[6px] ${MOTION_CLASS.row} ${
             allSelected()
-              ? "bg-foreground/12 hover:bg-foreground/14 focus:bg-foreground/14"
-              : "hover:bg-foreground/8 focus:bg-foreground/8"
+              ? "bg-selected-row"
+              : "hover:bg-glass-fill-hover focus:bg-glass-fill-hover"
           }`}
         >
           <View class="w-[16px] h-[16px] items-center justify-center flex-none">
@@ -313,7 +313,7 @@ export function HostPill() {
           </View>
           <If when={allSelected()}>
             <View class="flex-none">
-              <Icon name="check" size={13} tintColor={token("icon-active")} />
+              <Icon name="check" size={13} tintColor={token("primary")} />
             </View>
           </If>
         </MenuItem>
@@ -349,8 +349,8 @@ export function HostPill() {
                 }}
                 class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[6px] ${MOTION_CLASS.row} ${
                   isSelected()
-                    ? "bg-foreground/12 hover:bg-foreground/14 focus:bg-foreground/14"
-                    : "hover:bg-foreground/8 focus:bg-foreground/8"
+                    ? "bg-selected-row"
+                    : "hover:bg-glass-fill-hover focus:bg-glass-fill-hover"
                 }`}
               >
                 <View class="w-[16px] h-[16px] items-center justify-center flex-none">
@@ -384,7 +384,7 @@ export function HostPill() {
                 </View>
                 <If when={isSelected()}>
                   <View class="flex-none">
-                    <Icon name="check" size={13} tintColor={token("icon-active")} />
+                    <Icon name="check" size={13} tintColor={token("primary")} />
                   </View>
                 </If>
               </MenuItem>
@@ -399,7 +399,7 @@ export function HostPill() {
         onSelect={() => {
           if (!isSurfaceBlocked()) void dispatch({ type: "RequestManageHosts" });
         }}
-        class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[6px] ${MOTION_CLASS.row} hover:bg-foreground/8 focus:bg-foreground/8`}
+        class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[6px] ${MOTION_CLASS.row} hover:bg-glass-fill-hover focus:bg-glass-fill-hover`}
       >
         <View class="w-[16px] h-[16px] items-center justify-center flex-none">
           <Icon name="settings-2" size={14} tintColor={token("icon")} />

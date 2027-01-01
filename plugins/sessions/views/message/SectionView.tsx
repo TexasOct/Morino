@@ -450,7 +450,7 @@ export function CodeSectionCard(props: {
       class={`w-full min-w-0 flex-col overflow-hidden border transition-colors duration-[130ms] ease-out motion-reduce:transition-none ${
         props.inSheet
           ? "rounded-[16px] border-[0.5px] border-glass-edge bg-card/90"
-          : "rounded-[12px] border-border/60 hover:border-foreground/20 bg-card"
+          : "rounded-[12px] border-border/60 hover:border-foreground/20 bg-inset"
       }`}
       style={props.inSheet ? { boxShadow: glassShadow() } : undefined}
     >
@@ -474,7 +474,7 @@ export function CodeSectionCard(props: {
               </Text>
             </If>
             <If when={showLanguageBadge()}>
-              <View class="flex-none rounded-[5px] bg-foreground/6 px-1.5 py-[1px]">
+              <View class="flex-none rounded-[5px] bg-glass-fill px-1.5 py-[1px]">
                 <Text
                   class="font-mono text-[10.5px] leading-[14px] text-muted-foreground"
                   style={scaleMonoFont(10.5, 14)}
@@ -495,7 +495,7 @@ export function CodeSectionCard(props: {
                     : trSession("session-activity-detail-formatted", undefined, props.host)
                 }
                 onPress={() => modeOverride.set(showingFields() ? "raw" : "fields")}
-                class={`rounded-full bg-foreground/6 hover:bg-foreground/11 active:bg-foreground/14 ${
+                class={`rounded-full bg-glass-fill hover:bg-glass-fill-hover active:bg-glass-fill-hover ${
                   props.inSheet ? "min-h-[28px] px-2.5 justify-center" : "h-[22px] px-2 justify-center"
                 } ${MOTION_CLASS.button}`}
               >
@@ -559,7 +559,7 @@ export function CodeSectionCard(props: {
                 testID={`session-code-expand-${props.section().key}`}
                 hitSlop={mobilePillHitSlop(30)}
                 onPress={() => expandedAll.update((v) => !v)}
-                class={`w-full flex-row items-center justify-center gap-1 border-t border-border/40 bg-foreground/3 hover:bg-foreground/6 active:bg-foreground/9 ${
+                class={`w-full flex-row items-center justify-center gap-1 border-t border-border/40 bg-glass-fill hover:bg-glass-fill-hover active:bg-glass-fill-hover ${
                   isTouchCompact() ? "min-h-[36px] px-3" : "h-[28px] px-3"
                 } ${MOTION_CLASS.button}`}
               >
@@ -663,7 +663,9 @@ export function CodeSectionCard(props: {
                       testID={`session-param-scroll-${props.section().key}-${item().key}`}
                       horizontal
                       scrollbar={false}
-                      class="w-full min-w-0 overflow-hidden rounded-[8px] border border-border/35 bg-inset"
+                      class={`w-full min-w-0 overflow-hidden rounded-[8px] border border-border/35 ${
+                        props.inSheet ? "bg-inset" : "bg-secondary/45"
+                      }`}
                       contentClass="p-2"
                     >
                       <SmoothText

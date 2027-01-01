@@ -51,7 +51,7 @@ export function AddMenuContent(props: {
         id: item().id,
         placement: props.placement,
       })}
-      class="h-[30px] flex-row items-center gap-2 rounded-[8px] px-2.5 transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/8 focus:bg-foreground/8"
+      class="h-[30px] flex-row items-center gap-2 rounded-[8px] px-2.5 transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-glass-fill-hover focus:bg-glass-fill-hover"
     >
       <AddMenuItemIcon entry={item()} size={14} />
       <Text

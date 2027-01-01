@@ -415,19 +415,12 @@ pub fn glass_overlay_adaptive_with_intensity(
     intensity: ThemeIntensity,
 ) -> AdaptiveColor {
     let chrome = super::preset::pair_with_intensity(crate::design::ColorRole::Chrome, preset, intensity);
+    let shell = super::preset::pair_with_intensity(crate::design::ColorRole::Shell, preset, intensity);
+    let menu_light = mix_rgb(chrome.light, shell.light, 0.42);
+    let menu_dark = mix_rgb(chrome.dark, shell.dark, 0.20);
     let (light_rgb, light_alpha, dark_rgb, dark_alpha) = match token {
-        GlassOverlayToken::MenuTint => (
-            mix_rgb(chrome.light, 0xffffff, 0.35),
-            0.26,
-            chrome.dark,
-            0.54,
-        ),
-        GlassOverlayToken::MenuFill => (
-            mix_rgb(chrome.light, 0xffffff, 0.55),
-            0.26,
-            chrome.dark,
-            0.26,
-        ),
+        GlassOverlayToken::MenuTint => (menu_light, 0.42, menu_dark, 0.62),
+        GlassOverlayToken::MenuFill => (menu_light, 0.34, menu_dark, 0.36),
         GlassOverlayToken::DialogTint => (
             mix_rgb(chrome.light, 0xffffff, 0.40),
             0.32,
@@ -440,7 +433,7 @@ pub fn glass_overlay_adaptive_with_intensity(
             chrome.dark,
             0.48,
         ),
-        GlassOverlayToken::Fallback => (chrome.light, 0.76, chrome.dark, 0.74),
+        GlassOverlayToken::Fallback => (menu_light, 0.76, menu_dark, 0.80),
     };
     AdaptiveColor::new(
         hsla(Paint {

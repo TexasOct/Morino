@@ -1,5 +1,5 @@
 import { test } from "nsh/test";
-import { platform } from "nsh";
+import { platform, token } from "nsh";
 import { asIconName, canvasOpacity, CONTROL_SIZE, DESKTOP_TYPE, glassOverlayStyle, glassPopupMacos, ICON_SIZE, isOverlayGlassActive, isTouchCompact, MATERIAL, materialEnabled, MOBILE_TYPE, RESPONSIVE, setUnifiedOverlayGlass, shellOpacity, skyOpacity, THEME_PRESETS, TYPE, TYPO } from "@morino/kit";
 import { KitTokens } from "morino-ui-kit/native";
 import { MorinoOcclusion } from "morino-client/native";
@@ -178,12 +178,20 @@ test("overlay glass helpers toggle cleanly and lock macOS popups to active menu 
       check(glassDialog.borderWidth === 0, "macOS 26+ dialog glass omits opaque border");
       check(glassMenu.glassEffect === undefined, "macOS 26+ menu avoids key-coupled glassEffect");
       check(glassMenu.borderWidth === 0.5, "macOS 26+ menu keeps hairline glass-edge border");
+      check(
+        glassMenu.backgroundColor === token("glass-overlay-fallback"),
+        "macOS 26+ menu uses theme-tinted glass-overlay-fallback fill",
+      );
       check(glassPopover.glassEffect === undefined, "macOS 26+ popover avoids key-coupled glassEffect");
       check(glassPopover.borderWidth === 0.5, "macOS 26+ popover keeps hairline glass-edge border");
+      check(
+        glassPopover.backgroundColor === token("glass-overlay-fallback"),
+        "macOS 26+ popover uses theme-tinted glass-overlay-fallback fill",
+      );
       const backdrop = glassPopupMacos()?.backdrop;
       check(
-        backdrop?.material === "menu" && backdrop?.blending === "behindWindow" && backdrop?.state === "active",
-        "macOS 26+ floating popups lock active behind-window menu backdrop",
+        backdrop?.material === "hudWindow" && backdrop?.blending === "behindWindow" && backdrop?.state === "active",
+        "macOS 26+ floating popups lock active behind-window hudWindow backdrop",
       );
     }
   } finally {

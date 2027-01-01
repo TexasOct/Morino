@@ -237,8 +237,9 @@ pub fn fit_menu_popup_style(
             .pb_safe_area_plus(px(space::MOBILE_SECTION_GAP));
     }
     let chrome = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
+    let vibrant = style::vibrancy_active();
     let solid = {
-        let vibrant = style::vibrancy_active();
+        let vibrant = vibrant.clone();
         move || !vibrant()
     };
     style
@@ -246,6 +247,10 @@ pub fn fit_menu_popup_style(
         .rounded(px(14.0))
         .border_curve(BorderCurve::Continuous)
         .border(px(0.0))
+        .style_when(
+            move || nsh_core::prelude::os() == nsh_core::platform::Os::MacOs && vibrant(),
+            |s| s.border(px(0.5)).border_color(style::glass_edge_border()),
+        )
         .style_when(solid, |s| {
             s.border(px(0.5)).border_color(style::surface_border())
         })

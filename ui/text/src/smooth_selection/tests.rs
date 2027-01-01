@@ -724,3 +724,152 @@ fn smooth_markdown_handles_collapsed_and_expanded_details() {
     dispatch_selection(&mut core, &mut tree, area, &partial, start);
     assert_eq!(tree.painted_canvas_for_text(below_id), 1);
 }
+
+#[test]
+fn smooth_markdown_surfaces_track_theme_intensity_changes() {
+    use morino_ui_kit::style::{self, ColorRole, ThemeIntensity, ThemePreset};
+
+    fn chroma(c: nsh_core::Color) -> i32 {
+        let r = ((c.0 >> 24) & 0xff) as i32;
+        let g = ((c.0 >> 16) & 0xff) as i32;
+        let b = ((c.0 >> 8) & 0xff) as i32;
+        r.max(g).max(b) - r.min(g).min(b)
+    }
+
+    #[component]
+    fn Probe() -> impl IntoElement {
+        let intensity = signal(ThemeIntensity::clamped(1));
+        style::install_preset_with_intensity(
+            computed(|| ThemePreset::Blue),
+            computed(move || intensity.get()),
+        );
+        view()
+            .flex_col()
+            .child(
+                smooth_markdown()
+                    .markdown(
+                        "```rust\nlet x = 1;\n```\n\n$$\nx + y\n$$\n\n| A | B |\n| - | - |\n| 1 | 2 |\n",
+                    )
+                    .selectable(true),
+            )
+            .child(
+                nsh_base::button()
+                    .test_id("pick-l5")
+                    .on_press(move || intensity.set(ThemeIntensity::clamped(5))),
+            )
+            .child(
+                nsh_base::button()
+                    .test_id("pick-l9")
+                    .on_press(move || intensity.set(ThemeIntensity::clamped(9))),
+            )
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(800.0), Points(640.0)));
+    core.set_components(nsh_base::registry());
+    core.set_appearance(nsh_core::platform::Appearance::Light);
+    core.mount_root(&Root::new::<Probe>(|| ()));
+
+    let mut ids: HashMap<String, NodeId> = HashMap::new();
+    let mut styles: HashMap<NodeId, nsh_core::Color> = HashMap::new();
+    let drain = |core: &mut Core<ApproxTextEngine>,
+                 ids: &mut HashMap<String, NodeId>,
+                 styles: &mut HashMap<NodeId, nsh_core::Color>|
+     -> (usize, usize) {
+        let mut created = 0;
+        let mut removed = 0;
+        for _ in 0..4 {
+            core.run_component_tasks();
+            let Some(batch) = core.commit() else {
+                continue;
+            };
+            for item in batch.items {
+                match item {
+                    MountItem::Create { .. } => created += 1,
+                    MountItem::Remove { .. } => removed += 1,
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(test_id) = props.test_id {
+                            ids.insert(test_id.to_string(), id);
+                        }
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, style.background_color);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (created, removed)
+    };
+
+    drain(&mut core, &mut ids, &mut styles);
+
+    let expected_for = |level: u8| {
+        let preset = ThemePreset::Blue;
+        let ti = ThemeIntensity::clamped(level);
+        let vars = style::theme_css_vars_with_intensity(Some(preset), ti);
+        let parse_hex = |name: &str| {
+            let hex = vars
+                .iter()
+                .find(|(k, _, _)| *k == name)
+                .map(|(_, l, _)| l.as_str())
+                .expect(name);
+            let raw = u32::from_str_radix(&hex[1..], 16).unwrap();
+            nsh_core::Color(raw)
+        };
+        let raised = parse_hex("secondary");
+        let inset = parse_hex("inset");
+        let header_alpha = (0.45_f32 * 255.0).round() as u32;
+        let table_head = nsh_core::Color((raised.0 & 0xffff_ff00) | header_alpha);
+        (raised, inset, table_head)
+    };
+
+    let find_matching =
+        |styles: &HashMap<NodeId, nsh_core::Color>, target: nsh_core::Color| -> Option<NodeId> {
+            styles.iter().find_map(|(&id, &bg)| (bg == target).then_some(id))
+        };
+    let (r1, i1, t1) = expected_for(1);
+    let code_id = find_matching(&styles, r1).expect("code block Raised bg at L1");
+    let math_id = find_matching(&styles, i1).expect("math block Inset bg at L1");
+    let head_id = find_matching(&styles, t1).expect("table header Raised@0.45 bg at L1");
+
+    let code_bg_1 = styles[&code_id];
+    let math_bg_1 = styles[&math_id];
+    let head_bg_1 = styles[&head_id];
+    assert_eq!(code_bg_1, r1);
+    assert_eq!(math_bg_1, i1);
+    assert_eq!(head_bg_1, t1);
+    let _ = ColorRole::Raised;
+
+    assert!(core.component_event(ids["pick-l5"], EventKind::Press, &EventPayload::None));
+    let (created5, removed5) = drain(&mut core, &mut ids, &mut styles);
+    assert_eq!((created5, removed5), (0, 0), "L1->L5 must not remount nodes");
+    let (r5, i5, t5) = expected_for(5);
+    assert_eq!(styles[&code_id], r5);
+    assert_eq!(styles[&math_id], i5);
+    assert_eq!(styles[&head_id], t5);
+
+    assert!(core.component_event(ids["pick-l9"], EventKind::Press, &EventPayload::None));
+    let (created9, removed9) = drain(&mut core, &mut ids, &mut styles);
+    assert_eq!((created9, removed9), (0, 0), "L5->L9 must not remount nodes");
+    let (r9, i9, t9) = expected_for(9);
+    assert_eq!(styles[&code_id], r9);
+    assert_eq!(styles[&math_id], i9);
+    assert_eq!(styles[&head_id], t9);
+
+    assert!(
+        chroma(r1) < chroma(r5) && chroma(r5) < chroma(r9),
+        "code block chroma must rise L1 < L5 < L9: {} {} {}",
+        chroma(r1),
+        chroma(r5),
+        chroma(r9)
+    );
+    assert!(
+        chroma(i1) < chroma(i5) && chroma(i5) < chroma(i9),
+        "math block chroma must rise L1 < L5 < L9: {} {} {}",
+        chroma(i1),
+        chroma(i5),
+        chroma(i9)
+    );
+    assert_ne!(t1, t5);
+    assert_ne!(t5, t9);
+}

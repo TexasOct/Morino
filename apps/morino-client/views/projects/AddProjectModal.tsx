@@ -370,7 +370,7 @@ function AddProjectHostPicker() {
                   requestBrowse(addPath(), 0);
                 }}
                 class={`flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-2 ${MOTION_CLASS.row} ${
-                  selected() ? "bg-selected-row shadow-sm" : "hover:bg-foreground/8 focus:bg-foreground/8"
+                  selected() ? "bg-selected-row shadow-sm" : "hover:bg-glass-fill-hover focus:bg-glass-fill-hover"
                 }`}
               >
                 <View

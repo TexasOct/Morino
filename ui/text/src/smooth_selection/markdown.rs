@@ -26,7 +26,7 @@ use nsh_core::{
 use super::{RetainedSlotLayout, SmoothTextSlot, highlight::tokenize};
 use morino_ui_kit::{
     icons,
-    style::{self, ColorRole, dimension, shape, space, surface, weight},
+    style::{self, ColorRole, dimension, shape, space, weight},
 };
 
 use crate::selection_shape::{
@@ -628,7 +628,7 @@ impl RenderCx {
                 }
                 if !self.typo.compact {
                     el = el
-                        .bg(style::neutral(surface::INLINE_CODE_FILL))
+                        .bg(style::tint(ColorRole::Raised, 0.55))
                         .px(px(dimension::INLINE_CODE_X))
                         .py(px(dimension::INLINE_CODE_Y))
                         .rounded(px(shape::INLINE));
@@ -642,7 +642,7 @@ impl RenderCx {
                 let mut el = text(keys.clone())
                     .text_size(px(code_size))
                     .text_color(style::color(ColorRole::Text))
-                    .bg(style::neutral(surface::BADGE))
+                    .bg(style::tint(ColorRole::Raised, 0.55))
                     .px(px(4.0))
                     .py(px(1.0))
                     .rounded(px(shape::KEYCAP));
@@ -964,7 +964,7 @@ impl RenderCx {
                     .py(px(8.0))
                     .rounded(px(8.0))
                     .border(px(dimension::BORDER))
-                    .border_color(style::surface_border())
+                    .border_color(style::color(ColorRole::Border))
                     .bg(style::color(ColorRole::Inset))
                     .child(slot.wrap_text(code_el, false))
                     .into_element()
@@ -1146,7 +1146,7 @@ impl RenderCx {
             .rounded(px(if self.typo.mobile { 10.0 } else { 12.0 }))
             .overflow_hidden()
             .border(px(dimension::BORDER))
-            .border_color(style::surface_border())
+            .border_color(style::color(ColorRole::Border))
             .bg(style::color(ColorRole::Raised));
 
         if has_header && let Some(copy_label) = &self.copy_code_label {
@@ -1175,7 +1175,7 @@ impl RenderCx {
                 .px(px(10.0))
                 .py(px(5.0))
                 .border_b(px(dimension::BORDER))
-                .border_color(style::surface_border())
+                .border_color(style::color(ColorRole::Border))
                 .child(
                     text(lang_label.unwrap_or_default())
                         .select_none()
@@ -1277,7 +1277,7 @@ impl RenderCx {
             .rounded(px(8.0))
             .overflow_hidden()
             .border(px(dimension::BORDER))
-            .border_color(style::surface_border());
+            .border_color(style::color(ColorRole::Border));
 
         let cell_px = if self.typo.mobile { 10.0 } else { 12.0 };
         let cell_py = if self.typo.mobile { 5.0 } else { 6.0 };
@@ -1299,10 +1299,10 @@ impl RenderCx {
                 view()
                     .row_start(line)
                     .col_span_full()
-                    .when(is_head, |v| v.bg(style::neutral(surface::BADGE)))
+                    .when(is_head, |v| v.bg(style::tint(ColorRole::Raised, 0.45)))
                     .when(has_bottom_border, |v| {
                         v.border_b(px(dimension::BORDER))
-                            .border_color(style::surface_border())
+                            .border_color(style::color(ColorRole::Border))
                     }),
             );
             for (c, span, cell_content) in placed_table_cells(cells, columns) {

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
+pub use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
 use nsh_base::{ButtonElement, MenuItemElement, SelectElement, SelectEntry, Theme};
 
 use crate::{
@@ -242,18 +242,21 @@ pub fn line_border() -> AdaptiveColor {
 }
 
 /// Hairline `glass-edge` border for macOS floating popup panels.
-pub(crate) fn glass_edge_border() -> AdaptiveColor {
-    AdaptiveColor::new(
-        nsh_core::color::rgb(0x18181c)
-            .to_hsla()
-            .alpha(0x24 as f32 / 255.0),
-        nsh_core::color::rgb(0xffffff)
-            .to_hsla()
-            .alpha(0x22 as f32 / 255.0),
-    )
+pub(crate) fn glass_edge_border() -> impl Fn() -> AdaptiveColor + 'static {
+    move || {
+        let pair = preset::current_pair(ColorRole::Border);
+        AdaptiveColor::new(
+            nsh_core::color::rgb(pair.light)
+                .to_hsla()
+                .alpha(0x24 as f32 / 255.0),
+            nsh_core::color::rgb(pair.dark)
+                .to_hsla()
+                .alpha(0x22 as f32 / 255.0),
+        )
+    }
 }
 
-/// Active behind-window macOS menu material for floating `NshPopupPanel` overlays
+/// Active behind-window macOS HUD material for floating `NshPopupPanel` overlays
 /// (`Menu`, `ContextMenu`, `Popover`, `Select`). Overrides `NSGlassEffectView` on
 /// macOS so child panels never flash inactive grey across key-window transitions.
 pub(crate) fn macos_popup_backdrop() -> nsh_core::MacOsViewProps {
@@ -262,7 +265,7 @@ pub(crate) fn macos_popup_backdrop() -> nsh_core::MacOsViewProps {
         && vibrancy_active()()
     {
         let mut backdrop = nsh_core::MacOsBackdrop::default();
-        backdrop.material = nsh_core::MacOsBackdropMaterial::Menu;
+        backdrop.material = nsh_core::MacOsBackdropMaterial::HudWindow;
         backdrop.blending = nsh_core::MacOsBackdropBlending::BehindWindow;
         backdrop.state = nsh_core::MacOsBackdropState::Active;
         nsh_core::MacOsViewProps::default().backdrop(backdrop)
@@ -520,7 +523,14 @@ pub fn tokens_for_preset_with_intensity(
             preset::adaptive_with_intensity(role, preset, intensity, 1.0),
         );
     }
+    let border_pair = preset::pair_with_intensity(ColorRole::Border, preset, intensity);
     for (name, l_rgb, l_alpha, d_rgb, d_alpha) in GLASS_THEME_TOKENS {
+        let (l_rgb, d_rgb) = match name {
+            "glass-fill" | "glass-fill-hover" | "glass-edge" => {
+                (border_pair.light, border_pair.dark)
+            }
+            _ => (l_rgb, d_rgb),
+        };
         theme.set_color(
             name,
             AdaptiveColor::new(
@@ -767,8 +777,13 @@ pub trait ModernStyled: Styled + Sized {
     /// Unified popup menu surface: overlay fill, floating shadow, card corner,
     /// compact padding and elevation shadow.
     fn modern_menu_card(self) -> Self {
+        let vibrant = vibrancy_active();
         self.min_w(px(0.0))
             .modern_popover()
+            .style_when(
+                move || nsh_core::prelude::os() == nsh_core::platform::Os::MacOs && vibrant(),
+                |s| s.bg(glass_overlay_color(GlassOverlayToken::Fallback)),
+            )
             .p(px(dimension::COMPOSER_POPUP_INSET))
     }
 
@@ -1231,7 +1246,7 @@ pub fn menu_select(popup_width: f32) -> SelectElement {
             base
         })
         .item_class(
-            "group transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-foreground/6 focus:bg-foreground/6 selected:bg-selected-row selected:!text-foreground selected:font-medium",
+            "group transition-colors duration-[110ms] ease-out motion-reduce:transition-none hover:bg-glass-fill-hover focus:bg-glass-fill-hover selected:bg-selected-row selected:!text-foreground selected:font-medium",
         )
         .render_group(|_group: &nsh_base::SelectGroup| {
             view()

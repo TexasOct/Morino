@@ -350,12 +350,12 @@ export function UserMessageRow(props: {
           <View
             testID={`session-user-bubble-${props.row().id}`}
             style={{ maxWidth: bubbleMaxWidth() }}
-            class={`min-w-0 flex-col overflow-hidden bg-user-message border ${
+            class={`min-w-0 flex-col overflow-hidden bg-user-message ${
               isFailed()
-                ? "border-status-error/50"
+                ? "border border-status-error/50"
                 : isUnknown()
-                  ? "border-status-warning/50"
-                  : "border-border/20"
+                  ? "border border-status-warning/50"
+                  : "border-[0.5px] border-border"
             } ${
               isTouchCompact()
                 ? "rounded-tl-[18px] rounded-tr-[18px] rounded-bl-[18px] rounded-br-[6px]"

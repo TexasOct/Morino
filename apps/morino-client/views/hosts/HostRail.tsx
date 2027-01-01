@@ -67,6 +67,7 @@ function RemoteRowMenu(props: {
   profile: ProfileEntry;
   host: HostSummary | null;
   blocked: boolean;
+  onOpenChange?: (open: boolean) => void;
   onPair: (target: HostTarget, returnTo: PairReturn) => void;
   onConnect: (profileId: string) => void;
   onEdit: (target: HostTarget, profile: ProfileEntry) => void;
@@ -146,6 +147,7 @@ function RemoteRowMenu(props: {
   }
   return (
     <Menu
+      onOpenChange={(event) => props.onOpenChange?.(event.open)}
       trigger={
         <View
           testID={`host-row-menu-${props.profile.id}`}
@@ -333,9 +335,11 @@ export function HostRail(props: {
           <Each of={remoteProfiles() ?? []} key={(entry) => entry.id}>
             {(entry) => {
               const hovered = signal(false);
+              const menuOpen = signal(false);
               const host = () => findHostForTarget(props.snapshot(), { kind: "remote", profileId: entry().id });
               const target = (): HostTarget => ({ kind: "remote", profileId: entry().id });
               const selected = () => targetsEqual(props.selected(), target());
+              const showDesktopOverlay = () => hovered() || menuOpen();
               const idx = () => (remoteProfiles() ?? []).findIndex((p) => p.id === entry().id) + 1;
               const rowColor = () => entry().color ?? host()?.color;
               const rowOnline = () => host()?.connected === true;
@@ -350,7 +354,7 @@ export function HostRail(props: {
                     disabled={props.blocked()}
                     accessibilityLabel={entry().label}
                     onPress={() => props.onSelect(target())}
-                    class={`flex-row flex-1 items-start gap-2.5 border-[0.5px] pl-[11px] py-[9px] ${isCompactLayout() ? "min-h-[60px] rounded-[14px] pr-[58px]" : "rounded-[10px] pr-8"} ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
+                    class={`flex-row flex-1 items-start gap-2.5 border-[0.5px] py-[9px] ${isCompactLayout() ? "min-h-[60px] rounded-[14px] pl-[11px] pr-[58px]" : "rounded-[10px] px-[11px]"} ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : showDesktopOverlay() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
                     style={{ boxShadow: selected() ? glassLiftedShadow() : undefined }}
                   >
                     <View class="pt-[5px] flex-none">
@@ -368,20 +372,61 @@ export function HostRail(props: {
                       </View>
                     </View>
                   </BaseButton>
-                  <View
-                    class={`absolute right-1.5 top-0 bottom-0 items-center justify-center ${MOTION_CLASS.hoverActions}`}
-                    style={{ opacity: isCompactLayout() || hovered() || selected() ? 1 : 0 }}
+                  <If
+                    when={isCompactLayout()}
+                    else={
+                      <View
+                        testID={`host-row-menu-overlay-${entry().id}`}
+                        class={`absolute right-[0.5px] top-[0.5px] bottom-[0.5px] flex-row items-center justify-end pr-1.5 rounded-r-[9.5px] overflow-hidden ${MOTION_CLASS.hoverActions}`}
+                        style={{
+                          width: 64,
+                          opacity: showDesktopOverlay() ? 1 : 0,
+                          pointerEvents: showDesktopOverlay() ? "box-none" : "none",
+                        }}
+                      >
+                        <View
+                          testID={`host-row-menu-scrim-${entry().id}`}
+                          class="absolute inset-0 rounded-r-[9.5px]"
+                          style={{
+                            pointerEvents: "none",
+                            backdropFilter: "blur(8px)",
+                            maskImage: "linear-gradient(90deg, transparent 0%, #000000 48%, #000000 100%)",
+                            backgroundImage: `linear-gradient(90deg, transparent 0%, ${selected() ? token("selected-row") : token("hover")} 54%, ${selected() ? token("selected-row") : token("hover")} 100%)`,
+                          }}
+                        />
+                        <View
+                          class="flex-none"
+                          style={{ pointerEvents: showDesktopOverlay() ? "auto" : "none" }}
+                        >
+                          <RemoteRowMenu
+                            profile={entry()}
+                            host={host()}
+                            blocked={props.blocked()}
+                            onOpenChange={(open) => menuOpen.set(open)}
+                            onPair={props.onPair}
+                            onConnect={props.onConnect}
+                            onEdit={props.onEdit}
+                            onRemove={props.onRemove}
+                          />
+                        </View>
+                      </View>
+                    }
                   >
-                    <RemoteRowMenu
-                      profile={entry()}
-                      host={host()}
-                      blocked={props.blocked()}
-                      onPair={props.onPair}
-                      onConnect={props.onConnect}
-                      onEdit={props.onEdit}
-                      onRemove={props.onRemove}
-                    />
-                  </View>
+                    <View
+                      class={`absolute right-1.5 top-0 bottom-0 items-center justify-center ${MOTION_CLASS.hoverActions}`}
+                      style={{ opacity: 1 }}
+                    >
+                      <RemoteRowMenu
+                        profile={entry()}
+                        host={host()}
+                        blocked={props.blocked()}
+                        onPair={props.onPair}
+                        onConnect={props.onConnect}
+                        onEdit={props.onEdit}
+                        onRemove={props.onRemove}
+                      />
+                    </View>
+                  </If>
                 </View>
               );
             }}

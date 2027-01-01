@@ -14,7 +14,7 @@ default     = ["appkit"]
 gpui        = ["dep:nsh-platform-gpui"]
 gpui-probes = ["gpui", "dep:gpui_platform"]
 # Exposes the headless control surface the service-level suites drive.
-service-tests = []
+service-tests = ["dep:tempfile"]
 
 [[bin]]
 name = "morino"
@@ -69,6 +69,9 @@ morino-wire.workspace         = true
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 clap.workspace                  = true
 morino-daemon-manager.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tempfile = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # The UIKit runner and the backend its root, components and views run on.

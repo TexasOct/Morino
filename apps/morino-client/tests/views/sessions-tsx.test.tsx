@@ -991,3 +991,46 @@ test("chat markdown and user bubbles render smooth-selection canvas layers", asy
     );
   }
 });
+
+test("TSX transcript auto-fills short underflow, supports manual/wheel load-earlier, and loads at top of medium lists", async () => {
+  const app = await open("./fixtures/SessionsTranscriptHarness.tsx", {
+    width: 900,
+    height: 720,
+    platform: "macos",
+  });
+  await app.waitFor("id:session-transcript-list");
+
+  // 1. Short underflow list auto-dispatches `older:viewportFill`, hides jump-to-latest, and renders manual button.
+  await app.press("id:transcript-short-idle");
+  await app.waitFor("Short message #1");
+  await app.waitFor("id:session-history-load-earlier");
+  await app.waitFor("text:older:viewportFill");
+  await app.waitFor("text:historyCount:1");
+  if (app.shows("id:session-jump-latest")) {
+    throw new Error("expected jump-to-latest to stay hidden on short underflowing transcript");
+  }
+
+  // 2. Pressing the manual fallback button dispatches `older:reader`.
+  await app.press("id:session-history-load-earlier");
+  await app.waitFor("text:older:reader");
+  await app.waitFor("text:historyCount:2");
+
+  // 3. Wheeling upward on a short non-scrollable transcript dispatches `older:reader` after dedup window without showing jump-to-latest.
+  await app.wait(450);
+  await app.wheel("id:session-transcript-list", { x: 0, y: -120 });
+  await app.waitFor("text:historyCount:3");
+  await app.waitFor("text:older:reader");
+  if (app.shows("id:session-jump-latest")) {
+    throw new Error("expected jump-to-latest to stay hidden after upward wheel on short transcript");
+  }
+
+  // 4. Medium list (~1.3–1.6x viewport) does not auto-dispatch `viewportFill` at bottom, and loads `older:reader` when wheeled up to the top.
+  await app.press("id:transcript-medium-idle");
+  await app.waitFor("Medium transcript row #16\nSecond line to fill roughly 1.5 viewports.");
+  await app.wait(220);
+  await app.waitFor("text:historyCount:0");
+  await app.wheel("id:session-transcript-list", { x: 0, y: -1200 });
+  await app.wait(120);
+  await app.wheel("id:session-transcript-list", { x: 0, y: -240 });
+  await app.waitFor("text:older:reader");
+});

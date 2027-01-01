@@ -183,6 +183,7 @@ session-user-message-expand = 展开全部
 session-user-message-collapse = 收起
 session-history-loading = 正在加载更早消息…
 session-history-failed = 更早消息加载失败，点击重试
+session-history-load-earlier = 加载更早消息
 workspace-draft-thinking = 思考级别
 workspace-draft-agent = Agent
 workspace-draft-model = 模型

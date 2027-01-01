@@ -83,6 +83,7 @@ morino_plugin_sdk::i18n::plugin_messages! {
         SessionJumpLatest,
         SessionHistoryLoading,
         SessionHistoryFailed,
+        SessionHistoryLoadEarlier,
         SessionsOpen,
         SessionsUntitled,
         ComposerAgentSettings,

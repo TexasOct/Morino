@@ -10,7 +10,19 @@ import {
   TYPE,
 } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { effect, keyboardFrame, List, platform, signal, Text, token, View, type JSX, type ListRef } from "nsh";
+import {
+  cleanup,
+  effect,
+  keyboardFrame,
+  List,
+  platform,
+  signal,
+  Text,
+  token,
+  View,
+  type JSX,
+  type ListRef,
+} from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { trSession } from "../state/i18n";
 import { dispatchSessionCommand } from "../state/store";
@@ -30,6 +42,11 @@ import {
 const AT_LATEST_TOLERANCE = 8;
 const DISCLOSURE_HOLD_MS = 300;
 const USER_INPUT_GRACE_MS = 300;
+const START_LOAD_THRESHOLD = 0.25;
+const MANUAL_SCROLL_START_THRESHOLD_MIN = 96;
+const MAX_AUTO_VIEWPORT_FILLS = 4;
+const UNDERFLOW_FILL_DEBOUNCE_MS = 120;
+const MANUAL_LOAD_DEDUP_MS = 400;
 
 /**
  * Virtualized session transcript reading lane with history paging feedback,
@@ -54,6 +71,22 @@ export function TranscriptView(props: {
   let lastSessionKey = "";
   let lastPublication = -1;
   let lastLocalTailId = "";
+  let autoFillCount = 0;
+  let lastAutoFillScope = "";
+  let underflowTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastManualRequestScope = "";
+  let lastManualRequestAt = 0;
+
+  const clearUnderflowTimer = () => {
+    if (underflowTimer !== null) {
+      clearTimeout(underflowTimer);
+      underflowTimer = null;
+    }
+  };
+  cleanup(clearUnderflowTimer);
+
+  const historyScopeKey = (snap: SessionConversationSnapshotDto) =>
+    `${snap.sessionKeyJson}:${snap.history.requestGeneration}:${snap.history.pages}:${snap.rows.length}`;
 
   const hasUserScrollInput = (now: number) =>
     dragging || coasting || now < userInputUntil;
@@ -78,6 +111,7 @@ export function TranscriptView(props: {
 
   const scrolledAwayKey = signal<string | null>(null);
   const overflowKey = signal<string | null>(null);
+  const underflowKey = signal<string | null>(null);
   const inspectedEntry = signal<{ sessionKey: string; target: ActivityDetailTarget } | null>(null);
   const inspectedItem = () => {
     const entry = inspectedEntry();
@@ -87,6 +121,24 @@ export function TranscriptView(props: {
   const hasOverflow = () => overflowKey() === sessionKey();
   const setAtLatest = (next: boolean) => {
     scrolledAwayKey.set(next ? null : sessionKey());
+  };
+
+  const updateGeometry = (nextContentHeight: number, nextViewportHeight: number) => {
+    contentHeight = nextContentHeight;
+    viewportHeight = nextViewportHeight;
+    const key = sessionKey();
+    const scrollable = viewportHeight > 0 && contentHeight > viewportHeight + AT_LATEST_TOLERANCE;
+    const underflow =
+      viewportHeight > 0 &&
+      contentHeight > 0 &&
+      contentHeight <= viewportHeight + AT_LATEST_TOLERANCE;
+    overflowKey.set(scrollable ? key : null);
+    underflowKey.set(underflow ? key : null);
+    if (scrollable) {
+      autoFillCount = 0;
+      lastAutoFillScope = "";
+      clearUnderflowTimer();
+    }
   };
 
   const detailController: ActivityDetailController = {
@@ -134,6 +186,20 @@ export function TranscriptView(props: {
     userInputUntil = 0;
     lastPublication = -1;
     lastLocalTailId = "";
+    autoFillCount = 0;
+    lastAutoFillScope = "";
+    lastManualRequestScope = "";
+    lastManualRequestAt = 0;
+    clearUnderflowTimer();
+  });
+
+  // Clear manual request dedup when history state advances so subsequent pulls trigger immediately.
+  effect(() => {
+    sessionKey();
+    history().load;
+    history().pages;
+    rows().length;
+    lastManualRequestScope = "";
   });
 
   // Pin to tail when live content updates while following (skip initial mount, older paging, user scroll, or disclosure hold).
@@ -205,7 +271,7 @@ export function TranscriptView(props: {
     }
   });
 
-  const dispatchOlder = () => {
+  const dispatchOlder = (trigger: "reader" | "viewportFill" = "reader") => {
     if (props.readOnlyNavigation) return;
     const snap = props.snapshot();
     dispatchSessionCommand(
@@ -213,27 +279,137 @@ export function TranscriptView(props: {
         type: "requestHistory",
         sessionKeyJson: snap.sessionKeyJson,
         direction: "older",
-        trigger: "reader",
+        trigger,
         generation: snap.history.requestGeneration,
       },
       props.host,
     );
   };
 
-  const requestEarlier = () => {
+  const requestEarlierThrottled = (trigger: "reader" | "viewportFill" = "reader") => {
     if (props.readOnlyNavigation) return;
     const snap = props.snapshot();
     if (!snap.history.hasEarlier || snap.history.load !== "idle") return;
-    if (atLatest() && contentHeight > viewportHeight + AT_LATEST_TOLERANCE) return;
-    dispatchOlder();
+    if (trigger === "reader" && atLatest() && contentHeight > viewportHeight + AT_LATEST_TOLERANCE) {
+      return;
+    }
+    const scope = historyScopeKey(snap);
+    const now = Date.now();
+    if (scope === lastManualRequestScope && now - lastManualRequestAt < MANUAL_LOAD_DEDUP_MS) {
+      return;
+    }
+    lastManualRequestScope = scope;
+    lastManualRequestAt = now;
+    dispatchOlder(trigger);
+  };
+
+  const requestEarlier = () => {
+    const snap = props.snapshot();
+    const underflow = contentHeight <= viewportHeight + AT_LATEST_TOLERANCE;
+    if (underflow && !hasUserScrollInput(Date.now())) {
+      if (
+        props.readOnlyNavigation ||
+        snap.status !== "ready" ||
+        snap.rows.length === 0 ||
+        !snap.history.hasEarlier ||
+        snap.history.load !== "idle" ||
+        snap.history.detached ||
+        snap.history.hasNewer ||
+        autoFillCount >= MAX_AUTO_VIEWPORT_FILLS
+      ) {
+        return;
+      }
+      const scope = historyScopeKey(snap);
+      if (scope === lastAutoFillScope) return;
+      clearUnderflowTimer();
+      autoFillCount += 1;
+      lastAutoFillScope = scope;
+      requestEarlierThrottled("viewportFill");
+      return;
+    }
+    requestEarlierThrottled("reader");
+  };
+
+  const loadEarlierManual = () => {
+    if (props.readOnlyNavigation) return;
+    const snap = props.snapshot();
+    if (!snap.history.hasEarlier || snap.history.load !== "idle") return;
+    lastManualRequestScope = historyScopeKey(snap);
+    lastManualRequestAt = Date.now();
+    dispatchOlder("reader");
   };
 
   const retryEarlier = () => {
     if (props.readOnlyNavigation) return;
     const snap = props.snapshot();
     if (!snap.history.hasEarlier || snap.history.load === "loading") return;
-    dispatchOlder();
+    dispatchOlder("reader");
   };
+
+  // Automatically backfill earlier pages when collapsed rows leave the viewport underfilled.
+  effect(() => {
+    const snap = props.snapshot();
+    const isUnderflow = underflowKey() === snap.sessionKeyJson;
+    const hasEarlier = snap.history.hasEarlier;
+    const load = snap.history.load;
+    const pages = snap.history.pages;
+    const detached = snap.history.detached;
+    const hasNewer = snap.history.hasNewer;
+    const rowCount = snap.rows.length;
+    const reqGen = snap.history.requestGeneration;
+    const status = snap.status;
+
+    clearUnderflowTimer();
+    if (
+      props.readOnlyNavigation ||
+      status !== "ready" ||
+      rowCount === 0 ||
+      !hasEarlier ||
+      load !== "idle" ||
+      detached ||
+      hasNewer ||
+      !isUnderflow ||
+      autoFillCount >= MAX_AUTO_VIEWPORT_FILLS
+    ) {
+      return;
+    }
+    const scope = `${snap.sessionKeyJson}:${reqGen}:${pages}:${rowCount}`;
+    if (scope === lastAutoFillScope) return;
+    underflowTimer = setTimeout(() => {
+      underflowTimer = null;
+      const fresh = props.snapshot();
+      const stillUnderflow =
+        viewportHeight > 0 &&
+        contentHeight > 0 &&
+        contentHeight <= viewportHeight + AT_LATEST_TOLERANCE;
+      if (
+        props.readOnlyNavigation ||
+        fresh.status !== "ready" ||
+        fresh.rows.length === 0 ||
+        !fresh.history.hasEarlier ||
+        fresh.history.load !== "idle" ||
+        fresh.history.detached ||
+        fresh.history.hasNewer ||
+        !stillUnderflow ||
+        autoFillCount >= MAX_AUTO_VIEWPORT_FILLS
+      ) {
+        return;
+      }
+      const freshScope = historyScopeKey(fresh);
+      if (freshScope === lastAutoFillScope) return;
+      if (
+        freshScope === lastManualRequestScope &&
+        Date.now() - lastManualRequestAt < MANUAL_LOAD_DEDUP_MS
+      ) {
+        return;
+      }
+      autoFillCount += 1;
+      lastAutoFillScope = freshScope;
+      lastManualRequestScope = freshScope;
+      lastManualRequestAt = Date.now();
+      dispatchOlder("viewportFill");
+    }, UNDERFLOW_FILL_DEBOUNCE_MS);
+  });
 
   const jumpToLatest = () => {
     const snap = props.snapshot();
@@ -263,8 +439,16 @@ export function TranscriptView(props: {
 
   const columnClass = () => "w-full min-w-0 mx-auto px-[16px]";
 
+  const showLoadEarlier = () =>
+    !props.readOnlyNavigation &&
+    history().hasEarlier &&
+    history().load === "idle" &&
+    !history().detached &&
+    !history().stale;
+
   const hasHistoryHeader = () =>
     Boolean(props.headerBanner?.()) ||
+    showLoadEarlier() ||
     history().load !== "idle" ||
     history().detached ||
     history().stale;
@@ -273,6 +457,17 @@ export function TranscriptView(props: {
     <View class={`${columnClass()} items-center py-2 gap-1.5`} style={{ maxWidth: MESSAGE_STYLE.readingMaxWidth }}>
       <If when={Boolean(props.headerBanner?.())}>
         {props.headerBanner?.()}
+      </If>
+      <If when={showLoadEarlier()}>
+        <View class="py-0.5">
+          <Button
+            testID="session-history-load-earlier"
+            size="sm"
+            variant="ghost"
+            label={trSession("session-history-load-earlier", undefined, props.host)}
+            onPress={loadEarlierManual}
+          />
+        </View>
       </If>
       <If when={history().load === "loading"}>
         <View testID="session-history-loading" class="flex-row items-center gap-2 py-1">
@@ -379,10 +574,22 @@ export function TranscriptView(props: {
             each={rows()}
             keyExtractor={(row) => row.id}
             initialScrollAtEnd
+            loadMoreAtStartThreshold={START_LOAD_THRESHOLD}
             header={hasHistoryHeader() ? historyHeader() : undefined}
+            onLayout={(e) => {
+              updateGeometry(contentHeight, e.bounds.size.height);
+            }}
+            onContentSizeChange={(e) => {
+              updateGeometry(e.size.height, viewportHeight);
+            }}
             onLoadMoreAtStart={requestEarlier}
             onWheel={(e) => {
-              if (contentHeight <= viewportHeight + AT_LATEST_TOLERANCE) return;
+              if (contentHeight <= viewportHeight + AT_LATEST_TOLERANCE) {
+                if (e.delta.y < 0) {
+                  requestEarlierThrottled("reader");
+                }
+                return;
+              }
               const now = Date.now();
               userInputUntil = now + USER_INPUT_GRACE_MS;
               if (e.delta.y < 0) {
@@ -390,6 +597,13 @@ export function TranscriptView(props: {
                 if (atLatest()) {
                   setAtLatest(false);
                   syncFollow(false);
+                }
+                const startThreshold = Math.max(
+                  viewportHeight * START_LOAD_THRESHOLD,
+                  MANUAL_SCROLL_START_THRESHOLD_MIN,
+                );
+                if (scrollOffsetY <= startThreshold) {
+                  requestEarlierThrottled("reader");
                 }
               }
             }}
@@ -413,11 +627,9 @@ export function TranscriptView(props: {
             onScroll={(e) => {
               const prevOffsetY = scrollOffsetY;
               scrollOffsetY = e.offset.y;
-              contentHeight = e.contentSize.height;
-              viewportHeight = e.size.height;
+              updateGeometry(e.contentSize.height, e.size.height);
 
               const scrollable = e.contentSize.height > e.size.height + AT_LATEST_TOLERANCE;
-              overflowKey.set(scrollable ? sessionKey() : null);
               const clampedOffsetY = Math.max(0, e.offset.y);
               const remaining = scrollable
                 ? Math.max(0, e.contentSize.height - (clampedOffsetY + e.size.height))
@@ -441,6 +653,19 @@ export function TranscriptView(props: {
               if (nowAtLatest !== atLatest()) {
                 setAtLatest(nowAtLatest);
                 syncFollow(nowAtLatest);
+              }
+
+              const startThreshold = Math.max(
+                e.size.height * START_LOAD_THRESHOLD,
+                MANUAL_SCROLL_START_THRESHOLD_MIN,
+              );
+              if (
+                scrollable &&
+                e.offset.y < prevOffsetY - 1 &&
+                !nowAtLatest &&
+                clampedOffsetY <= startThreshold
+              ) {
+                requestEarlierThrottled("reader");
               }
             }}
           >

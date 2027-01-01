@@ -12,12 +12,24 @@ const splitPanes = signal(false);
 
 const lastNavAction = signal("none");
 const lastLocalAction = signal("none");
+const lastHistoryAction = signal("none");
+const historyRequestCount = signal(0);
 const mock = createMockSessions();
 const baseDispatch = mock.adapter.dispatch;
 mock.adapter.dispatch = (raw) => {
-  const cmd = JSON.parse(raw) as { type?: string; action?: string; clientMessageId?: string };
+  const cmd = JSON.parse(raw) as {
+    type?: string;
+    action?: string;
+    direction?: string;
+    trigger?: string;
+    clientMessageId?: string;
+  };
   if (cmd.type === "navigateMessages" && cmd.action) {
     lastNavAction.set(`nav:${cmd.action}`);
+  }
+  if (cmd.type === "requestHistory") {
+    lastHistoryAction.set(`${cmd.direction ?? "older"}:${cmd.trigger ?? "reader"}`);
+    historyRequestCount.update((n) => n + 1);
   }
   if (
     (cmd.type === "retryLocalMessage" ||
@@ -785,6 +797,154 @@ function setDetached(detached: boolean) {
   });
 }
 
+function setShortIdle() {
+  lastHistoryAction.set("none");
+  historyRequestCount.set(0);
+  const rows = Array.from({ length: 2 }, (_, idx) => ({
+    id: `short:${idx + 1}`,
+    presentation: (idx % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+    activityVisual: "other" as const,
+    activityState: null,
+    alertTone: null,
+    group: false,
+    disclosure: false,
+    expandable: false,
+    error: false,
+    repeatCount: 1,
+    title: "",
+    summary: "",
+    status: "",
+    activityStatus: "",
+    accessibilityLabel: "",
+    sentAtText: "14:00",
+    workStartedAtMs: null,
+    workFooter: false,
+    executionDurationText: null,
+    turnBreakAfter: false,
+    replyCopyText: null,
+    replyTimestamp: null,
+    sections: [
+      {
+        key: `short:${idx + 1}:none:0:0`,
+        presentation: "body" as const,
+        streaming: false,
+        label: "",
+        text: `Short message #${idx + 1}`,
+        kind: "plain" as const,
+        codeLanguage: null,
+        formatted: null,
+        hasImage: false,
+        imageLabel: null,
+        imageMime: null,
+        file: null,
+      },
+    ],
+    children: [],
+  }));
+  mock.setSession({
+    status: "ready",
+    statusMessage: null,
+    sessionKeyJson: TEST_SESSION_KEY,
+    title: "TSX Transcript Test",
+    runtimeState: "idle",
+    agentMarkKey: "claude-code",
+    readingNamespace: 1,
+    incarnation: 1,
+    publication: 10,
+    vcs: { branch: "main", worktree: null, linkedWorktree: false },
+    history: {
+      load: "idle",
+      errorCode: null,
+      stale: false,
+      hasEarlier: true,
+      hasNewer: false,
+      detached: false,
+      pages: 1,
+      requestGeneration: 10,
+    },
+    navigation: {
+      canJumpLatest: false,
+      following: true,
+    },
+    composer: null,
+    rows,
+  });
+}
+
+function setMediumIdle() {
+  lastHistoryAction.set("none");
+  historyRequestCount.set(0);
+  const rows = Array.from({ length: 16 }, (_, idx) => ({
+    id: `medium:${idx + 1}`,
+    presentation: (idx % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+    activityVisual: "other" as const,
+    activityState: null,
+    alertTone: null,
+    group: false,
+    disclosure: false,
+    expandable: false,
+    error: false,
+    repeatCount: 1,
+    title: "",
+    summary: "",
+    status: "",
+    activityStatus: "",
+    accessibilityLabel: "",
+    sentAtText: "14:01",
+    workStartedAtMs: null,
+    workFooter: false,
+    executionDurationText: null,
+    turnBreakAfter: false,
+    replyCopyText: null,
+    replyTimestamp: null,
+    sections: [
+      {
+        key: `medium:${idx + 1}:none:0:0`,
+        presentation: "body" as const,
+        streaming: false,
+        label: "",
+        text: `Medium transcript row #${idx + 1}\nSecond line to fill roughly 1.5 viewports.`,
+        kind: "plain" as const,
+        codeLanguage: null,
+        formatted: null,
+        hasImage: false,
+        imageLabel: null,
+        imageMime: null,
+        file: null,
+      },
+    ],
+    children: [],
+  }));
+  mock.setSession({
+    status: "ready",
+    statusMessage: null,
+    sessionKeyJson: TEST_SESSION_KEY,
+    title: "TSX Transcript Test",
+    runtimeState: "idle",
+    agentMarkKey: "claude-code",
+    readingNamespace: 1,
+    incarnation: 1,
+    publication: 11,
+    vcs: { branch: "main", worktree: null, linkedWorktree: false },
+    history: {
+      load: "idle",
+      errorCode: null,
+      stale: false,
+      hasEarlier: true,
+      hasNewer: false,
+      detached: false,
+      pages: 1,
+      requestGeneration: 11,
+    },
+    navigation: {
+      canJumpLatest: false,
+      following: true,
+    },
+    composer: null,
+    rows,
+  });
+}
+
 function TranscriptFixture() {
   const snapshot = useSessionSnapshot(() => TEST_SESSION_KEY);
   return (
@@ -792,8 +952,16 @@ function TranscriptFixture() {
       <View class="flex-row items-center gap-2 px-2 py-1 border-b border-border/30">
         <Text testID="transcript-last-nav">{lastNavAction()}</Text>
         <Text testID="transcript-last-local-action">{lastLocalAction()}</Text>
+        <Text testID="transcript-last-history">{lastHistoryAction()}</Text>
+        <Text testID="transcript-history-count">{`historyCount:${historyRequestCount()}`}</Text>
         <BaseButton testID="transcript-add-overflow" onPress={addOverflowRows}>
           <Text>Overflow</Text>
+        </BaseButton>
+        <BaseButton testID="transcript-short-idle" onPress={setShortIdle}>
+          <Text>ShortIdle</Text>
+        </BaseButton>
+        <BaseButton testID="transcript-medium-idle" onPress={setMediumIdle}>
+          <Text>MediumIdle</Text>
         </BaseButton>
         <BaseButton testID="transcript-toggle-detach" onPress={() => setDetached(true)}>
           <Text>Detach</Text>

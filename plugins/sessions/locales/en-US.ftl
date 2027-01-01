@@ -189,6 +189,7 @@ session-user-message-expand = Show more
 session-user-message-collapse = Show less
 session-history-loading = Loading earlier messages…
 session-history-failed = Could not load earlier messages. Retry
+session-history-load-earlier = Load earlier messages
 workspace-draft-thinking = Thinking
 workspace-draft-agent = Agent
 workspace-draft-model = Model

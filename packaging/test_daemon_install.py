@@ -69,12 +69,13 @@ def fixture_archive(identity, target):
         for name in configs:
             shutil.copy2(TEMPLATES / name, root / "config" / name)
         build = {
-            "version": VERSION,
+            "version": identity,
             "target": TARGETS[target],
             "commit": "58c9572deba62fd5972363f8edc05f0ee7ba19c6",
             "lock_sha256": "0" * 64,
             "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
             "supervisor_sha256": hashlib.sha256(supervisor.read_bytes()).hexdigest(),
+            "public_keys": ["fixturePublicKeyBase64=="],
             "rustc": "rustc fixture",
         }
         (root / "build.json").write_text(json.dumps(build, indent=2) + "\n")
@@ -335,9 +336,14 @@ class DaemonInstallerTests(unittest.TestCase):
         result = self.run_installer("--channel", "nightly", "--no-service")
         self.assertEqual(result.returncode, 0, result.stderr)
         binary = self.home / ".local/bin/morino-daemon"
+        meta = self.home / ".local/bin/morino-daemon.build.json"
         self.assertTrue(binary.is_file())
         self.assertTrue(os.access(binary, os.X_OK))
         self.assertIn(f"fixture {NIGHTLY_IDENTITY} linux-amd64", binary.read_text())
+        self.assertEqual(meta.stat().st_mode & 0o777, 0o644)
+        meta_json = json.loads(meta.read_text())
+        self.assertEqual(meta_json["version"], NIGHTLY_IDENTITY)
+        self.assertEqual(meta_json["public_keys"], ["fixturePublicKeyBase64=="])
         self.assertFalse((self.home / ".config").exists())
         self.assertFalse((self.home / ".morino-standalone").exists())
         self.assertIn("service not configured", result.stdout)
@@ -345,6 +351,7 @@ class DaemonInstallerTests(unittest.TestCase):
         result = self.run_installer("--version", "0.1.0", "--no-service")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"fixture {STABLE_IDENTITY} linux-amd64", binary.read_text())
+        self.assertEqual(json.loads(meta.read_text())["version"], STABLE_IDENTITY)
 
     @unittest.skipUnless(shutil.which("wget"), "wget is not installed")
     def test_wget_downloader_installs_binary(self):
@@ -355,7 +362,10 @@ class DaemonInstallerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         binary = self.home / ".local/bin/morino-daemon"
+        meta = self.home / ".local/bin/morino-daemon.build.json"
         self.assertIn(f"fixture {STABLE_IDENTITY} linux-amd64", binary.read_text())
+        self.assertEqual(meta.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(json.loads(meta.read_text())["version"], STABLE_IDENTITY)
 
     def test_systemd_install_preserves_existing_env(self):
         env_path = self.home / ".config/morino-daemon/daemon.env"
@@ -366,7 +376,11 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
         binary = self.home / ".local/bin/morino-daemon"
+        meta = self.home / ".local/bin/morino-daemon.build.json"
         self.assertIn(f"fixture {NIGHTLY_IDENTITY} linux-amd64", binary.read_text())
+        self.assertEqual(meta.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(json.loads(meta.read_text())["version"], NIGHTLY_IDENTITY)
+        self.assertEqual(json.loads(meta.read_text())["public_keys"], ["fixturePublicKeyBase64=="])
         unit = self.home / ".config/systemd/user/morino-daemon.service"
         self.assertEqual(unit.stat().st_mode & 0o777, 0o644)
         self.assertIn(
@@ -507,9 +521,11 @@ class DaemonInstallerTests(unittest.TestCase):
         result = self.run_installer("--channel", "nightly")
         self.assertEqual(result.returncode, 0, result.stderr)
         binary = self.home / ".local/bin/morino-daemon"
+        meta = self.home / ".local/bin/morino-daemon.build.json"
         unit = self.home / ".config/systemd/user/morino-daemon.service"
         env_file = self.home / ".config/morino-daemon/daemon.env"
         previous_binary = binary.read_text()
+        previous_meta = meta.read_text()
         unit.write_text(unit.read_text() + "# previous unit\n")
         env_file.write_text("# previous env\n")
 
@@ -519,6 +535,8 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("previous installation restored", result.stderr)
         self.assertEqual(binary.read_text(), previous_binary)
+        self.assertEqual(meta.read_text(), previous_meta)
+        self.assertEqual(meta.stat().st_mode & 0o777, 0o644)
         self.assertIn("# previous unit", unit.read_text())
         self.assertEqual(env_file.read_text(), "# previous env\n")
         self.assertGreaterEqual(
@@ -534,6 +552,7 @@ class DaemonInstallerTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((fresh_home / ".local/bin/morino-daemon").exists())
+        self.assertFalse((fresh_home / ".local/bin/morino-daemon.build.json").exists())
         self.assertFalse((fresh_home / ".config/systemd/user/morino-daemon.service").exists())
         self.assertFalse((fresh_home / ".config/morino-daemon/daemon.env").exists())
         self.assertIn(
@@ -545,6 +564,7 @@ class DaemonInstallerTests(unittest.TestCase):
         result = self.run_installer("--channel", "nightly")
         self.assertEqual(result.returncode, 0, result.stderr)
         binary = self.home / ".local/bin/morino-daemon"
+        meta = self.home / ".local/bin/morino-daemon.build.json"
         unit = self.home / ".config/systemd/user/morino-daemon.service"
         env_file = self.home / ".config/morino-daemon/daemon.env"
         data_file = self.home / ".morino-standalone/data/state"
@@ -554,6 +574,7 @@ class DaemonInstallerTests(unittest.TestCase):
         result = self.run_installer("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(binary.exists())
+        self.assertFalse(meta.exists())
         self.assertFalse(unit.exists())
         self.assertTrue(data_file.exists())
         self.assertTrue(env_file.exists())
@@ -635,7 +656,10 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertNotIn("systemctl --user stop morino-daemon.service", calls)
         self.assertIn("hot-reloaded via morino-supervisor", result.stdout)
         binary = self.home / ".local/bin/morino-daemon"
+        meta = self.home / ".local/bin/morino-daemon.build.json"
         self.assertIn(f"fixture {STABLE_IDENTITY} linux-amd64", binary.read_text())
+        self.assertEqual(meta.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(json.loads(meta.read_text())["version"], STABLE_IDENTITY)
 
     def test_hot_upgrade_rollback_restores_daemon_without_stopping_service(self):
         runtime_dir = self.tmp / "run"
@@ -647,7 +671,9 @@ class DaemonInstallerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         binary = self.home / ".local/bin/morino-daemon"
+        meta = self.home / ".local/bin/morino-daemon.build.json"
         previous_binary = binary.read_text()
+        previous_meta = meta.read_text()
         sup_dir.mkdir(parents=True, exist_ok=True)
         import socket
 
@@ -668,6 +694,8 @@ class DaemonInstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("previous installation restored", result.stderr)
         self.assertEqual(binary.read_text(), previous_binary)
+        self.assertEqual(meta.read_text(), previous_meta)
+        self.assertEqual(meta.stat().st_mode & 0o777, 0o644)
         calls = self.service_calls()
         self.assertEqual(
             calls.count(f"morino-supervisor reload --state-dir {sup_dir}"),

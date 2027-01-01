@@ -6,6 +6,7 @@ RUN apt-get update \
     && install -d -o 1000 -g 1000 -m 0700 /var/lib/morino /run/morino /workspaces
 
 COPY --chmod=0755 morino-daemon /usr/local/bin/morino-daemon
+COPY --chmod=0644 morino-daemon.build.json /usr/local/bin/morino-daemon.build.json
 COPY licenses/ /usr/local/share/morino/licenses/
 
 ENV HOME=/var/lib/morino \

@@ -315,7 +315,13 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         backend_id: state.info().backend_id.clone(),
         epoch: state.info().epoch,
         hostname: metadata::hostname(),
-        app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        app_version: Some(
+            state
+                .updater
+                .as_ref()
+                .map(|u| u.current_version().to_owned())
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
+        ),
     };
     let (stop, _) = watch::channel(false);
     let context = Connections {

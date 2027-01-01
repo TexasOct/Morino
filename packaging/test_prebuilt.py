@@ -365,6 +365,85 @@ class PrebuiltAssemblyTests(unittest.TestCase):
             self.assertTrue(build_json["assembled_from_prebuilt"])
             self.assertEqual(build_json["commit"], "a" * 40)
 
+    def test_package_daemon_injects_ota_metadata_without_renaming_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = root / "cargo-out"
+            fake_bin.mkdir()
+            client_src = fake_bin / "morino"
+            daemon_src = fake_bin / "morino-daemon"
+            sup_src = fake_bin / "morino-supervisor"
+            for path in (client_src, daemon_src, sup_src):
+                path.write_bytes(path.name.encode())
+                path.chmod(0o755)
+            prebuilt_dir = root / "prebuilt-linux"
+            build_calls: list[tuple] = []
+            daemon_calls: list[tuple] = []
+
+            def fake_collect_notices(stage: Path, native=None, *, target=None):
+                notices = stage / "licenses"
+                notices.mkdir(parents=True, exist_ok=True)
+                (notices / "README.txt").write_text("ok", encoding="utf-8")
+
+            with (
+                patch.object(distribute.platform, "system", return_value="Linux"),
+                patch.object(distribute.platform, "machine", return_value="x86_64"),
+                patch.object(distribute, "build_binaries", return_value=(client_src, daemon_src, sup_src)),
+                patch.object(distribute, "collect_notices", side_effect=fake_collect_notices),
+                patch.object(distribute, "run", side_effect=_make_fake_run(build_calls)),
+            ):
+                distribute.build_prebuilt(prebuilt_dir)
+
+            nightly_out = root / "standalone-nightly"
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        **prebuilt.clean_build_env(),
+                        "MORINO_OTA_NIGHTLY_IDENTITY": "0.1.0-nightly.202701010101",
+                        "MORINO_OTA_PUBLIC_KEYS": " key1 , key2,key1 , ",
+                    },
+                    clear=True,
+                ),
+                patch.object(package_daemon.platform, "system", return_value="Linux"),
+                patch.object(package_daemon.platform, "machine", return_value="x86_64"),
+                patch.object(package_daemon.subprocess, "run"),
+                patch.object(package_daemon, "run", side_effect=_make_fake_run(daemon_calls)),
+            ):
+                package_daemon.build(nightly_out, "linux-amd64", prebuilt_dir=prebuilt_dir)
+
+            expected_tar = nightly_out / f"host/morino-daemon-{package_daemon.VERSION}-linux-amd64.tar.gz"
+            self.assertTrue(expected_tar.is_file())
+            with tarfile.open(expected_tar, "r:gz") as tar:
+                member = next(m for m in tar.getmembers() if m.name.endswith("/build.json"))
+                build_json = json.loads(tar.extractfile(member).read())
+            self.assertEqual(build_json["version"], "0.1.0-nightly.202701010101")
+            self.assertEqual(build_json["public_keys"], ["key1", "key2"])
+            image_meta = json.loads((nightly_out / "image/morino-daemon.build.json").read_text())
+            self.assertEqual(image_meta, build_json)
+
+            plain_out = root / "standalone-plain"
+            with (
+                patch.dict(os.environ, prebuilt.clean_build_env(), clear=True),
+                patch.object(package_daemon.platform, "system", return_value="Linux"),
+                patch.object(package_daemon.platform, "machine", return_value="x86_64"),
+                patch.object(package_daemon.subprocess, "run"),
+                patch.object(package_daemon, "run", side_effect=_make_fake_run(daemon_calls)),
+            ):
+                package_daemon.build(plain_out, "linux-amd64", prebuilt_dir=prebuilt_dir)
+
+            plain_tar = plain_out / f"host/morino-daemon-{package_daemon.VERSION}-linux-amd64.tar.gz"
+            self.assertTrue(plain_tar.is_file())
+            with tarfile.open(plain_tar, "r:gz") as tar:
+                member = next(m for m in tar.getmembers() if m.name.endswith("/build.json"))
+                plain_meta = json.loads(tar.extractfile(member).read())
+            self.assertEqual(plain_meta["version"], package_daemon.VERSION)
+            self.assertNotIn("public_keys", plain_meta)
+            self.assertEqual(
+                json.loads((plain_out / "image/morino-daemon.build.json").read_text()),
+                plain_meta,
+            )
+
     def test_verify_macos_ota_identity_rejects_app_json_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = _make_fake_macos_app(Path(tmp), bundle_id="app.morino.ui")

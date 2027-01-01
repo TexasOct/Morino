@@ -504,7 +504,7 @@ export function HostDetails(props: {
             {t("navigator-host-update-channel")}
           </Text>
           <SegmentedControl
-            class={isCompactLayout() ? "w-[176px]" : "w-[164px]"}
+            class={isCompactLayout() ? "w-[204px]" : "w-[196px]"}
             items={[
               {
                 value: "stable",

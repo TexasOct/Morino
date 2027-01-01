@@ -34,12 +34,14 @@ ENV_PATH=
 SOCKET_PATH=
 BIN=
 SUPERVISOR_BIN=
+BUILD_META_PATH=
 SUPERVISOR_DIR=
 tmp=
 KEEP_TMP=0
 TRANSACTION=0
 HAD_BIN=0
 HAD_SUPERVISOR=0
+HAD_BUILD_META=0
 HAD_SERVICE=0
 CREATED_ENV=0
 HOT_UPGRADE=0
@@ -66,6 +68,9 @@ cleanup() {
     fi
     if [ -n "$SUPERVISOR_BIN" ]; then
         rm -f "$SUPERVISOR_BIN.new.$$" "$SUPERVISOR_BIN.rollback.$$" 2>/dev/null || true
+    fi
+    if [ -n "$BUILD_META_PATH" ]; then
+        rm -f "$BUILD_META_PATH.new.$$" "$BUILD_META_PATH.rollback.$$" 2>/dev/null || true
     fi
     if [ -n "$SERVICE_PATH" ]; then
         rm -f "$SERVICE_PATH.new.$$" "$SERVICE_PATH.rollback.$$" 2>/dev/null || true
@@ -304,6 +309,7 @@ detect_platform() {
 set_layout() {
     BIN="$HOME/.local/bin/morino-daemon"
     SUPERVISOR_BIN="$HOME/.local/bin/morino-supervisor"
+    BUILD_META_PATH="$HOME/.local/bin/morino-daemon.build.json"
     if [ "$ACTION" = uninstall ]; then
         case "$OS" in
             Linux)
@@ -489,6 +495,17 @@ rollback_cold() {
         else
             rm -f "$SUPERVISOR_BIN" || failed=1
         fi
+        if [ "$HAD_BUILD_META" -eq 1 ]; then
+            if cp -p "$tmp/backup/morino-daemon.build.json" "$BUILD_META_PATH.rollback.$$" &&
+                chmod 644 "$BUILD_META_PATH.rollback.$$" &&
+                mv -f "$BUILD_META_PATH.rollback.$$" "$BUILD_META_PATH"; then
+                :
+            else
+                failed=1
+            fi
+        else
+            rm -f "$BUILD_META_PATH" || failed=1
+        fi
         if [ "$HAD_SERVICE" -eq 1 ]; then
             if cp -p "$tmp/backup/morino-daemon.service" "$SERVICE_PATH.rollback.$$" &&
                 mv -f "$SERVICE_PATH.rollback.$$" "$SERVICE_PATH"; then
@@ -532,6 +549,17 @@ rollback_cold() {
         else
             rm -f "$SUPERVISOR_BIN" || failed=1
         fi
+        if [ "$HAD_BUILD_META" -eq 1 ]; then
+            if cp -p "$tmp/backup/morino-daemon.build.json" "$BUILD_META_PATH.rollback.$$" &&
+                chmod 644 "$BUILD_META_PATH.rollback.$$" &&
+                mv -f "$BUILD_META_PATH.rollback.$$" "$BUILD_META_PATH"; then
+                :
+            else
+                failed=1
+            fi
+        else
+            rm -f "$BUILD_META_PATH" || failed=1
+        fi
         if [ "$HAD_SERVICE" -eq 1 ]; then
             if cp -p "$tmp/backup/app.morino.daemon.plist" \
                 "$SERVICE_PATH.rollback.$$" &&
@@ -569,6 +597,17 @@ rollback() {
             else
                 failed=1
             fi
+        fi
+        if [ "$HAD_BUILD_META" -eq 1 ]; then
+            if cp -p "$tmp/backup/morino-daemon.build.json" "$BUILD_META_PATH.rollback.$$" &&
+                chmod 644 "$BUILD_META_PATH.rollback.$$" &&
+                mv -f "$BUILD_META_PATH.rollback.$$" "$BUILD_META_PATH"; then
+                :
+            else
+                failed=1
+            fi
+        else
+            rm -f "$BUILD_META_PATH" || failed=1
         fi
         if [ "$failed" -eq 0 ] && "$SUPERVISOR_BIN" reload --state-dir "$SUPERVISOR_DIR" >/dev/null 2>&1; then
             TRANSACTION=0
@@ -687,6 +726,7 @@ install_daemon() {
     mkdir -p "$HOME/.local/bin"
     [ ! -d "$BIN" ] || die "$BIN is a directory"
     [ ! -d "$SUPERVISOR_BIN" ] || die "$SUPERVISOR_BIN is a directory"
+    [ ! -d "$BUILD_META_PATH" ] || die "$BUILD_META_PATH is a directory"
 
     if [ "$SERVICE_MANAGER" = none ]; then
         cp "$binaries" "$BIN.new.$$"
@@ -695,6 +735,9 @@ install_daemon() {
         cp "$supervisor_bin" "$SUPERVISOR_BIN.new.$$"
         chmod 755 "$SUPERVISOR_BIN.new.$$"
         mv -f "$SUPERVISOR_BIN.new.$$" "$SUPERVISOR_BIN"
+        cp "$root/build.json" "$BUILD_META_PATH.new.$$"
+        chmod 644 "$BUILD_META_PATH.new.$$"
+        mv -f "$BUILD_META_PATH.new.$$" "$BUILD_META_PATH"
         info "installed morino-daemon $TAG ($TARGET) to $BIN"
         info "installed morino-supervisor $TAG ($TARGET) to $SUPERVISOR_BIN"
         info "service not configured (--no-service)"
@@ -709,6 +752,10 @@ install_daemon() {
     if [ -e "$SUPERVISOR_BIN" ] || [ -L "$SUPERVISOR_BIN" ]; then
         cp -p "$SUPERVISOR_BIN" "$tmp/backup/morino-supervisor"
         HAD_SUPERVISOR=1
+    fi
+    if [ -e "$BUILD_META_PATH" ] || [ -L "$BUILD_META_PATH" ]; then
+        cp -p "$BUILD_META_PATH" "$tmp/backup/morino-daemon.build.json"
+        HAD_BUILD_META=1
     fi
     if [ -e "$SERVICE_PATH" ] || [ -L "$SERVICE_PATH" ]; then
         [ ! -d "$SERVICE_PATH" ] || die "$SERVICE_PATH is a directory"
@@ -784,7 +831,10 @@ install_daemon() {
         mv -f "$BIN.new.$$" "$BIN" &&
         cp "$supervisor_bin" "$SUPERVISOR_BIN.new.$$" &&
         chmod 755 "$SUPERVISOR_BIN.new.$$" &&
-        mv -f "$SUPERVISOR_BIN.new.$$" "$SUPERVISOR_BIN"
+        mv -f "$SUPERVISOR_BIN.new.$$" "$SUPERVISOR_BIN" &&
+        cp "$root/build.json" "$BUILD_META_PATH.new.$$" &&
+        chmod 644 "$BUILD_META_PATH.new.$$" &&
+        mv -f "$BUILD_META_PATH.new.$$" "$BUILD_META_PATH"
     }; then
         rollback || true
         die "could not install the daemon binaries"
@@ -906,7 +956,7 @@ uninstall_daemon() {
     if [ -n "$SERVICE_PATH" ]; then
         rm -f "$SERVICE_PATH"
     fi
-    rm -f "$BIN" "$SUPERVISOR_BIN"
+    rm -f "$BIN" "$SUPERVISOR_BIN" "$BUILD_META_PATH"
     info "removed standalone daemon service and binaries"
     if [ "$PURGE" -eq 1 ]; then
         rm -rf "$HOME/.morino-standalone" "$HOME/.config/morino-daemon"

@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -111,9 +112,26 @@ def build_prebuilt(output, expected):
     )
 
 
+def _parse_public_keys(raw):
+    keys = []
+    seen = set()
+    for part in raw.split(","):
+        key = part.strip()
+        if key and key not in seen:
+            seen.add(key)
+            keys.append(key)
+    return keys
+
+
+def _resolve_updater_version():
+    return os.environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or VERSION
+
+
 def build(output, expected, *, prebuilt_dir=None):
     target, triple, kind, cpu = _resolve_native(expected)
     output.mkdir(parents=True, exist_ok=False)
+    updater_version = _resolve_updater_version()
+    public_keys = _parse_public_keys(os.environ.get("MORINO_OTA_PUBLIC_KEYS", ""))
     if prebuilt_dir is not None:
         manifest = prebuilt.load_and_verify_manifest(
             Path(prebuilt_dir),
@@ -126,7 +144,7 @@ def build(output, expected, *, prebuilt_dir=None):
         _verify_executables(target, kind, cpu, binary, supervisor)
         licenses_src = resolved["licenses"]
         build_meta = {
-            "version": VERSION,
+            "version": updater_version,
             "target": triple,
             "commit": manifest["source_commit"],
             "lock_sha256": manifest["cargo_lock_sha256"],
@@ -138,12 +156,14 @@ def build(output, expected, *, prebuilt_dir=None):
         binary, supervisor = _compile_daemon_binaries(target, kind, cpu)
         licenses_src = None
         build_meta = {
-            "version": VERSION,
+            "version": updater_version,
             "target": triple,
             "commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
             "lock_sha256": digest(ROOT / "Cargo.lock"),
             "rustc": run("rustc", "--version", cwd=ROOT),
         }
+    if public_keys:
+        build_meta["public_keys"] = public_keys
 
     linux = target.startswith("linux-")
     name = f"morino-daemon-{VERSION}-{target}"
@@ -176,6 +196,7 @@ def build(output, expected, *, prebuilt_dir=None):
         context.mkdir()
         shutil.copy2(TEMPLATES / "Dockerfile", context / "Dockerfile")
         shutil.copy2(binary, context / binary.name)
+        shutil.copy2(stage / "build.json", context / "morino-daemon.build.json")
         shutil.copytree(stage / "licenses", context / "licenses")
         (output / "image-tag").write_text(f"morino-daemon:{VERSION}-{target}\n")
         (output / "binary-sha256").write_text(f"{digest(binary)}\n")

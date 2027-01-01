@@ -260,6 +260,17 @@ class ReleaseGates(unittest.TestCase):
         linux_text = "\n".join(jobs["linux"])
         self.assertIn("packaging/distribute.py --build-prebuilt target/prebuilt/linux-x64", linux_text)
         self.assertIn("--prebuilt-dir \"target/prebuilt/${{ matrix.prebuilt_target }}\"", linux_text)
+        phase3_step = linux_text.split("Phase 3: Assemble standalone daemon archive", 1)[1].split(
+            "Phase 3: Smoke test unpacked host archive", 1
+        )[0]
+        self.assertIn(
+            "MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}",
+            phase3_step,
+        )
+        self.assertIn(
+            "MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}",
+            phase3_step,
+        )
 
         for workflow_path in sorted(Path(__file__).parent.glob("*.yml")):
             text = workflow_path.read_text(encoding="utf-8")

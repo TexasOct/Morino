@@ -263,6 +263,9 @@ jobs:
 
       # Phase 3: Assemble Standalone Daemon (Zero Compilation, Host + Container)
       - name: 'Phase 3: Assemble standalone daemon archive'
+        env:
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+          MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
         run: python3 -B packaging/package_daemon.py --target "${{ matrix.daemon_target }}" --prebuilt-dir "target/prebuilt/${{ matrix.prebuilt_target }}" --output-dir target/standalone
       - name: 'Phase 3: Smoke test unpacked host archive'
         run: |

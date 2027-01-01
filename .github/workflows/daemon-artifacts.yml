@@ -159,6 +159,10 @@ jobs:
         with:
           scope: dist-macos-arm64-nsh
           save: 'false'
+          r2-bucket: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          r2-endpoint: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
+          r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Build native host archive
         run: python3 -B packaging/package_daemon.py --target "$TARGET" --output-dir "$OUT"
       - name: Smoke test unpacked host archive

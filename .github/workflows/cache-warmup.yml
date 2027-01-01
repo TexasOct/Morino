@@ -67,6 +67,10 @@ jobs:
         with:
           scope: dist-macos-arm64-nsh
           save: 'true'
+          r2-bucket: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          r2-endpoint: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
+          r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Warmup helper tests
         if: steps.cache.outputs.cache-hit != 'true'
         run: python3 -B -m unittest discover -s .github/workflows -p 'test_*.py' -v
@@ -90,12 +94,16 @@ jobs:
       - name: Prune NSH and Cargo caches
         if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
-      - name: Save NSH and Cargo cache
-        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: ${{ steps.cache.outputs.cache-key }}
-          path: ${{ steps.cache.outputs.cache-paths }}
+      - name: Save NSH and Cargo cache to R2
+        if: steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
+        env:
+          R2_BUCKET: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          R2_ENDPOINT: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY }}
+          CACHE_KEY: ${{ steps.cache.outputs.cache-key }}
+          CACHE_PATHS: ${{ steps.cache.outputs.cache-paths }}
+        run: bash .github/actions/rust-dist-cache/r2.sh save
 
   linux-x64:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-x64'
@@ -177,6 +185,10 @@ jobs:
         with:
           scope: dist-android-arm64-nsh
           save: 'true'
+          r2-bucket: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          r2-endpoint: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
+          r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Set up JDK 21
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -207,12 +219,16 @@ jobs:
       - name: Prune NSH and Cargo caches
         if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
-      - name: Save NSH and Cargo cache
-        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: ${{ steps.cache.outputs.cache-key }}
-          path: ${{ steps.cache.outputs.cache-paths }}
+      - name: Save NSH and Cargo cache to R2
+        if: steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
+        env:
+          R2_BUCKET: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          R2_ENDPOINT: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY }}
+          CACHE_KEY: ${{ steps.cache.outputs.cache-key }}
+          CACHE_PATHS: ${{ steps.cache.outputs.cache-paths }}
+        run: bash .github/actions/rust-dist-cache/r2.sh save
 
   ios-arm64:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios-arm64'
@@ -235,6 +251,10 @@ jobs:
         with:
           scope: dist-ios-arm64-nsh
           save: 'true'
+          r2-bucket: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          r2-endpoint: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
+          r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Install nsh CLI
         if: steps.cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-nsh
@@ -252,12 +272,16 @@ jobs:
       - name: Prune NSH and Cargo caches
         if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
-      - name: Save NSH and Cargo cache
-        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: ${{ steps.cache.outputs.cache-key }}
-          path: ${{ steps.cache.outputs.cache-paths }}
+      - name: Save NSH and Cargo cache to R2
+        if: steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
+        env:
+          R2_BUCKET: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          R2_ENDPOINT: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY }}
+          CACHE_KEY: ${{ steps.cache.outputs.cache-key }}
+          CACHE_PATHS: ${{ steps.cache.outputs.cache-paths }}
+        run: bash .github/actions/rust-dist-cache/r2.sh save
 
   cleanup:
     needs: [macos-arm64, linux-x64, linux-arm64-daemon, android-arm64, ios-arm64]

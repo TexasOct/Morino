@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -18,6 +21,43 @@ assert SPEC is not None and SPEC.loader is not None
 nsh_cache = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = nsh_cache
 SPEC.loader.exec_module(nsh_cache)
+
+
+@unittest.skipUnless(shutil.which("zstd") and shutil.which("bash"), "needs zstd and bash")
+class R2CacheTests(unittest.TestCase):
+    def test_snapshot_round_trip_and_branch_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            aws = root / "aws"
+            aws.write_text("""#!/bin/bash
+set -eu
+case "$3" in
+  s3) cp "$5" "$HOME/snapshot"; echo "${8#cachekey=}" > "$HOME/key" ;;
+  s3api) cp "$HOME/snapshot" "${!#}"; cat "$HOME/key" ;;
+  *) exit 1 ;;
+esac
+""")
+            aws.chmod(0o700)
+            output = root / "output"
+            source = root / "work" / "target" / "deps" / "lib"
+            source.parent.mkdir(parents=True)
+            source.write_text("cached")
+            env = dict(os.environ, HOME=tmp, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output),
+                       PATH=tmp + os.pathsep + os.environ["PATH"], R2_BUCKET="test",
+                       R2_ENDPOINT="https://example.invalid", CACHE_KEY="test-12345678",
+                       CACHE_PATHS=str(source.parent), GITHUB_REF="refs/heads/test")
+            cmd = ["bash", str(SCRIPT_PATH.with_name("r2.sh"))]
+            self.assertNotEqual(subprocess.run(cmd + ["save"], env=env).returncode, 0)
+            env["GITHUB_REF"] = "refs/heads/main"
+            subprocess.run(cmd + ["save"], env=env, check=True)
+            for key, exact in [("test-12345678", True), ("test-87654321", False)]:
+                source.unlink()
+                output.write_text("")
+                env["CACHE_KEY"] = key
+                subprocess.run(cmd + ["restore"], env=env, check=True)
+                self.assertEqual(source.read_text(), "cached")
+                self.assertIn("matched=test-12345678", output.read_text())
+                self.assertEqual("hit=true" in output.read_text(), exact)
 
 
 def _write(path: Path, content: str) -> Path:

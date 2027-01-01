@@ -113,6 +113,10 @@ jobs:
         with:
           scope: dist-macos-arm64-nsh
           save: 'false'
+          r2-bucket: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          r2-endpoint: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
+          r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -169,6 +173,10 @@ jobs:
         with:
           scope: dist-android-arm64-nsh
           save: 'false'
+          r2-bucket: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          r2-endpoint: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
+          r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Install Android NDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -210,6 +218,10 @@ jobs:
         with:
           scope: dist-ios-arm64-nsh
           save: 'false'
+          r2-bucket: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          r2-endpoint: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
+          r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Install nsh CLI
         uses: ./.github/actions/setup-nsh
       - name: Packaging tests

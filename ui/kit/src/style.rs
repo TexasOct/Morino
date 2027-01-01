@@ -45,14 +45,14 @@ pub use progress::progress_ring;
 pub use resize_edge::canvas_resize_edge;
 pub use surfaces::{
     GLASS_OVERLAY_TOKENS, GlassOverlayToken, appkit_shell_fill, canvas_opacity, canvas_shadows,
-    canvas_shadows_for, composer_shadows, composer_shadows_for, current_canvas_opacity,
-    drag_ghost_shadows, drag_ghost_shadows_for, glass_dialog_fill_or_solid, glass_lifted_shadows,
-    glass_lifted_shadows_for, glass_menu_fill_or_solid, glass_overlay_adaptive,
-    glass_overlay_adaptive_with_intensity, glass_overlay_color, glass_overlay_tint,
-    glass_pill_shadows, glass_pill_shadows_for, glass_popover_shadows, glass_popover_shadows_for,
-    install_canvas_opacity, install_surface_mode, mix_rgb, popover_shadows, popover_shadows_for,
-    selected_row_shadows, selected_row_shadows_for, shell_sky_bottom, shell_sky_top, surface_edge,
-    surface_fill, vibrancy_active,
+    canvas_shadows_for, canvas_shadows_for_preset, canvas_shadows_reactive, composer_shadows,
+    composer_shadows_for, current_canvas_opacity, drag_ghost_shadows, drag_ghost_shadows_for,
+    glass_dialog_fill_or_solid, glass_lifted_shadows, glass_lifted_shadows_for,
+    glass_menu_fill_or_solid, glass_overlay_adaptive, glass_overlay_adaptive_with_intensity,
+    glass_overlay_color, glass_overlay_tint, glass_pill_shadows, glass_pill_shadows_for,
+    glass_popover_shadows, glass_popover_shadows_for, install_canvas_opacity, install_surface_mode,
+    mix_rgb, popover_shadows, popover_shadows_for, selected_row_shadows, selected_row_shadows_for,
+    shell_sky_bottom, shell_sky_top, surface_edge, surface_fill, vibrancy_active,
 };
 
 pub use crate::design::{

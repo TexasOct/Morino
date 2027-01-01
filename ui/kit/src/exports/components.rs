@@ -387,13 +387,22 @@ pub struct CardProps {
 pub fn Card(props: CardProps) -> impl IntoElement {
     let canvas_fill = style::surface_fill(SurfaceRole::Canvas);
     let card_fill = style::surface_fill(SurfaceRole::Card);
+    let pane_shadows = style::canvas_shadows_reactive();
+    let surface = props.surface;
     view()
         .rounded(px(shape::CARD))
         .bg(move || -> AdaptiveColor {
-            match props.surface.get() {
+            match surface.get() {
                 CardSurface::Pane => canvas_fill(),
                 CardSurface::Card => card_fill(),
                 CardSurface::Inset => style::color(ColorRole::Inset).into(),
+            }
+        })
+        .style_with(move |s| {
+            if surface.get() == CardSurface::Pane && !style::is_mobile_layout() {
+                s.shadow(pane_shadows())
+            } else {
+                s
             }
         })
         .child(props.children)

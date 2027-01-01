@@ -259,7 +259,7 @@ function PreviewTilingLayer() {
           <Card
             testID={`pane-leaf-${entry().leafId}`}
             surface="pane"
-            class="absolute flex-col overflow-hidden border border-border/45 shadow-sm"
+            class="absolute flex-col overflow-hidden border border-border/45"
             style={{
               left: entry().rect.x,
               top: entry().rect.y,
@@ -392,7 +392,7 @@ export function SurfaceCanvas() {
                   <Card
                     testID="surface-primary-empty"
                     surface="pane"
-                    class={`relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden shadow-sm border-border/45 ${
+                    class={`relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden border-border/45 ${
                       isCompactLayout() ? "rounded-t-[20px] rounded-b-none border-x-0 border-b-0" : ""
                     }`}
                   >

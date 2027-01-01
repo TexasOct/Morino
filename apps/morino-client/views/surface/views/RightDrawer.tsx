@@ -83,7 +83,7 @@ export function RightDrawer(props?: { overlay?: boolean }) {
       class={`h-full flex-col p-0 gap-0 overflow-hidden ${
         isCompactLayout()
           ? "rounded-none border-0 shadow-none"
-          : "shadow-sm border-border/45"
+          : "border-border/45"
       }`}
       style={{
         width: isCompactLayout() ? "100%" : geometry().width,

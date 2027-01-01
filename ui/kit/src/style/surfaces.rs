@@ -1,6 +1,9 @@
 //! App surfaces share the window's effective material mode, not its preference.
 
-use morino_domain::settings::{appearance::ThemeIntensity, material::MaterialIntensity};
+use morino_domain::settings::{
+    appearance::{ThemeIntensity, ThemePreset},
+    material::MaterialIntensity,
+};
 use nsh_core::{element::AdaptiveColor, prelude::*};
 
 use crate::design::{
@@ -12,34 +15,92 @@ pub fn canvas_opacity(mode: SurfaceMode, dark: bool) -> f32 {
     palette(mode, SurfaceRole::Canvas, 0.0).fill[usize::from(dark)].alpha
 }
 
-pub fn canvas_shadows() -> [nsh_core::element::BoxShadow; 1] {
+pub fn canvas_shadows() -> [nsh_core::element::BoxShadow; 2] {
     canvas_shadows_for(false)
 }
 
-pub fn canvas_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 1] {
+pub fn canvas_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
+    canvas_shadows_for_preset(None, ThemeIntensity::default(), dark)
+}
+
+/// Resolves the theme-mixed 2-layer outer shadow for floating content containers
+/// (`PaneCard`, `RightDrawer`, `MainPage`, empty canvas).
+///
+/// Light mode blends the active preset's deep chromatic `ink` with the neutral
+/// shadow anchor; dark mode blends `SCRIM_DARK` with the preset's dark `shell`
+/// so shadows inherit the ambient theme hue instead of looking muddy or flat.
+pub fn canvas_shadows_for_preset(
+    preset: Option<ThemePreset>,
+    intensity: ThemeIntensity,
+    dark: bool,
+) -> [nsh_core::element::BoxShadow; 2] {
     use nsh_core::element::BoxShadow;
+    let surfaces = crate::design::surface_palette_with_intensity(preset, intensity);
     if dark {
-        [BoxShadow {
-            offset_y: px(2.0),
-            blur: px(6.0),
-            color: hsla(Paint {
-                rgb: SCRIM_DARK,
-                alpha: 0.56,
-            })
-            .into(),
-            ..BoxShadow::default()
-        }]
+        let ambient_rgb = mix_rgb(SCRIM_DARK, surfaces.shell.dark, 0.28);
+        let contact_rgb = mix_rgb(SCRIM_DARK, surfaces.shell.dark, 0.16);
+        [
+            BoxShadow {
+                offset_y: px(4.0),
+                blur: px(18.0),
+                color: hsla(Paint {
+                    rgb: ambient_rgb,
+                    alpha: 0.56,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+            BoxShadow {
+                offset_y: px(1.0),
+                blur: px(4.0),
+                spread: px(0.5),
+                color: hsla(Paint {
+                    rgb: contact_rgb,
+                    alpha: 0.44,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+        ]
     } else {
-        [BoxShadow {
-            offset_y: px(1.0),
-            blur: px(5.0),
-            color: hsla(Paint {
-                rgb: SHADE_SHADOW,
-                alpha: 0.18,
-            })
-            .into(),
-            ..BoxShadow::default()
-        }]
+        let ambient_rgb = mix_rgb(surfaces.ink.light, SHADE_SHADOW, 0.22);
+        let contact_rgb = mix_rgb(surfaces.ink.light, SHADE_SHADOW, 0.35);
+        [
+            BoxShadow {
+                offset_y: px(4.0),
+                blur: px(16.0),
+                color: hsla(Paint {
+                    rgb: ambient_rgb,
+                    alpha: 0.16,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+            BoxShadow {
+                offset_y: px(1.0),
+                blur: px(3.5),
+                spread: px(0.5),
+                color: hsla(Paint {
+                    rgb: contact_rgb,
+                    alpha: 0.14,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+        ]
+    }
+}
+
+/// Reactive closure returning the current theme-mixed outer shadows for
+/// `SurfaceRole::Canvas` containers, tracking preset, intensity, and dark mode.
+pub fn canvas_shadows_reactive() -> impl Fn() -> [nsh_core::element::BoxShadow; 2] + 'static {
+    let accent = super::preset::accent_memos();
+    move || {
+        let (preset, intensity) = match accent {
+            Some((preset, intensity)) => (Some(preset.get()), intensity.get()),
+            None => (None, ThemeIntensity::default()),
+        };
+        canvas_shadows_for_preset(preset, intensity, dark())
     }
 }
 

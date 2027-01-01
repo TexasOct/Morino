@@ -117,7 +117,7 @@ export function PaneCard(props: { leafId: string }) {
         opacity: draggedAway() || previewing() || settlingSelf() ? 0 : 1,
         pointerEvents: draggedAway() || settlingSelf() ? "none" : "auto",
       }}
-      class={`flex-1 flex-col min-w-0 min-h-0 overflow-hidden shadow-sm ${
+      class={`flex-1 flex-col min-w-0 min-h-0 overflow-hidden ${
         isCompactLayout()
           ? "rounded-t-[20px] rounded-b-none border-x-0 border-b-0 border-border/45"
           : isMultiLeaf() && isFocused()

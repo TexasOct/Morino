@@ -14,7 +14,7 @@ export function MainPage() {
   const activeKind = () => getMainPageId();
   const surfaceClass = () =>
     `flex-1 flex-col min-w-0 min-h-0 overflow-hidden ${
-      isCompactLayout() ? "rounded-t-[20px] rounded-b-none" : "shadow-sm border-border/45"
+      isCompactLayout() ? "rounded-t-[20px] rounded-b-none" : "border-border/45"
     }`;
   return (
     <>

@@ -131,6 +131,10 @@ pub(super) fn current_intensity() -> ThemeIntensity {
     use_context::<AccentPreset>().map_or_else(ThemeIntensity::default, |ctx| ctx.intensity.get())
 }
 
+pub(super) fn accent_memos() -> Option<(Memo<ThemePreset>, Memo<ThemeIntensity>)> {
+    use_context::<AccentPreset>().map(|ctx| (ctx.preset, ctx.intensity))
+}
+
 pub(crate) fn current_pair(role: ColorRole) -> ColorPair {
     pair_with_intensity(role, current_preset(), current_intensity())
 }

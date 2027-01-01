@@ -1332,6 +1332,49 @@ fn floating_surfaces_use_soft_shadows_in_both_themes() {
 }
 
 #[test]
+fn canvas_shadows_mix_with_theme_preset_and_intensity() {
+    let default_intensity = ThemeIntensity::default();
+    for dark in [false, true] {
+        let original =
+            canvas_shadows_for_preset(Some(ThemePreset::Original), default_intensity, dark);
+        let blue = canvas_shadows_for_preset(Some(ThemePreset::Blue), default_intensity, dark);
+        let rose = canvas_shadows_for_preset(Some(ThemePreset::Rose), default_intensity, dark);
+        assert_ne!(
+            blue[0].color, original[0].color,
+            "dark={dark} ambient blue vs original"
+        );
+        assert_ne!(
+            blue[1].color, original[1].color,
+            "dark={dark} contact blue vs original"
+        );
+        assert_ne!(
+            rose[0].color, original[0].color,
+            "dark={dark} ambient rose vs original"
+        );
+        assert_ne!(
+            rose[1].color, original[1].color,
+            "dark={dark} contact rose vs original"
+        );
+        assert_ne!(blue[0].color, rose[0].color, "dark={dark} blue vs rose");
+        for shadow in original.into_iter().chain(blue).chain(rose) {
+            assert!(shadow.blur.0 > 0.0);
+        }
+    }
+    let soft_blue = canvas_shadows_for_preset(
+        Some(ThemePreset::Blue),
+        ThemeIntensity::new(2).unwrap(),
+        false,
+    );
+    let vivid_blue = canvas_shadows_for_preset(
+        Some(ThemePreset::Blue),
+        ThemeIntensity::new(9).unwrap(),
+        false,
+    );
+    assert_ne!(soft_blue[0].color, vivid_blue[0].color);
+    assert_ne!(soft_blue[1].color, vivid_blue[1].color);
+}
+
+#[test]
 fn animated_status_light_collapses_when_normal_and_expands_when_active() {
     use nsh_core::{EventKind, EventPayload};
 

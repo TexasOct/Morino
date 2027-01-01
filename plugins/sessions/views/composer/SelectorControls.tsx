@@ -38,6 +38,10 @@ import type {
 const SEARCH_THRESHOLD = 6;
 const AGENT_OPTION_PREFIX = "session-agent-option-";
 
+function slotSupportsSearch(slot: SelectorSlot): boolean {
+  return slot === "model";
+}
+
 function agentBrandKey(choice: Pick<SettingChoiceDto, "id" | "label">): string {
   const id = choice.id.startsWith(AGENT_OPTION_PREFIX)
     ? choice.id.slice(AGENT_OPTION_PREFIX.length)
@@ -126,23 +130,35 @@ function DesktopSettingPicker(props: {
     !props.control().enabled ||
     props.control().loading;
 
-  const filteredChoices = () =>
-    props.control().choices.filter((c) => matchesChoiceQuery(query(), c));
+  const showSearch = () =>
+    slotSupportsSearch(props.slot) && props.control().choices.length >= SEARCH_THRESHOLD;
+
+  const filteredChoices = () => {
+    const activeQuery = showSearch() ? query() : "";
+    return props.control().choices.filter((c) => matchesChoiceQuery(activeQuery, c));
+  };
 
   const groupedChoices = () => groupChoices(filteredChoices());
   const selectedLabel = () => selectedLabelFor(props.control(), props.label);
-  const hasRichContent = () => {
+  const showGroupHeaders = () =>
+    props.slot !== "options" || groupedChoices().length > 1;
+  const popupWidthClass = () => {
     const choices = props.control().choices;
-    return (
-      choices.length >= SEARCH_THRESHOLD ||
-      choices.some((c) => Boolean(c.description) || Boolean(c.group))
-    );
+    const hasDesc = choices.some((c) => Boolean(c.description));
+    const hasVisibleGroup =
+      showGroupHeaders() && choices.some((c) => Boolean(c.group));
+    if (props.slot === "model" && (showSearch() || hasDesc || hasVisibleGroup)) {
+      return "w-[264px]";
+    }
+    if (hasDesc || hasVisibleGroup) {
+      return "w-[232px]";
+    }
+    return "w-[208px]";
   };
-  const popupWidthClass = () => (hasRichContent() ? "w-[264px]" : "w-[208px]");
 
   const pickerBody = () => (
     <View class="flex-col w-full">
-      <If when={props.control().choices.length >= SEARCH_THRESHOLD}>
+      <If when={showSearch()}>
         <View class="flex-col">
           <View class="h-[32px] w-full flex-row items-center gap-2 rounded-[9px] bg-glass-fill focus-within:bg-glass-fill-hover px-2.5 transition-colors duration-[110ms] ease-out motion-reduce:transition-none">
             <Icon name="search" size={13} tintColor={token("muted-foreground")} />
@@ -177,11 +193,17 @@ function DesktopSettingPicker(props: {
             {trSession("session-models-no-match", undefined, props.host)}
           </Text>
         </If>
-        <Each of={groupedChoices()} key={(g) => g.group ?? "__default__"}>
+        <Each of={groupedChoices().map((g, idx) => ({ ...g, idx }))} key={(g) => g.group ?? "__default__"}>
           {(group) => (
             <View class="flex-col gap-[2px]">
-              <If when={Boolean(group().group)}>
-                <Text class="px-2.5 pt-2 pb-1 text-[10.5px] leading-[13px] font-medium text-muted-foreground" style={scaleUiFont(10.5, 13)}>
+              <If when={showGroupHeaders() && props.slot === "options" && group().idx > 0}>
+                <View class="h-px bg-border/45 mx-1 my-[3px]" />
+              </If>
+              <If when={showGroupHeaders() && Boolean(group().group)}>
+                <Text
+                  class={`px-2.5 ${!showSearch() && group().idx === 0 ? "pt-1" : "pt-2"} pb-1 text-[10.5px] leading-[13px] font-medium text-muted-foreground`}
+                  style={scaleUiFont(10.5, 13)}
+                >
                   {group().group ?? ""}
                 </Text>
               </If>
@@ -204,16 +226,18 @@ function DesktopSettingPicker(props: {
                       open.set(false);
                       query.set("");
                     }}
-                    class={`w-full flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] ${MOTION_CLASS.row} ${
+                    class={`w-full flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6px] disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASS.row} ${
                       choice().selected
                         ? "bg-selected-row"
-                        : "hover:bg-glass-fill active:bg-glass-fill-hover"
+                        : "hover:bg-glass-fill-hover focus:bg-glass-fill-hover active:bg-glass-fill-hover"
                     }`}
                   >
                     <If when={Boolean(props.showAgentIcon)}>
-                      <AgentIcon name={agentBrandKey(choice())} size={15} />
+                      <View class="flex-none items-center justify-center">
+                        <AgentIcon name={agentBrandKey(choice())} size={15} />
+                      </View>
                     </If>
-                    <View class="flex-1 min-w-0 flex-col items-start gap-[1px]">
+                    <View class="flex-1 min-w-0 flex-col items-start gap-[2px]">
                       <Text
                         class={`${TYPE.pickerOption} w-full truncate ${
                           choice().selected
@@ -234,7 +258,9 @@ function DesktopSettingPicker(props: {
                       </If>
                     </View>
                     <If when={choice().selected}>
-                      <Icon name="check" size={14} tintColor={token("primary")} />
+                      <View class="flex-none items-center justify-center">
+                        <Icon name="check" size={14} tintColor={token("primary")} />
+                      </View>
                     </If>
                   </BaseButton>
                 )}
@@ -276,7 +302,7 @@ function DesktopSettingPicker(props: {
           testID={`session-picker-${props.slot}`}
           accessibilityLabel={`${props.label}: ${selectedLabel()}`}
           disabled={isDisabled()}
-          class={triggerClass()}
+          class={`${triggerClass()} disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-ring`}
           style={props.isPill ? { boxShadow: glassShadow() } : undefined}
         >
           <If when={props.control().loading}>
@@ -298,7 +324,7 @@ function DesktopSettingPicker(props: {
           </If>
           <Text
             class={`text-[12.5px] leading-[18px] max-w-[160px] truncate ${
-              props.slot === "model" || props.isPill
+              props.slot === "model" || props.isPill || open()
                 ? "text-foreground"
                 : "text-muted-foreground"
             }`}
@@ -759,13 +785,18 @@ function MobileChoiceList(props: {
       ? ctx.control.choices.filter((c) => (c.group ?? null) === ctx.groupFilter)
       : ctx.control.choices;
   };
-  const filtered = () => baseItems().filter((c) => matchesChoiceQuery(props.query(), c));
+  const showSearch = () =>
+    slotSupportsSearch(slot()) && baseItems().length >= SEARCH_THRESHOLD;
+  const filtered = () => {
+    const activeQuery = showSearch() ? props.query() : "";
+    return baseItems().filter((c) => matchesChoiceQuery(activeQuery, c));
+  };
   const grouped = () => groupChoices(filtered());
   const showGroupHeaders = () => props.context()?.groupFilter === undefined;
 
   return (
     <View class="flex-1 min-h-0 flex-col">
-      <If when={baseItems().length >= SEARCH_THRESHOLD}>
+      <If when={showSearch()}>
         <View class="px-[16px] pt-[12px] pb-[4px] flex-none">
           <View class="h-[42px] w-full flex-row items-center gap-2 rounded-[12px] bg-foreground/6 focus-within:bg-foreground/9 px-3 transition-colors duration-[110ms] ease-out motion-reduce:transition-none">
             <Icon name="search" size={15} tintColor={token("muted-foreground")} />
@@ -822,7 +853,7 @@ function MobileChoiceList(props: {
                     testID={`session-picker-opt-${slot()}-${choice().id}`}
                     disabled={!controlEnabled() || isLoading() || !choice().enabled}
                     onPress={() => props.onSelect(slot(), choice().id, choice().selected)}
-                    class={`w-full min-h-[48px] flex-row items-center gap-2.5 rounded-[12px] px-3 py-2 ${MOTION_CLASS.row} ${
+                    class={`w-full min-h-[48px] flex-row items-center gap-2.5 rounded-[12px] px-3 py-2 disabled:opacity-45 ${MOTION_CLASS.row} ${
                       choice().selected
                         ? "bg-selected-row"
                         : "hover:bg-foreground/5 active:bg-foreground/8"
@@ -831,7 +862,7 @@ function MobileChoiceList(props: {
                     <If when={slot() === "agent"}>
                       <AgentIcon name={agentBrandKey(choice())} size={18} />
                     </If>
-                    <View class="flex-1 min-w-0 flex-col items-start">
+                    <View class="flex-1 min-w-0 flex-col items-start gap-[2px]">
                       <Text
                         class={`${TYPE.mobileUi} ${choice().selected ? "font-medium" : ""} text-foreground truncate`}
                         style={scaleUiRole("mobileUi", { numberOfLines: 1 })}
@@ -848,7 +879,9 @@ function MobileChoiceList(props: {
                       </If>
                     </View>
                     <If when={choice().selected}>
-                      <Icon name="check" size={16} tintColor={token("primary")} />
+                      <View class="flex-none items-center justify-center">
+                        <Icon name="check" size={16} tintColor={token("primary")} />
+                      </View>
                     </If>
                   </BaseButton>
                 )}

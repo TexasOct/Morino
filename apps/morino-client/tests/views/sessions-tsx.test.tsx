@@ -468,6 +468,20 @@ test("TSX composer renders queue, permission, extension, selectors, completion, 
   await app.press("id:session-picker-opt-model-m6");
   await app.waitFor("text:cmd:composerSelectSetting:m6");
 
+  // Options (mode) picker with >= 6 choices hides search input and redundant single-group header.
+  await app.waitFor("id:session-picker-options");
+  await app.press("id:session-picker-options");
+  await app.waitFor("id:session-picker-opt-options-bypassPermissions");
+  await app.waitFor("id:session-picker-opt-options-default");
+  if (app.count("id:session-picker-search-options") !== 0) {
+    throw new Error("expected options picker to hide search input");
+  }
+  if (app.count("text:Permission Mode") !== 0) {
+    throw new Error("expected single-group options picker to hide redundant group header");
+  }
+  await app.press("id:session-picker-opt-options-plan");
+  await app.waitFor("text:cmd:composerSelectSetting:plan");
+
   // Empty-content gating on Send: disabled + dimmed without text or attachments, whitespace stays disabled.
   await app.clear("id:session-composer-input");
   await app.press("id:fixture-toggle-attachments");
@@ -520,6 +534,17 @@ test("TSX mobile composer consolidates selectors into one bottom sheet", async (
   await app.press("id:session-picker-opt-model-m6");
   await app.waitFor("text:cmd:composerSelectSetting:m6");
   await app.waitFor("id:mobile-sheet-model-row");
+
+  // Mobile options drilldown with >= 6 choices hides search input.
+  await app.waitFor("id:mobile-sheet-options-card");
+  await app.press("id:mobile-sheet-option-group-row");
+  await app.waitFor("id:session-picker-opt-options-bypassPermissions");
+  if (app.count("id:session-picker-search-options") !== 0) {
+    throw new Error("expected mobile options drilldown to hide search input");
+  }
+  await app.press("id:session-picker-opt-options-plan");
+  await app.waitFor("text:cmd:composerSelectSetting:plan");
+  await app.waitFor("id:mobile-sheet-options-card");
 });
 
 test("TSX mobile composer attach button opens photo/file sheet and batch imports", async () => {

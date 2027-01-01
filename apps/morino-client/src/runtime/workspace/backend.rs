@@ -13,13 +13,10 @@ use std::{
 
 use morino_api::{ServiceId, snapshots::RegistrySnapshot};
 use morino_domain::workspace::ClientFormFactor;
-use morino_ui_workspace::{
-    snapshot::DaemonEndpointSummary,
-    workspace::{MemberInventoryUpdate, Members},
-};
-use morino_wire::{
-    host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
-};
+#[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
+use morino_ui_workspace::snapshot::DaemonEndpointSummary;
+use morino_ui_workspace::workspace::{MemberInventoryUpdate, Members};
+use morino_wire::{host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot};
 
 use crate::{
     LinkHealthSnapshot,
@@ -64,6 +61,7 @@ pub(crate) struct BackendOwner {
 }
 
 impl BackendOwner {
+    #[cfg(any(test, feature = "service-tests"))]
     pub(crate) fn new(profile: LocalProfile, client_directory: PathBuf) -> Self {
         Self::new_target(DaemonTarget::from_local_profile(profile), client_directory)
     }
@@ -294,7 +292,10 @@ impl BackendOwner {
                 }
             };
         }
-        if self.next_host_agents.is_some_and(|next| next <= Instant::now()) {
+        if self
+            .next_host_agents
+            .is_some_and(|next| next <= Instant::now())
+        {
             self.next_host_agents = None;
             self.host_agents = lane.register_host_agents(service).ok();
             if self.host_agents.is_none() {
@@ -320,6 +321,7 @@ impl BackendOwner {
         self.link.supports_host_pairing()
     }
 
+    #[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
     pub(in crate::runtime) fn endpoint_summary(&self) -> DaemonEndpointSummary {
         self.link.endpoint_summary()
     }

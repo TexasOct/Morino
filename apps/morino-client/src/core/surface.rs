@@ -109,6 +109,7 @@ impl SurfaceCore {
         self.headless_kinds.borrow_mut().insert(kind.to_owned());
     }
 
+    #[cfg(test)]
     pub(crate) fn new(frame: Rc<RefCell<WorkspaceFrame>>, locale_cell: Rc<RefCell<I18n>>) -> Self {
         Self::with_display_workspace_scope(
             frame,

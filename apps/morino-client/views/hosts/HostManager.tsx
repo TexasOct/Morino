@@ -1,5 +1,5 @@
 import { GLASS_CLASS, glassOverlayStyle, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
-import { effect, keyboardFrame, platform, safeArea, Scroll, Text, token, View } from "nsh";
+import { effect, keyboardFrame, platform, safeArea, Scroll, Text, token, View, windowSize } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog } from "nsh/base";
 import { MorinoHosts } from "morino-client/native";
 import { dispatch } from "@/host/actions";
@@ -208,6 +208,9 @@ export function HostManager() {
     }
   };
 
+  const mobileSheetHeight = () => Math.max(320, Math.round(windowSize().height * 0.84));
+  const mobileSheetMaxHeight = () => Math.max(320, Math.round(windowSize().height * 0.92));
+
   return (
     <ModalDialog
       testID="host-manager-dialog"
@@ -224,10 +227,15 @@ export function HostManager() {
       }}
       animation="fade"
       backdropClass={platform.desktop ? "bg-black/25" : "bg-black/45"}
-      style={glassOverlayStyle(isCompactLayout() ? "sheet" : "dialog")}
+      style={glassOverlayStyle(
+        isCompactLayout() ? "sheet" : "dialog",
+        isCompactLayout()
+          ? { height: mobileSheetHeight(), maxHeight: mobileSheetMaxHeight() }
+          : undefined,
+      )}
       class={
         isCompactLayout()
-          ? "mt-auto mx-0 flex-col w-full max-w-full h-[84%] max-h-[92%] overflow-hidden rounded-t-[24px] rounded-b-none"
+          ? "mt-auto mx-0 flex-col w-full max-w-full overflow-hidden rounded-t-[24px] rounded-b-none"
           : "m-auto flex-col w-[760px] max-w-full h-[560px] max-h-full overflow-hidden rounded-[18px]"
       }
     >

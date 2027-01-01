@@ -374,11 +374,8 @@ impl HostUpdater {
         let sig_url = format!("{manifest_url}.sig");
         validate_update_url(&sig_url, self.allow_loopback_http)?;
 
-        let raw_json = fetch_bounded_bytes(
-            manifest_url,
-            MAX_MANIFEST_BYTES,
-            self.allow_loopback_http,
-        )?;
+        let raw_json =
+            fetch_bounded_bytes(manifest_url, MAX_MANIFEST_BYTES, self.allow_loopback_http)?;
         let sig_bytes = fetch_bounded_bytes(&sig_url, 4096, self.allow_loopback_http)?;
         let sig_text = String::from_utf8(sig_bytes)
             .map_err(|_| "manifest signature is not valid UTF-8".to_owned())?;
@@ -565,8 +562,7 @@ impl HostUpdater {
             sup_bin,
             build_meta_dest,
         };
-        let sup_swapped =
-            apply_upgrade_swaps(&paths, &daemon_new, &sup_new, &build_json_path)?;
+        let sup_swapped = apply_upgrade_swaps(&paths, &daemon_new, &sup_new, &build_json_path)?;
 
         self.set_state(
             WireHostUpdateState::Restarting {
@@ -853,13 +849,7 @@ fn resolve_install_metadata_with(
             sidecar_keys
         } else {
             let bundled_keys = bundled
-                .map(|m| {
-                    dedupe_keys(
-                        m.public_key
-                            .into_iter()
-                            .chain(m.extra_public_keys),
-                    )
-                })
+                .map(|m| dedupe_keys(m.public_key.into_iter().chain(m.extra_public_keys)))
                 .unwrap_or_default();
             if !bundled_keys.is_empty() {
                 bundled_keys
@@ -1132,11 +1122,6 @@ pub(crate) fn verify_manifest_signature(
         }
     }
     Err("manifest signature verification failed".to_owned())
-}
-
-pub(crate) fn detect_host_install_mode(is_supervised: bool) -> WireHostInstallMode {
-    let exe = resolve_current_exe().ok();
-    detect_host_install_mode_for_exe(is_supervised, exe.as_deref())
 }
 
 fn detect_host_install_mode_for_exe(
@@ -1583,7 +1568,8 @@ mod tests {
         assert_eq!(loaded.version, "0.1.0-nightly.202701010101");
         assert_eq!(loaded.public_keys_b64, vec!["keyA", "keyB"]);
 
-        let overridden = resolve_install_metadata_with(Some(&exe), Some(" override1 , override2,override1 "));
+        let overridden =
+            resolve_install_metadata_with(Some(&exe), Some(" override1 , override2,override1 "));
         assert_eq!(overridden.version, "0.1.0-nightly.202701010101");
         assert_eq!(overridden.public_keys_b64, vec!["override1", "override2"]);
     }
@@ -1591,7 +1577,9 @@ mod tests {
     #[test]
     fn install_metadata_reads_bundled_desktop_nsh_updater_json() {
         let mac_dir = tempfile::tempdir().unwrap();
-        let mac_exe = mac_dir.path().join("Morino.app/Contents/MacOS/morino-daemon");
+        let mac_exe = mac_dir
+            .path()
+            .join("Morino.app/Contents/MacOS/morino-daemon");
         let mac_updater = mac_dir
             .path()
             .join("Morino.app/Contents/Resources/nsh/assets/nsh-updater.json");
@@ -1666,7 +1654,11 @@ mod tests {
             br#"{"version":"0.2.0"}"#
         );
         assert_eq!(
-            fs::metadata(&paths.daemon_bin).unwrap().permissions().mode() & 0o777,
+            fs::metadata(&paths.daemon_bin)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o755
         );
         assert_eq!(
@@ -1734,9 +1726,11 @@ mod tests {
             builder.append(&header, io::empty()).unwrap();
             builder.into_inner().unwrap().finish().unwrap();
         }
-        let err =
-            unpack_safely(&traversal_archive, &dir.path().join("out-traversal")).unwrap_err();
-        assert!(err.contains("unsafe path in archive"), "unexpected error: {err}");
+        let err = unpack_safely(&traversal_archive, &dir.path().join("out-traversal")).unwrap_err();
+        assert!(
+            err.contains("unsafe path in archive"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use morino_bootstrap::LocalPaths;
+#[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
 use morino_ui_workspace::snapshot::DaemonEndpointSummary;
 
 use super::{ProfileEndpoint, ProfileError, ProfileRecord};
@@ -40,7 +41,7 @@ impl DaemonTarget {
         Self::Local(profile)
     }
 
-    #[cfg(any(test, target_os = "ios", target_os = "android"))]
+    #[cfg(test)]
     pub(crate) fn attach(socket: impl Into<PathBuf>) -> Self {
         Self::Local(LocalProfile::attach(socket))
     }
@@ -61,11 +62,6 @@ impl DaemonTarget {
     #[cfg(test)]
     pub(crate) fn connector(connector: Arc<dyn crate::ipc::BusinessConnector>) -> Self {
         Self::Connector(connector)
-    }
-
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    pub(crate) fn ios_attach_default() -> Self {
-        Self::attach(default_socket_path())
     }
 
     #[cfg(test)]
@@ -150,6 +146,7 @@ impl DaemonTarget {
         matches!(self, Self::Local(_) | Self::PairedTls { .. })
     }
 
+    #[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
     pub(crate) fn endpoint_summary(&self) -> DaemonEndpointSummary {
         match self {
             Self::Local(profile) => DaemonEndpointSummary::Unix {

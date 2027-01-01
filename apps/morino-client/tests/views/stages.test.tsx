@@ -323,7 +323,7 @@ test("activatePanel, close, snapshot reset, and retirePanel work across stages",
   assertEq(getStages().length, 1, "snapshot resets stages");
   assertEq(getActiveStageId(), "stage-1", "snapshot resets active stage");
   assertEq(getMaximizedLeafId(), null, "snapshot resets maximize");
-  assertEq(getTilingRoot(), snapshot.root, "snapshot restores tree");
+  assertEq(JSON.stringify(getTilingRoot()), JSON.stringify(snapshot.root), "snapshot restores tree");
   assertEq(getOpenPanels().length, snapshot.panels.length, "snapshot restores panels");
   const nextAfterSnapshot = openPanel("test");
   assert(!snapshot.panels.some((panel) => panel.id === nextAfterSnapshot.id), "panel sequence reset after snapshot");

@@ -90,8 +90,12 @@ mod tests {
     fn process_only_identity_is_not_ready_or_success() {
         let mut agent = snapshot();
         assert_eq!(
-            title(TerminalState::Running, Some(&agent), "shell"),
+            title(TerminalState::Running, Some(&agent), ""),
             "Claude Code"
+        );
+        assert_eq!(
+            title(TerminalState::Running, Some(&agent), "shell"),
+            "shell"
         );
         assert_eq!(
             state(TerminalState::Running, Some(&agent), None),

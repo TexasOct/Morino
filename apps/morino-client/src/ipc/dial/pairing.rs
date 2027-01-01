@@ -886,6 +886,7 @@ pub fn pair_with_host(
 }
 
 /// Complete the TLS 1.3 pinned pairing exchange with an optional singular WAN relay.
+#[cfg(feature = "service-tests")]
 pub fn pair_with_host_with_relay(
     input: PairInput,
     relay: Option<WirePairingRelay>,

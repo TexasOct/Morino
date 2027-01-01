@@ -7,10 +7,11 @@
 //! connection. Connection establishment here does not read the workspace
 //! registry; the workspace directory layer fetches and accepts it on the
 //! returned connection.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use std::path::Path;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::Path,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, RwLock, Weak},
     time::{Duration, Instant},

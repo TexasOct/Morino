@@ -42,6 +42,7 @@ impl QuitOutcome {
         }
     }
 
+    #[cfg_attr(any(target_os = "ios", target_os = "android"), allow(dead_code))]
     fn failed() -> Self {
         Self {
             status: QuitOutcomeStatus::Failed,

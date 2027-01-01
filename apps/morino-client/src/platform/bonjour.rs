@@ -13,6 +13,7 @@ use morino_transport::mdns::{MdnsBrowser, MdnsPeerEvent, MdnsServiceRecord};
 pub enum DiscoveryPermissionState {
     Waiting,
     Granted,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
     Denied,
 }
 
@@ -21,7 +22,10 @@ pub enum DiscoveryPermissionState {
 pub enum BonjourEvent {
     Permission(DiscoveryPermissionState),
     Upserted(MdnsServiceRecord),
-    Removed { instance_name: String },
+    #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+    Removed {
+        instance_name: String,
+    },
 }
 
 /// Continuous `_morino._tcp.` browser scoped to the Add Host dialog or pin lookup.

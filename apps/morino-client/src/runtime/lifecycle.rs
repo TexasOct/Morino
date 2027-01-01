@@ -95,6 +95,7 @@ impl Connection {
         Self::start_with_profile(profile, client_directory, None, local_ready, installer)
     }
 
+    #[cfg(any(test, feature = "service-tests"))]
     pub(crate) fn start_with_profile(
         profile: LocalProfile,
         client_directory: PathBuf,

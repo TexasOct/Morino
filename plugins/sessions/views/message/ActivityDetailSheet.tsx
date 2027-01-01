@@ -233,7 +233,7 @@ export function ActivityDetailSheet(props: {
       popupClass="flex-col w-full rounded-t-[24px] rounded-b-none overflow-hidden"
       popupStyle={glassOverlayStyle("sheet", {
         height: sheetHeight(),
-        maxHeight: "88%",
+        maxHeight: Math.round(windowSize().height * 0.88),
       })}
       accessibilityLabel={currentRow()?.title || currentRow()?.accessibilityLabel || "Details"}
       onOpenChange={(e) => {

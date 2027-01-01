@@ -459,6 +459,7 @@ pub struct ProfileStore {
     directory: PathBuf,
     credentials_dir: PathBuf,
 }
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) fn profile_store() -> Result<ProfileStore, ProfileError> {
     ProfileStore::new(crate::persistence::preferences::hosts_directory()).map(|store| {
         store.with_credentials_dir(crate::persistence::preferences::paired_credentials_directory())

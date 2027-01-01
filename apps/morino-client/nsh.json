@@ -2,7 +2,7 @@
   "name": "Morino",
   "id": "app.morino.client",
   "version": "0.1.0",
-  "nsh": ">=0.11.0",
+  "nsh": ">=0.12.0",
   "singleInstance": true,
   "icon": "../../assets/icons/morino/platforms/ios-icons/AppIcon1024x1024.png",
   "appearance": "system",

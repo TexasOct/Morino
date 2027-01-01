@@ -917,7 +917,7 @@ function MobileChoiceList(props: {
           popupClass="flex-col w-full rounded-t-[24px] rounded-b-none overflow-hidden"
           popupStyle={glassOverlayStyle("sheet", {
             height: sheetHeight(),
-            maxHeight: keyboardFrame().height > 0 ? "92%" : "85%",
+            maxHeight: Math.round(windowSize().height * (keyboardFrame().height > 0 ? 0.92 : 0.85)),
           })}
           accessibilityLabel={trSession("composer-agent-settings", undefined, props.host)}
           onOpenChange={(e) => {

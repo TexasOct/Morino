@@ -1,6 +1,6 @@
 import { Button, GLASS_CLASS, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, MOTION_CLASS, Select, Spinner, TYPE, unifiedMonoFontStack } from "@morino/kit";
 import type { HostContext } from "@morino/sdk";
-import { computed, List, signal, Text, token, View } from "nsh";
+import { computed, effect, List, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input, Popover } from "nsh/base";
 import { tr } from "../state/i18n";
 import { sameCommitTarget, submitGitAction, updateGitPane } from "../state/store";
@@ -55,12 +55,20 @@ export function LogView(props: LogViewProps) {
   const fromDraft = signal("");
   const toDraft = signal("");
   const activeDatePreset = signal<number | null>(null);
+  const searchDraft = signal(props.snapshot().pane.graphFilter.search ?? "");
+  let lastExternalSearch = props.snapshot().pane.graphFilter.search ?? "";
   const pathDraft = signal(props.snapshot().pane.graphFilter.path ?? "");
   let pathTimer: ReturnType<typeof setTimeout> | null = null;
   let dateTimer: ReturnType<typeof setTimeout> | null = null;
 
   const pane = () => props.snapshot().pane;
   const filter = () => pane().graphFilter;
+  effect(() => {
+    const ext = filter().search ?? "";
+    if (ext === lastExternalSearch) return;
+    lastExternalSearch = ext;
+    if (searchDraft() !== ext) searchDraft.set(ext);
+  });
   const rows = () => props.snapshot().graph.rows;
   const isTable = computed(() => {
     const w = props.width();
@@ -199,24 +207,31 @@ export function LogView(props: LogViewProps) {
         <View class="relative flex-1 min-w-[120px] max-w-[260px]">
           <Input
             testID="git-graph-search"
-            value={filter().search ?? ""}
+            value={searchDraft()}
             placeholder={tr(props.host, "git-graph-search")}
-            onChange={({ value }) =>
-              patchFilter({ search: value.slice(0, 256) || null })
-            }
+            onChange={({ value }) => {
+              const clamped = value.slice(0, 256);
+              searchDraft.set(clamped);
+              lastExternalSearch = clamped;
+              patchFilter({ search: clamped || null });
+            }}
             class="h-[28px] w-full rounded-full bg-inset pl-7 pr-6 text-[12px] text-foreground placeholder:text-muted-foreground border border-border/55"
             style={{ placeholderColor: token("muted-foreground"), caretColor: token("primary"), selectionColor: token("text-selection") }}
           />
           <View class="absolute left-2.5 top-0 bottom-0 justify-center" style={{ pointerEvents: "none" }}>
             <Icon name="search" size={12} tintColor={token("icon")} />
           </View>
-          <If when={Boolean(filter().search)}>
+          <If when={Boolean(searchDraft() || filter().search)}>
             <View class="absolute right-1 top-0 bottom-0 justify-center">
               <GitIconButton
                 icon="close"
                 size={11}
                 label={tr(props.host, "git-clear-filters")}
-                onPress={() => patchFilter({ search: null })}
+                onPress={() => {
+                  searchDraft.set("");
+                  lastExternalSearch = "";
+                  patchFilter({ search: null });
+                }}
               />
             </View>
           </If>
@@ -483,6 +498,8 @@ export function LogView(props: LogViewProps) {
           <BaseButton
             testID="git-clear-filters"
             onPress={() => {
+              searchDraft.set("");
+              lastExternalSearch = "";
               pathDraft.set("");
               fromDraft.set("");
               toDraft.set("");

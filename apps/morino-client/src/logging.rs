@@ -1,3 +1,4 @@
+#![cfg_attr(any(target_os = "ios", target_os = "android"), allow(dead_code))]
 //! Client-owned logging lifecycle and bounded event vocabulary.
 //!
 //! Each client executable owns one [`LoggingGuard`] for its process lifetime.

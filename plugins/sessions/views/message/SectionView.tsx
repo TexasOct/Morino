@@ -307,7 +307,7 @@ export function UserAttachmentStrip(props: {
           popupClass="flex-col w-full rounded-t-[24px] rounded-b-none overflow-hidden"
           popupStyle={glassOverlayStyle("sheet", {
             height: fileSheetHeight(),
-            maxHeight: "86%",
+            maxHeight: Math.round(windowSize().height * 0.86),
           })}
           accessibilityLabel={selectedFile()?.name ?? ""}
           onOpenChange={(e) => {

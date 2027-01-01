@@ -200,7 +200,7 @@ impl SystemNotifier {
         let inner_press = Rc::clone(&self.inner);
         self.inner.spawn_owned(async move {
             loop {
-                let pressed_id = next_notification_press().await;
+                let pressed_id = next_notification_press().await.id;
                 if pressed_id.is_empty() {
                     continue;
                 }
@@ -466,7 +466,9 @@ impl SystemNotificationCenter {
                             record.resolved = true;
                             record.read = true;
                         }
-                        state.pending_delivery.retain(|pending_id| *pending_id != id);
+                        state
+                            .pending_delivery
+                            .retain(|pending_id| *pending_id != id);
                         if let Some(system_id) = state.delivered_os.remove(&id) {
                             to_withdraw.push(system_id);
                         }
@@ -483,7 +485,9 @@ impl SystemNotificationCenter {
             }
         }
         for id in became_visible {
-            state.pending_delivery.retain(|pending_id| *pending_id != id);
+            state
+                .pending_delivery
+                .retain(|pending_id| *pending_id != id);
             if let Some(system_id) = state.delivered_os.remove(&id) {
                 to_withdraw.push(system_id);
             }
@@ -505,7 +509,9 @@ impl SystemNotificationCenter {
                     record.read = true;
                     record.target.clone()
                 });
-            state.pending_delivery.retain(|pending_id| *pending_id != id);
+            state
+                .pending_delivery
+                .retain(|pending_id| *pending_id != id);
             if let Some(system_id) = state.delivered_os.remove(&id) {
                 to_withdraw.push(system_id);
             }
@@ -684,7 +690,12 @@ fn build_delivery_context(
             state
                 .panes()
                 .values()
-                .filter_map(|pane| pane.selected.as_ref().or_else(|| pane.items.first()).cloned())
+                .filter_map(|pane| {
+                    pane.selected
+                        .as_ref()
+                        .or_else(|| pane.items.first())
+                        .cloned()
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -1113,10 +1124,7 @@ mod tests {
         impl std::future::Future for Gate {
             type Output = ();
 
-            fn poll(
-                self: std::pin::Pin<&mut Self>,
-                cx: &mut std::task::Context<'_>,
-            ) -> Poll<()> {
+            fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<()> {
                 let mut state = self.0.lock().unwrap();
                 if state.open {
                     Poll::Ready(())

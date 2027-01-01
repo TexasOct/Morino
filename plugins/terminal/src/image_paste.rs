@@ -19,8 +19,25 @@ pub(crate) const MAX_ENCODED: usize = 8 << 20;
 /// How many pasted images stay on disk. Older files are pruned by name.
 const KEEP: usize = 16;
 
+#[cfg(not(test))]
 fn directory() -> PathBuf {
     std::env::temp_dir().join("morino-terminal-images")
+}
+
+#[cfg(test)]
+fn directory() -> PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT_TEST_DIR: AtomicUsize = AtomicUsize::new(1);
+    thread_local! {
+        static DIR: PathBuf = {
+            let id = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
+            std::env::temp_dir().join(format!(
+                "morino-terminal-images-test-{}-{id}",
+                std::process::id()
+            ))
+        };
+    }
+    DIR.with(Clone::clone)
 }
 
 /// The extension for an encoded image MIME type this path can hand on.

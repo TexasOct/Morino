@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use morino_api::ServiceId;
+#[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
 use morino_ui_workspace::snapshot::DaemonEndpointSummary;
 
 use super::{dial, target::DaemonTarget};
@@ -68,6 +69,7 @@ impl DaemonLink {
         self.target.supports_host_pairing()
     }
 
+    #[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
     pub(crate) fn endpoint_summary(&self) -> DaemonEndpointSummary {
         self.target.endpoint_summary()
     }

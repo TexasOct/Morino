@@ -87,13 +87,13 @@ libc = "0.2"
 markdown = "=1.0.0"
 nix = { version = "0.32", features = ["fs", "user"] }
 notify = "=9.0.1"
-nsh-base = { version = "0.11", default-features = false, features = ["editor"] }
-nsh-core = { version = "0.11" }
-nsh-ios-app = { version = "0.11", default-features = false }
-nsh-platform-gpui = { version = "0.11", default-features = false }
-nsh-platform-ios = { version = "0.11", default-features = false }
-nsh-platform-macos = { version = "0.11", default-features = false }
-nsh-updater = "0.11"
+nsh-base = { version = "0.12", default-features = false, features = ["editor"] }
+nsh-core = { version = "0.12" }
+nsh-ios-app = { version = "0.12", default-features = false }
+nsh-platform-gpui = { version = "0.12", default-features = false }
+nsh-platform-ios = { version = "0.12", default-features = false }
+nsh-platform-macos = { version = "0.12", default-features = false }
+nsh-updater = "0.12"
 qrcode = { version = "=0.15.0", default-features = false }
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",

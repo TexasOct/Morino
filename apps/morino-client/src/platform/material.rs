@@ -17,7 +17,9 @@ use nsh_core::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
+    #[cfg_attr(any(not(target_os = "macos"), feature = "gpui"), allow(dead_code))]
     AppKit,
+    #[cfg_attr(not(all(target_os = "macos", feature = "gpui")), allow(dead_code))]
     GpuiFast,
     #[cfg(not(target_os = "macos"))]
     Unsupported,

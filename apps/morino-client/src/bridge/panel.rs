@@ -132,7 +132,9 @@ pub fn CoreSurfaceMaterial(props: CoreSurfaceMaterialProps) -> impl IntoElement 
     let core = ClientCore::ensure_surface();
     install_surface_material();
     install_shell_contexts(&core);
-    super::updates::attach_to_settings_if_ready();
+    nsh_core::prelude::spawn(async move {
+        super::updates::attach_to_settings_if_ready();
+    });
     let ui_family = core
         .settings
         .as_ref()

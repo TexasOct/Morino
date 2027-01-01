@@ -21,6 +21,7 @@ import {
   signal,
   Text,
   token,
+  untracked,
   View,
   type BoxShadowLayer,
 } from "nsh";
@@ -90,7 +91,16 @@ export function SubagentSteerComposer(props: {
   const composing = signal(false);
   const measuredHeight = signal<number | null>(null);
 
-  const text = () => getSubagentSteerDraft(props.subagentKeyJson());
+  let syncedKey = props.subagentKeyJson();
+  const draftText = signal(untracked(() => getSubagentSteerDraft(syncedKey)));
+  effect(() => {
+    const nextKey = props.subagentKeyJson();
+    if (nextKey === syncedKey) return;
+    syncedKey = nextKey;
+    draftText.set(untracked(() => getSubagentSteerDraft(nextKey)));
+  });
+
+  const text = () => draftText();
   const byteCount = () => utf8ByteLength(text());
   const overLimit = () => byteCount() > props.steer().maxBytes;
   const nearLimit = () => byteCount() > WARN_BYTES && !overLimit();
@@ -130,6 +140,7 @@ export function SubagentSteerComposer(props: {
       props.host,
     );
     if (res.ok) {
+      draftText.set("");
       clearSubagentSteerDraft(key);
       measuredHeight.set(null);
     }
@@ -210,6 +221,7 @@ export function SubagentSteerComposer(props: {
                   onBlur={() => inputFocused.set(false)}
                   onCompositionChange={(e: { composing: boolean }) => composing.set(e.composing)}
                   onChange={(e) => {
+                    draftText.set(e.value);
                     const key = props.subagentKeyJson();
                     if (key) setSubagentSteerDraft(key, e.value);
                   }}

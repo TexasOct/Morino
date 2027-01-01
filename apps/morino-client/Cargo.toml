@@ -23,7 +23,6 @@ path = "src/main.rs"
 [dependencies]
 base64.workspace     = true
 chrono               = { version = "0.4", default-features = false, features = ["std"] }
-clap.workspace       = true
 getrandom.workspace  = true
 libc.workspace       = true
 nsh-base.workspace   = true
@@ -31,7 +30,6 @@ nsh-core.workspace   = true
 semver               = "1"
 serde.workspace      = true
 serde_json.workspace = true
-tempfile.workspace   = true
 tokio.workspace      = true
 url.workspace        = true
 # sys-locale                        = { workspace = true, optional = true }
@@ -69,6 +67,7 @@ morino-wire.workspace         = true
 # daemons and never starts, supervises or stops a local one (`lib.rs`
 # `management` seam).
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+clap.workspace                  = true
 morino-daemon-manager.workspace = true
 
 [target.'cfg(target_os = "ios")'.dependencies]
@@ -81,6 +80,7 @@ alacritty_terminal    = { workspace = true }
 block2                = "0.6.2"
 nsh-platform-macos    = { workspace = true, optional = true }
 nsh-updater.workspace = true
+tempfile.workspace    = true
 ureq.workspace        = true
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
 nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
@@ -184,8 +184,9 @@ path              = "tests/gpui_composition_input/main.rs"
 required-features = ["gpui-probes"]
 
 [dev-dependencies]
-morino-store             = { workspace = true, features = ["test-support"] }
-morino-ui-files          = { workspace = true, features = ["test-support"] }
-morino-ui-git            = { workspace = true, features = ["test-support"] }
-morino-ui-sessions       = { workspace = true, features = ["test-support"] }
-morino-ui-terminal       = { workspace = true, features = ["test-support"] }
+morino-store       = { workspace = true, features = ["test-support"] }
+morino-ui-files    = { workspace = true, features = ["test-support"] }
+morino-ui-git      = { workspace = true, features = ["test-support"] }
+morino-ui-sessions = { workspace = true, features = ["test-support"] }
+morino-ui-terminal = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

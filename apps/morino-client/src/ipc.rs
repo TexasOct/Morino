@@ -23,10 +23,12 @@ pub(crate) use dial::DeviceRoutesStream;
 pub(crate) use dial::connect_local;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) use dial::connect_local_at;
+#[cfg(feature = "service-tests")]
+pub use dial::pair_with_host_with_relay;
 pub use dial::{
     CompletedPairing, DiscoveredHost, LocalDaemon, PairInput, default_device_name,
     discover_host_by_pin, discover_nearby_hosts, hello_for_socket, pair_with_host,
-    pair_with_host_with_relay, pair_with_host_with_relays, parse_host_port_override,
+    pair_with_host_with_relays, parse_host_port_override,
 };
 pub use morino_ui_core::ipc::{Connection, ConnectionError, hello};
 pub use remote::{

@@ -10,6 +10,7 @@ pub const RELOAD: &str = "reload";
 pub const HARD_RELOAD: &str = "hardReload";
 pub const STOP: &str = "stop";
 pub const DEV_TOOLS: &str = "devTools";
+#[allow(dead_code)]
 pub const CLEAR_SITE_DATA: &str = "clearSiteData";
 
 pub const UNAVAILABLE: &str = "unavailable";

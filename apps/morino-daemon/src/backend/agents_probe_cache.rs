@@ -117,6 +117,7 @@ pub(crate) struct AgentProbeCache {
 }
 
 impl AgentProbeCache {
+    #[cfg(test)]
     pub(crate) fn new(cache_path: Option<PathBuf>) -> Arc<Self> {
         Self::new_with_notifier(cache_path, None)
     }

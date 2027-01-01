@@ -39,6 +39,7 @@ pub(crate) fn register_native_modules(registry: &mut Registry) {
 }
 
 /// Registers platform native views supplied by installed Rust plugins.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) fn register_native_components(
     registrar: &mut morino_plugin_sdk::NativeComponentRegistrar<'_>,
 ) {

@@ -56,6 +56,7 @@ impl Candidate {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CheckError {
     Offline,
@@ -71,6 +72,7 @@ pub(crate) struct DownloadProgress {
     pub total: Option<u64>,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug)]
 pub(crate) enum Status {
     Disabled,
@@ -392,6 +394,7 @@ impl Updates {
         }
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn mark_opening(&self, id: ReleaseId) -> bool {
         #[cfg(not(target_os = "macos"))]
         {
@@ -416,6 +419,7 @@ impl Updates {
         }
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn restore_ready_or_failed(&self, id: ReleaseId, failed: bool) {
         #[cfg(not(target_os = "macos"))]
         let _ = (id, failed);

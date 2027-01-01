@@ -26,7 +26,9 @@ use morino_ui_text::{
 };
 use nsh_base::{
     ButtonElement,
-    editor::{EditorApi, EditorEvent, EditorPosition, EditorRange, EditorSelection, EditorStyles, editor},
+    editor::{
+        EditorApi, EditorEvent, EditorPosition, EditorRange, EditorSelection, EditorStyles, editor,
+    },
 };
 use nsh_core::element::{Style, StyleRefinement};
 
@@ -933,7 +935,8 @@ fn loaded_document_surface(
                 )
         })
         .child({
-            let active_editor_ref = editor_ref.unwrap_or_else(component_ref::<nsh_base::editor::Editor>);
+            let active_editor_ref =
+                editor_ref.unwrap_or_else(component_ref::<nsh_base::editor::Editor>);
             let editor = editor().component_ref(&active_editor_ref);
             let selection_animator = Rc::new(RefCell::new(SmoothSelectionAnimator::default()));
             let selection_paint_rev = signal(0u64);
@@ -1093,8 +1096,8 @@ fn loaded_document_surface(
                         )
                     })))
                 })
-                .on_change(move |text: &SharedString| {
-                    let text = text.to_string();
+                .on_change(move |change: &nsh_base::EditorChange| {
+                    let text = change.value.to_string();
                     let document = row.get_untracked();
                     let result = if let Surface::Independent(binding, _) = surface {
                         if !document.editable {

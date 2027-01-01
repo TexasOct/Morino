@@ -1340,16 +1340,6 @@ mod tests {
             fn viewport(&self) -> NodeId {
                 self.marker("settings-document")
             }
-            fn anchor_y(&self, section: Section) -> f32 {
-                self.ui
-                    .core
-                    .measure(self.marker(section.id()))
-                    .unwrap()
-                    .frame
-                    .origin
-                    .y
-                    .0
-            }
             fn press(&mut self, label: &str) {
                 self.ui.press(label);
                 self.settle();

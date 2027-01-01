@@ -37,3 +37,5 @@ bench/
 rustqual-baseline.json
 .archify/
 /experiments/
+
+.wrangler/

@@ -8,9 +8,11 @@ import {
   addProjectDialogOpen,
   closeAddProjectDialog,
   closeArchivesDialog,
+  closeNotificationCenter,
   closeProjectActionDialog,
   dismissHostManagerViaEscape,
   hostManagerOpen,
+  notificationCenterOpen,
   projectActionDialog,
 } from "@/state/dialogs";
 import {
@@ -38,7 +40,15 @@ export function resolveEscape(): EscapeResolution {
   const pending = getPendingClose();
   if (pending?.intent === "window") return "dismiss-window-close";
   if (pending !== null) return "dismiss-tab-close";
-  if (addProjectDialogOpen() || archivesDialogOpen() || projectActionDialog() !== null || hostManagerOpen() || hasConfirmation() || isDialogModalOpen()) {
+  if (
+    addProjectDialogOpen() ||
+    archivesDialogOpen() ||
+    projectActionDialog() !== null ||
+    hostManagerOpen() ||
+    notificationCenterOpen() ||
+    hasConfirmation() ||
+    isDialogModalOpen()
+  ) {
     return "dismiss-modal";
   }
   if (getTabDragState()) return "cancel-drag";
@@ -71,6 +81,7 @@ export function applyEscapeResolution(
       else if (archivesDialogOpen()) closeArchivesDialog();
       else if (projectActionDialog() !== null) closeProjectActionDialog();
       else if (hostManagerOpen()) dismissHostManagerViaEscape();
+      else if (notificationCenterOpen()) closeNotificationCenter();
       else if (hasConfirmation()) actions.dismissConfirmation();
       return true;
     case "cancel-drag":

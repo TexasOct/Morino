@@ -25,7 +25,7 @@ use morino_ui_settings::{
 use morino_ui_syntax::service::SyntaxService;
 use nsh_core::prelude::*;
 
-use super::client::{AppHost, Locale, notifications::WindowNotifications};
+use super::client::{AppHost, Locale, toasts::WindowToasts};
 use crate::persistence::preferences::LocalFileTreePreferences;
 
 pub(crate) mod syntax;
@@ -92,10 +92,10 @@ impl InstalledPreferences {
 
 pub(crate) fn install(
     local_ready: Arc<AtomicBool>,
-    notifications: WindowNotifications,
+    toasts: WindowToasts,
 ) -> InstalledPreferences {
     provide_context(SettingsFeedback(Rc::new(move |message, level| {
-        notifications.publish_at(UiText::verbatim(message), level);
+        toasts.publish_at(UiText::verbatim(message), level);
     })));
     // Settings owns selection and scheduling; the client only says how the one
     // preference store is reached.

@@ -18,10 +18,11 @@ pub(in crate::view) enum Section {
     Resources,
     Shortcuts,
     Language,
+    Notifications,
     Updates,
 }
 impl Section {
-    pub(in crate::view) const ALL: [Self; 13] = [
+    pub(in crate::view) const ALL: [Self; 14] = [
         Self::Theme,
         Self::Accent,
         Self::Material,
@@ -34,6 +35,7 @@ impl Section {
         Self::Resources,
         Self::Shortcuts,
         Self::Language,
+        Self::Notifications,
         Self::Updates,
     ];
     pub(in crate::view) fn id(self) -> &'static str {
@@ -49,6 +51,7 @@ impl Section {
             Self::SyntaxDark => "settings-syntax-dark",
             Self::Resources => "settings-resources",
             Self::Language => "settings-language",
+            Self::Notifications => "settings-notifications",
             Self::Shortcuts => "settings-shortcuts",
             Self::Updates => "settings-updates",
         }
@@ -59,6 +62,7 @@ impl Section {
             Self::UnifiedFont | Self::UiFont | Self::FileFont | Self::TerminalFont => Page::Fonts,
             Self::SyntaxLight | Self::SyntaxDark | Self::Resources => Page::Syntax,
             Self::Language => Page::Language,
+            Self::Notifications => Page::Notifications,
             Self::Shortcuts => Page::Shortcuts,
             Self::Updates => Page::About,
         }
@@ -76,6 +80,7 @@ impl Section {
             Self::SyntaxDark => crate::i18n::SettingsMessage::SyntaxDarkTheme.into(),
             Self::Resources => crate::i18n::SettingsMessage::SettingsSyntaxResources.into(),
             Self::Language => crate::i18n::SettingsMessage::LocaleAccessibility.into(),
+            Self::Notifications => crate::i18n::SettingsMessage::SettingsNotifications.into(),
             Self::Shortcuts => crate::i18n::SettingsMessage::SettingsShortcuts.into(),
             Self::Updates => crate::i18n::SettingsMessage::SettingsUpdates.into(),
         }

@@ -52,6 +52,7 @@ pub fn load_local_preferences(directory: &Path) -> Result<SettingsPreferences, S
             fonts: document.fonts,
             shortcuts: document.shortcuts,
             materials: document.materials,
+            notifications: document.notifications,
             syntax: document.syntax_themes,
         }),
     )
@@ -296,6 +297,8 @@ mod tests {
         document.fonts.terminal = Some("Custom Terminal".into());
         document.materials.enabled = false;
         document.materials.intensity = MaterialIntensity::new(35).unwrap();
+        document.notifications.sound_enabled = false;
+        document.notifications.badge_enabled = false;
         document.syntax_themes.light = Some("local-light".into());
         document.syntax_themes.dark = Some("local-dark".into());
         // A retained reference cannot be checked without this backend. It must
@@ -312,6 +315,7 @@ mod tests {
         assert_eq!(loaded.locale_override, document.locale_override);
         assert_eq!(loaded.fonts, document.fonts);
         assert_eq!(loaded.materials, document.materials);
+        assert_eq!(loaded.notifications, document.notifications);
         assert_eq!(loaded.syntax, document.syntax_themes);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }

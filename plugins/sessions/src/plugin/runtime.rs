@@ -127,6 +127,7 @@ pub struct SessionsFeature<O> {
     locale: SupportedLocale,
     locale_dirty: bool,
     activity_mode: ClientActivityMode,
+    background_readonly: bool,
     pub(super) mark_reads:
         HashMap<SessionKey, (ServiceId, MessageKey, RequestHandle<CommandResult>)>,
     pub(super) marked_read: HashMap<SessionKey, (ServiceId, MessageKey)>,
@@ -192,6 +193,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             locale: SupportedLocale::default(),
             locale_dirty: false,
             activity_mode: ClientActivityMode::ForegroundActive,
+            background_readonly: false,
             mark_reads: HashMap::new(),
             marked_read: HashMap::new(),
             #[cfg(feature = "test-support")]
@@ -894,11 +896,20 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         let (mut sessions, details) = match self.prewarms.take_for_attach(workspace, service) {
             Some((sessions, details)) => (sessions, details),
             None => (
-                SessionController::observe_workspace(backend.clone(), workspace.clone(), None)
-                    .map_err(|error| error.to_string())?,
+                if self.background_readonly {
+                    SessionController::observe_workspace_readonly(
+                        backend.clone(),
+                        workspace.clone(),
+                        None,
+                    )
+                } else {
+                    SessionController::observe_workspace(backend.clone(), workspace.clone(), None)
+                }
+                .map_err(|error| error.to_string())?,
                 Details::default(),
             ),
         };
+        sessions.set_response_mode(self.background_readonly);
         let keep: Arc<dyn Send + Sync> = owner.clone();
         self.session_closes.register(
             request,
@@ -913,6 +924,11 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             .inherit_custody(&mut self.retired_sessions, &mut self.draft_factory)
             .map_err(|error| error.to_string())?;
         let _ = self.session.set_reading_locale(self.locale);
+        self.session.set_recovery_readonly(
+            self.background_readonly,
+            (!self.background_readonly).then_some(&backend),
+            Some(workspace),
+        );
         self.session.attach_recovery(&backend, workspace);
         self.retired_sessions
             .retain(|owner| owner.has_permission_receipts() || owner.has_custody());
@@ -1400,6 +1416,22 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
             }
             WorkerEvent::ActivityChanged(mode) => {
                 self.activity_mode = mode;
+            }
+            WorkerEvent::BackgroundReadOnlyChanged(readonly) => {
+                self.background_readonly = readonly;
+                if let Some(active) = &mut self.active {
+                    let workspace = active.sessions.workspace_observation().workspace.clone();
+                    let backend = active.backend.clone();
+                    active.sessions.set_response_mode(readonly);
+                    self.session.set_recovery_readonly(
+                        readonly,
+                        (!readonly).then_some(&backend),
+                        Some(&workspace),
+                    );
+                } else {
+                    self.session.set_recovery_readonly(readonly, None, None);
+                }
+                host.wake_ui();
             }
             WorkerEvent::Revalidate { .. } => {
                 if let Some(active) = &mut self.active {

@@ -498,7 +498,7 @@ fn installed_codex_initializes_both_explicit_read_only_and_default_write_policy(
 }
 
 #[test]
-fn revoked_composer_cannot_authorize_an_old_codex_command() {
+fn detached_composer_keeps_pending_codex_approval_until_reattached_consumer_decides() {
     let (root, mut host, session, wake) = host("approval");
     let consumer = PermissionConsumer::default();
     host.set_permission_consumer(consumer.clone());
@@ -520,11 +520,45 @@ fn revoked_composer_cannot_authorize_an_old_codex_command() {
         .unwrap();
     assert_eq!(request.tool, "shell");
     assert!(request.title.contains("echo fixture"));
+
+    // Detaching the only consumer keeps the approval pending; deciding without a
+    // live consumer fails without cancelling or consuming the request.
     drop(guard);
+    let refused_receipt = host
+        .send(
+            &session,
+            SessionIntent::DecidePermission {
+                request: request.id.clone(),
+                decision: PermissionDecision::Select("allow".into()),
+            },
+        )
+        .unwrap();
+    let refused_events = wait(&mut host, &wake, |events| {
+        events.iter().any(|e| {
+            matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(refused_receipt.as_str()) && !r.success)
+        })
+    });
+    assert!(!refused_events
+        .iter()
+        .any(|e| matches!(&e.kind, AgentEvent::PermissionSettled { .. })));
+
+    // Re-attaching a consumer allows one explicit decision; duplicates fail.
     let _next = consumer.acquire();
+    let accept_receipt = host
+        .send(
+            &session,
+            SessionIntent::DecidePermission {
+                request: request.id.clone(),
+                decision: PermissionDecision::Select("deny".into()),
+            },
+        )
+        .unwrap();
     let events = wait(&mut host, &wake, settled);
-    assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::PermissionSettled {request: id, timed_out:false} if id == &request.id)));
-    let receipt = host
+    assert!(events.iter().any(|e| {
+        matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(accept_receipt.as_str()) && r.success)
+    }));
+    assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::PermissionSettled { request: id, timed_out: false } if id == &request.id)));
+    let duplicate_receipt = host
         .send(
             &session,
             SessionIntent::DecidePermission {
@@ -534,7 +568,9 @@ fn revoked_composer_cannot_authorize_an_old_codex_command() {
         )
         .unwrap();
     wait(&mut host, &wake, |events| {
-        events.iter().any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref()==Some(receipt.as_str()) && !r.success))
+        events.iter().any(|e| {
+            matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(duplicate_receipt.as_str()) && !r.success)
+        })
     });
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
 }

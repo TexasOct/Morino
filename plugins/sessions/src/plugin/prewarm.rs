@@ -138,8 +138,11 @@ impl<O: SessionsWorkspaceOwner> SessionsPrewarms<O> {
         let Some(store) = target.store else {
             return true;
         };
-        let Ok(sessions) =
-            SessionController::observe_workspace(owner.backend(), target.workspace.clone(), None)
+        let Ok(sessions) = SessionController::observe_workspace_readonly(
+            owner.backend(),
+            target.workspace.clone(),
+            None,
+        )
         else {
             return true;
         };

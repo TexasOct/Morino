@@ -397,7 +397,6 @@ impl ConnectTo<Agent> for V2SessionClient {
                         cancellation,
                         done,
                         deadline,
-                        epoch,
                     }) = perm_registry.insert_v2(
                         request,
                         responder,
@@ -417,7 +416,6 @@ impl ConnectTo<Agent> for V2SessionClient {
                         return Err(error);
                     }
                     let registry = perm_registry.clone();
-                    let consumer = perm_consumer.clone();
                     let events = perm_shared.clone();
                     cx.spawn(async move {
                         futures_lite::future::race(
@@ -425,12 +423,9 @@ impl ConnectTo<Agent> for V2SessionClient {
                                 let _ = done.recv().await;
                             },
                             async {
-                                futures_lite::future::race(
-                                    consumer.revoked(epoch),
-                                    futures_lite::future::race(cancellation.cancelled(), async {
-                                        async_io::Timer::at(deadline).await;
-                                    }),
-                                )
+                                futures_lite::future::race(cancellation.cancelled(), async {
+                                    async_io::Timer::at(deadline).await;
+                                })
                                 .await;
                                 let _ = registry.settle(
                                     &token,

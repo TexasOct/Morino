@@ -302,6 +302,8 @@ impl Routing {
                 && matches!(
                     request.name.as_str(),
                     wire::workspace::browser_links::OPERATION
+                        | wire::notifications::OPERATION_NOTIFICATIONS_COMMAND
+                        | wire::notifications::OPERATION_OBSERVE_NOTIFICATIONS
                         | wire::host_paths::OPERATION_HOST_BROWSE_DIRECTORIES
                         | wire::host_paths::OPERATION_HOST_CREATE_DIRECTORY
                         | wire::host_paths::OPERATION_HOST_CLONE_REPOSITORY
@@ -398,6 +400,7 @@ impl Routing {
                     | wire::lifecycle::OPERATION_UNSUBSCRIBE
                     | wire::observe::OPERATION_OBSERVE_SESSION_DETAIL
                     | wire::observe::OPERATION_OBSERVE_MEMBERS
+                    | wire::notifications::OPERATION_OBSERVE_NOTIFICATIONS
                     | wire::surface::OPERATION_OBSERVE_SURFACE
                     | wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW
                     | wire::files::OPERATION_FILES_TREE
@@ -422,7 +425,9 @@ impl Routing {
 fn work_kind(name: &str) -> WorkKind {
     match name {
         OPERATION_QUERY => WorkKind::Query,
-        OPERATION_COMMAND | OPERATION_REGISTRY_COMMAND => WorkKind::Command,
+        OPERATION_COMMAND
+        | OPERATION_REGISTRY_COMMAND
+        | wire::notifications::OPERATION_NOTIFICATIONS_COMMAND => WorkKind::Command,
         _ => WorkKind::Control,
     }
 }

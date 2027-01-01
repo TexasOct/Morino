@@ -44,6 +44,10 @@ name = "multi_daemon"
 path = "cases/multi_daemon.rs"
 
 [[test]]
+name = "notifications"
+path = "cases/notifications.rs"
+
+[[test]]
 name = "pty"
 path = "cases/pty.rs"
 

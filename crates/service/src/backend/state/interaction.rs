@@ -15,4 +15,6 @@ pub(in crate::backend) struct InteractionState {
     pub(in crate::backend) permission_decisions:
         HashMap<(SessionId, String), session::PendingDecision>,
     pub(in crate::backend) inspections: HashMap<(SessionId, String), subagents::PendingInspection>,
+    pub(in crate::backend) notifications:
+        HashMap<SessionId, session::PublishedSessionNotifications>,
 }

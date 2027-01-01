@@ -109,6 +109,7 @@ impl LocalBackend {
                 published_registry_revision: None,
                 catalog: SessionCatalog::default(),
                 offline_reader: config.offline_reader,
+                notification_sink: None,
                 reading: Default::default(),
             },
             sessions: SessionsState {
@@ -157,6 +158,7 @@ impl LocalBackend {
                 renames: HashMap::new(),
                 permission_decisions: HashMap::new(),
                 inspections: HashMap::new(),
+                notifications: HashMap::new(),
             },
             outcomes: OutcomesState {
                 outcomes: HashMap::new(),

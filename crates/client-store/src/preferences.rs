@@ -34,6 +34,7 @@ use morino_domain::{
         file_tree::FileTreePreferences,
         fonts::FontPreferences,
         material::MaterialPreferences,
+        notifications::NotificationPreferences,
         shortcuts::{ShortcutPatch, ShortcutPreferences},
         syntax::{FileLanguageOverrides, SyntaxThemePatch, SyntaxThemePreferences},
     },
@@ -142,6 +143,7 @@ pub struct ClientStateUpdate {
     pub fonts: Option<FontPreferences>,
     pub shortcuts: ShortcutPatch,
     pub materials: Option<MaterialPreferences>,
+    pub notifications: Option<NotificationPreferences>,
     pub file_tree: Option<FileTreePreferences>,
     pub file_languages: HashMap<(WorkspaceId, WorkspaceFileId), FileLanguagePatch>,
     pub workspace_removals: Vec<ClientWorkspaceRemoval>,
@@ -348,6 +350,20 @@ impl ClientPreferenceStore {
         })
     }
 
+    pub fn load_notifications(&self) -> Result<NotificationPreferences, ClientPreferenceError> {
+        Ok(self.read_validated_client()?.notifications)
+    }
+
+    pub fn apply_notifications(
+        &self,
+        notifications: NotificationPreferences,
+    ) -> Result<(), ClientPreferenceError> {
+        self.apply_update(&ClientStateUpdate {
+            notifications: Some(notifications),
+            ..Default::default()
+        })
+    }
+
     /// Missing/removed files retain overrides. No filesystem reads or repair
     /// occur during hydration; live file identity is resolved before lookup.
     pub fn load_file_languages(
@@ -486,6 +502,9 @@ impl ClientPreferenceStore {
             if let Some(materials) = update.materials {
                 client.materials = materials;
             }
+            if let Some(notifications) = update.notifications {
+                client.notifications = notifications;
+            }
             if let Some(preferences) = update.file_tree {
                 client.file_tree = preferences;
             }
@@ -523,6 +542,9 @@ impl ClientPreferenceStore {
         }
         if let Some(materials) = update.materials {
             client.materials = materials;
+        }
+        if let Some(notifications) = update.notifications {
+            client.notifications = notifications;
         }
         if let Some(preferences) = update.file_tree {
             client.file_tree = preferences;

@@ -76,14 +76,12 @@ struct Pending {
     deadline: Instant,
     done: async_channel::Sender<()>,
     consumer: PermissionConsumer,
-    epoch: u64,
 }
 pub(crate) struct Registered {
     pub request: PermissionRequest,
     pub cancellation: RequestCancellation,
     pub done: async_channel::Receiver<()>,
     pub deadline: Instant,
-    pub epoch: u64,
 }
 
 fn map_option_kind(
@@ -208,10 +206,6 @@ impl Permissions {
         consumer: PermissionConsumer,
         shared: &Shared,
     ) -> Result<Option<Registered>, Error> {
-        let Some(epoch) = consumer.current() else {
-            responder.respond_cancelled()?;
-            return Ok(None);
-        };
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if !valid
             || entries.len() >= CAPACITY
@@ -262,7 +256,6 @@ impl Permissions {
                 deadline,
                 done,
                 consumer,
-                epoch,
             },
         );
         Ok(Some(Registered {
@@ -270,7 +263,6 @@ impl Permissions {
             cancellation,
             done: finished,
             deadline,
-            epoch,
         }))
     }
 
@@ -377,15 +369,23 @@ impl Permissions {
             return Ok(false);
         }
         let expired = Instant::now() >= pending.deadline;
+        let live_epoch = if !expired && matches!(&decision, PermissionDecision::Select(_)) {
+            let Some(epoch) = pending.consumer.current() else {
+                return Ok(false);
+            };
+            Some(epoch)
+        } else {
+            None
+        };
         let pending = entries.remove(id).expect("matched permission");
         drop(entries);
         let _ = pending.done.try_send(());
         let live = !expired && !pending.responder.cancellation().is_cancelled();
         let cancelling = matches!(decision, PermissionDecision::Cancel);
         let mut responder = Some(pending.responder);
-        let selected = match decision {
-            PermissionDecision::Select(option) if live => {
-                pending.consumer.with_current(pending.epoch, || {
+        let selected = match (decision, live_epoch) {
+            (PermissionDecision::Select(option), Some(epoch)) if live => {
+                pending.consumer.with_current(epoch, || {
                     responder
                         .take()
                         .expect("owned responder")
@@ -483,40 +483,25 @@ mod tests {
 
     #[test]
     fn expired_deadline_cancels_a_valid_selection_even_with_a_live_consumer() {
-        cancelled_selection(true);
-    }
-
-    #[test]
-    fn a_new_responding_epoch_cannot_approve_the_old_request() {
-        cancelled_selection(false);
-    }
-
-    fn cancelled_selection(expired: bool) {
         futures_lite::future::block_on(async {
             let shared = test_shared();
             let registry = Permissions::default();
             let consumer = PermissionConsumer::default();
-            let guard = Mutex::new(Some(consumer.acquire()));
+            let _guard = consumer.acquire();
             let (transport, mut peer) = Channel::duplex();
             Client.v1().on_receive_request(
                 async move |request: v1::RequestPermissionRequest, responder: Responder<v1::RequestPermissionResponse, V1>, _cx| {
                     let Registered { request, cancellation, done, .. } = registry.insert(request, responder, consumer.clone(), &shared)?.unwrap();
                     assert!(!cancellation.is_cancelled());
                     assert!(consumer.current().is_some());
-                    let _replacement = if expired {
-                        registry.entries.lock().unwrap().get_mut(&request.id).unwrap().deadline = Instant::now() - Duration::from_secs(1);
-                        None
-                    } else {
-                        drop(guard.lock().unwrap().take());
-                        Some(consumer.acquire())
-                    };
+                    registry.entries.lock().unwrap().get_mut(&request.id).unwrap().deadline = Instant::now() - Duration::from_secs(1);
                     assert!(!registry.settle(&request.id, PermissionDecision::Select("allow".into()), &shared)?);
                     assert!(registry.entries.lock().unwrap().is_empty());
                     assert_eq!(done.try_recv(), Ok(()));
                     assert!(!registry.settle(&request.id, PermissionDecision::Cancel, &shared)?);
                     let terminal = shared.permission_terminal.lock().unwrap();
                     assert_eq!(terminal.len(), 1);
-                    assert!(matches!(&terminal[0].event, Event::PermissionSettled { request: id, timed_out } if id == &request.id && *timed_out == expired));
+                    assert!(matches!(&terminal[0].event, Event::PermissionSettled { request: id, timed_out } if id == &request.id && *timed_out));
                     Ok(())
                 }, agent_client_protocol::on_receive_request!(),
             ).connect_with(transport, async move |_cx| {
@@ -529,6 +514,48 @@ mod tests {
                 let Some(TransportFrame::Single(RawJsonRpcMessage::Response(RawJsonRpcResponse::Result { id, result }))) = peer.rx.next().await else { panic!("expected permission response") };
                 assert_eq!(id, RawJsonRpcId::Number(1));
                 assert_eq!(result, json!({"outcome": {"outcome": "cancelled"}}));
+                Ok(())
+            }).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn approval_waits_without_consumer_and_accepts_first_decision_after_reattach() {
+        futures_lite::future::block_on(async {
+            let shared = test_shared();
+            let registry = Permissions::default();
+            let consumer = PermissionConsumer::default();
+            let (transport, mut peer) = Channel::duplex();
+            Client.v1().on_receive_request(
+                async move |request: v1::RequestPermissionRequest, responder: Responder<v1::RequestPermissionResponse, V1>, _cx| {
+                    let Registered { request, cancellation, done, .. } = registry.insert(request, responder, consumer.clone(), &shared)?.unwrap();
+                    assert!(!cancellation.is_cancelled());
+                    assert_eq!(consumer.current(), None);
+                    // No consumer attached: decision is refused without dropping the pending approval.
+                    assert!(!registry.settle(&request.id, PermissionDecision::Select("allow".into()), &shared)?);
+                    assert!(registry.entries.lock().unwrap().contains_key(&request.id));
+                    assert!(done.try_recv().is_err());
+                    // Once a consumer attaches (even a fresh epoch), exactly one decision wins.
+                    let _guard = consumer.acquire();
+                    assert!(registry.settle(&request.id, PermissionDecision::Select("allow".into()), &shared)?);
+                    assert!(registry.entries.lock().unwrap().is_empty());
+                    assert_eq!(done.try_recv(), Ok(()));
+                    assert!(!registry.settle(&request.id, PermissionDecision::Cancel, &shared)?);
+                    let terminal = shared.permission_terminal.lock().unwrap();
+                    assert_eq!(terminal.len(), 1);
+                    assert!(matches!(&terminal[0].event, Event::PermissionSettled { request: id, timed_out } if id == &request.id && !*timed_out));
+                    Ok(())
+                }, agent_client_protocol::on_receive_request!(),
+            ).connect_with(transport, async move |_cx| {
+                peer.tx.unbounded_send(TransportFrame::Single(RawJsonRpcMessage::request(
+                    "session/request_permission".into(), json!({
+                        "sessionId": "session", "toolCall": {"toolCallId": "tool"},
+                        "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}],
+                    }), RawJsonRpcId::Number(1),
+                )?)).unwrap();
+                let Some(TransportFrame::Single(RawJsonRpcMessage::Response(RawJsonRpcResponse::Result { id, result }))) = peer.rx.next().await else { panic!("expected permission response") };
+                assert_eq!(id, RawJsonRpcId::Number(1));
+                assert_eq!(result, json!({"outcome": {"outcome": "selected", "optionId": "allow"}}));
                 Ok(())
             }).await.unwrap();
         });

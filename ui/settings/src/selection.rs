@@ -8,6 +8,7 @@ use morino_domain::settings::{
     fonts::FontTarget,
     locale::LocalePreference,
     material::MaterialIntensity,
+    notifications::NotificationPreferences,
     shortcuts::ShortcutPatch,
     syntax::SyntaxThemePatch,
 };
@@ -53,6 +54,7 @@ pub struct Selection {
     shortcuts: Custody,
     shortcut_patch: ShortcutPatch,
     materials: Custody,
+    notifications: Custody,
     syntax_light: Custody,
     syntax_dark: Custody,
 }
@@ -66,6 +68,7 @@ impl Selection {
             Category::Fonts => &mut self.fonts,
             Category::Shortcuts => &mut self.shortcuts,
             Category::Materials => &mut self.materials,
+            Category::Notifications => &mut self.notifications,
             Category::SyntaxLight => &mut self.syntax_light,
             Category::SyntaxDark => &mut self.syntax_dark,
         }
@@ -79,6 +82,7 @@ impl Selection {
             Category::Fonts => &self.fonts,
             Category::Shortcuts => &self.shortcuts,
             Category::Materials => &self.materials,
+            Category::Notifications => &self.notifications,
             Category::SyntaxLight => &self.syntax_light,
             Category::SyntaxDark => &self.syntax_dark,
         }
@@ -151,6 +155,18 @@ impl Selection {
         self.submit(SettingsIntent::ResetMaterials, worker);
     }
 
+    pub fn select_notifications(
+        &mut self,
+        notifications: NotificationPreferences,
+        worker: Option<&Preferences>,
+    ) {
+        self.submit(SettingsIntent::Notifications(notifications), worker);
+    }
+
+    pub fn reset_notifications(&mut self, worker: Option<&Preferences>) {
+        self.submit(SettingsIntent::ResetNotifications, worker);
+    }
+
     pub fn reset_fonts(&mut self, worker: Option<&Preferences>) {
         self.submit(SettingsIntent::ResetFonts, worker);
     }
@@ -207,6 +223,9 @@ impl Selection {
                 }
                 Category::Materials => {
                     worker.save_materials(submission, self.state.preferences().materials)
+                }
+                Category::Notifications => {
+                    worker.save_notifications(submission, self.state.preferences().notifications)
                 }
                 Category::Shortcuts => {
                     worker.save_shortcuts(submission, self.shortcut_patch.clone())
@@ -394,6 +413,9 @@ fn category_of(intent: &SettingsIntent) -> Category {
         SettingsIntent::MaterialEnabled(_)
         | SettingsIntent::MaterialIntensity(_)
         | SettingsIntent::ResetMaterials => Category::Materials,
+        SettingsIntent::Notifications(_) | SettingsIntent::ResetNotifications => {
+            Category::Notifications
+        }
         SettingsIntent::Font(..) | SettingsIntent::FontSize(..) | SettingsIntent::ResetFonts => {
             Category::Fonts
         }
@@ -415,6 +437,10 @@ fn refusal(category: Category) -> Option<&'static str> {
             Some("A theme ID must be at most 4096 bytes without control characters.")
         }
         Category::Shortcuts => Some("Invalid or conflicting shortcut"),
-        Category::Appearance | Category::Preset | Category::Locale | Category::Materials => None,
+        Category::Appearance
+        | Category::Preset
+        | Category::Locale
+        | Category::Materials
+        | Category::Notifications => None,
     }
 }

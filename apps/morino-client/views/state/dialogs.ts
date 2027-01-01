@@ -16,6 +16,7 @@ export type ProjectActionDialog =
 export const projectActionDialog = signal<ProjectActionDialog>(null);
 export const hostManagerOpen = signal(false);
 export const hostPairingHostKey = signal<string | null>(null);
+export const notificationCenterOpen = signal(false);
 let hostManagerEscapeHandler: (() => boolean) | null = null;
 
 export function registerHostManagerEscapeHandler(handler: (() => boolean) | null) {
@@ -73,4 +74,16 @@ export function openHostPairingDialog(hostKey: string) {
 
 export function closeHostPairingDialog() {
   hostPairingHostKey.set(null);
+}
+
+export function openNotificationCenter() {
+  notificationCenterOpen.set(true);
+}
+
+export function closeNotificationCenter() {
+  notificationCenterOpen.set(false);
+}
+
+export function toggleNotificationCenter() {
+  notificationCenterOpen.update((open) => !open);
 }

@@ -16,6 +16,7 @@ use morino_wire::{
     files::{FEATURE_FILES_TREE_DELTA, FEATURE_FILES_TREE_STREAM},
     host_agents::FEATURE_HOST_AGENTS_SYNC,
     ids::WireBackendId,
+    notifications::FEATURE_NOTIFICATIONS,
     pty::FEATURE_PTY_BINARY_OUTPUT,
     surface::FEATURE_WORKSPACE_SURFACE_SYNC,
     workspace::provisioning::{
@@ -105,6 +106,9 @@ impl Host {
         capabilities
             .features
             .push(FEATURE_HOST_AGENTS_SYNC.to_owned());
+        capabilities
+            .features
+            .push(FEATURE_NOTIFICATIONS.to_owned());
         let served = capabilities.api_capabilities();
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),

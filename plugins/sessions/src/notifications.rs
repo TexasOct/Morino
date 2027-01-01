@@ -1,10 +1,16 @@
 //! Session plugin producer for host-delivered system notifications.
 //!
+//! DEPRECATED(notifications-legacy): client-side notification inference fallback
+//! kept only for daemons that do not advertise `notifications.v1`. Remove once
+//! pre-`notifications.v1` fallback support is retired.
+//!
 //! Watches multi-host `MemberInventorySnapshot` summaries (for task completed,
 //! task failed, approval needed, and input needed across all workspaces and
 //! remote hosts) plus the active workspace's live `SessionRow` stream (for
 //! `RuntimeState::Crashed`), emitting localized intents into the host-owned
 //! `SystemNotificationHandle`.
+
+#![allow(deprecated)]
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,6 +30,9 @@ use crate::{i18n::SessionsMessage, reading::row::SessionRow, window::identity};
 
 const PLUGIN_ID: &str = "sessions";
 
+#[deprecated(
+    note = "DEPRECATED(notifications-legacy): client-side notification inference fallback for daemons without notifications.v1"
+)]
 #[derive(Default)]
 pub(crate) struct SessionNotificationProducer {
     baselined_epochs: HashMap<BackendId, u128>,
@@ -141,7 +150,15 @@ impl SessionNotificationProducer {
         title_lookup: &dyn Fn(&SessionKey) -> Option<String>,
         handle: &SystemNotificationHandle,
     ) {
-        let live_backends: Vec<BackendId> = inventory.live_backends.iter().cloned().collect();
+        for backend in inventory.authoritative_notification_backends.iter() {
+            self.forget_backend(backend, handle);
+        }
+        let live_backends: Vec<BackendId> = inventory
+            .live_backends
+            .iter()
+            .filter(|backend| !inventory.authoritative_notification_backends.contains(*backend))
+            .cloned()
+            .collect();
         for backend in live_backends {
             let epoch = inventory.service_epochs.get(&backend).copied().unwrap_or(0);
             let current_entries: Vec<(SessionKey, MemberSummary)> = inventory
@@ -340,6 +357,50 @@ impl SessionNotificationProducer {
         }
     }
 
+    fn forget_backend(&mut self, backend: &BackendId, handle: &SystemNotificationHandle) {
+        self.baselined_epochs.remove(backend);
+        let stale_sessions: Vec<SessionKey> = self
+            .prev_members
+            .keys()
+            .filter(|key| &key.workspace.backend == backend)
+            .cloned()
+            .collect();
+        for session in stale_sessions {
+            self.resolve_session_attention(&session, handle);
+            self.prev_members.remove(&session);
+        }
+        let stale_perm: Vec<SessionKey> = self
+            .active_permission_keys
+            .keys()
+            .filter(|key| &key.workspace.backend == backend)
+            .cloned()
+            .collect();
+        for session in stale_perm {
+            if let Some(key) = self.active_permission_keys.remove(&session) {
+                handle.resolve(PLUGIN_ID, key);
+            }
+        }
+        let stale_input: Vec<SessionKey> = self
+            .active_input_keys
+            .keys()
+            .filter(|key| &key.workspace.backend == backend)
+            .cloned()
+            .collect();
+        for session in stale_input {
+            if let Some(key) = self.active_input_keys.remove(&session) {
+                handle.resolve(PLUGIN_ID, key);
+            }
+        }
+        if self
+            .baselined_runtime_scope
+            .as_ref()
+            .is_some_and(|(_, service, _)| &service.backend == backend)
+        {
+            self.baselined_runtime_scope = None;
+            self.prev_runtime_states.clear();
+        }
+    }
+
     /// Watches the active workspace's live session rows for transitions into
     /// `RuntimeState::Crashed`.
     pub(crate) fn observe_active_rows(
@@ -347,6 +408,7 @@ impl SessionNotificationProducer {
         scope: &ScopeStamp,
         snapshot_ready: bool,
         rows: &[SessionRow],
+        authoritative_backends: &HashSet<BackendId>,
         title_lookup: &dyn Fn(&SessionKey) -> Option<String>,
         workspace_title: Option<&str>,
         handle: &SystemNotificationHandle,
@@ -357,6 +419,11 @@ impl SessionNotificationProducer {
             self.prev_runtime_states.clear();
             return;
         };
+        if authoritative_backends.contains(&service.backend) {
+            self.baselined_runtime_scope = None;
+            self.prev_runtime_states.clear();
+            return;
+        }
         if !snapshot_ready {
             self.baselined_runtime_scope = None;
             self.prev_runtime_states.clear();
@@ -474,6 +541,7 @@ mod tests {
                     .collect(),
             ),
             live_backends: Arc::new([b.clone()].into_iter().collect()),
+            authoritative_notification_backends: Arc::default(),
             service_epochs: Arc::new([(b, epoch)].into_iter().collect()),
             workspace_titles: Arc::new(workspace_titles),
         }
@@ -672,10 +740,12 @@ mod tests {
         let titles = |_: &SessionKey| Some("Crash test".to_owned());
 
         // Baseline running row is silent.
+        let empty = HashSet::new();
         producer.observe_active_rows(
             &scope,
             true,
             &[row.clone()],
+            &empty,
             &titles,
             Some("Alpha"),
             &handle,
@@ -690,6 +760,7 @@ mod tests {
             &scope,
             true,
             &[row.clone()],
+            &empty,
             &titles,
             Some("Alpha"),
             &handle,
@@ -710,8 +781,38 @@ mod tests {
         }
 
         // Repeating the same Crashed state does not re-emit.
-        producer.observe_active_rows(&scope, true, &[row], &titles, Some("Alpha"), &handle);
+        producer.observe_active_rows(
+            &scope,
+            true,
+            &[row],
+            &empty,
+            &titles,
+            Some("Alpha"),
+            &handle,
+        );
         assert!(handle.drain().is_empty());
+    }
+
+    #[test]
+    fn skips_emission_and_clears_tracking_for_authoritative_backends() {
+        let mut producer = SessionNotificationProducer::default();
+        let handle = SystemNotificationHandle::new();
+        let s1 = session("b1", "ws1", "sess-auth");
+        let titles = |_: &SessionKey| Some("Auth".to_owned());
+
+        let base = inventory("b1", 1, vec![summary(s1.clone(), Work::Idle, false, false)]);
+        producer.observe_inventory(&base, &titles, &handle);
+        let perm = inventory("b1", 1, vec![summary(s1.clone(), Work::Idle, true, false)]);
+        producer.observe_inventory(&perm, &titles, &handle);
+        assert_eq!(handle.drain().len(), 1);
+
+        let mut auth = inventory("b1", 1, vec![summary(s1, Work::Idle, true, false)]);
+        auth.authoritative_notification_backends =
+            Arc::new([BackendId::parse("b1").unwrap()].into_iter().collect());
+        producer.observe_inventory(&auth, &titles, &handle);
+        let cmds = handle.drain();
+        assert_eq!(cmds.len(), 1);
+        assert!(matches!(cmds[0], SystemNotificationCommand::Resolve { .. }));
     }
 
     #[test]

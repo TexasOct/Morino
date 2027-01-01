@@ -17,10 +17,12 @@ use morino_ui_surface::{
     frame::activity::Ledger,
     plugin::{
         DemandKey, DemandLedger, HandedOffWorker, MemberInventorySnapshot, MemberSummariesCache,
-        PlacementHint, SearchEntry, SystemNotificationHandle, Worker, WorkerCx, WorkerHandle,
-        WorkerRegistry,
+        PlacementHint, SearchEntry, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
     },
 };
+// DEPRECATED(notifications-legacy): fallback notification channel for daemons without `notifications.v1`.
+#[allow(deprecated)]
+use morino_ui_surface::plugin::SystemNotificationHandle;
 use nsh_core::prelude::{
     Memo, Signal, SignalEquals, Stored, batch, cleanup, computed, effect, signal, signal_with,
     stored, untracked,
@@ -32,7 +34,6 @@ use super::{
 };
 use crate::{
     controller::mailbox::SessionMailbox,
-    notifications::SessionNotificationProducer,
     plugin::{SessionsHandle, SessionsWorkspaceOwner},
     reading::row::SessionRow,
     window::{
@@ -40,6 +41,9 @@ use crate::{
         tab::{SessionActivityTracker, SessionTab},
     },
 };
+// DEPRECATED(notifications-legacy): client-side notification inference fallback.
+#[allow(deprecated)]
+use crate::notifications::SessionNotificationProducer;
 
 pub(super) type SharedState = Rc<OnceCell<Rc<SessionBinding>>>;
 pub(crate) type SessionBindingHandle = Rc<SessionBinding>;
@@ -77,7 +81,11 @@ pub(crate) struct SessionBinding {
     activity_tracker: RefCell<SessionActivityTracker>,
     reading_sessions: RefCell<HashSet<SessionKey>>,
     last_activity_workspace: RefCell<Option<WorkspaceKey>>,
+    // DEPRECATED(notifications-legacy): client-side notification inference fallback.
+    #[allow(deprecated)]
     notification_producer: RefCell<SessionNotificationProducer>,
+    // DEPRECATED(notifications-legacy): fallback handle for daemons without `notifications.v1`.
+    #[allow(deprecated)]
     notification_handle: RefCell<Option<SystemNotificationHandle>>,
     member_cache: RefCell<Option<MemberSummariesCache>>,
 }
@@ -104,6 +112,8 @@ impl SessionBinding {
             activity_tracker: RefCell::new(SessionActivityTracker::default()),
             reading_sessions: RefCell::new(HashSet::new()),
             last_activity_workspace: RefCell::new(None),
+            // DEPRECATED(notifications-legacy): client-side notification inference fallback.
+            #[allow(deprecated)]
             notification_producer: RefCell::new(SessionNotificationProducer::default()),
             notification_handle: RefCell::new(None),
             member_cache: RefCell::new(None),
@@ -224,6 +234,8 @@ impl SessionBinding {
         *self.locale.borrow_mut() = Some(locale);
     }
 
+    // DEPRECATED(notifications-legacy): installs fallback handle for daemons without `notifications.v1`.
+    #[allow(deprecated)]
     pub(super) fn install_notifications(
         &self,
         member_cache: Option<MemberSummariesCache>,
@@ -266,6 +278,8 @@ impl SessionBinding {
             })
     }
 
+    // DEPRECATED(notifications-legacy): fallback inventory observer for daemons without `notifications.v1`.
+    #[allow(deprecated)]
     fn observe_member_inventory(&self, inventory: &MemberInventorySnapshot) {
         let Some(handle) = self.notification_handle.borrow().clone() else {
             return;
@@ -584,22 +598,34 @@ impl SessionBinding {
             let _ = self.naming.poll();
             self.record_visited_sessions(scope);
         });
+        // DEPRECATED(notifications-legacy): fallback active-row crash observer for daemons without `notifications.v1`.
+        #[allow(deprecated)]
         if let Some(handle) = self.notification_handle.borrow().clone() {
             let (snapshot_ready, rows) = self
                 .window
                 .store
                 .with_untracked(|store| (store.snapshot_ready, store.rows.clone()));
-            let workspace_title = scope.workspace.as_ref().and_then(|ws| {
-                self.member_cache.borrow().as_ref().and_then(|cache| {
-                    cache
-                        .snapshot()
-                        .with_untracked(|inv| inv.workspace_titles.get(ws).cloned())
+            let (workspace_title, authoritative_backends) = self
+                .member_cache
+                .borrow()
+                .as_ref()
+                .map(|cache| {
+                    cache.snapshot().with_untracked(|inv| {
+                        (
+                            scope
+                                .workspace
+                                .as_ref()
+                                .and_then(|ws| inv.workspace_titles.get(ws).cloned()),
+                            inv.authoritative_notification_backends.clone(),
+                        )
+                    })
                 })
-            });
+                .unwrap_or_default();
             self.notification_producer.borrow_mut().observe_active_rows(
                 scope,
                 snapshot_ready,
                 &rows,
+                &authoritative_backends,
                 &|key| self.session_display_title(key),
                 workspace_title.as_deref(),
                 &handle,
@@ -647,6 +673,8 @@ impl<O: SessionsWorkspaceOwner> Worker for SessionsWorker<O> {
         crate::i18n::register();
         let state = SessionBinding::new(Some(handle.clone()));
         let member_cache = cx.services.service::<MemberSummariesCache>();
+        // DEPRECATED(notifications-legacy): fallback notification handle lookup.
+        #[allow(deprecated)]
         let notification_handle = cx.services.service::<SystemNotificationHandle>();
         state.install_notifications(
             member_cache.as_deref().cloned(),

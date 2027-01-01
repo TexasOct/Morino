@@ -41,6 +41,8 @@ pub use guard::{GuardArbitrator, GuardKind, GuardLease, GuardSnapshot};
 pub use host_agents::HostAgentsCache;
 pub use members::{MemberInventorySnapshot, MemberSummariesCache};
 pub use native::{NativeBodyCx, NativeHost};
+// DEPRECATED(notifications-legacy): fallback re-exports for daemons without `notifications.v1`.
+#[allow(deprecated)]
 pub use notification::{
     NotificationKind, NotificationLevel, NotificationTarget, SystemNotificationCommand,
     SystemNotificationHandle, SystemNotificationIntent,

@@ -519,4 +519,17 @@ impl ClientControl {
     ) -> Result<WireUnsubscribed, RemoteError> {
         subscription.unsubscribe()
     }
+
+    /// Send a backend-scoped notification read-state command on the pinned lane
+    /// without reconnecting or replaying.
+    pub(crate) async fn notifications_command_at(
+        &self,
+        expected: &ServiceId,
+        command: &morino_api::notifications::NotificationCommand,
+    ) -> Result<morino_api::notifications::NotificationCommandOutcome, RemoteError> {
+        let lane = self.registry_client_at(expected)?;
+        super::notifications::send_notification_command(&lane.requests, expected, command)
+            .await
+            .map_err(RemoteError::from)
+    }
 }

@@ -469,6 +469,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             }
             (BackendEvent::SessionChanged(snapshot.clone()), publication)
         })?;
+        self.emit_session_notifications(&key, &snapshot);
         Ok(())
     }
 

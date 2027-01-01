@@ -1064,7 +1064,7 @@ impl AgentRuntimeHost for CodexHost {
             request.clone(),
             emitter,
             self.task_runtime(),
-            self.permission_consumer.clone(),
+            Some(preparation.permission_consumer),
         ) {
             Ok(pair) => pair,
             Err(error) => return Some(Err(error)),

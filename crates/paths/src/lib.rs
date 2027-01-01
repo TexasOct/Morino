@@ -85,6 +85,9 @@ impl UserPaths {
     pub fn surface(&self) -> PathBuf {
         self.data.join("surface")
     }
+    pub fn notifications(&self) -> PathBuf {
+        self.data.join("notifications")
+    }
     pub fn runtime(&self) -> PathBuf {
         self.root.join("runtime").join("daemon")
     }
@@ -327,6 +330,10 @@ mod tests {
         });
         assert_eq!(paths.root(), Path::new("/isolated/morino"));
         assert_eq!(paths.data(), Path::new("/isolated/daemon"));
+        assert_eq!(
+            paths.notifications(),
+            Path::new("/isolated/daemon/notifications")
+        );
         assert_eq!(paths.client(), Path::new("/isolated/morino/data/client"));
         assert_eq!(
             paths.runtime(),

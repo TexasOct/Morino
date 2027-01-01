@@ -441,10 +441,62 @@ fn permission_decisions_reach_the_agent_and_unmatched_ids_are_refused() {
 }
 
 #[test]
-fn permission_requests_fail_closed_without_a_responding_client() {
+fn permission_requests_wait_without_consumer_and_settle_after_reattach() {
     let fixture = Fixture::new("permission");
-    let mut host = start(&fixture);
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    let consumer = PermissionConsumer::default();
+    host.set_permission_consumer(consumer.clone());
+    host.start(fixture.request()).expect("started");
     prompt(&mut host, "use a tool");
+    let events = drain_until(
+        &mut host,
+        |event| matches!(event, AgentEvent::PermissionRequested(_)),
+        "permission request without consumer",
+    );
+    let request = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::PermissionRequested(request) => Some(request.clone()),
+            _ => None,
+        })
+        .expect("permission request");
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionSettled { .. }
+    )));
+
+    // Submitting a decision while no consumer is attached fails without dropping it.
+    let refused_receipt = host
+        .send(
+            &SessionId::new(SESSION),
+            SessionIntent::DecidePermission {
+                request: request.id.clone(),
+                decision: PermissionDecision::Select("deny".into()),
+            },
+        )
+        .expect("command queued for worker refusal");
+    let refused = drain_until(
+        &mut host,
+        |event| {
+            matches!(event, AgentEvent::Response(r) if r.id.as_deref() == Some(refused_receipt.as_str()) && !r.success)
+        },
+        "refused without consumer",
+    );
+    assert!(!refused.iter().any(|event| matches!(
+        event,
+        AgentEvent::PermissionSettled { .. }
+    )));
+
+    // Once a consumer attaches, one decision settles the pending request.
+    let _guard = consumer.acquire();
+    host.send(
+        &SessionId::new(SESSION),
+        SessionIntent::DecidePermission {
+            request: request.id.clone(),
+            decision: PermissionDecision::Select("deny".into()),
+        },
+    )
+    .expect("decision accepted after attach");
     let events = drain_until(
         &mut host,
         |event| matches!(event, AgentEvent::Session(SessionEvent::ToolEnd { .. })),
@@ -461,6 +513,16 @@ fn permission_requests_fail_closed_without_a_responding_client() {
         event,
         AgentEvent::Session(SessionEvent::ToolEnd { is_error: true, .. })
     )));
+    assert!(matches!(
+        host.send(
+            &SessionId::new(SESSION),
+            SessionIntent::DecidePermission {
+                request: request.id,
+                decision: PermissionDecision::Select("allow".into()),
+            },
+        ),
+        Err(AgentCommandError::InvalidCommand)
+    ));
 }
 
 #[test]

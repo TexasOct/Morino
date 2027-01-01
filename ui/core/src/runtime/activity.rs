@@ -56,10 +56,22 @@ pub struct NetworkChange {
 pub enum PlatformSignal {
     Activity(ClientActivityMode),
     PowerSleeping,
-    PowerWoke { sleep_duration: Option<Duration> },
+    PowerWoke {
+        sleep_duration: Option<Duration>,
+    },
     Network(NetworkChange),
     MemoryWarning,
     ProtectedDataAvailable,
+    /// Host background-execution assertion is expiring (or could not be acquired).
+    BackgroundTaskExpiring {
+        generation: u64,
+    },
+    /// Optional keep-alive foreground service status changed (e.g. Android FGS).
+    BackgroundKeepAliveChanged {
+        active: bool,
+        generation: u64,
+        timed_out: bool,
+    },
 }
 
 /// Runtime sync timing policy parameterized per desktop vs. mobile profile.
@@ -87,10 +99,10 @@ impl PlatformSyncPolicy {
         }
     }
 
-    pub const fn mobile() -> Self {
+    pub const fn ios() -> Self {
         Self {
             mobile: true,
-            background_park_grace: Some(Duration::from_secs(8)),
+            background_park_grace: Some(Duration::from_secs(25)),
             long_unfocused_threshold: Duration::from_secs(10),
             revalidate_cooldown: Duration::from_secs(3),
             registry_foreground_interval: Duration::from_secs(30),
@@ -99,10 +111,35 @@ impl PlatformSyncPolicy {
         }
     }
 
+    pub const fn android() -> Self {
+        Self {
+            mobile: true,
+            background_park_grace: Some(Duration::from_secs(90)),
+            long_unfocused_threshold: Duration::from_secs(10),
+            revalidate_cooldown: Duration::from_secs(3),
+            registry_foreground_interval: Duration::from_secs(30),
+            registry_unfocused_interval: Duration::from_secs(60),
+            allow_background_prewarm: false,
+        }
+    }
+
+    pub const fn mobile() -> Self {
+        Self::ios()
+    }
+
+    pub const fn with_background_park_grace(mut self, grace: Option<Duration>) -> Self {
+        self.background_park_grace = grace;
+        self
+    }
+
     pub const fn current() -> Self {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
+        #[cfg(target_os = "ios")]
         {
-            Self::mobile()
+            Self::ios()
+        }
+        #[cfg(target_os = "android")]
+        {
+            Self::android()
         }
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
@@ -134,9 +171,20 @@ mod tests {
             Duration::from_secs(30)
         );
 
+        let ios = PlatformSyncPolicy::ios();
+        assert!(ios.mobile);
+        assert_eq!(ios.background_park_grace, Some(Duration::from_secs(25)));
+        assert!(!ios.allow_background_prewarm);
+
+        let android = PlatformSyncPolicy::android();
+        assert!(android.mobile);
+        assert_eq!(android.background_park_grace, Some(Duration::from_secs(90)));
+        assert!(!android.allow_background_prewarm);
+
         let mobile = PlatformSyncPolicy::mobile();
-        assert!(mobile.mobile);
-        assert_eq!(mobile.background_park_grace, Some(Duration::from_secs(8)));
-        assert!(!mobile.allow_background_prewarm);
+        assert_eq!(mobile, ios);
+
+        let custom = ios.with_background_park_grace(Some(Duration::from_secs(12)));
+        assert_eq!(custom.background_park_grace, Some(Duration::from_secs(12)));
     }
 }

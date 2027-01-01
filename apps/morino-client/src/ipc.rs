@@ -8,6 +8,7 @@ mod connect;
 mod control;
 mod dial;
 pub(crate) mod host_agents;
+pub(crate) mod notifications;
 pub mod remote;
 pub(crate) mod surface;
 

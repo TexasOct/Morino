@@ -469,7 +469,8 @@ pub(super) fn apply_event(
         | WireSubscriptionEventBody::SurfaceSnapshot(_)
         | WireSubscriptionEventBody::DeviceRoutesChanged { .. }
         | WireSubscriptionEventBody::HostUpdateChanged { .. }
-        | WireSubscriptionEventBody::HostAgentsChanged { .. } => Err(BackendError::new(
+        | WireSubscriptionEventBody::HostAgentsChanged { .. }
+        | WireSubscriptionEventBody::NotificationObservation { .. } => Err(BackendError::new(
             ErrorCode::InvalidInput,
             "typed observation on a workspace subscription",
         )),

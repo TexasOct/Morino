@@ -764,9 +764,15 @@ fn visible_unfocused_tracks_away_and_mobile_park_resumes_secondary_without_obser
     // and resumes secondary via unpark_all_secondary without arming observation_retry.
     worker.policy = PlatformSyncPolicy::mobile();
     worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
-    assert!(worker.park_deadline.is_some());
+    assert!(matches!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Grace { .. }
+    ));
     worker.enter_graceful_park();
-    assert!(worker.parked);
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Parked
+    );
     assert_eq!(worker.model.status, Status::ObservationUnavailable);
     assert!(!worker.model.connected);
     assert!(worker.reconnect.suspended);
@@ -775,13 +781,168 @@ fn visible_unfocused_tracks_away_and_mobile_park_resumes_secondary_without_obser
     worker.handle_platform_signal(PlatformSignal::Activity(
         ClientActivityMode::ForegroundActive,
     ));
-    assert!(!worker.parked);
-    assert!(worker.park_deadline.is_none());
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Foreground
+    );
     assert!(worker.observation_retry.next_at.is_none());
     assert_eq!(
         worker.last_ui_activity,
         ClientActivityMode::ForegroundActive
     );
+}
+
+#[test]
+fn background_grace_clock_rejects_duplicates_stale_expiry_and_background_wakes() {
+    let clock = std::sync::Arc::new(crate::runtime::tests::FakeClock::new(100, 100));
+    let mut worker = crate::runtime::tests::worker_with_clock(clock.clone());
+    worker.policy = PlatformSyncPolicy::ios();
+    worker.model.connected = true;
+
+    // Entering background arms one 25s continuous-clock grace deadline.
+    worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    assert!(worker.background_readonly);
+    let (first_gen, first_deadline) = match worker.background_state {
+        crate::runtime::BackgroundLifecycle::Grace {
+            generation,
+            deadline,
+        } => (generation, deadline),
+        other => panic!("expected Grace, got {other:?}"),
+    };
+    assert_eq!(
+        first_deadline.remaining_at(crate::runtime::RuntimeClock::sample(clock.as_ref())),
+        Duration::from_secs(25)
+    );
+
+    // Duplicate Background signal after 10s must not extend or reset the deadline.
+    clock.advance(Duration::from_secs(10), Duration::from_secs(10));
+    worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Grace {
+            generation: first_gen,
+            deadline: first_deadline,
+        }
+    );
+
+    // Network change and dark wake during grace must not clear or extend deadline.
+    worker.handle_platform_signal(PlatformSignal::Network(
+        morino_ui_core::runtime::activity::NetworkChange {
+            generation: 1,
+            kind: morino_ui_core::runtime::activity::NetworkKind::Cellular,
+            interface_changed: true,
+        },
+    ));
+    worker.handle_platform_signal(PlatformSignal::PowerWoke {
+        sleep_duration: Some(Duration::from_secs(2)),
+    });
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Grace {
+            generation: first_gen,
+            deadline: first_deadline,
+        }
+    );
+
+    // Returning to foreground before expiry cancels grace without disconnecting.
+    worker.handle_platform_signal(PlatformSignal::Activity(
+        ClientActivityMode::ForegroundActive,
+    ));
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Foreground
+    );
+    assert!(!worker.background_readonly);
+    assert!(worker.model.connected);
+
+    // Re-enter background -> stale expiration from first_gen must not park second_gen.
+    worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    let second_gen = match worker.background_state {
+        crate::runtime::BackgroundLifecycle::Grace { generation, .. } => generation,
+        other => panic!("expected second Grace, got {other:?}"),
+    };
+    assert_ne!(first_gen, second_gen);
+    worker.handle_platform_signal(PlatformSignal::BackgroundTaskExpiring {
+        generation: first_gen,
+    });
+    assert!(matches!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Grace { generation, .. } if generation == second_gen
+    ));
+
+    // Continuous clock passing deadline (even while awake clock pauses) parks once.
+    clock.advance(Duration::from_secs(1), Duration::from_secs(25));
+    worker.handle_platform_signal(PlatformSignal::Network(
+        morino_ui_core::runtime::activity::NetworkChange {
+            generation: 2,
+            kind: morino_ui_core::runtime::activity::NetworkKind::Wifi,
+            interface_changed: true,
+        },
+    ));
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Parked
+    );
+    assert!(!worker.background_readonly);
+    assert!(!worker.model.connected);
+    assert!(worker.reconnect.suspended);
+
+    // Network/dark-wake/protected-data while parked must never unpark or clear suspension.
+    worker.handle_platform_signal(PlatformSignal::Network(
+        morino_ui_core::runtime::activity::NetworkChange {
+            generation: 3,
+            kind: morino_ui_core::runtime::activity::NetworkKind::Wifi,
+            interface_changed: true,
+        },
+    ));
+    worker.handle_platform_signal(PlatformSignal::PowerWoke {
+        sleep_duration: Some(Duration::from_secs(5)),
+    });
+    worker.handle_platform_signal(PlatformSignal::ProtectedDataAvailable);
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Parked
+    );
+    assert!(worker.reconnect.suspended);
+    assert!(worker.observation_retry.suspended);
+
+    // Returning to foreground unparks cleanly.
+    worker.handle_platform_signal(PlatformSignal::Activity(
+        ClientActivityMode::ForegroundActive,
+    ));
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Foreground
+    );
+    assert!(!worker.reconnect.suspended);
+    assert!(!worker.observation_retry.suspended);
+}
+
+#[test]
+fn matching_background_task_expiring_parks_grace_idempotently() {
+    let clock = std::sync::Arc::new(crate::runtime::tests::FakeClock::new(0, 0));
+    let mut worker = crate::runtime::tests::worker_with_clock(clock);
+    worker.policy = PlatformSyncPolicy::ios();
+    worker.model.connected = true;
+
+    worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    let generation = match worker.background_state {
+        crate::runtime::BackgroundLifecycle::Grace { generation, .. } => generation,
+        other => panic!("expected Grace, got {other:?}"),
+    };
+    worker.handle_platform_signal(PlatformSignal::BackgroundTaskExpiring { generation });
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Parked
+    );
+    let rev = worker.model.status.clone();
+    // Second park call is a no-op.
+    worker.enter_graceful_park();
+    assert_eq!(
+        worker.background_state,
+        crate::runtime::BackgroundLifecycle::Parked
+    );
+    assert_eq!(worker.model.status, rev);
 }
 
 #[test]

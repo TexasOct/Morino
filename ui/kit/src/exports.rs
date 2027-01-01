@@ -215,6 +215,9 @@ pub enum IconName {
     /// Arrow up icon.
     #[prop(rename = "arrow-up")]
     ArrowUp,
+    /// Bell notification icon.
+    #[prop(rename = "bell")]
+    Bell,
     /// Robot / agent icon.
     #[prop(rename = "bot")]
     Bot,
@@ -1464,6 +1467,7 @@ impl KitIcons {
             IconName::Archive,
             IconName::ArrowLeft,
             IconName::ArrowUp,
+            IconName::Bell,
             IconName::Bot,
             IconName::Brain,
             IconName::Check,

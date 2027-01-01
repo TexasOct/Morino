@@ -333,6 +333,10 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             snapshot.sessions.retain(|session| session.key != key);
             BackendEvent::SessionRemoved(key)
         })?;
+        self.resolve_session_notifications(
+            id,
+            morino_domain::notification::NotificationResolution::SessionReleased,
+        );
         Ok(())
     }
 }

@@ -105,6 +105,8 @@ pub enum WorkerEvent<'a> {
     LocaleChanged(SupportedLocale),
     /// The client's foreground/background/suspended mode changed.
     ActivityChanged(ClientActivityMode),
+    /// Whether active workspace controllers must stay read-only while backgrounded.
+    BackgroundReadOnlyChanged(bool),
     /// Read-only domain revalidation after wake, long unfocus, link probe, or network change.
     Revalidate { reason: RevalidateReason },
     /// OS signaled low-memory pressure; drop rebuildable caches.

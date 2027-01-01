@@ -19,5 +19,6 @@ pub mod file_tree;
 pub mod fonts;
 pub mod locale;
 pub mod material;
+pub mod notifications;
 pub mod shortcuts;
 pub mod syntax;

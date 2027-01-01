@@ -15,6 +15,7 @@ use morino_wire::{
     host_agents::OPERATION_HOST_AGENTS_OBSERVE,
     host_update::OPERATION_HOST_UPDATE_OBSERVE,
     lifecycle::{OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE},
+    notifications::OPERATION_OBSERVE_NOTIFICATIONS,
     observe::{
         OPERATION_OBSERVE_GIT_OVERVIEW, OPERATION_OBSERVE_MEMBERS, OPERATION_OBSERVE_SESSION_DETAIL,
     },
@@ -31,6 +32,7 @@ mod git_overview;
 mod host_agents;
 mod host_update;
 mod members;
+mod notifications;
 mod session_detail;
 mod subscription;
 mod surface;
@@ -125,6 +127,10 @@ impl StreamRegistry {
             }
             OPERATION_OBSERVE_MEMBERS => {
                 members::open(state, request, writer, self, wire_schema);
+                None
+            }
+            OPERATION_OBSERVE_NOTIFICATIONS => {
+                notifications::open(state, request, writer, self);
                 None
             }
             OPERATION_OBSERVE_GIT_OVERVIEW => {

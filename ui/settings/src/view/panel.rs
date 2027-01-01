@@ -10,6 +10,7 @@ use morino_domain::settings::{
     fonts::{FontPreferences, FontTarget, TerminalLineHeight},
     locale::LocalePreference,
     material::{MaterialIntensity, MaterialPreferences},
+    notifications::NotificationPreferences,
     shortcuts::{Shortcut, ShortcutPatch, ShortcutPreferences},
     syntax::SyntaxThemePreferences,
 };
@@ -54,6 +55,7 @@ pub(super) struct Feedback {
     pub(super) fonts: CategoryFeedback,
     pub(super) shortcuts: CategoryFeedback,
     pub(super) materials: CategoryFeedback,
+    pub(super) notifications: CategoryFeedback,
     pub(super) locale: CategoryFeedback,
     pub(super) syntax_light: CategoryFeedback,
     pub(super) syntax_dark: CategoryFeedback,
@@ -73,6 +75,7 @@ impl Feedback {
             fonts: selection.feedback(Category::Fonts),
             shortcuts: selection.feedback(Category::Shortcuts),
             materials: selection.feedback(Category::Materials),
+            notifications: selection.feedback(Category::Notifications),
             locale: selection.feedback(Category::Locale),
             syntax_light: selection.feedback(Category::SyntaxLight),
             syntax_dark: selection.feedback(Category::SyntaxDark),
@@ -90,6 +93,7 @@ impl Feedback {
                 &self.fonts,
                 &self.shortcuts,
                 &self.materials,
+                &self.notifications,
                 &self.locale,
                 &self.syntax_light,
                 &self.syntax_dark,
@@ -128,6 +132,7 @@ pub struct SettingsPanel {
     pub(super) syntax: Signal<SyntaxResourceState>,
     pub(super) updates: Signal<UpdateView>,
     pub(super) app_version: Option<Rc<str>>,
+    pub(super) notification_bridge: Signal<Option<super::notifications::NotificationSystemBridge>>,
     worker: Option<Rc<Preferences>>,
     snapshot: Rc<RefCell<SettingsPreferences>>,
     hydrated: Rc<Cell<bool>>,
@@ -175,6 +180,7 @@ impl SettingsPanel {
             actions: signal_with(None, SignalEquals::Never),
             updates: signal_with(Default::default(), SignalEquals::Never),
             app_version: None,
+            notification_bridge: signal_with(None, SignalEquals::Never),
             syntax: signal(SyntaxResourceState::default()),
             worker,
             snapshot: Rc::new(RefCell::new(initial_preferences)),
@@ -192,6 +198,7 @@ impl SettingsPanel {
                     all.fonts.error.clone(),
                     all.shortcuts.error.clone(),
                     all.materials.error.clone(),
+                    all.notifications.error.clone(),
                     all.locale.error.clone(),
                     all.syntax_light.error.clone(),
                     all.syntax_dark.error.clone(),
@@ -215,6 +222,10 @@ impl SettingsPanel {
                 (
                     &all.materials,
                     crate::i18n::SettingsMessage::SettingsMaterial,
+                ),
+                (
+                    &all.notifications,
+                    crate::i18n::SettingsMessage::SettingsNotifications,
                 ),
                 (
                     &all.locale,
@@ -463,6 +474,27 @@ impl SettingsPanel {
             Ok(service) => resources::attach(self.clone(), service, picker),
             Err(error) => self.set_syntax_resource_error(Some(error)),
         }
+    }
+    pub fn attach_notification_bridge(
+        &self,
+        bridge: super::notifications::NotificationSystemBridge,
+    ) {
+        self.notification_bridge.set(Some(bridge));
+    }
+    pub fn notification_preferences(&self) -> Memo<NotificationPreferences> {
+        let feedback = self.feedback;
+        computed(move || feedback.get().preferences.notifications)
+    }
+    pub fn choose_notifications(&self, notifications: NotificationPreferences) {
+        self.selection.with(|selection| {
+            selection.select_notifications(notifications, self.worker.as_deref())
+        });
+        self.publish();
+    }
+    pub fn jump_to_notifications(&self) {
+        self.document
+            .jump(super::navigation::document::Section::Notifications);
+        self.detail.set(true);
     }
     /// Both previews belong to the retained continuous document, not the
     /// currently highlighted directory entry. Release work when Settings closes.
@@ -807,6 +839,7 @@ impl SettingsPanel {
                 Page::Syntax => prefs.syntax != SyntaxThemePreferences::default(),
                 Page::Shortcuts => prefs.shortcuts != ShortcutPreferences::default(),
                 Page::Language => prefs.locale_override.is_some(),
+                Page::Notifications => prefs.notifications != NotificationPreferences::default(),
                 Page::About => false,
             }
         })
@@ -828,6 +861,11 @@ impl SettingsPanel {
             }
             Page::About => (),
             Page::Language => self.choose_locale(LocalePreference::System),
+            Page::Notifications => {
+                self.selection
+                    .with(|selection| selection.reset_notifications(self.worker.as_deref()));
+                self.publish();
+            }
             Page::Shortcuts => self.choose_shortcuts(
                 Shortcut::EDITABLE
                     .iter()
@@ -1814,6 +1852,9 @@ mod tests {
                 Page::Appearance => view().flex_col().child(panel.appearance()),
                 Page::Fonts => view().child(super::super::super::fonts::category(panel)),
                 Page::Language => view().child(super::super::super::locale::category(panel)),
+                Page::Notifications => {
+                    view().child(super::super::super::notifications::category(panel))
+                }
                 Page::Shortcuts => view().child(super::super::super::shortcuts::category(panel)),
                 Page::About => {
                     panel.set_updates(UPDATES.with(|slot| slot.borrow().clone()));
@@ -2891,6 +2932,7 @@ mod tests {
                 enabled: false,
                 intensity: MaterialIntensity::new(35).unwrap(),
             },
+            notifications: Default::default(),
             syntax: SyntaxThemePreferences {
                 light: Some("local-light".into()),
                 dark: Some("local-dark".into()),

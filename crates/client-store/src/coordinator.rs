@@ -13,7 +13,7 @@ use std::{
 use morino_api::{WorkspaceKey, commands::CapturedRegistryAuthority};
 use morino_domain::settings::{
     file_tree::FileTreePreferences, fonts::FontPreferences, material::MaterialPreferences,
-    shortcuts::ShortcutPatch, syntax::SyntaxThemePatch,
+    notifications::NotificationPreferences, shortcuts::ShortcutPatch, syntax::SyntaxThemePatch,
 };
 use morino_logging::{IdentityKind, LogContext, Logger};
 use tokio::{
@@ -123,6 +123,10 @@ pub enum ClientPreferenceCommand {
     ScheduleMaterials {
         revision: u64,
         materials: MaterialPreferences,
+    },
+    ScheduleNotifications {
+        revision: u64,
+        notifications: NotificationPreferences,
     },
     ScheduleFileTree {
         revision: u64,
@@ -333,6 +337,25 @@ impl ClientPreferenceCoordinator {
             .as_ref()
             .ok_or_else(|| "client preference worker has already shut down".to_owned())?
             .send(ClientPreferenceCommand::ScheduleSyntaxTheme { revision, patch })
+            .map_err(|_| "client preference worker is unavailable".to_owned())?;
+        self.next_revision = self.next_revision.saturating_add(1);
+        Ok(revision)
+    }
+
+    /// Retain the latest choice per canonical workspace/file independently of
+    /// appearance, locale, navigation, snapshots and other file choices.
+    pub fn schedule_notifications(
+        &mut self,
+        notifications: NotificationPreferences,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "client preference worker has already shut down".to_owned())?
+            .send(ClientPreferenceCommand::ScheduleNotifications {
+                revision,
+                notifications,
+            })
             .map_err(|_| "client preference worker is unavailable".to_owned())?;
         self.next_revision = self.next_revision.saturating_add(1);
         Ok(revision)
@@ -774,6 +797,16 @@ async fn client_preference_worker_async(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.materials = Some(materials);
+                deadline = Some(tokio::time::Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleNotifications {
+                revision,
+                notifications,
+            }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update.notifications = Some(notifications);
                 deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleFileTree {

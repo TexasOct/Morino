@@ -275,7 +275,7 @@ declare module "morino-plugin-sdk/native" {
   }
 
   /** Settings categories shared by Rust and TSX. */
-  export type SettingsCategoryKind = "appearance" | "fonts" | "syntax" | "shortcuts" | "language" | "about";
+  export type SettingsCategoryKind = "appearance" | "fonts" | "syntax" | "shortcuts" | "language" | "notifications" | "about";
 
   /** Target edge used when combining one pane into a split with another. */
   export type SplitEdge = "left" | "right" | "top" | "bottom";

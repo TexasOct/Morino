@@ -573,6 +573,17 @@ impl RemoteClient {
         )
     }
 
+    pub(crate) fn register_notifications(
+        self: &Arc<Self>,
+        service: &ServiceId,
+    ) -> Result<crate::ipc::notifications::NotificationsStream, RequestError> {
+        crate::ipc::notifications::NotificationsStream::open(
+            self.requests.clone(),
+            service,
+            self.clone(),
+        )
+    }
+
     /// Diagnostic liveness of this physical lane.
     pub fn link_health(&self) -> LinkHealthSnapshot {
         self.outbound.link_health()

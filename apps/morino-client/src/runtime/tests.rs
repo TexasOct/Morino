@@ -20,7 +20,46 @@ use crate::management::LocalProfile;
 
 mod rename;
 
+pub(in crate::runtime) struct FakeClock {
+    state: Mutex<(Instant, morino_ui_core::runtime::clock::ClockSample)>,
+}
+
+impl FakeClock {
+    pub(in crate::runtime) fn new(awake_secs: u64, continuous_secs: u64) -> Self {
+        Self {
+            state: Mutex::new((
+                Instant::now(),
+                morino_ui_core::runtime::clock::ClockSample {
+                    awake: Duration::from_secs(awake_secs),
+                    continuous: Duration::from_secs(continuous_secs),
+                },
+            )),
+        }
+    }
+
+    pub(in crate::runtime) fn advance(&self, awake: Duration, continuous: Duration) {
+        let mut guard = self.state.lock().unwrap();
+        guard.0 += awake;
+        guard.1.awake = guard.1.awake.saturating_add(awake);
+        guard.1.continuous = guard.1.continuous.saturating_add(continuous);
+    }
+}
+
+impl RuntimeClock for FakeClock {
+    fn instant(&self) -> Instant {
+        self.state.lock().unwrap().0
+    }
+
+    fn sample(&self) -> morino_ui_core::runtime::clock::ClockSample {
+        self.state.lock().unwrap().1
+    }
+}
+
 pub(in crate::runtime) fn worker() -> Worker {
+    worker_with_clock(Arc::new(SystemClock))
+}
+
+pub(in crate::runtime) fn worker_with_clock(clock: Arc<dyn RuntimeClock>) -> Worker {
     let env = RuntimeEnv {
         request: Arc::new(AtomicU64::new(1)),
         stop: Arc::new(AtomicBool::new(false)),
@@ -29,10 +68,17 @@ pub(in crate::runtime) fn worker() -> Worker {
         client_directory: PathBuf::new(),
     };
     let (_, workspace_runtime) = WorkspaceRuntime::install(&env, Default::default());
+    let initial_sample = clock.sample();
     Worker {
         backend: BackendOwner::new(LocalProfile::attach(PathBuf::new()), PathBuf::new()),
         daemons: daemons::DaemonPool::default(),
         actions: Arc::default(),
+        platform_signals: Arc::default(),
+        bg_epoch: Arc::default(),
+        background_generation: 0,
+        background_state: BackgroundLifecycle::Foreground,
+        background_readonly: false,
+        clock,
         latest: Arc::default(),
         ui_wake: env.ui_wake,
         request: env.request,
@@ -46,11 +92,9 @@ pub(in crate::runtime) fn worker() -> Worker {
         policy: PlatformSyncPolicy::desktop(),
         activity: ClientActivityMode::ForegroundActive,
         last_ui_activity: ClientActivityMode::ForegroundActive,
-        sleep_detector: SleepGapDetector::new(),
+        sleep_detector: SleepGapDetector::with_sample(initial_sample),
         away_since: None,
         last_revalidate: None,
-        park_deadline: None,
-        parked: false,
         primary_wake_verified_seq: 0,
         retained_hints: Vec::new(),
         retained_service: None,

@@ -22,6 +22,9 @@ pub(in crate::runtime) struct Ready {
 
 impl Worker {
     pub(in crate::runtime) fn poll_workspace_prewarm(&mut self) {
+        if !self.policy.allow_background_prewarm || self.activity.is_background_or_suspended() {
+            return;
+        }
         if !self.prewarm_window_ready.load(Ordering::Acquire) || self.presentation.get().is_none() {
             return;
         }

@@ -237,7 +237,24 @@ impl SessionController {
         workspace: WorkspaceKey,
         wake: Option<Wake>,
     ) -> Result<Self, BackendError> {
-        let mut client = WorkspaceClient::new(backend, workspace.clone(), wake)?;
+        Self::observe_workspace_with_mode(backend, workspace, wake, client::ResponseMode::Interactive)
+    }
+
+    pub fn observe_workspace_readonly(
+        backend: BackendHandle,
+        workspace: WorkspaceKey,
+        wake: Option<Wake>,
+    ) -> Result<Self, BackendError> {
+        Self::observe_workspace_with_mode(backend, workspace, wake, client::ResponseMode::ReadOnly)
+    }
+
+    fn observe_workspace_with_mode(
+        backend: BackendHandle,
+        workspace: WorkspaceKey,
+        wake: Option<Wake>,
+        response_mode: client::ResponseMode,
+    ) -> Result<Self, BackendError> {
+        let mut client = WorkspaceClient::new_with_mode(backend, workspace.clone(), wake, response_mode)?;
         let mut workspace_state = WorkspaceState::default();
         match client.bootstrap() {
             Ok(snapshot) => {
@@ -254,6 +271,14 @@ impl SessionController {
             extension_responses: Default::default(),
             custody: None,
         })
+    }
+
+    pub fn set_response_mode(&mut self, read_only: bool) {
+        self.client.set_response_mode(if read_only {
+            client::ResponseMode::ReadOnly
+        } else {
+            client::ResponseMode::Interactive
+        });
     }
 
     pub fn workspace_observation(&self) -> WorkspaceObservation<'_> {

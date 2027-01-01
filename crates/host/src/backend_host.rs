@@ -505,6 +505,7 @@ impl LocalBackendHost {
             offline_reader,
         };
         let (backend, mut worker) = LocalBackend::new(config, runtime, files, registry);
+        worker.set_notification_sink(runtime_dependencies.notification_sink());
         if shared_registry.is_some() {
             worker.hydrate_persisted_open_sessions();
         }

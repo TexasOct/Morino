@@ -5,11 +5,16 @@ import { CoreMainPageNavigation, type ProjectSummary } from "morino-client/nativ
 import { dispatch } from "@/host/actions";
 import { runCommand } from "@/host/commands";
 import { getHostContext } from "@/host/context";
-import { archivesDialogOpen } from "@/state/dialogs";
+import {
+  archivesDialogOpen,
+  notificationCenterOpen,
+  toggleNotificationCenter,
+} from "@/state/dialogs";
 import { HostPill } from "@/shell/Titlebar";
 import {
   getHostFilter,
   getNavigatorMode,
+  getNotificationCenter,
   getPreferences,
   getProjectOrder,
   getSessionsResizeStep,
@@ -134,6 +139,60 @@ function SidebarFooterDock() {
             }}
           >
             <Icon name="inbox" size={isSidebarFullscreen() ? 18 : 16} tintColor={token(archivesDialogOpen() || footerHover() === "archive" ? "icon-active" : "icon")} />
+          </BaseButton>
+          <BaseButton
+            testID="sidebar-footer-notifications"
+            selected={notificationCenterOpen()}
+            accessibilityLabel={t("notifications-badge-label", {
+              count: getNotificationCenter().unreadCount,
+            })}
+            tooltip={sidebarTooltip(() =>
+              t("notifications-badge-label", {
+                count: getNotificationCenter().unreadCount,
+              }),
+            )}
+            disabled={isSurfaceBlocked()}
+            disabledStyle={{ opacity: 1 }}
+            onPress={toggleNotificationCenter}
+            onMouseEnter={() => footerHover.set("notifications")}
+            onMouseLeave={() => footerHover.set(null)}
+            class={`relative flex-none p-0 items-center justify-center ${MOTION_CLASS.iconButton} ${
+              notificationCenterOpen()
+                ? GLASS_CLASS.liftedPill
+                : footerHover() === "notifications"
+                  ? "rounded-full bg-glass-fill-hover"
+                  : GLASS_CLASS.iconQuiet
+            }`}
+            style={{
+              width: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+              height: isSidebarFullscreen() ? 40 : LAYOUT.sidebarFooterButton,
+              boxShadow: notificationCenterOpen() ? glassLiftedShadow() : undefined,
+            }}
+          >
+            <Icon
+              name="bell"
+              size={isSidebarFullscreen() ? 18 : 16}
+              tintColor={token(
+                notificationCenterOpen() || footerHover() === "notifications"
+                  ? "icon-active"
+                  : "icon",
+              )}
+            />
+            <If when={getNotificationCenter().unreadCount > 0}>
+              <View
+                testID="sidebar-footer-notifications-badge"
+                class="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-[3px] rounded-full bg-primary items-center justify-center"
+              >
+                <Text
+                  class="text-[9px] leading-[11px] font-semibold text-primary-foreground"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {getNotificationCenter().unreadCount > 99
+                    ? "99+"
+                    : String(getNotificationCenter().unreadCount)}
+                </Text>
+              </View>
+            </If>
           </BaseButton>
           <BaseButton
             testID="sidebar-theme-toggle"

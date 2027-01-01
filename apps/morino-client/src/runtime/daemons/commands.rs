@@ -37,7 +37,6 @@ pub(in crate::runtime) enum Command {
     ProbeOffline,
     ProbeLatency,
     RevalidateNow,
-    PlatformSignal(morino_ui_core::runtime::activity::PlatformSignal),
     #[cfg(any(test, feature = "service-tests"))]
     Reload,
     LoadProfiles {
@@ -47,6 +46,11 @@ pub(in crate::runtime) enum Command {
         revision: u64,
         change: ProfileChange,
         result: SyncSender<Result<ProfileCatalog, String>>,
+    },
+    NotificationsCommand {
+        backend: BackendId,
+        command: morino_api::notifications::NotificationCommand,
+        result: SyncSender<Result<morino_api::notifications::NotificationCommandOutcome, String>>,
     },
 }
 
@@ -80,6 +84,11 @@ fn mailbox_command(command: Command) -> PaneIntent {
                     "The worker stopped before processing the host profiles".into(),
                 ));
             }
+            Command::NotificationsCommand { result, .. } => {
+                let _ = result.try_send(Err(
+                    "The worker stopped before updating notification state".into(),
+                ));
+            }
             _ => {}
         },
     )
@@ -87,10 +96,6 @@ fn mailbox_command(command: Command) -> PaneIntent {
 
 impl Worker {
     fn dispatch_daemon_command(&mut self, command: Command) {
-        if let Command::PlatformSignal(signal) = command {
-            self.handle_platform_signal(signal);
-            return;
-        }
         if matches!(&command, Command::RevalidateNow) {
             let now = Instant::now();
             self.observation_retry.reset_and_retry_now(now);
@@ -275,13 +280,29 @@ impl Connection {
         &self,
         signal: morino_ui_core::runtime::activity::PlatformSignal,
     ) {
-        if self
-            .panes
-            .try_send(mailbox_command(Command::PlatformSignal(signal)))
-            .is_ok()
-        {
-            self.wake_worker();
+        if let Ok(mut pending) = self.platform_signals.lock() {
+            pending.push_back(signal);
         }
+        self.wake_worker();
+    }
+
+    /// Sends a non-replayed backend-scoped `notifications.command` to the host.
+    pub(crate) fn send_notification_command(
+        &self,
+        backend: BackendId,
+        command: morino_api::notifications::NotificationCommand,
+    ) -> Result<Receiver<Result<morino_api::notifications::NotificationCommandOutcome, String>>, String>
+    {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.panes
+            .try_send(mailbox_command(Command::NotificationsCommand {
+                backend,
+                command,
+                result: sender,
+            }))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(receiver)
     }
 
     #[cfg(feature = "service-tests")]

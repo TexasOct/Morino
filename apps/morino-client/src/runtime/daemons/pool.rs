@@ -1,7 +1,7 @@
 //! Multi-daemon connection pool: primary/secondary coordination, dial admission, and health polling.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     future::Future,
     path::Path,
     pin::Pin,
@@ -12,6 +12,7 @@ use std::{
 
 use morino_api::{
     BackendId, ServiceId, SessionKey, WorkspaceKey,
+    notifications::NotificationBaseline,
     observe::summary::{MemberSummary, WorkspaceActivity},
     snapshots::RegistrySnapshot,
 };
@@ -24,7 +25,7 @@ use morino_ui_core::{
         scope::BackendRequests,
     },
 };
-use morino_ui_workspace::snapshot::{self, Snapshot};
+use morino_ui_workspace::snapshot::{self, SequencedNotificationDelta, Snapshot};
 use morino_wire::{host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot};
 
 use super::{
@@ -44,6 +45,7 @@ use crate::{
 };
 
 const MAX_OPEN_DAEMONS: usize = 8;
+const MAX_NOTIFICATION_DELTAS: usize = 256;
 
 /// Manages primary daemon projection metadata and any registered secondary daemons.
 #[derive(Default)]
@@ -76,6 +78,12 @@ pub(in crate::runtime) struct DaemonPool {
     surface_sync_backends: Arc<HashSet<BackendId>>,
     host_agents_snapshots: Arc<HashMap<BackendId, Arc<WireHostAgentsSnapshot>>>,
     host_agents_sync_backends: Arc<HashSet<BackendId>>,
+    notification_baselines: Arc<HashMap<BackendId, Arc<NotificationBaseline>>>,
+    // DEPRECATED(notifications-legacy): capability cutover flag for legacy client-side notification fallback.
+    authoritative_notification_backends: Arc<HashSet<BackendId>>,
+    notification_deltas: VecDeque<SequencedNotificationDelta>,
+    notification_deltas_snapshot: Arc<Vec<SequencedNotificationDelta>>,
+    next_notification_seq: u64,
     stopping: bool,
     dirty: bool,
 }
@@ -555,6 +563,33 @@ impl DaemonPool {
                     .map_err(|error| error.to_string());
                 let _ = result.try_send(reply);
             }
+            Command::NotificationsCommand {
+                backend,
+                command,
+                result,
+            } => {
+                let control = match self.control_for_backend(primary, &backend) {
+                    Ok(control) => control.clone(),
+                    Err(err) => {
+                        let _ = result.try_send(Err(err.to_owned()));
+                        return false;
+                    }
+                };
+                let service = match control.daemon_service_id() {
+                    Ok(service) => service,
+                    Err(err) => {
+                        let _ = result.try_send(Err(err.to_string()));
+                        return false;
+                    }
+                };
+                let _ = crate::async_runtime::spawn(async move {
+                    let reply = control
+                        .notifications_command_at(&service, &command)
+                        .await
+                        .map_err(|err| err.to_string());
+                    let _ = result.try_send(reply);
+                });
+            }
             Command::EditProfiles {
                 revision,
                 change,
@@ -575,7 +610,7 @@ impl DaemonPool {
                     }
                 }
             }
-            Command::RevalidateNow | Command::PlatformSignal(_) => {}
+            Command::RevalidateNow => {}
         }
         false
     }
@@ -1292,11 +1327,15 @@ impl DaemonPool {
             self.dirty |= self
                 .primary_cached
                 .poll_host_agents(primary, primary_connected);
+            self.dirty |= self
+                .primary_cached
+                .poll_notifications(primary, primary_connected);
             for sec in &mut self.secondary {
                 if let Some(owner) = &mut sec.owner {
                     self.dirty |= sec.cached.poll_members(owner, sec.connected);
                     self.dirty |= sec.cached.poll_surface(owner, sec.connected);
                     self.dirty |= sec.cached.poll_host_agents(owner, sec.connected);
+                    self.dirty |= sec.cached.poll_notifications(owner, sec.connected);
                 }
             }
             if self.primary_cached.poll_registry(
@@ -1458,6 +1497,66 @@ impl DaemonPool {
             if *self.host_agents_sync_backends != next_host_agents_backends {
                 self.host_agents_sync_backends = Arc::new(next_host_agents_backends);
             }
+            let mut next_notification_baselines = HashMap::new();
+            let mut next_authoritative_backends = HashSet::new();
+            let mut drained_deltas = false;
+            if primary_connected
+                && self.primary_cached.notifications_supported
+                && let Some(service) = &self.primary_cached.service
+            {
+                next_authoritative_backends.insert(service.backend.clone());
+                if let Some(baseline) = &self.primary_cached.notifications_baseline {
+                    next_notification_baselines.insert(service.backend.clone(), baseline.clone());
+                }
+                for delta in self.primary_cached.pending_notification_deltas.drain(..) {
+                    self.next_notification_seq = self.next_notification_seq.wrapping_add(1).max(1);
+                    self.notification_deltas.push_back(SequencedNotificationDelta {
+                        seq: self.next_notification_seq,
+                        backend: service.backend.clone(),
+                        delta,
+                    });
+                    drained_deltas = true;
+                }
+            } else {
+                self.primary_cached.pending_notification_deltas.clear();
+            }
+            for sec in self.secondary.iter_mut() {
+                if sec.connected
+                    && sec.cached.notifications_supported
+                    && let Some(service) = &sec.cached.service
+                {
+                    next_authoritative_backends.insert(service.backend.clone());
+                    if let Some(baseline) = &sec.cached.notifications_baseline {
+                        next_notification_baselines
+                            .insert(service.backend.clone(), baseline.clone());
+                    }
+                    for delta in sec.cached.pending_notification_deltas.drain(..) {
+                        self.next_notification_seq =
+                            self.next_notification_seq.wrapping_add(1).max(1);
+                        self.notification_deltas.push_back(SequencedNotificationDelta {
+                            seq: self.next_notification_seq,
+                            backend: service.backend.clone(),
+                            delta,
+                        });
+                        drained_deltas = true;
+                    }
+                } else {
+                    sec.cached.pending_notification_deltas.clear();
+                }
+            }
+            while self.notification_deltas.len() > MAX_NOTIFICATION_DELTAS {
+                self.notification_deltas.pop_front();
+            }
+            if drained_deltas {
+                self.notification_deltas_snapshot =
+                    Arc::new(self.notification_deltas.iter().cloned().collect());
+            }
+            if *self.notification_baselines != next_notification_baselines {
+                self.notification_baselines = Arc::new(next_notification_baselines);
+            }
+            if *self.authoritative_notification_backends != next_authoritative_backends {
+                self.authoritative_notification_backends = Arc::new(next_authoritative_backends);
+            }
             model.daemons = self.build_rows(primary, primary_connected);
             self.dirty = false;
             report.changed = true;
@@ -1491,6 +1590,25 @@ impl DaemonPool {
             &model.host_agents_sync_backends,
         ) {
             model.host_agents_sync_backends = self.host_agents_sync_backends.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(&self.notification_baselines, &model.notification_baselines) {
+            model.notification_baselines = self.notification_baselines.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(
+            &self.notification_deltas_snapshot,
+            &model.notification_deltas,
+        ) {
+            model.notification_deltas = self.notification_deltas_snapshot.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(
+            &self.authoritative_notification_backends,
+            &model.authoritative_notification_backends,
+        ) {
+            model.authoritative_notification_backends =
+                self.authoritative_notification_backends.clone();
             report.changed = true;
         }
         report

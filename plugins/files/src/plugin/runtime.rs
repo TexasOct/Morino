@@ -434,7 +434,9 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> WorkerPlugin for FilesF
             WorkerEvent::PrewarmCancel { workspace, service } => {
                 self.prewarms.cancel(workspace, service);
             }
-            WorkerEvent::CatalogUpdated { .. } | WorkerEvent::ActivityChanged(_) => {}
+            WorkerEvent::CatalogUpdated { .. }
+            | WorkerEvent::ActivityChanged(_)
+            | WorkerEvent::BackgroundReadOnlyChanged(_) => {}
             WorkerEvent::Revalidate { .. } => self.on_revalidate(host),
             WorkerEvent::MemoryWarning => self.files.clear_cache(),
             WorkerEvent::Archived { key } => self.on_workspace_archived(key, host),

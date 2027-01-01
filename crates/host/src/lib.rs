@@ -30,5 +30,6 @@ pub use backend_host::{
 };
 pub use config::StartupConfig;
 pub use morino_service::{
-    SUBSCRIPTION_CAPACITY, TerminalAgentAdmission, TerminalAgentReporter, capabilities::desktop,
+    NotificationService, SUBSCRIPTION_CAPACITY, TerminalAgentAdmission, TerminalAgentReporter,
+    capabilities::desktop,
 };

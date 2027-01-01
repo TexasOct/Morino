@@ -485,6 +485,7 @@ mod tests {
                 "target" => Some(UiValue::Text("File editor".into())),
                 "project" => Some(UiValue::Text("project".into())),
                 "workspace" => Some(UiValue::Text("workspace".into())),
+                "session" => Some(UiValue::Text("session".into())),
                 "backend" => Some(UiValue::Text("backend".into())),
                 "host" => Some(UiValue::Text("mini-texas.local".into())),
                 "address" => Some(UiValue::Text("192.168.31.160:47879".into())),

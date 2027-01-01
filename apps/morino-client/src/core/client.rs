@@ -28,9 +28,12 @@ use morino_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
     plugin::{
         HostAgentsCache, HostSnapshot, LinkPhase, MemberSummariesCache, PluginRegistry,
-        SystemNotificationHandle, start_workers,
+        start_workers,
     },
 };
+// DEPRECATED(notifications-legacy): fallback plugin notification handle.
+#[allow(deprecated)]
+use morino_ui_surface::plugin::SystemNotificationHandle;
 use morino_ui_workspace::{
     hosts::{HostConnectionPhase, selected_link_phase},
     snapshot::Snapshot,
@@ -50,8 +53,8 @@ use super::surface::{HostViewUpdate, SurfaceCore};
 
 mod host_agents_sync;
 mod layout_lifecycle;
-pub(crate) mod notifications;
-mod system_notifications;
+pub(crate) mod system_notifications;
+pub(crate) mod toasts;
 
 pub(crate) type Locale = ReadSignal<Rc<RefCell<I18n>>>;
 
@@ -280,6 +283,9 @@ pub(crate) struct BridgeState {
     pub(crate) workspace_loop_started: std::cell::Cell<bool>,
     pub(crate) preferences_state_started: std::cell::Cell<bool>,
     pub(crate) settings_nav_started: std::cell::Cell<bool>,
+    pub(crate) notifications_center_started: std::cell::Cell<bool>,
+    pub(crate) notification_center:
+        RefCell<Option<Rc<system_notifications::NotificationCenterService>>>,
     pub(crate) updates_attached: std::cell::Cell<bool>,
     pub(crate) last_surface_rev: std::cell::Cell<Option<u64>>,
     pub(crate) close_poll_active: std::cell::Cell<bool>,
@@ -376,6 +382,32 @@ fn publish_activity(mode: Signal<String>, value: ClientActivityMode) {
     }
 }
 
+fn map_nsh_network_kind(
+    kind: nsh_core::platform::NetworkKind,
+) -> morino_ui_core::runtime::activity::NetworkKind {
+    match kind {
+        nsh_core::platform::NetworkKind::Unknown => {
+            morino_ui_core::runtime::activity::NetworkKind::Unknown
+        }
+        nsh_core::platform::NetworkKind::None => {
+            morino_ui_core::runtime::activity::NetworkKind::Offline
+        }
+        nsh_core::platform::NetworkKind::Wifi => {
+            morino_ui_core::runtime::activity::NetworkKind::Wifi
+        }
+        nsh_core::platform::NetworkKind::Cellular => {
+            morino_ui_core::runtime::activity::NetworkKind::Cellular
+        }
+        nsh_core::platform::NetworkKind::Wired => {
+            morino_ui_core::runtime::activity::NetworkKind::Wired
+        }
+        nsh_core::platform::NetworkKind::Other => {
+            morino_ui_core::runtime::activity::NetworkKind::Other
+        }
+        _ => morino_ui_core::runtime::activity::NetworkKind::Unknown,
+    }
+}
+
 fn install_activity_policy(
     host_ui: &HostUiSignals,
     activity_mode: Signal<String>,
@@ -385,6 +417,13 @@ fn install_activity_policy(
     let foreground = host_ui.window_foreground;
     let prev_lifecycle = std::cell::Cell::new(nsh_core::element::lifecycle());
     let prev_activity = std::cell::Cell::new(None::<ClientActivityMode>);
+    let background_tasks = Rc::new(crate::platform::background::BackgroundTaskController::new(
+        connection.platform_signal_sender(),
+    ));
+    let cleanup_tasks = background_tasks.clone();
+    cleanup(move || cleanup_tasks.end_current());
+    let policy = morino_ui_core::runtime::activity::PlatformSyncPolicy::current();
+    let net_connection = connection.clone();
     effect(move || {
         let phase = nsh_core::element::lifecycle();
         let was_active = prev_lifecycle.replace(phase) == nsh_core::platform::Lifecycle::Active;
@@ -422,7 +461,19 @@ fn install_activity_policy(
                 }
             }
         };
-        if prev_activity.replace(Some(mode)) != Some(mode) {
+        let previous_mode = prev_activity.replace(Some(mode));
+        if previous_mode != Some(mode) {
+            if mode == ClientActivityMode::Background {
+                if let Some(grace) = policy.background_park_grace {
+                    let generation = connection.next_background_generation();
+                    background_tasks.begin(generation, grace);
+                }
+            } else if matches!(
+                mode,
+                ClientActivityMode::ForegroundActive | ClientActivityMode::VisibleUnfocused
+            ) {
+                background_tasks.end_current();
+            }
             connection.send_platform_signal(PlatformSignal::Activity(mode));
             nsh_core::element::spawn(async move {
                 publish_activity(activity_mode, mode);
@@ -437,6 +488,26 @@ fn install_activity_policy(
                     foreground.set(active);
                 }
             });
+        }
+    });
+
+    let prev_network = std::cell::Cell::new(None::<nsh_core::platform::NetworkKind>);
+    let net_generation = std::cell::Cell::new(0u64);
+    effect(move || {
+        let network = nsh_core::element::network();
+        let prev = prev_network.replace(Some(network.kind));
+        if let Some(previous_kind) = prev
+            && previous_kind != network.kind
+        {
+            let generation = net_generation.get().wrapping_add(1);
+            net_generation.set(generation);
+            net_connection.send_platform_signal(PlatformSignal::Network(
+                morino_ui_core::runtime::activity::NetworkChange {
+                    generation,
+                    kind: map_nsh_network_kind(network.kind),
+                    interface_changed: true,
+                },
+            ));
         }
     });
 }
@@ -462,6 +533,8 @@ impl ClientCore {
         let (mut host, rust_plugins) = AppHost::new(settings);
         host.register_service(Rc::new(HostAgentsCache::new()));
         host.register_service(Rc::new(MemberSummariesCache::new()));
+        // DEPRECATED(notifications-legacy): register fallback handle for daemons without `notifications.v1`.
+        #[allow(deprecated)]
         host.register_service(Rc::new(SystemNotificationHandle::new()));
         let occlusion = use_context::<Occlusion>();
         let wake = host_ui.wake;
@@ -771,9 +844,9 @@ impl ClientCore {
         nsh_core::element::set_tokens(morino_ui_kit::style::tokens());
         let updates = super::updates::install();
         let ready = Arc::new(AtomicBool::new(false));
-        let notifications =
-            notifications::WindowNotifications::with_observer(Rc::new(crate::logging::ui_feedback));
-        let installed = super::preferences::install(ready.clone(), notifications);
+        let toasts =
+            toasts::WindowToasts::with_observer(Rc::new(crate::logging::ui_feedback));
+        let installed = super::preferences::install(ready.clone(), toasts);
         let copy = installed.copy;
         let presentation = if super::process::is_test_runner() {
             None
@@ -835,12 +908,15 @@ impl ClientCore {
         layout_lifecycle::install_core_layout_pruning(&self.link, &self.surface);
         crate::core::surface::install_surface_sync(&self.link, &self.surface);
         host_agents_sync::install_host_agents_sync(&self.link, &self.surface);
-        system_notifications::install_system_notifications(
+        let notification_center = system_notifications::install_system_notifications(
             &self.link,
             &self.surface,
             &self.host_ui,
+            self.activity_mode,
+            self.settings.as_ref(),
             self.locale_cell.clone(),
         );
+        *self.bridge.notification_center.borrow_mut() = notification_center;
         if auto_select_workspace {
             layout_lifecycle::install_core_startup_navigation(
                 &self.link,
@@ -931,6 +1007,8 @@ impl ClientCore {
             services
                 .services
                 .register(Rc::new(MemberSummariesCache::new()));
+            // DEPRECATED(notifications-legacy): register fallback handle for daemons without `notifications.v1`.
+            #[allow(deprecated)]
             services
                 .services
                 .register(Rc::new(SystemNotificationHandle::new()));

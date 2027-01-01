@@ -91,7 +91,7 @@ fn install_shell_contexts(core: &Rc<ClientCore>) {
     }
     // Always route SettingsFeedback through the shared HostCommand sink in the
     // TSX shell: `ClientCore::ensure_for_tsx()` passes an unmounted
-    // `WindowNotifications`, so inheriting that would silently drop toasts.
+    // `WindowToasts`, so inheriting that would silently drop toasts.
     {
         let weak_frame = Rc::downgrade(&core.surface.frame);
         provide_context(morino_ui_settings::view::SettingsFeedback(Rc::new(

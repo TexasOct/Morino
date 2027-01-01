@@ -31,18 +31,20 @@ pub(super) enum Page {
     Fonts,
     Syntax,
     Language,
+    Notifications,
     Shortcuts,
     About,
 }
 impl Page {
     const INTERFACE: [Self; 3] = [Self::Appearance, Self::Fonts, Self::Syntax];
-    const PREFERENCES: [Self; 3] = [Self::Shortcuts, Self::Language, Self::About];
-    const ALL: [Self; 6] = [
+    const PREFERENCES: [Self; 4] = [Self::Shortcuts, Self::Language, Self::Notifications, Self::About];
+    const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Fonts,
         Self::Syntax,
         Self::Shortcuts,
         Self::Language,
+        Self::Notifications,
         Self::About,
     ];
     pub(super) fn index(self) -> usize {
@@ -52,7 +54,8 @@ impl Page {
             Self::Syntax => 2,
             Self::Shortcuts => 3,
             Self::Language => 4,
-            Self::About => 5,
+            Self::Notifications => 5,
+            Self::About => 6,
         }
     }
     pub(super) fn caption(self) -> morino_i18n::message::MessageRef {
@@ -61,6 +64,7 @@ impl Page {
             Self::Fonts => crate::i18n::SettingsMessage::SettingsFonts.into(),
             Self::Syntax => crate::i18n::SettingsMessage::SettingsCodeHighlighting.into(),
             Self::Language => crate::i18n::SettingsMessage::LocaleAccessibility.into(),
+            Self::Notifications => crate::i18n::SettingsMessage::SettingsNotifications.into(),
             Self::Shortcuts => crate::i18n::SettingsMessage::SettingsShortcuts.into(),
             Self::About => crate::i18n::SettingsMessage::SettingsAbout.into(),
         }
@@ -77,7 +81,7 @@ impl Page {
             Self::Appearance | Self::Fonts | Self::Syntax => {
                 crate::i18n::SettingsMessage::SettingsInterface.into()
             }
-            Self::Shortcuts | Self::Language | Self::About => {
+            Self::Shortcuts | Self::Language | Self::Notifications | Self::About => {
                 crate::i18n::SettingsMessage::SettingsPreferences.into()
             }
         }
@@ -87,6 +91,9 @@ impl Page {
             Self::Appearance => Some(crate::i18n::SettingsMessage::SettingsAppearanceHint.into()),
             Self::Fonts => Some(crate::i18n::SettingsMessage::SettingsFontsHint.into()),
             Self::Syntax => Some(crate::i18n::SettingsMessage::SettingsSyntaxHint.into()),
+            Self::Notifications => {
+                Some(crate::i18n::SettingsMessage::SettingsNotificationsHint.into())
+            }
             Self::Shortcuts | Self::Language | Self::About => None,
         }
     }
@@ -118,6 +125,7 @@ pub(super) fn sections_for(solid_only: bool, mobile: bool) -> impl Iterator<Item
                         | Section::SyntaxLight
                         | Section::SyntaxDark
                         | Section::Language
+                        | Section::Notifications
                         | Section::Updates
                 ))
     })
@@ -444,6 +452,7 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                 Page::Syntax => "settings-cat-syntax",
                 Page::Shortcuts => "settings-cat-shortcuts",
                 Page::Language => "settings-cat-language",
+                Page::Notifications => "settings-cat-notifications",
                 Page::About => "settings-cat-about",
             })
             .w_full()
@@ -508,6 +517,7 @@ fn nav_list(panel: SettingsPanel) -> impl IntoElement {
                     Page::Syntax => "code",
                     Page::Shortcuts => "keyboard",
                     Page::Language => "globe",
+                    Page::Notifications => "bell",
                     Page::About => "info",
                 })
                 .w(px(14.0))
@@ -797,7 +807,11 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
             if mobile_pruned()
                 && !matches!(
                     target,
-                    Page::Appearance | Page::Syntax | Page::Language | Page::About
+                    Page::Appearance
+                    | Page::Syntax
+                    | Page::Language
+                    | Page::Notifications
+                    | Page::About
                 )
             {
                 continue;
@@ -967,6 +981,11 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                             &panel,
                             Section::Language,
                             super::locale::category(panel.clone()),
+                        ))
+                        .child(anchor(
+                            &panel,
+                            Section::Notifications,
+                            super::notifications::category(panel.clone()),
                         ))
                         .child(anchor(
                             &panel,

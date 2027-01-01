@@ -40,6 +40,9 @@ pub enum Interest {
         backend: BackendId,
         form_factor: ClientFormFactor,
     },
+    Notifications {
+        backend: BackendId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
@@ -52,7 +55,9 @@ pub enum GitScope {
 impl Interest {
     pub fn backend(&self) -> &BackendId {
         match self {
-            Self::MemberSummaries { backend } | Self::SurfaceState { backend, .. } => backend,
+            Self::MemberSummaries { backend }
+            | Self::SurfaceState { backend, .. }
+            | Self::Notifications { backend } => backend,
             Self::SessionDetail { session, .. } => &session.workspace.backend,
             Self::FilesDirectory { workspace, .. } | Self::GitOverview { workspace, .. } => {
                 &workspace.backend
@@ -335,6 +340,7 @@ pub enum Baseline {
     SessionDetail(Box<SessionSnapshot>),
     FilesDirectory(resources::Directory),
     GitOverview(resources::GitOverview),
+    Notifications(crate::notifications::NotificationBaseline),
 }
 
 #[cfg(test)]

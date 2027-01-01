@@ -21,7 +21,11 @@ use morino_wire::{host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnaps
 use crate::{
     LinkHealthSnapshot,
     daemon::{DaemonLink, DaemonTarget},
-    ipc::{ClientControl, host_agents::HostAgentsStream, surface::SurfaceStream},
+    ipc::{
+        ClientControl, host_agents::HostAgentsStream,
+        notifications::{NotificationStreamUpdate, NotificationsStream},
+        surface::SurfaceStream,
+    },
     management::LocalProfile,
     runtime::failure::Failure,
 };
@@ -57,6 +61,9 @@ pub(crate) struct BackendOwner {
     host_agents: Option<HostAgentsStream>,
     next_host_agents: Option<Instant>,
     host_agents_supported: bool,
+    notifications: Option<NotificationsStream>,
+    next_notifications: Option<Instant>,
+    notifications_supported: bool,
     form_factor: ClientFormFactor,
 }
 
@@ -118,6 +125,9 @@ impl BackendOwner {
             host_agents: None,
             next_host_agents: None,
             host_agents_supported: false,
+            notifications: None,
+            next_notifications: None,
+            notifications_supported: false,
             form_factor: crate::ipc::surface::client_form_factor(),
         }
     }
@@ -136,6 +146,9 @@ impl BackendOwner {
         self.host_agents = None;
         self.next_host_agents = None;
         self.host_agents_supported = false;
+        self.notifications = None;
+        self.next_notifications = None;
+        self.notifications_supported = false;
         self.link.disconnect();
     }
 
@@ -169,6 +182,12 @@ impl BackendOwner {
             });
         if self.host_agents_supported {
             self.next_host_agents = Some(Instant::now());
+        }
+        self.notifications_supported = self.link.control().ok().is_some_and(|control| {
+            crate::ipc::notifications::daemon_supports_notifications(control.bootstrap())
+        });
+        if self.notifications_supported {
+            self.next_notifications = Some(Instant::now());
         }
         Ok(registry)
     }
@@ -303,6 +322,51 @@ impl BackendOwner {
             }
         }
         HostAgentsUpdate::Unchanged
+    }
+
+    pub(in crate::runtime) fn supports_notifications(&self) -> bool {
+        self.notifications_supported
+    }
+
+    /// Poll this owner's `observe.notifications` stream on its original control lane.
+    pub(in crate::runtime) fn poll_notifications(
+        &mut self,
+        service: Option<&ServiceId>,
+    ) -> NotificationStreamUpdate {
+        if !self.notifications_supported {
+            self.notifications = None;
+            self.next_notifications = None;
+            return NotificationStreamUpdate::Unavailable;
+        }
+        let lane = self.link.control().ok().map(ClientControl::client);
+        let Some((service, lane)) = service
+            .zip(lane)
+            .filter(|(_, lane)| lane.closed_reason().is_none())
+        else {
+            self.notifications = None;
+            return NotificationStreamUpdate::Unavailable;
+        };
+        if let Some(stream) = &mut self.notifications {
+            return match stream.poll() {
+                Ok(update) => update,
+                Err(()) => {
+                    self.notifications = None;
+                    self.next_notifications = Some(Instant::now() + Duration::from_secs(1));
+                    NotificationStreamUpdate::Unavailable
+                }
+            };
+        }
+        if self
+            .next_notifications
+            .is_some_and(|next| next <= Instant::now())
+        {
+            self.next_notifications = None;
+            self.notifications = lane.register_notifications(service).ok();
+            if self.notifications.is_none() {
+                self.next_notifications = Some(Instant::now() + Duration::from_secs(2));
+            }
+        }
+        NotificationStreamUpdate::Unchanged
     }
 
     pub(crate) fn control(&self) -> Result<&ClientControl, &'static str> {

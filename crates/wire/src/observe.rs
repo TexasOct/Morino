@@ -73,6 +73,9 @@ pub enum WireInterest {
         backend: WireBackendId,
         form_factor: ClientFormFactor,
     },
+    Notifications {
+        backend: WireBackendId,
+    },
 }
 
 impl TryFrom<&Interest> for WireInterest {
@@ -111,6 +114,9 @@ impl TryFrom<&Interest> for WireInterest {
                 backend: WireBackendId::from_api(backend),
                 form_factor: *form_factor,
             },
+            Interest::Notifications { backend } => Self::Notifications {
+                backend: WireBackendId::from_api(backend),
+            },
         })
     }
 }
@@ -148,6 +154,9 @@ impl WireInterest {
             } => Interest::SurfaceState {
                 backend: backend.to_api()?,
                 form_factor: *form_factor,
+            },
+            Self::Notifications { backend } => Interest::Notifications {
+                backend: backend.to_api()?,
             },
         };
         value.validate().map_err(invalid)?;
@@ -300,6 +309,7 @@ pub enum WireBaseline {
     SessionDetail(Box<WireSessionSnapshot>),
     FilesDirectory(WireDirectory),
     GitOverview(WireGitOverview),
+    Notifications(crate::notifications::WireNotificationBaseline),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -314,6 +324,7 @@ pub enum WireChange {
     SessionDetail(Box<WireSessionUpdate>),
     FilesDirectory(WireDirectoryPatch),
     GitOverview(WireGitOverview),
+    Notifications(crate::notifications::WireNotificationDelta),
 }
 
 /// Decode and apply one exact stream atomically. Errors leave the projection
@@ -407,6 +418,7 @@ impl TryFrom<&Baseline> for WireBaseline {
             }
             Baseline::FilesDirectory(value) => Self::FilesDirectory(value.try_into()?),
             Baseline::GitOverview(value) => Self::GitOverview(value.try_into()?),
+            Baseline::Notifications(value) => Self::Notifications(value.into()),
         })
     }
 }
@@ -447,6 +459,9 @@ impl WireBaseline {
                 let value: morino_api::observe::resources::GitOverview = value.try_into()?;
                 value.validate_scope(*scope).map_err(invalid)?;
                 Ok(Baseline::GitOverview(value))
+            }
+            (Self::Notifications(value), Interest::Notifications { backend }) => {
+                Ok(Baseline::Notifications(value.to_api(backend)?))
             }
             _ => Err(WireBackendError::invalid(
                 "baseline does not match interest",
@@ -537,6 +552,15 @@ impl WireChange {
                     ));
                 }
                 Ok(Baseline::GitOverview(next))
+            }
+            (
+                Self::Notifications(delta),
+                Interest::Notifications { .. },
+                Some(Baseline::Notifications(before)),
+            ) => {
+                let mut next = before.clone();
+                crate::notifications::apply_delta(&mut next, &delta.into_api());
+                Ok(Baseline::Notifications(next))
             }
             _ => Err(WireBackendError::invalid(
                 "change does not match baseline and interest",

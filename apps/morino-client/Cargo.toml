@@ -75,8 +75,24 @@ tempfile = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # The UIKit runner and the backend its root, components and views run on.
+block2 = "0.6.2"
 nsh-ios-app.workspace = true
-nsh-platform-ios      = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
+nsh-platform-ios = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
+objc2 = "0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSBundle",
+    "NSNotification",
+    "NSObject",
+    "NSOperation",
+    "NSString",
+    "block2",
+] }
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "UIApplication",
+    "block2",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 alacritty_terminal    = { workspace = true }
@@ -145,6 +161,7 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "std",
     "NSArray",
     "NSAttributedString",
+    "NSBundle",
     "NSData",
     "NSDictionary",
     "NSEnumerator",

@@ -759,7 +759,6 @@ enum ApprovalKind {
     Permissions { permissions: Value, scope: String },
 }
 struct Approval {
-    epoch: Option<u64>,
     token: String,
     server_id: Value,
     turn: String,
@@ -1087,20 +1086,7 @@ impl Worker {
                 .chain(self.transport_closed)
                 .chain(self.approvals.iter().map(|approval| approval.deadline))
                 .min();
-            let consumer = self.permission_consumer.clone();
-            let epoch = self
-                .approvals
-                .iter()
-                .filter_map(|approval| approval.epoch)
-                .min();
             tokio::select! {
-                () = async {
-                    if let (Some(consumer), Some(epoch)) = (consumer, epoch) {
-                        consumer.revoked(epoch).await;
-                    } else {
-                        std::future::pending::<()>().await;
-                    }
-                } => self.close_revoked_approvals()?,
                 () = self.wake.notified() => {}
                 res = wait_readable(&self.stdout), if !self.output_eof => {
                     if let Ok(mut guard) = res {
@@ -1324,12 +1310,7 @@ impl Worker {
                     if summary.len() > 16 * 1024 {
                         return Err("Codex approval display exceeds bound".into());
                     }
-                    let epoch = self
-                        .permission_consumer
-                        .as_ref()
-                        .and_then(PermissionConsumer::current);
                     let approval = Approval {
-                        epoch,
                         token: token.clone(),
                         server_id: frame["id"].clone(),
                         turn: turn.into(),
@@ -1337,9 +1318,6 @@ impl Worker {
                         kind,
                     };
                     if self.permission_consumer.is_some() {
-                        if epoch.is_none() {
-                            return self.close_approval_entry(approval, false);
-                        }
                         self.approvals.push(approval);
                         return self.publish_permission(token, method, summary);
                     }
@@ -2143,9 +2121,7 @@ impl Worker {
             ApprovalKind::Permissions { .. } => json!({"permissions": {}, "scope": "turn"}),
         };
         self.queue(json!({"id": approval.server_id, "result": result}))?;
-        if approval.epoch.is_some() || self.permission_consumer.is_none() {
-            self.resolve_approval(approval.token, timed_out)?;
-        }
+        self.resolve_approval(approval.token, timed_out)?;
         Ok(())
     }
     fn close_expired_approvals(&mut self, now: Instant) -> Result<(), String> {
@@ -2160,28 +2136,6 @@ impl Worker {
         }
         for approval in expired {
             self.close_approval_entry(approval, true)?;
-        }
-        Ok(())
-    }
-    fn close_revoked_approvals(&mut self) -> Result<(), String> {
-        let current = self
-            .permission_consumer
-            .as_ref()
-            .and_then(PermissionConsumer::current);
-        let mut revoked = Vec::new();
-        let mut index = 0;
-        while index < self.approvals.len() {
-            if self.approvals[index]
-                .epoch
-                .is_some_and(|epoch| current != Some(epoch))
-            {
-                revoked.push(self.approvals.remove(index));
-            } else {
-                index += 1;
-            }
-        }
-        for approval in revoked {
-            self.close_approval_entry(approval, false)?;
         }
         Ok(())
     }

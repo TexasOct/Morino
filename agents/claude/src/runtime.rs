@@ -63,6 +63,7 @@ const EVENT_CAPACITY: usize = 256;
 const EVENT_BYTES: usize = 16 * 1024 * 1024;
 const COMMAND_CAPACITY: usize = 64;
 const SESSION_CAPACITY: usize = 16;
+const PERMISSION_DEADLINE: Duration = Duration::from_secs(300);
 
 struct Queue {
     events: VecDeque<(AgentEnvelope, usize)>,
@@ -351,8 +352,8 @@ impl PermissionGate {
         self.consumer.lock_or_recover().current()
     }
 
-    fn current(&self, epoch: u64) -> bool {
-        self.consumer.lock_or_recover().current() == Some(epoch)
+    fn with_current<R>(&self, epoch: u64, f: impl FnOnce() -> R) -> Option<R> {
+        self.consumer.lock_or_recover().with_current(epoch, f)
     }
 }
 
@@ -360,7 +361,7 @@ struct PendingPermission {
     request: PermissionRequest,
     request_id: String,
     input: Value,
-    epoch: u64,
+    deadline: Instant,
 }
 
 enum Command {
@@ -1022,25 +1023,6 @@ impl Worker {
     }
 
     fn permission_request(&mut self, wire: WirePermission) {
-        let epoch = match self.gate.epoch() {
-            Some(epoch) => epoch,
-            None => {
-                // Absence of a responding client is not authority to allow.
-                let reply = protocol::permission_response(
-                    &wire.request_id,
-                    false,
-                    "No permission responder is attached",
-                    wire.input.clone(),
-                );
-                let _ = self.write(&reply);
-                self.projection.forget_permission(&wire.request_id);
-                self.emit(AgentEvent::PermissionSettled {
-                    request: wire.request_id,
-                    timed_out: false,
-                });
-                return;
-            }
-        };
         if self.permissions.len() >= MAX_PENDING_PERMISSIONS
             || self.permissions.contains_key(&wire.request_id)
         {
@@ -1086,7 +1068,7 @@ impl Worker {
                 request: request.clone(),
                 request_id: wire.request_id,
                 input: wire.input,
-                epoch,
+                deadline: Instant::now() + PERMISSION_DEADLINE,
             },
         );
         self.gate
@@ -1254,11 +1236,27 @@ impl Worker {
                 .fail("Claude Code permission decision does not match the pending request".into());
             return;
         }
-        if !self.gate.current(pending.epoch) {
-            self.permissions.insert(pending.request_id.clone(), pending);
-            completion.fail("The permission responder epoch has been revoked".into());
+        if Instant::now() >= pending.deadline {
+            self.gate.remove(&self.emitter.session, &pending.request_id);
+            self.projection.forget_permission(&pending.request_id);
+            let _ = self.write(&protocol::permission_response(
+                &pending.request_id,
+                false,
+                "Permission request timed out",
+                pending.input,
+            ));
+            completion.fail("Claude Code permission request expired".into());
+            self.emit(AgentEvent::PermissionSettled {
+                request: pending.request_id,
+                timed_out: true,
+            });
             return;
         }
+        let Some(live_epoch) = self.gate.epoch() else {
+            self.permissions.insert(pending.request_id.clone(), pending);
+            completion.fail("No permission responder is attached".into());
+            return;
+        };
         let allow = matches!(&decision, PermissionDecision::Select(id) if id == "allow");
         let reply = protocol::permission_response(
             &pending.request_id,
@@ -1266,7 +1264,13 @@ impl Worker {
             "Denied by the Morino user",
             pending.input.clone(),
         );
-        match self.write(&reply) {
+        let gate = Arc::clone(&self.gate);
+        let Some(write_result) = gate.with_current(live_epoch, || self.write(&reply)) else {
+            self.permissions.insert(pending.request_id.clone(), pending);
+            completion.fail("The permission responder epoch has been revoked".into());
+            return;
+        };
+        match write_result {
             Ok(()) => {
                 self.gate.remove(&self.emitter.session, &pending.request_id);
                 self.projection.forget_permission(&pending.request_id);
@@ -1391,13 +1395,14 @@ impl Worker {
                 self.command(command);
                 progressed = true;
             }
-            let revoked_ids: Vec<String> = self
+            let now = Instant::now();
+            let expired_ids: Vec<String> = self
                 .permissions
                 .iter()
-                .filter(|(_, pending)| !self.gate.current(pending.epoch))
+                .filter(|(_, pending)| now >= pending.deadline)
                 .map(|(id, _)| id.clone())
                 .collect();
-            for id in revoked_ids {
+            for id in expired_ids {
                 if let Some(pending) = self.permissions.remove(&id) {
                     self.gate.remove(&self.emitter.session, &pending.request_id);
                     self.projection.forget_permission(&pending.request_id);
@@ -1405,13 +1410,13 @@ impl Worker {
                         let _ = self.write(&protocol::permission_response(
                             &pending.request_id,
                             false,
-                            "Permission responder disconnected",
+                            "Permission request timed out",
                             pending.input,
                         ));
                     }
                     self.emit(AgentEvent::PermissionSettled {
                         request: pending.request_id,
-                        timed_out: false,
+                        timed_out: true,
                     });
                 }
             }

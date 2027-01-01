@@ -1,6 +1,7 @@
 pub mod clock;
 pub mod display;
 pub mod files;
+pub mod notification;
 #[doc(hidden)]
 pub mod numeric_map;
 pub mod session;

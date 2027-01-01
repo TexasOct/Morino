@@ -114,6 +114,7 @@ pub struct DaemonState {
     pub(crate) pty: PtyService,
     pub(crate) files: FileService,
     pub(crate) surface: SurfaceService,
+    pub(crate) notifications: Arc<morino_host::NotificationService>,
     worktrees_root: PathBuf,
     file_operations: FileOperationJournal,
     stopping: AtomicBool,
@@ -219,6 +220,10 @@ impl DaemonState {
             owner.backend_id().clone(),
             seed_state.as_ref(),
         );
+        let notifications = morino_host::NotificationService::open(
+            service.clone(),
+            Some(owner.paths().root().join("notifications")),
+        );
         let pty = PtyService::with_resume_root_and_container(
             owner.paths().root().join("daemon-pty-resume-v1"),
             container,
@@ -248,6 +253,7 @@ impl DaemonState {
             pty,
             files: FileService::default(),
             surface,
+            notifications,
             worktrees_root,
             file_operations,
             stopping: AtomicBool::new(false),
@@ -1607,6 +1613,7 @@ impl DaemonState {
     /// Drain and release the owned backend.
     pub fn shutdown(&self) -> Result<(), WireBackendError> {
         self.begin_shutdown();
+        self.notifications.shutdown();
         self.surface.shutdown();
         self.quiesce(Duration::from_secs(5));
         if self.pty.is_supervised() {

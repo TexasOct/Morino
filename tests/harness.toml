@@ -1099,6 +1099,16 @@ target      = "surface_sync"
 wrapper     = "test_client_daemon"
 
 [[targets]]
+description = "Real-daemon multi-client E2E coverage for notifications.v1"
+id          = "L3/service/notifications"
+layer       = "L3"
+package     = "morino-service-tests"
+runner      = "service_suite"
+surface     = "shared-contracts"
+target      = "notifications"
+wrapper     = "test_client_daemon"
+
+[[targets]]
 description = "Sleep/wake zombie TCP, live-link revalidation, PTY reattach, and PairedTls switching"
 id          = "L3/service/sync_resilience"
 layer       = "L3"
@@ -1354,6 +1364,12 @@ globs    = ["tests/cases/surface_sync.rs"]
 name     = "service-suite-surface-sync"
 surfaces = ["test-infra"]
 targets  = ["L3/service/surface_sync"]
+
+[[rules]]
+globs    = ["tests/cases/notifications.rs"]
+name     = "service-suite-notifications"
+surfaces = ["test-infra"]
+targets  = ["L3/service/notifications"]
 
 [[rules]]
 globs    = ["tests/cases/sync_resilience.rs"]

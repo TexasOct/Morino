@@ -21,10 +21,20 @@ pub(crate) enum ClientObservation {
     Closed,
 }
 
+/// Whether this workspace client is permitted to acquire permission-response authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResponseMode {
+    Interactive,
+    ReadOnly,
+}
+
 pub(crate) struct WorkspaceClient {
     pub(crate) backend: BackendHandle,
     pub(crate) permission_consumer: Option<PermissionConsumerGuard>,
     pub(crate) permission_request: Option<PermissionConsumerRequest>,
+    response_mode: ResponseMode,
+    response_generation: u64,
+    permission_request_generation: Option<u64>,
     pub(crate) workspace: WorkspaceKey,
     pub(crate) service: ServiceId,
     cursor: Option<EventCursor>,
@@ -41,10 +51,20 @@ pub(crate) struct WorkspaceClient {
 }
 
 impl WorkspaceClient {
+    #[cfg(test)]
     pub(crate) fn new(
         backend: BackendHandle,
         workspace: WorkspaceKey,
         wake: Option<Wake>,
+    ) -> Result<Self, BackendError> {
+        Self::new_with_mode(backend, workspace, wake, ResponseMode::Interactive)
+    }
+
+    pub(crate) fn new_with_mode(
+        backend: BackendHandle,
+        workspace: WorkspaceKey,
+        wake: Option<Wake>,
+        response_mode: ResponseMode,
     ) -> Result<Self, BackendError> {
         let service = backend.identity();
         service.validate_workspace(&workspace)?;
@@ -69,6 +89,9 @@ impl WorkspaceClient {
             backend,
             permission_consumer,
             permission_request: None,
+            response_mode,
+            response_generation: 0,
+            permission_request_generation: None,
             workspace,
             service,
             cursor: None,
@@ -84,6 +107,38 @@ impl WorkspaceClient {
 
     pub(crate) fn service(&self) -> &ServiceId {
         &self.service
+    }
+
+    /// Switches permission-response authority without tearing down observation.
+    pub(crate) fn set_response_mode(&mut self, mode: ResponseMode) {
+        if self.response_mode == mode {
+            return;
+        }
+        self.response_mode = mode;
+        self.response_generation = self.response_generation.wrapping_add(1);
+        match mode {
+            ResponseMode::ReadOnly => {
+                self.permission_consumer = None;
+                self.permission_request = None;
+                self.permission_request_generation = None;
+            }
+            ResponseMode::Interactive => {
+                if !self.closed
+                    && self.subscription.is_some()
+                    && self.permission_consumer.is_none()
+                    && self.permission_request.is_none()
+                {
+                    if let Ok(request) = self
+                        .backend
+                        .request_permission_consumer(&self.workspace, self.wake.clone())
+                    {
+                        self.permission_request = Some(request);
+                        self.permission_request_generation = Some(self.response_generation);
+                        let _ = self.poll_permission_consumer();
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn workspace(&self) -> &WorkspaceKey {
@@ -109,6 +164,7 @@ impl WorkspaceClient {
             && error.code != ErrorCode::Busy
         {
             self.permission_request = None;
+            self.permission_request_generation = None;
             self.permission_consumer = None;
             self.closed = true;
             self.observation_error = Some(error.clone());
@@ -163,12 +219,18 @@ impl WorkspaceClient {
         // Start only after validation, but do not suspend observation while IO
         // is pending: closure/workspace release must still cancel that interest.
         // Temporary resync retains both pending interest and a granted epoch.
-        if self.permission_consumer.is_none() && self.permission_request.is_none() {
+        if self.response_mode == ResponseMode::Interactive
+            && self.permission_consumer.is_none()
+            && self.permission_request.is_none()
+        {
             self.permission_request = match self
                 .backend
                 .request_permission_consumer(&self.workspace, self.wake.clone())
             {
-                Ok(request) => Some(request),
+                Ok(request) => {
+                    self.permission_request_generation = Some(self.response_generation);
+                    Some(request)
+                }
                 Err(error) if error.code == ErrorCode::Unsupported => None,
                 Err(error) => return Err(error),
             };
@@ -183,15 +245,31 @@ impl WorkspaceClient {
     }
 
     fn poll_permission_consumer(&mut self) -> Result<(), BackendError> {
+        if self.response_mode != ResponseMode::Interactive
+            || self.permission_request_generation != Some(self.response_generation)
+        {
+            self.permission_request = None;
+            self.permission_request_generation = None;
+            return Ok(());
+        }
         if let Some(request) = &mut self.permission_request {
             match request.try_take() {
                 Ok(Some(guard)) => {
-                    self.permission_consumer = Some(guard);
+                    if self.response_mode == ResponseMode::Interactive
+                        && self.permission_request_generation == Some(self.response_generation)
+                    {
+                        self.permission_consumer = Some(guard);
+                    }
                     self.permission_request = None;
+                    self.permission_request_generation = None;
                 }
                 Ok(None) => {}
                 Err(error) if error.code == ErrorCode::Busy => {}
-                Err(error) => return Err(error),
+                Err(error) => {
+                    self.permission_request = None;
+                    self.permission_request_generation = None;
+                    return Err(error);
+                }
             }
         }
         Ok(())
@@ -202,7 +280,10 @@ impl WorkspaceClient {
             return Err(error.clone());
         }
         let result = self.poll_observation_inner().and_then(|observation| {
-            if !self.closed && self.subscription.is_some() {
+            if !self.closed
+                && self.subscription.is_some()
+                && self.response_mode == ResponseMode::Interactive
+            {
                 self.poll_permission_consumer()?;
             }
             Ok(observation)
@@ -211,6 +292,7 @@ impl WorkspaceClient {
             && error.code != ErrorCode::Busy
         {
             self.permission_request = None;
+            self.permission_request_generation = None;
             self.permission_consumer = None;
             self.closed = true;
             self.observation_error = Some(error.clone());
@@ -239,6 +321,7 @@ impl WorkspaceClient {
             SubscriptionPoll::Closed => {
                 self.closed = true;
                 self.permission_request = None;
+                self.permission_request_generation = None;
                 self.permission_consumer = None;
                 Ok(ClientObservation::Closed)
             }
@@ -257,6 +340,7 @@ impl WorkspaceClient {
         self.subscription = None;
         self.buffered = None;
         self.permission_request = None;
+        self.permission_request_generation = None;
         self.permission_consumer = None;
         self.closed = true;
         self.resync = false;
@@ -287,6 +371,7 @@ impl WorkspaceClient {
         if matches!(&event.value, BackendEvent::WorkspaceReleased(workspace) if workspace == &self.workspace)
         {
             self.permission_request = None;
+            self.permission_request_generation = None;
             self.permission_consumer = None;
             self.closed = true;
             self.subscription = None;
@@ -438,6 +523,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn readonly_mode_withdraws_permission_consumer_blocks_reacquire_and_ignores_late_registration() {
+        let backend = CommandBackend::new(4);
+        backend.permission_pending.store(true, Ordering::SeqCst);
+        let mut client = backend.client();
+        client.bootstrap().unwrap();
+        assert_eq!(backend.permission_requests.load(Ordering::SeqCst), 1);
+        assert!(client.permission_request.is_some());
+        assert!(backend.permission_consumer.current().is_none());
+
+        // Switching to ReadOnly drops the in-flight request while keeping observations live.
+        client.set_response_mode(super::ResponseMode::ReadOnly);
+        assert_eq!(backend.permission_withdrawals.load(Ordering::SeqCst), 1);
+        assert!(client.permission_request.is_none());
+        assert!(client.permission_consumer.is_none());
+        assert!(!client.closed);
+        assert!(client.subscription.is_some());
+
+        // Even if the deferred request becomes ready now, polling in ReadOnly never acquires it.
+        backend.permission_pending.store(false, Ordering::SeqCst);
+        backend.publish();
+        assert!(matches!(
+            client.poll_observation().unwrap(),
+            ClientObservation::Event(_)
+        ));
+        assert_eq!(backend.permission_requests.load(Ordering::SeqCst), 1);
+        assert!(backend.permission_consumer.current().is_none());
+
+        // Returning to Interactive re-acquires cleanly; switching back to ReadOnly revokes again.
+        client.set_response_mode(super::ResponseMode::Interactive);
+        assert_eq!(backend.permission_requests.load(Ordering::SeqCst), 2);
+        assert!(client.permission_consumer.is_some());
+        assert!(backend.permission_consumer.current().is_some());
+
+        // Simulate a stale in-flight registration from an older generation: must be dropped.
+        let stale_consumer = backend.permission_consumer.clone();
+        client.permission_consumer = None;
+        client.permission_request = Some(PermissionConsumerRequest::ready(
+            stale_consumer.acquire(),
+        ));
+        client.permission_request_generation = Some(client.response_generation.wrapping_sub(1));
+        backend.publish();
+        assert!(matches!(
+            client.poll_observation().unwrap(),
+            ClientObservation::Event(_)
+        ));
+        assert!(client.permission_consumer.is_none());
+        assert!(client.permission_request.is_none());
+    }
+
+    #[test]
     fn pending_permission_registration_keeps_observations_live_without_early_authority() {
         let backend = CommandBackend::new(4);
         backend.permission_pending.store(true, Ordering::SeqCst);
@@ -560,7 +695,8 @@ pub(crate) mod tests {
                 .unwrap();
         }
 
-        pub(crate) fn new(capacity: usize) -> Arc<Self> {
+        #[cfg(test)]
+    pub(crate) fn new(capacity: usize) -> Arc<Self> {
             let backend = BackendId::parse("typed-execution").unwrap();
             Self::for_workspace(
                 capacity,

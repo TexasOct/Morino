@@ -1,7 +1,13 @@
 //! Host-agnostic system notification intent queue shared through `ServiceContainer`.
 //!
+//! DEPRECATED(notifications-legacy): fallback channel kept only for daemons that
+//! do not advertise `notifications.v1`. Remove once pre-`notifications.v1`
+//! fallback support is retired; use daemon-authoritative `observe.notifications`.
+//!
 //! Feature plugins emit typed intents and resolve keys here without depending
 //! on NSH notification APIs or client-level delivery policies.
+
+#![allow(deprecated)]
 
 use std::{
     cell::RefCell,
@@ -16,6 +22,9 @@ use morino_i18n::message::UiText;
 use super::ResourceKey;
 
 /// Semantic severity/tone for a system notification.
+#[deprecated(
+    note = "DEPRECATED(notifications-legacy): fallback channel for daemons without notifications.v1; use daemon observe.notifications instead"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NotificationLevel {
     Info,
@@ -25,6 +34,9 @@ pub enum NotificationLevel {
 }
 
 /// Delivery lifecycle category for a system notification.
+#[deprecated(
+    note = "DEPRECATED(notifications-legacy): fallback channel for daemons without notifications.v1; use daemon observe.notifications instead"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NotificationKind {
     /// One-shot outcome (completed, failed, crashed).
@@ -34,6 +46,9 @@ pub enum NotificationKind {
 }
 
 /// Destination opened when the user presses a system notification.
+#[deprecated(
+    note = "DEPRECATED(notifications-legacy): fallback channel for daemons without notifications.v1; use daemon observe.notifications instead"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum NotificationTarget {
     Workspace {
@@ -54,6 +69,9 @@ impl NotificationTarget {
 }
 
 /// One system notification raised by a plugin.
+#[deprecated(
+    note = "DEPRECATED(notifications-legacy): fallback channel for daemons without notifications.v1; use daemon observe.notifications instead"
+)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SystemNotificationIntent {
     pub plugin_id: String,
@@ -66,6 +84,9 @@ pub struct SystemNotificationIntent {
 }
 
 /// Commands queued from plugins to the host system-notification engine.
+#[deprecated(
+    note = "DEPRECATED(notifications-legacy): fallback channel for daemons without notifications.v1; use daemon observe.notifications instead"
+)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum SystemNotificationCommand {
     Raise(SystemNotificationIntent),
@@ -76,6 +97,9 @@ pub enum SystemNotificationCommand {
 }
 
 /// Cloneable producer handle registered in `ServiceContainer`.
+#[deprecated(
+    note = "DEPRECATED(notifications-legacy): fallback channel for daemons without notifications.v1; use daemon observe.notifications instead"
+)]
 #[derive(Clone, Default)]
 pub struct SystemNotificationHandle {
     queue: Arc<Mutex<VecDeque<SystemNotificationCommand>>>,

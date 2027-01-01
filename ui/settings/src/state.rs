@@ -3,6 +3,7 @@ use morino_domain::settings::{
     fonts::{FontPreferences, FontTarget},
     locale::LocalePreference,
     material::{MaterialIntensity, MaterialPreferences},
+    notifications::NotificationPreferences,
     shortcuts::{Platform, ShortcutPatch, ShortcutPreferences},
     syntax::SyntaxThemePreferences,
 };
@@ -15,6 +16,7 @@ pub struct SettingsPreferences {
     pub fonts: FontPreferences,
     pub shortcuts: ShortcutPreferences,
     pub materials: MaterialPreferences,
+    pub notifications: NotificationPreferences,
     pub locale_override: Option<String>,
     pub syntax: SyntaxThemePreferences,
 }
@@ -31,6 +33,8 @@ pub enum SettingsIntent {
     MaterialEnabled(bool),
     MaterialIntensity(MaterialIntensity),
     ResetMaterials,
+    Notifications(NotificationPreferences),
+    ResetNotifications,
     Locale(LocalePreference),
     SyntaxTheme { dark: bool, id: Option<String> },
 }
@@ -111,6 +115,7 @@ struct PendingOverrides {
     shortcuts: ShortcutPatch,
     material_enabled: Option<bool>,
     material_intensity: Option<MaterialIntensity>,
+    notifications: Option<NotificationPreferences>,
     locale: Option<Option<String>>,
     syntax: [Option<Option<String>>; 2],
 }
@@ -139,6 +144,10 @@ impl PendingOverrides {
             SettingsIntent::ResetMaterials => {
                 self.material_enabled = Some(preferences.materials.enabled);
                 self.material_intensity = Some(preferences.materials.intensity);
+            }
+            SettingsIntent::Notifications(value) => self.notifications = Some(*value),
+            SettingsIntent::ResetNotifications => {
+                self.notifications = Some(preferences.notifications);
             }
             SettingsIntent::Locale(_) => self.locale = Some(preferences.locale_override.clone()),
             SettingsIntent::SyntaxTheme { dark, id } => {
@@ -176,6 +185,9 @@ impl PendingOverrides {
         if let Some(value) = self.material_intensity {
             preferences.materials.intensity = value;
         }
+        if let Some(value) = self.notifications {
+            preferences.notifications = value;
+        }
         for target in FontTarget::ALL {
             if let Some(value) = &self.fonts[target.index()] {
                 preferences.fonts.set(target, value.clone());
@@ -205,6 +217,10 @@ fn apply(preferences: &mut SettingsPreferences, intent: &SettingsIntent) {
         SettingsIntent::MaterialEnabled(value) => preferences.materials.enabled = *value,
         SettingsIntent::MaterialIntensity(value) => preferences.materials.intensity = *value,
         SettingsIntent::ResetMaterials => preferences.materials = MaterialPreferences::default(),
+        SettingsIntent::Notifications(value) => preferences.notifications = *value,
+        SettingsIntent::ResetNotifications => {
+            preferences.notifications = NotificationPreferences::default();
+        }
         SettingsIntent::Locale(value) => {
             preferences.locale_override = value.persisted_override().map(str::to_owned);
         }

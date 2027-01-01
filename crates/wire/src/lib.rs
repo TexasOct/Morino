@@ -37,6 +37,7 @@ pub mod host_update;
 pub mod ids;
 pub mod lifecycle;
 pub mod local_tls;
+pub mod notifications;
 pub mod observe;
 pub mod pairing;
 pub mod pty;

@@ -15,6 +15,7 @@ Service-level, architecture, and cross-crate native application suites. Cases th
 | `cases/files.rs` | L3 | `daemon-backend` | `L3/service/files` | files tree and Git overview streams over a real daemon |
 | `cases/handshake.rs` | L3 | `shared-contracts` | `L3/service/handshake` | authenticated handshake and heartbeat ownership against a real daemon |
 | `cases/multi_daemon.rs` | L3 | `client-rust` | `L3/service/multi_daemon` | multi-daemon pool, profile detach, and remote TCP workspace isolation |
+| `cases/notifications.rs` | L3 | `shared-contracts` | `L3/service/notifications` | real-daemon multi-client E2E coverage for `notifications.v1` |
 | `cases/pty.rs` | L3 | `daemon-backend` | `L3/service/pty` | PTY lanes, output credit and agent resume over a real daemon |
 | `cases/queue.rs` | L3 | `daemon-backend` | `L3/service/queue` | real daemon + deterministic Codex adapter fixture: queue order, alternating turns and `SendNow` |
 | `cases/runtime.rs` | L3 | `client-rust` | `L3/service/runtime` | real worker, Unix and daemon failure seams without a native window |

@@ -39,6 +39,7 @@ mod admission;
 mod close;
 mod draft_agent;
 mod interaction;
+mod notifications;
 mod permissions;
 mod projection;
 mod prompt;
@@ -50,6 +51,7 @@ mod settings_commands;
 mod workspace_release;
 
 pub(in crate::backend) use interaction::{EditorTextState, ExtensionState, PendingCompact};
+pub(in crate::backend) use notifications::PublishedSessionNotifications;
 pub(in crate::backend) use permissions::{PendingDecision, withdrawn};
 pub(in crate::backend) use prompt::{NativePromptNaming, PendingPrompt, PendingRuntimeIntent};
 pub(in crate::backend) use rename::PendingRename;

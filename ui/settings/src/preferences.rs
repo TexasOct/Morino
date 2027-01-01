@@ -22,7 +22,7 @@ use morino_client_store::{
 };
 use morino_domain::settings::{
     file_tree::FileTreePreferences, fonts::FontPreferences, material::MaterialPreferences,
-    shortcuts::ShortcutPatch, syntax::SyntaxThemePatch,
+    notifications::NotificationPreferences, shortcuts::ShortcutPatch, syntax::SyntaxThemePatch,
 };
 use tokio::{
     runtime::{Builder, Handle, Runtime},
@@ -50,18 +50,20 @@ pub enum Category {
     Locale,
     Fonts,
     Materials,
+    Notifications,
     SyntaxLight,
     SyntaxDark,
     Shortcuts,
 }
 
 impl Category {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Appearance,
         Self::Preset,
         Self::Locale,
         Self::Fonts,
         Self::Materials,
+        Self::Notifications,
         Self::SyntaxLight,
         Self::SyntaxDark,
         Self::Shortcuts,
@@ -77,6 +79,7 @@ impl Category {
             Self::SyntaxDark => 5,
             Self::Materials => 6,
             Self::Shortcuts => 7,
+            Self::Notifications => 8,
         }
     }
 }
@@ -130,6 +133,10 @@ enum Command {
     SaveMaterials {
         submission: u64,
         materials: MaterialPreferences,
+    },
+    SaveNotifications {
+        submission: u64,
+        notifications: NotificationPreferences,
     },
     SaveShortcuts {
         submission: u64,
@@ -623,6 +630,7 @@ impl Preferences {
                     fonts: document.fonts,
                     shortcuts: document.shortcuts,
                     materials: document.materials,
+                    notifications: document.notifications,
                     syntax: document.syntax_themes,
                 };
                 publish(if recovered {
@@ -707,6 +715,19 @@ impl Preferences {
                                 }
                                 Err(error) => publish(Update::Rejected {
                                     category: Category::Materials,
+                                    submission,
+                                    error,
+                                }),
+                            }
+                        }
+                        Some(Command::SaveNotifications { submission, notifications }) => {
+                            match writer.schedule_notifications(notifications) {
+                                Ok(revision) => {
+                                    pending[Category::Notifications.index()] =
+                                        Some((revision, submission));
+                                }
+                                Err(error) => publish(Update::Rejected {
+                                    category: Category::Notifications,
                                     submission,
                                     error,
                                 }),
@@ -1001,6 +1022,18 @@ impl Preferences {
             .try_send(Command::SaveMaterials {
                 submission,
                 materials,
+            })
+            .map_err(|e| e.to_string())
+    }
+    pub fn save_notifications(
+        &self,
+        submission: u64,
+        notifications: NotificationPreferences,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::SaveNotifications {
+                submission,
+                notifications,
             })
             .map_err(|e| e.to_string())
     }
@@ -1464,6 +1497,7 @@ mod tests {
                 fonts: document.fonts,
                 shortcuts: document.shortcuts,
                 materials: document.materials,
+                notifications: document.notifications,
                 syntax: document.syntax_themes,
             }),
             None,

@@ -21,6 +21,7 @@
 
 mod backend;
 pub mod capabilities;
+pub mod notifications;
 
 /// Bounded admission capacity for the local service queue.
 pub const REQUEST_CAPACITY: usize = 256;
@@ -35,6 +36,7 @@ pub use backend::{
     ReservedPromptAccepted, TerminalAgentAdmission, TerminalAgentReporter, allocate_service_id,
     project_settings_controls, session_snapshot, try_allocate_service_id,
 };
+pub use notifications::NotificationService;
 #[cfg(test)]
 pub(crate) use morino_store::persistence;
 pub(crate) use morino_store::{files, workspaces};

@@ -155,6 +155,7 @@ function open(action: Extract<HostAction, { type: "OpenPanel" }>) {
       }
     }
     frame.activatePanel(existing.id);
+    frame.closeMainPage();
     return true;
   }
 

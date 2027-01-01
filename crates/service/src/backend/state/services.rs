@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use morino_agent_protocol::{AgentRuntimeHost, ModelCatalogReader};
 use morino_api::identity::WorkspaceKey;
 use morino_domain::session::catalog::SessionCatalog;
@@ -19,6 +21,7 @@ pub(in crate::backend) struct ServicesState<A: AgentRuntimeHost + 'static> {
     pub(in crate::backend) published_registry_revision: Option<u64>,
     pub(in crate::backend) catalog: SessionCatalog,
     pub(in crate::backend) offline_reader: ModelCatalogReader,
+    pub(in crate::backend) notification_sink: Option<Arc<dyn morino_api::notifications::NotificationSink>>,
     pub(in crate::backend) reading: ReadingState,
 }
 

@@ -259,6 +259,8 @@ pub enum SettingsCategoryKind {
     Shortcuts,
     /// Language and locale settings.
     Language,
+    /// System notification delivery preferences.
+    Notifications,
     /// Application version, updates, and credits.
     About,
 }
@@ -670,6 +672,7 @@ impl PluginSdk {
             SettingsCategoryKind::Syntax,
             SettingsCategoryKind::Shortcuts,
             SettingsCategoryKind::Language,
+            SettingsCategoryKind::Notifications,
             SettingsCategoryKind::About,
         ]
     }
@@ -856,7 +859,7 @@ mod tests {
     #[test]
     fn sdk_exports_complete_contract_lists() {
         assert!(PluginSdk::action_kinds().len() >= 60);
-        assert_eq!(PluginSdk::settings_categories().len(), 6);
+        assert_eq!(PluginSdk::settings_categories().len(), 7);
         assert_eq!(PluginSdk::window_close_kinds().len(), 3);
         assert_eq!(PluginSdk::preference_appearances().len(), 3);
         assert_eq!(PluginSdk::close_choices().len(), 3);

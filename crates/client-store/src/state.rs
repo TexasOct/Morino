@@ -20,6 +20,7 @@ use morino_domain::{
         file_tree::FileTreePreferences,
         fonts::FontPreferences,
         material::MaterialPreferences,
+        notifications::NotificationPreferences,
         shortcuts::{Platform, ShortcutPreferences},
         syntax::{FileLanguageOverrides, SyntaxThemePreferences},
     },
@@ -200,6 +201,8 @@ pub struct ClientStateV4 {
     pub fonts: FontPreferences,
     pub shortcuts: ShortcutPreferences,
     pub materials: MaterialPreferences,
+    #[serde(default)]
+    pub notifications: NotificationPreferences,
     pub file_tree: FileTreePreferences,
     /// `None` remains unselected; it is never derived from the process dir.
     pub active_workspace: Option<WorkspaceKey>,
@@ -220,6 +223,7 @@ impl ClientStateV4 {
             fonts: Default::default(),
             shortcuts: Default::default(),
             materials: Default::default(),
+            notifications: Default::default(),
             file_tree: Default::default(),
             active_workspace: None,
             backends: vec![ClientBackendState {
@@ -498,5 +502,24 @@ mod tests {
         let roundtrip: ClientStateV4 =
             serde_json::from_value(serde_json::to_value(&updated).unwrap()).unwrap();
         assert_eq!(roundtrip.theme_intensity.level(), 8);
+    }
+
+    #[test]
+    fn client_state_defaults_missing_notifications_and_roundtrips() {
+        let backend_id = BackendId::parse("local").unwrap();
+        let state = ClientStateV4::new("gen-1".into(), backend_id);
+        assert_eq!(state.notifications, NotificationPreferences::default());
+        let mut legacy = serde_json::to_value(&state).unwrap();
+        legacy.as_object_mut().unwrap().remove("notifications");
+        let decoded: ClientStateV4 = serde_json::from_value(legacy).unwrap();
+        assert_eq!(decoded.notifications, NotificationPreferences::default());
+
+        let mut updated = state;
+        updated.notifications.sound_enabled = false;
+        updated.notifications.badge_enabled = false;
+        updated.notifications.notify_on_completion = false;
+        let roundtrip: ClientStateV4 =
+            serde_json::from_value(serde_json::to_value(&updated).unwrap()).unwrap();
+        assert_eq!(roundtrip.notifications, updated.notifications);
     }
 }

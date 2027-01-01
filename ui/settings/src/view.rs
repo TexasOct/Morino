@@ -9,6 +9,7 @@ mod fonts;
 mod locale;
 mod material;
 mod navigation;
+pub mod notifications;
 mod preset;
 mod shortcuts;
 

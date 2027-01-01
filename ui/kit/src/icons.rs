@@ -26,6 +26,7 @@ pub const DRAWINGS: &[(&str, &str)] = drawings![
     "arrows-maximize" => "outline/arrows-maximize.svg",
     "asterisk" => "outline/asterisk.svg",
     "ban" => "filled/ban.svg",
+    "bell" => "filled/bell.svg",
     "book-open" => "filled/book.svg",
     "bot" => "outline/robot.svg",
     "brain" => "outline/brain.svg",
@@ -220,7 +221,7 @@ mod tests {
 
     #[test]
     fn host_and_project_action_icons_are_registered() {
-        for name in ["arrow-left", "archive", "undo-2", "trash", "unlink"] {
+        for name in ["arrow-left", "archive", "bell", "undo-2", "trash", "unlink"] {
             assert!(drawing(&format!("icons/{name}.svg")).is_some(), "{name}");
         }
     }

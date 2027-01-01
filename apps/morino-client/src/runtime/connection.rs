@@ -1,14 +1,20 @@
 //! Public runtime connection handle and feature-owner attachment contract.
 
-use std::sync::{
-    Arc, Mutex, OnceLock,
-    atomic::{AtomicBool, AtomicU64},
-    mpsc::SyncSender,
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::SyncSender,
+    },
 };
 
 use morino_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
 use morino_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
-use morino_ui_core::{runtime::worker::RuntimeEnv, store::ClientStore};
+use morino_ui_core::{
+    runtime::{activity::PlatformSignal, worker::RuntimeEnv},
+    store::ClientStore,
+};
 use morino_ui_files::runtime::FilesHandle;
 use morino_ui_git::plugin::GitHandle;
 use morino_ui_sessions::plugin::SessionsHandle;
@@ -41,6 +47,8 @@ pub(crate) struct Connection {
     pub(in crate::runtime) presentation: Arc<OnceLock<ClientStore>>,
     pub(in crate::runtime) worker_notify: Arc<Notify>,
     pub(in crate::runtime) actions: Arc<Mutex<Option<Action>>>,
+    pub(in crate::runtime) platform_signals: Arc<Mutex<VecDeque<PlatformSignal>>>,
+    pub(in crate::runtime) bg_epoch: Arc<AtomicU64>,
     pub(in crate::runtime) latest: Arc<Mutex<Latest>>,
     pub(in crate::runtime) request: Arc<AtomicU64>,
     pub(in crate::runtime) stop: Arc<AtomicBool>,
@@ -132,5 +140,22 @@ impl Connection {
         mutation: WireSurfaceMutation,
     ) -> bool {
         self.surface_mutations.send(backend, mutation)
+    }
+
+    pub(crate) fn next_background_generation(&self) -> u64 {
+        self.bg_epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1).max(1)
+    }
+
+    pub(crate) fn platform_signal_sender(
+        &self,
+    ) -> impl Fn(PlatformSignal) + Send + Sync + 'static {
+        let queue = self.platform_signals.clone();
+        let notify = self.worker_notify.clone();
+        move |signal| {
+            if let Ok(mut pending) = queue.lock() {
+                pending.push_back(signal);
+            }
+            notify.notify_one();
+        }
     }
 }

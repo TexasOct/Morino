@@ -116,6 +116,15 @@ impl SessionHandle {
         let _ = self.with(|owner| owner.recoveries.attach(backend, workspace));
     }
 
+    pub fn set_recovery_readonly(
+        &mut self,
+        read_only: bool,
+        backend: Option<&BackendHandle>,
+        workspace: Option<&WorkspaceKey>,
+    ) {
+        let _ = self.with(|owner| owner.recoveries.set_readonly(read_only, backend, workspace));
+    }
+
     pub fn discover_recoveries(&mut self, snapshots: &[QueueRecoverySnapshot]) {
         let _ = self.with(|owner| owner.recoveries.discover(snapshots));
     }

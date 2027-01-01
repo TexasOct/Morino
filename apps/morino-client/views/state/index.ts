@@ -26,6 +26,7 @@ import {
   preferences,
 } from "@/state/preferences";
 import { startMobileUpdater } from "@/state/mobileUpdater";
+import { attachLiveNotificationCenter } from "@/state/notifications";
 import {
   attachLiveNotifications,
   attachLiveResize,
@@ -84,6 +85,7 @@ import { attachLiveSurface, setFrameViewportMetrics } from "@/surface/store";
 
 export * from "@/state/dialogs";
 export * from "@/state/layout";
+export * from "@/state/notifications";
 export * from "@/state/preferences";
 export * from "@/state/system";
 export * from "@/state/workspace";
@@ -263,6 +265,11 @@ export function initAppStore(autoConnect = true) {
         attachLiveNotifications(typeof accessor === "function" ? accessor : null);
       })
       .catch(() => attachLiveNotifications(null));
+    MorinoNotifications.centerState()
+      .then((accessor) => {
+        attachLiveNotificationCenter(typeof accessor === "function" ? accessor : null);
+      })
+      .catch(() => attachLiveNotificationCenter(null));
     void MorinoPreferences.applyCurrentTheme()
       .then((snap) => {
         if (snap) applyPreferencesSnapshot(snap);

@@ -62,6 +62,13 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         self.state.services.runtime.set_worker_wake(wake);
     }
 
+    pub fn set_notification_sink(
+        &mut self,
+        sink: Option<Arc<dyn morino_api::notifications::NotificationSink>>,
+    ) {
+        self.state.services.notification_sink = sink;
+    }
+
     /// The earliest internal deadline that must interrupt an idle wait.
     /// `None` means only admission, runtime events or the caller's stop can
     /// advance the worker.

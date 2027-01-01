@@ -11,6 +11,7 @@ use std::{
 
 use morino_api::{
     BackendId, ServiceId, SessionKey, WorkspaceKey,
+    notifications::{NotificationBaseline, NotificationDelta},
     observe::summary::{MemberSummary, WorkspaceActivity},
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
@@ -19,8 +20,9 @@ use morino_ui_workspace::snapshot::{self, MemberFeedState, Snapshot};
 use morino_wire::{host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot};
 use tokio::task::JoinHandle;
 
-use crate::runtime::workspace::backend::{
-    BackendOwner, HostAgentsUpdate, MemberUpdate, SurfaceUpdate,
+use crate::{
+    ipc::notifications::NotificationStreamUpdate,
+    runtime::workspace::backend::{BackendOwner, HostAgentsUpdate, MemberUpdate, SurfaceUpdate},
 };
 
 #[derive(Default)]
@@ -39,6 +41,9 @@ pub(super) struct CachedRegistry {
     pub(super) surface_supported: bool,
     pub(super) host_agents_snapshot: Option<Arc<WireHostAgentsSnapshot>>,
     pub(super) host_agents_supported: bool,
+    pub(super) notifications_baseline: Option<Arc<NotificationBaseline>>,
+    pub(super) notifications_supported: bool,
+    pub(super) pending_notification_deltas: Vec<NotificationDelta>,
     next_registry_refresh: Option<Instant>,
     registry_refresh: Option<JoinHandle<Result<(ServiceId, RegistrySnapshot), ()>>>,
 }
@@ -126,6 +131,9 @@ impl CachedRegistry {
         self.surface_supported = false;
         self.host_agents_snapshot = None;
         self.host_agents_supported = false;
+        self.notifications_baseline = None;
+        self.notifications_supported = false;
+        self.pending_notification_deltas.clear();
         self.service = None;
     }
 
@@ -210,6 +218,34 @@ impl CachedRegistry {
                     .is_none_or(|current| current != &next);
                 if replace {
                     self.host_agents_snapshot = Some(Arc::new(next));
+                    changed = true;
+                }
+                changed
+            }
+        }
+    }
+
+    pub(super) fn poll_notifications(&mut self, owner: &mut BackendOwner, connected: bool) -> bool {
+        let supported = connected && owner.supports_notifications();
+        let mut changed = self.notifications_supported != supported;
+        self.notifications_supported = supported;
+        if !supported {
+            if self.notifications_baseline.take().is_some() {
+                changed = true;
+            }
+            self.pending_notification_deltas.clear();
+            return changed;
+        }
+        let service = self.service.as_ref().filter(|_| connected);
+        match owner.poll_notifications(service) {
+            NotificationStreamUpdate::Unchanged | NotificationStreamUpdate::Unavailable => changed,
+            NotificationStreamUpdate::Events { snapshot, deltas } => {
+                if self.notifications_baseline.as_deref() != Some(&snapshot) {
+                    self.notifications_baseline = Some(Arc::new(snapshot));
+                    changed = true;
+                }
+                if !deltas.is_empty() {
+                    self.pending_notification_deltas.extend(deltas);
                     changed = true;
                 }
                 changed

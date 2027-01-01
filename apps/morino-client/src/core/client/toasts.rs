@@ -1,4 +1,4 @@
-//! Window-scoped notification queue. The host injects the current rows and timing policy.
+//! Window-scoped toast queue. The host injects the current rows and timing policy.
 use std::{cell::RefCell, collections::VecDeque, hash::Hash, rc::Rc, time::Duration};
 
 use morino_i18n::message::UiText;
@@ -14,20 +14,20 @@ pub enum ToastId {
 pub type FeedbackObserver = Rc<dyn Fn(FeedbackLevel, bool)>;
 
 #[derive(Clone, Copy)]
-pub struct WindowNotifications {
+pub struct WindowToasts {
     pub manager: Stored<ToastManager<ToastId, ToastContent>>,
     revision: Signal<u64>,
     pending: Stored<RefCell<VecDeque<(UiText, FeedbackLevel)>>>,
     observer: Stored<Option<FeedbackObserver>>,
 }
 
-impl Default for WindowNotifications {
+impl Default for WindowToasts {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl WindowNotifications {
+impl WindowToasts {
     pub fn new() -> Self {
         Self {
             manager: stored(ToastManager::new(ToastMotion::sonner())),
@@ -134,11 +134,11 @@ mod tests {
     fn publish_at_deduplicates_identical_visible_and_pending_toasts() {
         let runtime = nsh_core::element::reactive::Runtime::default();
         let _entered = runtime.enter();
-        let notifications = WindowNotifications::new();
+        let toasts = WindowToasts::new();
         let same = UiText::message(MessageId::RequestErrorDisconnected);
-        notifications.publish_at(same.clone(), FeedbackLevel::Error);
-        notifications.publish_at(same.clone(), FeedbackLevel::Error);
-        let count = notifications.manager.with(|m| {
+        toasts.publish_at(same.clone(), FeedbackLevel::Error);
+        toasts.publish_at(same.clone(), FeedbackLevel::Error);
+        let count = toasts.manager.with(|m| {
             m.iter()
                 .filter(|(id, _, _)| matches!(id, ToastId::Message(_)))
                 .count()
@@ -148,17 +148,17 @@ mod tests {
         let a = UiText::verbatim("Error A");
         let b = UiText::verbatim("Error B");
         let c = UiText::verbatim("Error C");
-        notifications.publish_at(a, FeedbackLevel::Error);
-        notifications.publish_at(b, FeedbackLevel::Error);
-        notifications.publish_at(c.clone(), FeedbackLevel::Error);
-        notifications.publish_at(c, FeedbackLevel::Error);
-        let visible_count = notifications.manager.with(|m| {
+        toasts.publish_at(a, FeedbackLevel::Error);
+        toasts.publish_at(b, FeedbackLevel::Error);
+        toasts.publish_at(c.clone(), FeedbackLevel::Error);
+        toasts.publish_at(c, FeedbackLevel::Error);
+        let visible_count = toasts.manager.with(|m| {
             m.iter()
                 .filter(|(id, _, _)| matches!(id, ToastId::Message(_)))
                 .count()
         });
         assert_eq!(visible_count, 3);
-        let pending_count = notifications.pending.with(|p| p.borrow().len());
+        let pending_count = toasts.pending.with(|p| p.borrow().len());
         assert_eq!(pending_count, 1);
     }
 }

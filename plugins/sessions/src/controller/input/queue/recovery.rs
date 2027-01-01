@@ -48,10 +48,21 @@ pub(crate) struct Recoveries {
     custody: Option<Custody>,
     unavailable: Option<String>,
     retired: Vec<Custody>,
+    read_only: bool,
 }
 impl Recoveries {
     pub(crate) fn attach(&mut self, backend: &BackendHandle, workspace: &WorkspaceKey) {
         self.withdraw();
+        if self.read_only {
+            self.unavailable = None;
+            self.custody = Some(Custody {
+                service: backend.identity(),
+                workspace: workspace.clone(),
+                consumer: None,
+                transfers: Vec::new(),
+            });
+            return;
+        }
         match backend.queue_recovery_consumer(workspace) {
             Ok(consumer) => {
                 self.unavailable = None;
@@ -66,6 +77,38 @@ impl Recoveries {
                 self.unavailable = Some(format!(
                     "Queue recovery unavailable: {error}. Select the workspace again to retry."
                 ))
+            }
+        }
+    }
+
+    pub(crate) fn set_readonly(
+        &mut self,
+        read_only: bool,
+        backend: Option<&BackendHandle>,
+        workspace: Option<&WorkspaceKey>,
+    ) {
+        self.read_only = read_only;
+        if read_only {
+            if let Some(custody) = &mut self.custody {
+                custody.consumer = None;
+            }
+            return;
+        }
+        if let Some(custody) = &mut self.custody
+            && custody.consumer.is_none()
+            && let (Some(backend), Some(workspace)) = (backend, workspace)
+            && workspace == &custody.workspace
+        {
+            match backend.queue_recovery_consumer(workspace) {
+                Ok(consumer) => {
+                    self.unavailable = None;
+                    custody.consumer = Some(consumer);
+                }
+                Err(error) => {
+                    self.unavailable = Some(format!(
+                        "Queue recovery unavailable: {error}. Select the workspace again to retry."
+                    ));
+                }
             }
         }
     }
@@ -382,6 +425,7 @@ mod tests {
             }),
             unavailable: None,
             retired: Vec::new(),
+            read_only: false,
         };
         (recoveries, key, receiver)
     }
@@ -483,6 +527,161 @@ mod tests {
         assert!(recoveries.is_settled());
         assert!(receiver.try_recv().is_err());
         assert!(!composers.recovery_durable(&key));
+    }
+
+    #[test]
+    fn readonly_mode_withdraws_consumer_keeps_in_flight_receipt_and_resumes_without_duplicate_claims()
+    {
+        let (mut recoveries, key, receiver) = custody();
+        let (queue, reattach_receiver) =
+            RequestQueue::bounded(key.lease.service.clone(), NonZeroUsize::new(8).unwrap());
+        let workspace = key.lease.session.workspace.clone();
+        let backend_handle: BackendHandle = Arc::new(ReattachBackend {
+            service: key.lease.service.clone(),
+            workspace: workspace.clone(),
+            queue,
+        });
+        let second_key = QueueRecoveryKey {
+            operation: RequestId {
+                service: key.lease.service.clone(),
+                sequence: 78,
+            },
+            lease: key.lease.clone(),
+        };
+        let (disk, disk_requests) =
+            RequestQueue::bounded(key.lease.service.clone(), NonZeroUsize::new(8).unwrap());
+        let mut composers = Composers::without_persistence();
+        composers.insert_loaded_test_draft(
+            key.lease.session.clone(),
+            Arc::new(DraftPort { queue: disk }),
+            SessionDraft::default(),
+        );
+        let snapshot = Arc::new(crate::controller::input::drafts::composer::test_snapshot(
+            &key.lease.session,
+        ));
+        let snapshots = HashMap::from([(key.lease.session.clone(), snapshot)]);
+
+        // Claim first item while interactive.
+        recoveries.discover_key(&key);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        let first_claim = receiver.try_recv().unwrap();
+        assert!(first_claim.completion.begin_execution().unwrap());
+
+        // Enter read-only: consumer withdrawn, second key discovered while read-only must NOT claim.
+        recoveries.set_readonly(true, None, None);
+        assert!(recoveries.withdrawn());
+        assert!(!recoveries.is_settled());
+        recoveries.discover_key(&second_key);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        assert!(receiver.try_recv().is_err());
+
+        // Already-accepted in-flight claim receipt still finishes while read-only.
+        let claim = RequestId {
+            service: key.lease.service.clone(),
+            sequence: 89,
+        };
+        first_claim
+            .completion
+            .complete(Ok(CommandResult::QueueRecoveryClaimed {
+                request: first_claim.completion.id().clone(),
+                key: key.clone(),
+                claim: claim.clone(),
+                payloads: vec![],
+            }))
+            .unwrap();
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        assert!(matches!(
+            recoveries.custody.as_ref().unwrap().transfers[0].phase,
+            Phase::Imported { .. }
+        ));
+        // Read-only must not even ACK/start new claims until interactive resumes.
+        assert!(receiver.try_recv().is_err());
+        assert!(disk_requests.try_recv().is_err());
+
+        // Returning to interactive re-attaches consumer without duplicating the first claim.
+        recoveries.set_readonly(false, Some(&backend_handle), Some(&workspace));
+        assert!(!recoveries.withdrawn());
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        let next = reattach_receiver.try_recv().unwrap();
+        assert!(
+            matches!(&next.payload, Command::ClaimQueueRecovery { key: actual } if actual == &second_key)
+        );
+        assert!(reattach_receiver.try_recv().is_err());
+        composers.tick();
+        let commit = disk_requests.try_recv().unwrap();
+        assert!(commit.completion.begin_execution().unwrap());
+        commit
+            .completion
+            .complete(Ok(SessionDraft::new(
+                1,
+                commit.payload.drafts().clone(),
+                commit.payload.imported().to_vec(),
+            )
+            .with_claimed_imports(commit.payload.claimed_imported().to_vec())))
+            .unwrap();
+        composers.tick();
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
+        let ack = reattach_receiver.try_recv().unwrap();
+        assert!(
+            matches!(&ack.payload, Command::AcknowledgeQueueRecovery { key: actual, claim: token } if actual == &key && token == &claim)
+        );
+    }
+
+    struct ReattachBackend {
+        service: ServiceId,
+        workspace: WorkspaceKey,
+        queue: RequestQueue<Command, CommandResult>,
+    }
+
+    impl morino_api::Backend for ReattachBackend {
+        fn identity(&self) -> ServiceId {
+            self.service.clone()
+        }
+
+        fn queue_recovery_consumer(
+            &self,
+            workspace: &WorkspaceKey,
+        ) -> Result<QueueRecoveryConsumer, BackendError> {
+            assert_eq!(workspace, &self.workspace);
+            let queue = self.queue.clone();
+            Ok(QueueRecoveryConsumer::new(
+                move |command| queue.submit(command),
+                || {},
+            ))
+        }
+
+        fn capabilities(&self) -> morino_api::Capabilities {
+            unimplemented!("unused in recovery test")
+        }
+
+        fn snapshot_subscribe(
+            &self,
+            _: Vec<morino_api::identity::ResourceKey>,
+            _: Option<morino_api::Wake>,
+        ) -> Result<morino_api::SnapshotSubscription, BackendError> {
+            unimplemented!("unused in recovery test")
+        }
+
+        fn command(
+            &self,
+            _: Command,
+        ) -> Result<RequestHandle<CommandResult>, BackendError> {
+            unimplemented!("unused in recovery test")
+        }
+
+        fn cancel(
+            &self,
+            _: &RequestId,
+        ) -> Result<morino_api::Cancellation, BackendError> {
+            unimplemented!("unused in recovery test")
+        }
+
+        fn query(
+            &self,
+            _: morino_api::Query,
+        ) -> Result<RequestHandle<morino_api::QueryResult>, BackendError> {
+            unimplemented!("unused in recovery test")
+        }
     }
     pub(super) struct DraftPort {
         pub(super) queue: RequestQueue<SessionDraft, SessionDraft>,

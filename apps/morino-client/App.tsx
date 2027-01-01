@@ -33,6 +33,7 @@ import {
 import { SettingsSidebar, Sidebar } from "@/shell/sidebar/Sidebar";
 import { SidebarOverlay } from "@/shell/sidebar/SidebarOverlay";
 import { ShellModals } from "@/shell/ShellModals";
+import { NotificationCenterDrawer } from "@/shell/NotificationCenterDrawer";
 import { HostManager } from "@/hosts/HostManager";
 import { CloseChoiceDialog, QuitFailureDialog } from "@/surface/close/CloseChoiceDialog";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
@@ -45,7 +46,9 @@ import {
   bindHostViewSync,
   bindLocaleState,
   bindPreferencesState,
+  closeNotificationCenter,
   finishSidebarOverlayCloseImmediately,
+  getNotificationCenter,
   getNotificationEvent,
   getPreferences,
   getSystemEnvironment,
@@ -61,6 +64,8 @@ import {
   isSidebarOverlayClosing,
   isDrawerOpen,
   isDrawerOverlay,
+  notificationCenterOpen,
+  openNotificationCenter,
   refreshLocaleCatalog,
   sidebarDisplayWidth,
   t,
@@ -156,6 +161,10 @@ function ShellRoot() {
   effect(() => {
     if (platform.os !== "android") return;
     return BackHandler.on("press", () => {
+      if (notificationCenterOpen()) {
+        closeNotificationCenter();
+        return true;
+      }
       if (isDrawerOpen() && isDrawerOverlay()) {
         void dispatch({ type: "CloseDrawer" });
         return true;
@@ -182,6 +191,14 @@ function ShellRoot() {
   });
   let lastNotificationSeq = 0;
   let lastActivateSeq = 0;
+  let lastOpenCenterSeq = 0;
+  effect(() => {
+    const center = getNotificationCenter();
+    if (center.openCenterSeq !== lastOpenCenterSeq) {
+      lastOpenCenterSeq = center.openCenterSeq;
+      queueMicrotask(() => openNotificationCenter());
+    }
+  });
   effect(() => {
     const event = getNotificationEvent();
     if (event.activateSeq !== lastActivateSeq) {
@@ -265,6 +282,7 @@ function ShellRoot() {
         <CoreShellOverlays />
         <>{renderPluginShellOverlays(getHostContext())}</>
         <HostManager />
+        <NotificationCenterDrawer />
         <CloseChoiceDialog />
         <QuitFailureDialog />
       </View>

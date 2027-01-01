@@ -71,11 +71,7 @@ impl Worker {
             completion.finish(Err("No Codex permission request is pending".into()));
             return Ok(());
         };
-        let Some((consumer, epoch)) = self
-            .permission_consumer
-            .clone()
-            .zip(self.approvals[index].epoch)
-        else {
+        let Some(consumer) = self.permission_consumer.clone() else {
             completion.finish(Err("No Codex permission request is pending".into()));
             return Ok(());
         };
@@ -91,6 +87,10 @@ impl Worker {
             completion.finish(Err("Codex permission request expired".into()));
             return self.close_approval_entry(approval, true);
         }
+        let Some(live_epoch) = consumer.current() else {
+            completion.finish(Err("Codex permission responder is not attached".into()));
+            return Ok(());
+        };
         let allow = matches!(decision, PermissionDecision::Select(id) if id == "allow");
         let result = match &approval.kind {
             ApprovalKind::Decision => json!({"decision": if allow { "accept" } else { "decline" }}),
@@ -100,10 +100,9 @@ impl Worker {
             ApprovalKind::Permissions { .. } => json!({"permissions": {}, "scope": "turn"}),
         };
         let frame = json!({"id": approval.server_id, "result": result});
-        let Some(queued) = consumer.with_current(epoch, || self.queue(frame)) else {
-            let approval = self.approvals.remove(index);
+        let Some(queued) = consumer.with_current(live_epoch, || self.queue(frame)) else {
             completion.finish(Err("Codex permission responder was revoked".into()));
-            return self.close_approval_entry(approval, false);
+            return Ok(());
         };
         queued?;
         self.approvals.remove(index);

@@ -149,7 +149,7 @@ impl AgentRuntimeHost for AcpHost {
     fn prepare_start(
         &self,
         request: &AgentLaunchRequest,
-        _preparation: StartPreparation,
+        preparation: StartPreparation,
     ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
         let mut host = SessionHost::with_catalog(self.config.clone(), self.catalog.clone());
         if let Some(runtime) = &self.runtime {
@@ -158,9 +158,13 @@ impl AgentRuntimeHost for AcpHost {
         if let Some(process_host) = &self.process_host {
             host = host.with_process_host(Arc::clone(process_host));
         }
-        host.set_event_ready_wake(self.wake.clone());
-        host.set_permission_consumer(self.permission_consumer.clone());
-        if let Some(context) = self.identities.get(&request.session) {
+        host.set_event_ready_wake(preparation.event_ready_wake.or_else(|| self.wake.clone()));
+        host.set_permission_consumer(preparation.permission_consumer);
+        if let Some(context) = preparation
+            .identity
+            .as_ref()
+            .or_else(|| self.identities.get(&request.session))
+        {
             host.bind_session_identity(&request.session, context.clone());
         }
         Some(

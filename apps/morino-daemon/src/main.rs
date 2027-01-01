@@ -191,6 +191,38 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     dependencies = dependencies.with_agent_enabled_filter(Arc::new(move |key| {
         filter_agents.is_session_agent_enabled(key)
     }));
+    let notification_sink_slot: Arc<
+        std::sync::OnceLock<Arc<dyn morino_api::notifications::NotificationSink>>,
+    > = Arc::new(std::sync::OnceLock::new());
+    struct DeferredNotificationSink(
+        Arc<std::sync::OnceLock<Arc<dyn morino_api::notifications::NotificationSink>>>,
+    );
+    impl morino_api::notifications::NotificationSink for DeferredNotificationSink {
+        fn raise(
+            &self,
+            intent: morino_api::notifications::NotificationIntent,
+        ) -> Result<
+            morino_domain::notification::NotificationId,
+            morino_api::notifications::NotificationError,
+        > {
+            match self.0.get() {
+                Some(sink) => sink.raise(intent),
+                None => Err(morino_api::notifications::NotificationError::Unavailable),
+            }
+        }
+        fn resolve(
+            &self,
+            key: morino_domain::notification::NotificationKey,
+            resolution: morino_domain::notification::NotificationResolution,
+        ) {
+            if let Some(sink) = self.0.get() {
+                sink.resolve(key, resolution);
+            }
+        }
+    }
+    dependencies = dependencies.with_notification_sink(Arc::new(DeferredNotificationSink(
+        Arc::clone(&notification_sink_slot),
+    )));
     if let Some(logger) = logging::logger() {
         dependencies = dependencies.with_logger(logger.clone());
     }
@@ -210,6 +242,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
             .with_process_host(host_trait)
             .with_worktrees_root(worktrees_dir);
     let data_dir = state.data_root();
+    let _ = notification_sink_slot.set(state.notifications.clone());
     state.agents_config = agents_config;
     state.updater = Some(updater::HostUpdater::new(
         supervisor_state_dir,
@@ -225,6 +258,15 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let pruned = state.reconcile_surface();
     if pruned > 0 {
         eprintln!("morino-daemon pruned {pruned} stale surface entry(s) on startup");
+    }
+    let reconciled_notifications =
+        state
+            .notifications
+            .reconcile("sessions", &std::collections::HashSet::new());
+    if reconciled_notifications > 0 {
+        eprintln!(
+            "morino-daemon reconciled {reconciled_notifications} stale notification task(s) on startup"
+        );
     }
     // Never advertise opt-in TLS when this process also exposes development TCP.
     let mut local_tls = if !listen.unix_only && listen.unix.is_some() && listen.remote.is_none() {

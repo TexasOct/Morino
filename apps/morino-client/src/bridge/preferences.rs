@@ -189,6 +189,15 @@ impl MorinoPreferences {
         }
     }
 
+    /// Jumps the retained Settings destination directly to the Notifications page.
+    pub fn open_notifications_settings(_cx: &mut ModuleCx) {
+        if let Some(core) = ClientCore::current()
+            && let Some(settings) = core.settings.clone()
+        {
+            settings.jump_to_notifications();
+        }
+    }
+
     /// Reads the shared preference document, falling back to local storage only
     /// before the client core has been initialized.
     pub fn snapshot() -> PreferencesSnapshot {

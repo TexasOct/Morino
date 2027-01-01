@@ -110,6 +110,9 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         self.retire_permission_decisions();
         self.retire_command_discoveries();
         self.retire_history_previews();
+        self.resolve_all_session_notifications(
+            morino_domain::notification::NotificationResolution::SessionReleased,
+        );
     }
     /// The fence and all original completion phases are checked together.
     /// Pending semantic work keeps the worker alive under the host deadline.

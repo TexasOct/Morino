@@ -202,6 +202,8 @@ impl Harness {
             prewarm_window_ready: Arc::default(),
             worker_notify,
             actions: worker.actions.clone(),
+            platform_signals: worker.platform_signals.clone(),
+            bg_epoch: worker.bg_epoch.clone(),
             latest: worker.latest.clone(),
             request: worker.request.clone(),
             stop: worker.stop.clone(),

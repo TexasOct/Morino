@@ -23,6 +23,7 @@ pub mod daemon;
 mod ipc;
 mod logging;
 mod management;
+pub(crate) mod notifications;
 mod persistence;
 /// Headless surface for the workspace service-level suites.
 #[cfg(feature = "service-tests")]

@@ -39,6 +39,7 @@ pub struct RuntimeDependencies {
     opening_executor: Option<WorkerSpawner>,
     discovery_executor: Option<WorkerSpawner>,
     history_preview_policy: HistoryPreviewPolicy,
+    notification_sink: Option<Arc<dyn morino_api::notifications::NotificationSink>>,
 }
 
 impl RuntimeDependencies {
@@ -119,7 +120,22 @@ impl RuntimeDependencies {
             opening_executor: None,
             discovery_executor: None,
             history_preview_policy: Default::default(),
+            notification_sink: None,
         }
+    }
+
+    pub fn with_notification_sink(
+        mut self,
+        sink: Arc<dyn morino_api::notifications::NotificationSink>,
+    ) -> Self {
+        self.notification_sink = Some(sink);
+        self
+    }
+
+    pub(super) fn notification_sink(
+        &self,
+    ) -> Option<Arc<dyn morino_api::notifications::NotificationSink>> {
+        self.notification_sink.clone()
     }
 
     pub fn with_catalog(mut self, catalog: Arc<dyn AgentCatalog>) -> Self {

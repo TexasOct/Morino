@@ -1,6 +1,6 @@
 # 系统级业务通知与 Toast 分流方案
 
-状态：设计草案，实施中（通知中心与系统通知的部分实现尚未合并到 main）。本文确定用户级
+状态：实施中。第 1 节描述目标，当前实现见第 2 节，移动端计划见第 11.1 节。本文确定用户级
 业务通知、系统级提醒和窗口内 Toast 的边界、归属与落地路径；现有 Toast 行为不在本方案中改变。
 
 ## 1. 结论
@@ -14,17 +14,17 @@
 3. **系统通知只是业务通知的一种投递通道，不是事实源。** 系统通知中心（macOS
    Notification Center）展示的是同一条业务通知的镜像；点击系统通知只做“打开目标并
    定位”，不在系统通知里直接批准、拒绝或重试业务操作。
-4. **系统通知由常驻客户端投递。** 窗口隐藏、最小化或进入菜单栏驻留时仍可提醒；完全
+4. **桌面系统通知由常驻客户端投递。** 窗口隐藏、最小化或进入菜单栏驻留时仍可提醒；完全
    退出 Morino 客户端后不产生新的系统通知，记录留在 daemon，下次启动在通知中心补显示，
-   不补弹历史系统横幅。移动端后台推送（APNs/FCM）单独立项。
+   不补弹历史系统横幅。移动端短暂切出时尽量复用连接，长期后台提醒走 APNs/FCM。
 5. **通知失败不阻塞业务。** 通知是业务状态的派生提示，漏发不影响会话、权限或绘画
    任务本身的正确性；任务型通知通过启动对账修复，事件型通知允许漏发但不允许重复弹窗。
 
 ## 2. 现状与缺口
 
-现有实现中只有一个窗口级 Toast 通道：
+现有窗口级 Toast 和本地系统通知分别运行。
 
-- [`WindowNotifications`](../apps/morino-client/src/core/client/notifications.rs) 持有
+- [`WindowNotifications`](../apps/morino-client/src/core/client/toasts.rs) 持有
   `ToastManager`，最多同时显示 3 条、5 秒超时、按相同文案和级别去重、可滑动关闭。
 - 来源是 `HostCommand::ShowToast`（[`ui/surface/src/plugin/command.rs`](../ui/surface/src/plugin/command.rs)）
   和关闭错误，经 [`FrameState::take_toasts`](../ui/surface/src/frame/state.rs) 在
@@ -38,8 +38,11 @@
 - 客户端已有窗口前后台事实：`ClientActivityMode`、`ShellState::window_foreground`，
   以及跨主机切换能力（`WorkspaceKey` 携带 `BackendId`，由工作区选择流程切换主机）。
 
-缺口不是“再做一个 Toast”，而是补一条**用户级、可持久、可定位、可系统投递**的业务
-通知路径，同时保持 Toast 的即时反馈职责。
+[会话通知生产者](../plugins/sessions/src/notifications.rs)比较成员摘要和活动会话行，
+通过 `SystemNotificationHandle` 将变化交给[客户端通知中心](../apps/morino-client/src/core/client/system_notifications.rs)。
+中心在内存中维护记录，通过 NSH 处理授权、可见性抑制、横幅、徽标、撤回和点击导航。
+首次观察新的 backend epoch 时静默建立基线。离线期间的多次状态变化可能只剩最终快照，
+客户端递增序号也无法关联重启前后的投递。后续由 daemon 提供稳定记录，复用现有展示和导航。
 
 ## 3. 三条通道
 
@@ -327,10 +330,8 @@ macOS 实现要点：
 - 通知内容使用客户端当前语言渲染后的安全摘要；系统通知 id 用 backend + notification id
   命名空间，更新同 id 替换，解决/已读时撤回。
 
-平台范围：macOS 桌面宿主先落地。iOS 当前后台会 Graceful Park 断开连接（见
-[同步韧性方案](sync-resilience-plan.md)），后台无法靠现有连接收到 daemon 事件；真正的
-移动端系统推送需要 APNs/FCM 和新的服务端通道，另行设计。其他平台宿主当前没有桌面实现，
-适配器返回不支持，应用内通知中心照常工作。
+桌面原生验收以 macOS 为主。移动端在 park 后停止实时观察，远程推送与本地投递的
+选择见第 11.1 节。宿主不支持系统通知时保留应用内通知中心。
 
 ## 8. 应用内通知中心
 
@@ -366,7 +367,7 @@ macOS 实现要点：
 
 ## 10. Toast 合同保持不变
 
-现有 [`WindowNotifications`](../apps/morino-client/src/core/client/notifications.rs)
+现有 [`WindowNotifications`](../apps/morino-client/src/core/client/toasts.rs)
 继续作为窗口级 Toast 队列：
 
 - 最多 3 条、5 秒超时、相同文案/级别去重、滑动关闭、无持久化、无点击目标、无系统通知；
@@ -379,6 +380,8 @@ macOS 实现要点：
 
 ## 11. 分期实施
 
+P0–P2 描述通用能力和桌面交付范围。移动端按第 11.1 节推进，共用同一份通知合同。
+
 ### P0：合同、持久记录与应用内通知中心
 
 - `morino-domain` 通知值类型、模板、目标和 Event/Task 生命周期；
@@ -387,7 +390,7 @@ macOS 实现要点：
 - 客户端多主机观察合并、通知中心抽屉、铃铛徽标、全部已读/单条已读；
 - 第一个 producer：会话权限等待（Task），以及一个错误/完成 Event 作为端到端样例；
 - Toast 模块改名并保持行为不变；
-- 本阶段不弹系统通知，先把记录、生命周期和路由做正确。
+- 新增观察流先验证记录、生命周期和路由，切换生产者时保留现有本地提醒。
 
 ### P1：macOS 系统通知与点击路由
 
@@ -400,8 +403,93 @@ macOS 实现要点：
 
 - 绘画任务的等待审批/完成/失败/异常 producer 和目标打开器；
 - 会话完成/失败/异常的正式策略（只选用户可感知的转换，不刷屏）；
-- 通知分组、同工作区合并、按类别静音、保留策略调优；
-- 移动端 APNs/FCM 推送另立设计，不复用桌面连接假设。
+- 通知分组、同工作区合并、按类别静音、保留策略调优。
+
+### 11.1 移动端后台连接与通知
+
+短暂切出时，健康连接应能继续接收事件，切回时复用原订阅。锁屏数分钟到数小时或进程
+未运行时，由 daemon 记录业务变化并经系统推送提醒。网络断流、系统冻结或推送未达时，
+重新连接通过通知快照对账，历史记录只进入通知中心。以下五批均为计划，按依赖顺序交付。
+
+#### 第一批：短时后台宽限
+
+- 在 [PlatformSyncPolicy](../ui/core/src/runtime/activity.rs) 将移动端统一的 8 秒拆为
+  可配置的平台策略，建议 iOS 25 秒、Android 90 秒。两者都是目标上限，系统可能提前挂起。
+- 保留 `ClientActivityMode` 表示平台活动，在[连接生命周期](../apps/morino-client/src/runtime/lifecycle.rs)
+  单独管理下表状态。沿用[同步韧性方案](sync-resilience-plan.md)的时钟、断流检测和恢复路径。
+
+| 状态与输入 | 行为 |
+| --- | --- |
+| 前台 → 临时失焦 | 通知栏等仅触发 `VisibleUnfocused` 时保持连接，不启动后台倒计时 |
+| 前台 → BackgroundGrace | 首次 Background 设置连续时钟截止时间，重复信号不续期。保留心跳、成员摘要和必要会话行，暂停预取、非必要轮询和渲染 |
+| 宽限内回前台 | 取消截止时间，结束宿主任务。健康链路保留订阅和基线，超过现有 10 秒长失焦阈值可轻量探测，断流才按现有路径恢复 |
+| 宽限到期或系统要求挂起 | 幂等执行 `enter_graceful_park`，撤回绑定，断开主、次主机，冻结重连及观察重试，进入 Parked |
+| 后台切网、暗唤醒或冻结后恢复 | 先核对活动状态和截止时间，网络恢复不能清除截止时间或唤醒已 park 的连接 |
+| Parked → 前台 | 恢复主、次主机，按需重连、重新获取观察并对账 |
+
+- iOS 由 `src/platform/` 宿主管理有限收尾任务，提前申请
+  [UIKit 后台执行时间](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time)。
+  按剩余预算预留收尾时间，申请失败或到期立即走有界收尾，不能阻塞主线程等待网络回执。
+  正常完成、回前台和到期竞态下，每个有效任务只结束一次，旧回调不能关闭新连接。
+- [客户端入口](../apps/morino-client/src/core/client.rs)负责传递活动信号。
+  保留[会话观察](../plugins/sessions/src/surface/worker.rs)到通知中心的必要调度，
+  验证停止绘制后仍可生产并提交本地通知。首批维持审批注册的现有撤回时点。
+
+#### 第二批：审批等待与操作资格解耦，随后启用后台只读
+
+**前置条件**：最后一个响应消费者撤回后，新请求仍能在受控期限内等待用户。
+当前 [ACP](../agents/acp/src/permissions.rs) 无消费者时取消新请求，
+[Codex](../agents/codex/src/runtime/worker.rs) 在已配置审批通道但没有有效消费者时
+关闭请求。多端可同时注册，响应资格与队列恢复认领分别管理。
+
+1. 由 daemon 与适配器持有待审批请求，覆盖切出前已有、切出后新建两种情况。
+   核对各适配器的取消、容量和超时规则（当前 ACP 300 秒、Codex 120 秒）。
+   不因重连延长截止时间，过期安全拒绝或取消，重启后失效的请求通过对账解决。
+2. 在 sessions 的 [workspace client](../plugins/sessions/src/controller/sync/workspace/client.rs)
+   拆分观察与响应注册。进入宽限或保活后撤回 guard，处理在途注册的迟到结果，
+   禁止轮询自动重获。回前台重新注册并校验当前请求、响应资格和 `RuntimeLease`。
+   旧资格不能提交决定，另一端已处理的请求不能再次执行。
+3. [队列恢复](../plugins/sessions/src/controller/input/queue/recovery.rs)撤回 consumer，
+   停止新认领，保留已受理操作的回执跟踪。恢复时对账，禁止重复导入、确认或重放审批。
+
+#### 第三批：接入 daemon 权威通知
+
+复用通用 P0 的 journal、启动对账和观察流。以回合或执行 ID 区分完成事件，以请求 ID
+和世代区分审批。系统展示按 backend 和通知 ID 定位，投递再按 revision 去重。
+按主机协商能力，支持通知流的主机停用对应客户端推导，旧 daemon 继续本地推导。
+切换来源时静默建立基线，避免新旧生产者双发。
+
+##### Legacy 兼容层退场清单
+
+所有旧客户端本地推导兼容代码均已统一标记 `DEPRECATED(notifications-legacy)`，后续不再需要兼容无 `notifications.v1` 的旧 daemon 时，可用 `rg "DEPRECATED\(notifications-legacy\)"` 一次定位并整条删除：
+
+1. **能力切流开关**：`authoritative_notification_backends`（[pool.rs](../apps/morino-client/src/runtime/daemons/pool.rs)、[snapshot.rs](../ui/workspace/src/snapshot.rs)、[members.rs](../ui/surface/src/plugin/members.rs)）。
+2. **旧客户端推导生产者**：`SessionNotificationProducer`（[plugins/sessions/src/notifications.rs](../plugins/sessions/src/notifications.rs)、[worker.rs](../plugins/sessions/src/surface/worker.rs)）。
+3. **旧插件通知队列**：`SystemNotificationHandle`、`SystemNotificationCommand`、`SystemNotificationIntent`、`NotificationTarget`、`NotificationLevel`、`NotificationKind`（[ui/surface/src/plugin/notification.rs](../ui/surface/src/plugin/notification.rs) 与 [plugin.rs](../ui/surface/src/plugin.rs)）。
+4. **聚合器镜像状态**：`LegacyNotice` 及 `NotificationAggregator` 中 `legacy_*` 字段与方法（[model.rs](../apps/morino-client/src/notifications/model.rs)）。
+5. **路由与 OS 标识分支**：`route_legacy_target` / `legacy_resource_to_domain`（[router.rs](../apps/morino-client/src/notifications/router.rs)）及 `LEGACY_PREFIX` / `SystemNotificationId::legacy` / `ParsedSystemNotificationId::Legacy`（[platform/notifications.rs](../apps/morino-client/src/platform/notifications.rs)）。
+6. **协调器双轨逻辑与零调用桥接接口**：`system_notifications.rs` 中的 `legacy_*` 分支（[system_notifications.rs](../apps/morino-client/src/core/client/system_notifications.rs)）、`SystemNotificationHandle` 注册点（[core/client.rs](../apps/morino-client/src/core/client.rs)），以及当前无调用方的 `MorinoNotifications::raise_system` / `resolve_system`（[bridge/notifications.rs](../apps/morino-client/src/bridge/notifications.rs)）。
+
+#### 第四批：APNs / FCM 远程投递
+
+- 移动端注册并轮换设备 token。建议由独立推送网关保管供应商凭证，按配对关系鉴权，
+  支持多主机、解除配对、注销、无效 token 清理及自托管关闭推送。官方凭证不分发到用户主机。
+- daemon 在业务提交后记录待投递项，按设备、backend、通知 ID 和 revision 追踪渠道及结果。
+  失败有界重试，发送前检查解决状态和过期时间。网关不可用不阻塞业务。
+- 前台沿用第 6.2 节。后台按设备选择一种横幅渠道，已注册推送的审批优先远程展示，
+  对应本地横幅抑制。普通事件可由健康客户端本地提交并回报，离线或已 park 时直接推送。
+  回执丢失时需权衡漏发和重复，稳定 ID 无法撤销用户已看到的横幅。
+- 默认锁屏仅展示通用摘要，携带最小定位信息。点击或冷启动后连接对应主机并核验最新状态，
+  已解决或过期的审批仅展示结果。在线端及时撤回，离线端恢复后对账。
+
+#### 第五批：Android 可选前台服务
+
+面向内网或无 Google 服务设备，默认关闭。设置中说明耗电和常驻通知，用户显式启用且
+服务启动成功后才进入 BackgroundKeepAlive，沿用第二批只读约束。先确认服务类型适用性，
+若采用 `dataSync`，核对 Android 14+ 类型声明和权限，并处理
+[Android 15 的运行时限](https://developer.android.com/develop/background-work/services/fgs/timeout)
+（适用时每 24 小时累计 6 小时，回前台重置）。启动失败回退剩余宽限，用户关闭或系统超时
+时及时停止服务并按当前活动状态收尾。进程被回收后依靠推送或重新连接对账。
 
 ## 12. 验证矩阵
 
@@ -414,7 +502,19 @@ macOS 实现要点：
 | 架构 | 客户端不依赖 `morino-store`；`ui/*` 不依赖传输；通知由 daemon 拥有；按[工程约定](engineering.md)跑 `cargo test -p morino-service-tests --test architecture` |
 | 原生人工验收 | 签名 macOS `.app`：首次授权/拒绝/重新授权、前后台/隐藏/最小化、点击与冷启动、Dock 徽标、Resolved 撤回、深浅色、减少动态效果、VoiceOver、原生视图遮挡；无头测试不替代此项 |
 
-定向测试至少覆盖受影响 crate 的 `cargo nextest run -p <crate> --lib`；跨进程合同变更按
+### 移动端验收矩阵
+
+| 层级 | 场景与通过条件 |
+| --- | --- |
+| 生命周期单测 | 在 [runtime 测试](../apps/morino-client/src/runtime/daemons/tests.rs)用可控时间覆盖重复 Background、回前台取消、到期只 park 一次、旧到期回调、切网及暗唤醒。检查主次连接、订阅次数、基线次数和重试状态 |
+| 审批与队列集成 | 手机是唯一设备时分别在切出前后创建审批，回前台可处理。双端时电脑可处理，手机旧决定失效。核对 daemon 注册撤回、超时、迟到注册、已受理回执和无重复认领 |
+| 通知集成 | 停止绘制后注入完成事件，检查本地提交次数。模拟旧主机、双渠道竞态、回执丢失、token 轮换、解除配对、网关重启、多主机冷启动及另一端已解决 |
+| iOS 真机 | 分别切 App 和锁屏 10、25、60 秒，记录实际预算、连接代次和横幅数。预算内健康链路复用，提前到期正常收尾，已 park 时通过推送提醒 |
+| Android 真机 | 后台 30 秒、2 分钟及锁屏，分别验证默认策略与可选服务。覆盖通知栏、Wi-Fi 切蜂窝、服务启动失败、超时与系统回收 |
+| 长时后台 | 两平台分别验证锁屏数分钟、数小时及进程未运行时的完成提醒，审批在有效期内测试。拒绝授权或推送未达时，恢复后可查看记录且不补弹历史横幅 |
+
+修改前后按受影响路径运行 `python3 scripts/test_harness.py plan` 和
+`python3 scripts/test_harness.py run`。跨进程合同变更按
 [工程约定](engineering.md#跨进程契约变更清单)同步 `api`、`wire`、daemon 派发、客户端
 适配和视图能力位。改动文档或 i18n 后运行 `python3 scripts/agent_text_audit.py check`。
 
@@ -426,5 +526,5 @@ macOS 实现要点：
 3. 是否接受“daemon 拥有通知记录与读状态、客户端只拥有系统投递与偏好”的所有权划分？
 4. 前台但目标不可见时，完成类通知只进通知中心、待处理/失败类才弹系统横幅，是否符合
    期望？
-5. 完全退出客户端后不产生系统通知、下次启动补显示，是否满足当前需求；若要求退出后
+5. 桌面端完全退出客户端后不产生系统通知、下次启动补显示，是否满足当前需求；若要求退出后
    仍提醒，需要另设计常驻通知 helper 或系统级后台进程。

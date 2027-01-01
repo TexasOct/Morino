@@ -38,6 +38,7 @@ use morino_wire::{
         OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
     },
     local_tls::{OPERATION_LOCAL_TLS_ENROLL, OPERATION_LOCAL_TLS_SETTINGS},
+    notifications::OPERATION_NOTIFICATIONS_COMMAND,
     pairing::{
         OPERATION_DEVICE_ROUTES_GET, OPERATION_PAIRING_BEGIN, OPERATION_PAIRING_CANCEL,
         OPERATION_PAIRING_DECIDE, OPERATION_PAIRING_REVOKE, OPERATION_PAIRING_STATUS,
@@ -68,6 +69,7 @@ use super::outcome::{completed, failed};
 use crate::backend::{git, pty, state::DaemonState};
 
 mod grants;
+mod notifications;
 mod receipts;
 mod registry;
 mod retained;
@@ -100,6 +102,7 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         OPERATION_FILE_CREATE => crate::backend::files::answer_create(state, origin, request),
         OPERATION_FILE_ACCESS => crate::backend::files::answer(state, origin, request),
         OPERATION_SURFACE_MUTATE => state.surface.answer_mutate(request),
+        OPERATION_NOTIFICATIONS_COMMAND => notifications::command(state, request),
         OPERATION_GIT_BEGIN
         | OPERATION_GIT_RUN
         | OPERATION_GIT_CANCEL

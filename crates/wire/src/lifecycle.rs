@@ -436,6 +436,9 @@ pub enum WireSubscriptionEventBody {
     GitOverviewObservation {
         observation: Box<WireEvent>,
     },
+    NotificationObservation {
+        observation: Box<WireEvent>,
+    },
     SurfaceSnapshot(WireSurfaceSnapshot),
     DeviceRoutesChanged {
         bundle: Box<crate::pairing::WireDeviceRouteBundle>,

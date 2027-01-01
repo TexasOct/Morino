@@ -28,6 +28,7 @@ fn mobile_pruned_settings_keep_appearance_syntax_language_and_about() {
             Section::SyntaxLight,
             Section::SyntaxDark,
             Section::Language,
+            Section::Notifications,
             Section::Updates,
         ]
     );
@@ -56,6 +57,7 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
             Page::Syntax,
             Page::Shortcuts,
             Page::Language,
+            Page::Notifications,
             Page::About,
         ]
     );
@@ -67,6 +69,7 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
             crate::i18n::SettingsMessage::SettingsCodeHighlighting.into(),
             crate::i18n::SettingsMessage::SettingsShortcuts.into(),
             crate::i18n::SettingsMessage::LocaleAccessibility.into(),
+            crate::i18n::SettingsMessage::SettingsNotifications.into(),
             crate::i18n::SettingsMessage::SettingsAbout.into(),
         ]
     );

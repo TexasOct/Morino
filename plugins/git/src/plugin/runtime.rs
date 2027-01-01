@@ -311,6 +311,7 @@ impl WorkerPlugin for GitFeature {
             WorkerEvent::ActivityChanged(mode) => {
                 self.activity = mode;
             }
+            WorkerEvent::BackgroundReadOnlyChanged(_) => {}
             WorkerEvent::Revalidate { .. } => {
                 if let Some(fg) = &mut self.foreground {
                     fg.observation.request_reopen();

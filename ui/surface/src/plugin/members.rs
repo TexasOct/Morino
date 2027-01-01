@@ -14,6 +14,9 @@ use nsh_core::prelude::{ReadSignal, Signal, signal, untracked};
 pub struct MemberInventorySnapshot {
     pub summaries: Arc<HashMap<SessionKey, MemberSummary>>,
     pub live_backends: Arc<HashSet<BackendId>>,
+    /// DEPRECATED(notifications-legacy): capability cutover flag used only to
+    /// disable client-side fallback inference on daemons advertising `notifications.v1`.
+    pub authoritative_notification_backends: Arc<HashSet<BackendId>>,
     pub service_epochs: Arc<HashMap<BackendId, u128>>,
     pub workspace_titles: Arc<HashMap<WorkspaceKey, String>>,
 }

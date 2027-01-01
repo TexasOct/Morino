@@ -18,8 +18,8 @@ use morino_api::{BackendHandle, ServiceId, SessionKey, WorkspaceKey};
 use morino_domain::settings::locale::SupportedLocale;
 use morino_ui_core::{
     runtime::{
-        activity::{ClientActivityMode, PlatformSyncPolicy},
-        clock::{ClockSample, SleepGapDetector},
+        activity::{ClientActivityMode, PlatformSignal, PlatformSyncPolicy},
+        clock::{ClockSample, ContinuousDeadline, SleepGapDetector},
         mailbox::WorkerIntent,
         reconnect::ReconnectState,
         tasks::TaskRunner,
@@ -72,6 +72,37 @@ type PaneIntent = WorkerIntent<Worker>;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
+/// Controllable clock seam for runtime lifecycle timers and continuous deadlines.
+pub(in crate::runtime) trait RuntimeClock: Send + Sync {
+    fn instant(&self) -> Instant;
+    fn sample(&self) -> ClockSample;
+}
+
+pub(in crate::runtime) struct SystemClock;
+
+impl RuntimeClock for SystemClock {
+    fn instant(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn sample(&self) -> ClockSample {
+        morino_ui_core::runtime::clock::sample()
+    }
+}
+
+/// Explicit mobile/desktop background lifecycle state separate from `ClientActivityMode`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::runtime) enum BackgroundLifecycle {
+    Foreground,
+    Grace {
+        generation: u64,
+        deadline: ContinuousDeadline,
+    },
+    #[allow(dead_code)]
+    KeepAlive { generation: u64 },
+    Parked,
+}
+
 struct Observation {
     backend: BackendHandle,
     observer: WorkspaceObserver,
@@ -104,6 +135,12 @@ struct Worker {
     backend: BackendOwner,
     daemons: daemons::DaemonPool,
     actions: Arc<Mutex<Option<Action>>>,
+    platform_signals: Arc<Mutex<VecDeque<PlatformSignal>>>,
+    bg_epoch: Arc<AtomicU64>,
+    background_generation: u64,
+    background_state: BackgroundLifecycle,
+    background_readonly: bool,
+    clock: Arc<dyn RuntimeClock>,
     latest: Arc<Mutex<Latest>>,
     ui_wake: Arc<Notify>,
     request: Arc<AtomicU64>,
@@ -120,8 +157,6 @@ struct Worker {
     sleep_detector: SleepGapDetector,
     away_since: Option<ClockSample>,
     last_revalidate: Option<ClockSample>,
-    park_deadline: Option<Instant>,
-    parked: bool,
     primary_wake_verified_seq: u64,
     /// Open session keys preserved across link/observation loss for rehydration hints.
     retained_hints: Vec<SessionKey>,
@@ -165,6 +200,21 @@ impl Worker {
         if let Some(workspace_runtime) = self.workspace_runtime.as_mut() {
             workspace_runtime.refuse_all();
         }
+    }
+
+    pub(super) fn drain_platform_signals(&mut self) -> bool {
+        let signals: Vec<PlatformSignal> = self
+            .platform_signals
+            .lock()
+            .map(|mut pending| pending.drain(..).collect())
+            .unwrap_or_default();
+        if signals.is_empty() {
+            return false;
+        }
+        for signal in signals {
+            self.handle_platform_signal(signal);
+        }
+        true
     }
 
     pub(super) fn pane_commands(&mut self) -> bool {

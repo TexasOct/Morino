@@ -24,7 +24,8 @@ use morino_wire::{
     error::{WireBackendError, WireErrorCode},
     lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
     observe::{
-        WireBaseline, WireChange, WireControl, WireDelivery, WireEvent, WireInterest, WireStreamId,
+        WireBaseline, WireChange, WireControl, WireDelivery, WireEvent, WireInterest,
+        WireInventory, WireStreamId, WireWorkspaceChange,
     },
 };
 use tokio::sync::{Notify, oneshot};
@@ -49,6 +50,7 @@ pub(super) fn open(
     request: OperationRequest,
     writer: &Writer,
     streams: &StreamRegistry,
+    wire_schema: u32,
 ) {
     let id = request.id;
     let open = match serde_json::from_value::<WireControl>(request.arguments)
@@ -107,7 +109,7 @@ pub(super) fn open(
         let slots = streams.clone();
         async move {
             if started.await.is_ok() {
-                run(state, open, writer, stop.clone(), notify, &slots).await;
+                run(state, open, writer, stop.clone(), notify, &slots, wire_schema).await;
             }
             slots.remove_if_same(subscription, &stop);
         }
@@ -129,6 +131,7 @@ async fn run(
     stop: Arc<AtomicBool>,
     notify: Arc<Notify>,
     slots: &StreamRegistry,
+    wire_schema: u32,
 ) {
     let subscription = open.stream.subscription.0.get();
     let sender = task::Delivery {
@@ -186,7 +189,9 @@ async fn run(
                 WireDelivery::Baseline {
                     opened: (&open.request).into(),
                     cursor,
-                    value: Box::new(WireBaseline::MemberSummaries((&inventory).into())),
+                    value: Box::new(WireBaseline::MemberSummaries(
+                        WireInventory::from_api_for_schema(&inventory, wire_schema),
+                    )),
                 },
             ),
             Some(before) => {
@@ -206,7 +211,12 @@ async fn run(
                         base: cursor,
                         cursor: next,
                         value: Box::new(WireChange::MemberSummaries(
-                            changes.iter().map(Into::into).collect(),
+                            changes
+                                .iter()
+                                .map(|change| {
+                                    WireWorkspaceChange::from_api_for_schema(change, wire_schema)
+                                })
+                                .collect(),
                         )),
                     },
                 )
@@ -547,7 +557,8 @@ mod tests {
                     1,
                     observation(&state, 1, 1),
                     &writer,
-                    &Limits::default()
+                    &Limits::default(),
+                    WIRE_SCHEMA_VERSION,
                 )
                 .is_none()
         );
@@ -592,7 +603,8 @@ mod tests {
                     1,
                     observation(&state, 1, 1),
                     &writer,
-                    &Limits::default()
+                    &Limits::default(),
+                    WIRE_SCHEMA_VERSION,
                 )
                 .is_none()
         );
@@ -606,7 +618,8 @@ mod tests {
                     2,
                     observation(&state, 2, 2),
                     &writer,
-                    &Limits::default()
+                    &Limits::default(),
+                    WIRE_SCHEMA_VERSION,
                 )
                 .is_none()
         );
@@ -628,5 +641,52 @@ mod tests {
         archive(&state, &workspace);
         let change = removed(&frames, &workspace);
         assert_eq!(change.subscription, 1);
+    }
+
+    #[test]
+    fn member_observation_schema_30_omits_outcome_preview_field() {
+        let workspace = WorkspaceKey {
+            backend: morino_api::BackendId::parse("b1").unwrap(),
+            workspace: morino_domain::workspace::WorkspaceId::new(),
+        };
+        let inventory = Inventory {
+            workspaces: vec![morino_api::observe::summary::WorkspaceMembers {
+                workspace: workspace.clone(),
+                coverage: morino_api::observe::summary::Coverage::Complete,
+                members: vec![morino_api::observe::summary::MemberSummary {
+                    session: morino_api::SessionKey {
+                        workspace,
+                        session: morino_domain::SessionId::new("sess-1"),
+                    },
+                    membership_epoch: NonZeroU64::new(1).unwrap(),
+                    work: morino_api::observe::summary::Work::Task {
+                        runtime_generation: NonZeroU64::new(1).unwrap(),
+                        task_generation: NonZeroU64::new(1).unwrap(),
+                        evidence: morino_api::observe::summary::TaskEvidence::Succeeded,
+                    },
+                    attention: morino_api::observe::summary::Attention {
+                        permission: false,
+                        input: false,
+                    },
+                    outcome_preview: Some("Done.".into()),
+                }],
+            }],
+        };
+        let encoded_30 = serde_json::to_value(WireInventory::from_api_for_schema(&inventory, 30))
+            .expect("serialize schema 30");
+        assert!(
+            encoded_30["workspaces"][0]["members"][0]
+                .get("outcome_preview")
+                .is_none()
+        );
+        let encoded_31 = serde_json::to_value(WireInventory::from_api_for_schema(
+            &inventory,
+            WIRE_SCHEMA_VERSION,
+        ))
+        .expect("serialize schema 31");
+        assert_eq!(
+            encoded_31["workspaces"][0]["members"][0]["outcome_preview"],
+            serde_json::json!("Done.")
+        );
     }
 }

@@ -26,7 +26,10 @@ use morino_ui_kit::{
 use morino_ui_settings::{surface::SettingsPlugin, view::panel::SettingsPanel};
 use morino_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
-    plugin::{HostAgentsCache, HostSnapshot, LinkPhase, PluginRegistry, start_workers},
+    plugin::{
+        HostAgentsCache, HostSnapshot, LinkPhase, MemberSummariesCache, PluginRegistry,
+        SystemNotificationHandle, start_workers,
+    },
 };
 use morino_ui_workspace::{
     hosts::{HostConnectionPhase, selected_link_phase},
@@ -48,6 +51,7 @@ use super::surface::{HostViewUpdate, SurfaceCore};
 mod host_agents_sync;
 mod layout_lifecycle;
 pub(crate) mod notifications;
+mod system_notifications;
 
 pub(crate) type Locale = ReadSignal<Rc<RefCell<I18n>>>;
 
@@ -457,6 +461,8 @@ impl ClientCore {
         let core_settings = settings.clone();
         let (mut host, rust_plugins) = AppHost::new(settings);
         host.register_service(Rc::new(HostAgentsCache::new()));
+        host.register_service(Rc::new(MemberSummariesCache::new()));
+        host.register_service(Rc::new(SystemNotificationHandle::new()));
         let occlusion = use_context::<Occlusion>();
         let wake = host_ui.wake;
         host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
@@ -829,6 +835,12 @@ impl ClientCore {
         layout_lifecycle::install_core_layout_pruning(&self.link, &self.surface);
         crate::core::surface::install_surface_sync(&self.link, &self.surface);
         host_agents_sync::install_host_agents_sync(&self.link, &self.surface);
+        system_notifications::install_system_notifications(
+            &self.link,
+            &self.surface,
+            &self.host_ui,
+            self.locale_cell.clone(),
+        );
         if auto_select_workspace {
             layout_lifecycle::install_core_startup_navigation(
                 &self.link,
@@ -916,6 +928,12 @@ impl ClientCore {
             });
             let services = FrameServices::default();
             services.services.register(Rc::new(HostAgentsCache::new()));
+            services
+                .services
+                .register(Rc::new(MemberSummariesCache::new()));
+            services
+                .services
+                .register(Rc::new(SystemNotificationHandle::new()));
             let frame = Rc::new(RefCell::new(frame_from_parts(
                 registry, snapshot, services, [0.0; 4],
             )));

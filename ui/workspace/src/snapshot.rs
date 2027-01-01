@@ -9,8 +9,8 @@ use std::{
 };
 
 use morino_api::{
-    BackendId, ServiceId, WorkspaceKey,
-    observe::summary::WorkspaceActivity,
+    BackendId, ServiceId, SessionKey, WorkspaceKey,
+    observe::summary::{MemberSummary, WorkspaceActivity},
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use morino_domain::workspace::{ProjectId, WorkspaceDefinition};
@@ -175,6 +175,7 @@ pub struct Snapshot {
     pub registry_service: Option<ServiceId>,
     pub registry_request: Option<u64>,
     pub member_activity: Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
+    pub member_summaries: Arc<HashMap<SessionKey, MemberSummary>>,
     pub populated_workspaces: Arc<HashSet<WorkspaceKey>>,
     pub surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
     pub surface_sync_backends: Arc<HashSet<BackendId>>,
@@ -253,6 +254,7 @@ impl Snapshot {
             service: None,
             registry_service: None,
             member_activity: Default::default(),
+            member_summaries: Default::default(),
             populated_workspaces: Default::default(),
             surface_snapshots: Default::default(),
             surface_sync_backends: Default::default(),

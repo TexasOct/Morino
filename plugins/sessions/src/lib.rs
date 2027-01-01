@@ -19,6 +19,7 @@ pub mod controller;
 pub mod hybrid;
 pub mod i18n;
 pub mod message;
+pub mod notifications;
 pub mod plugin;
 pub mod reading;
 pub mod subagents;

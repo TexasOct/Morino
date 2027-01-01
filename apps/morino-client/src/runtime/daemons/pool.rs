@@ -11,7 +11,8 @@ use std::{
 };
 
 use morino_api::{
-    BackendId, ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity,
+    BackendId, ServiceId, SessionKey, WorkspaceKey,
+    observe::summary::{MemberSummary, WorkspaceActivity},
     snapshots::RegistrySnapshot,
 };
 use morino_ui_core::{
@@ -71,6 +72,7 @@ pub(in crate::runtime) struct DaemonPool {
     route_sync_tx: Option<std::sync::mpsc::Sender<RouteSyncEvent>>,
     route_sync_rx: Option<std::sync::mpsc::Receiver<RouteSyncEvent>>,
     member_activity: Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,
+    member_summaries: Arc<HashMap<SessionKey, MemberSummary>>,
     populated_workspaces: Arc<HashSet<WorkspaceKey>>,
     surface_snapshots: Arc<HashMap<BackendId, Arc<WireSurfaceSnapshot>>>,
     surface_sync_backends: Arc<HashSet<BackendId>>,
@@ -1377,6 +1379,18 @@ impl DaemonPool {
             if *self.member_activity != activity {
                 self.member_activity = Arc::new(activity);
             }
+            let summaries = std::iter::once(&self.primary_cached)
+                .chain(self.secondary.iter().map(|sec| &sec.cached))
+                .flat_map(|cached| {
+                    cached
+                        .member_summaries
+                        .iter()
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                })
+                .collect();
+            if *self.member_summaries != summaries {
+                self.member_summaries = Arc::new(summaries);
+            }
             let populated: HashSet<WorkspaceKey> = primary_connected
                 .then_some(&self.primary_cached)
                 .into_iter()
@@ -1452,6 +1466,10 @@ impl DaemonPool {
         }
         if !Arc::ptr_eq(&self.member_activity, &model.member_activity) {
             model.member_activity = self.member_activity.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(&self.member_summaries, &model.member_summaries) {
+            model.member_summaries = self.member_summaries.clone();
             report.changed = true;
         }
         if !Arc::ptr_eq(&self.populated_workspaces, &model.populated_workspaces) {

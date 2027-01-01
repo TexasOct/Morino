@@ -35,6 +35,7 @@ pub struct PreparedRequest(Vec<Vec<u8>>);
 pub struct Outbound {
     writer: Mutex<Box<dyn Transport>>,
     limits: Limits,
+    wire_schema: u32,
     lane: Arc<ControlLane>,
     heartbeat: HeartbeatEvents,
     probe_wake: Arc<Notify>,
@@ -42,9 +43,19 @@ pub struct Outbound {
 
 impl Outbound {
     pub fn new(writer: Box<dyn Transport>, limits: Limits, lane: Arc<ControlLane>) -> Self {
+        Self::new_with_wire_schema(writer, limits, lane, morino_wire::WIRE_SCHEMA_VERSION)
+    }
+
+    pub fn new_with_wire_schema(
+        writer: Box<dyn Transport>,
+        limits: Limits,
+        lane: Arc<ControlLane>,
+        wire_schema: u32,
+    ) -> Self {
         Self {
             writer: Mutex::new(writer),
             limits,
+            wire_schema,
             lane,
             heartbeat: HeartbeatEvents::new(),
             probe_wake: Arc::new(Notify::new()),
@@ -79,6 +90,17 @@ impl Outbound {
 
     /// Validate negotiated frame and object limits before registering a reply waiter.
     pub fn prepare(&self, request: &OperationRequest) -> Result<PreparedRequest, WriteError> {
+        let current = u64::from(morino_wire::WIRE_SCHEMA_VERSION);
+        if self.wire_schema != morino_wire::WIRE_SCHEMA_VERSION
+            && let Some(obj) = request.arguments.as_object()
+            && obj.get("schema").and_then(|value| value.as_u64()) == Some(current)
+        {
+            let mut downgraded = request.clone();
+            if let Some(obj) = downgraded.arguments.as_object_mut() {
+                obj.insert("schema".to_owned(), serde_json::json!(self.wire_schema));
+            }
+            return request_frames(&downgraded, &self.limits).map(PreparedRequest);
+        }
         request_frames(request, &self.limits).map(PreparedRequest)
     }
 

@@ -7,16 +7,16 @@
 #[cfg(test)]
 use std::sync::Arc;
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-use morino_api::{
-    ServiceId, WorkspaceKey, observe::summary::WorkspaceActivity, snapshots::RegistrySnapshot,
-};
+use morino_api::{ServiceId, snapshots::RegistrySnapshot};
 use morino_domain::workspace::ClientFormFactor;
-use morino_ui_workspace::{snapshot::DaemonEndpointSummary, workspace::Members};
+use morino_ui_workspace::{
+    snapshot::DaemonEndpointSummary,
+    workspace::{MemberInventoryUpdate, Members},
+};
 use morino_wire::{
     host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
 };
@@ -32,7 +32,7 @@ use crate::{
 pub(in crate::runtime) enum MemberUpdate {
     Unchanged,
     Unavailable,
-    Inventory(HashMap<WorkspaceKey, WorkspaceActivity>),
+    Inventory(MemberInventoryUpdate),
 }
 
 pub(in crate::runtime) enum SurfaceUpdate {
@@ -198,9 +198,9 @@ impl BackendOwner {
             return MemberUpdate::Unavailable;
         };
         if let Some(stream) = &mut self.members {
-            return match stream.poll_activity() {
+            return match stream.poll_inventory() {
                 Ok(None) => MemberUpdate::Unchanged,
-                Ok(Some(activity)) => MemberUpdate::Inventory(activity),
+                Ok(Some(inventory)) => MemberUpdate::Inventory(inventory),
                 Err(()) => {
                     self.members = None;
                     self.next_members = Some(Instant::now() + Duration::from_secs(1));

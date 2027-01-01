@@ -126,6 +126,7 @@ pub struct DaemonState {
     history_page_owners: Mutex<HashMap<u64, HistoryPageOwner>>,
     close_owners: Mutex<HashMap<u64, SessionCloseOwner>>,
     origin_capabilities: Mutex<HashMap<u64, (bool, bool)>>,
+    origin_wire_schemas: Mutex<HashMap<u64, u32>>,
     origin_devices: Mutex<HashMap<u64, String>>,
     // An IPC job may still be in a blocking phase at the shutdown deadline.
     // Keep the store locked for as long as that job owns daemon state.
@@ -259,6 +260,7 @@ impl DaemonState {
             history_page_owners: Mutex::new(HashMap::new()),
             close_owners: Mutex::new(HashMap::new()),
             origin_capabilities: Mutex::new(HashMap::new()),
+            origin_wire_schemas: Mutex::new(HashMap::new()),
             origin_devices: Mutex::new(HashMap::new()),
             store_lock: None,
             process_host: None,
@@ -361,6 +363,19 @@ impl DaemonState {
             .insert(origin, (can_manage_host, can_manage_pairing));
     }
 
+    pub(crate) fn register_origin_wire_schema(&self, origin: u64, wire_schema: u32) {
+        self.origin_wire_schemas
+            .lock_or_recover()
+            .insert(origin, wire_schema);
+    }
+
+    pub(crate) fn origin_wire_schema(&self, origin: u64) -> Option<u32> {
+        self.origin_wire_schemas
+            .lock_or_recover()
+            .get(&origin)
+            .copied()
+    }
+
     pub(crate) fn register_origin_device(&self, origin: u64, device_id: String) {
         self.origin_devices
             .lock_or_recover()
@@ -392,7 +407,7 @@ impl DaemonState {
             .map(|u| u.host_app_info())
             .unwrap_or_default();
         WireBootstrap {
-            schema: WIRE_SCHEMA_VERSION,
+            schema: self.origin_wire_schema(origin).unwrap_or(WIRE_SCHEMA_VERSION),
             service: WireServiceId::from(&self.service),
             capabilities: self.capabilities.clone(),
             can_manage_host,
@@ -1422,6 +1437,7 @@ impl DaemonState {
             owner.revoke();
         }
         self.origin_capabilities.lock_or_recover().remove(&origin);
+        self.origin_wire_schemas.lock_or_recover().remove(&origin);
         self.origin_devices.lock_or_recover().remove(&origin);
         self.pty.release_origin(origin);
         if let Some(remote_tls) = &self.remote_tls {

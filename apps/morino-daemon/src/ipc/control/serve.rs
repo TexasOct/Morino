@@ -153,6 +153,7 @@ impl Routing {
         let origin = self.origin.clone();
         let writer = self.writer.clone();
         let (can_manage_host, can_manage_pairing) = (self.can_manage_host, self.can_manage_pairing);
+        let wire_schema = self.session.wire_schema;
         let paired_device_id = self.paired_device_id.clone();
         self.tasks
             .origin(move || {
@@ -163,6 +164,9 @@ impl Routing {
                         can_manage_host,
                         can_manage_pairing,
                     );
+                    origin
+                        .state
+                        .register_origin_wire_schema(origin.id, wire_schema);
                     if let Some(device_id) = paired_device_id {
                         origin.state.register_origin_device(origin.id, device_id);
                     }
@@ -257,6 +261,7 @@ impl Routing {
                             request,
                             &routing.writer,
                             &routing.session.limits,
+                            routing.session.wire_schema,
                         );
                         debug_assert!(result.is_none(), "stream routing classification disagrees");
                     }

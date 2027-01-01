@@ -168,7 +168,7 @@ impl PresentationState {
 /// `latest` is the high-water mark of generations this resource has owned. It
 /// survives detach and release, so a reused or backward generation can be
 /// rejected instead of quietly re-authorizing stale events.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct RuntimeSlot {
     generation: u64,
     attached: bool,

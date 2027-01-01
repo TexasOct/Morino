@@ -190,6 +190,7 @@ fn summary_membership_patch_rejects_cross_workspace_and_duplicate_keys_atomicall
             permission: true,
             input: false,
         },
+        outcome_preview: None,
     };
     let members = WorkspaceMembers {
         workspace: workspace.clone(),
@@ -249,6 +250,66 @@ fn summary_membership_patch_rejects_cross_workspace_and_duplicate_keys_atomicall
             }]
         }))
     );
+}
+
+#[test]
+fn member_outcome_preview_respects_schema_30_omission_and_validation() {
+    let workspace = self::workspace();
+    let member = MemberSummary {
+        session: SessionKey {
+            workspace: workspace.clone(),
+            session: SessionId::new("preview-session"),
+        },
+        membership_epoch: nz(3),
+        work: Work::Task {
+            runtime_generation: nz(1),
+            task_generation: nz(2),
+            evidence: TaskEvidence::Succeeded,
+        },
+        attention: Attention {
+            permission: false,
+            input: false,
+        },
+        outcome_preview: Some("Tests passed and docs updated.".into()),
+    };
+
+    // Schema 31 round-trips outcome_preview cleanly.
+    let wire_31 = WireMemberSummary::from_api_for_schema(&member, 31);
+    let json_31 = serde_json::to_value(&wire_31).unwrap();
+    assert_eq!(
+        json_31["outcome_preview"],
+        serde_json::json!("Tests passed and docs updated.")
+    );
+    let decoded_31: WireMemberSummary = serde_json::from_value(json_31).unwrap();
+    assert_eq!(decoded_31, wire_31);
+
+    // Schema 30 omits outcome_preview so older deny_unknown_fields peers decode it cleanly.
+    let wire_30 = WireMemberSummary::from_api_for_schema(&member, 30);
+    let json_30 = serde_json::to_value(&wire_30).unwrap();
+    assert!(json_30.get("outcome_preview").is_none());
+    let decoded_30: WireMemberSummary = serde_json::from_value(json_30).unwrap();
+    assert_eq!(decoded_30.outcome_preview, None);
+
+    // Validation rejects overlong or control-character previews when decoding into API.
+    let open = open(Interest::MemberSummaries {
+        backend: workspace.backend.clone(),
+    });
+    for bad in [
+        "line one\nline two".to_owned(),
+        "x".repeat(morino_api::observe::summary::MAX_OUTCOME_PREVIEW_CHARS + 1),
+    ] {
+        let mut invalid = member.clone();
+        invalid.outcome_preview = Some(bad);
+        let mut rx = Receiver::new(open.clone()).unwrap();
+        let bad_baseline = Baseline::MemberSummaries(Inventory {
+            workspaces: vec![WorkspaceMembers {
+                workspace: workspace.clone(),
+                coverage: Coverage::Complete,
+                members: vec![invalid],
+            }],
+        });
+        assert!(rx.receive(roundtrip(&baseline(&open, &bad_baseline))).is_err());
+    }
 }
 
 #[test]

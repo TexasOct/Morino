@@ -96,6 +96,7 @@ impl StreamRegistry {
         request: OperationRequest,
         writer: &Writer,
         limits: &Limits,
+        wire_schema: u32,
     ) -> Option<OperationRequest> {
         match request.name.as_str() {
             OPERATION_SUBSCRIBE => {
@@ -123,7 +124,7 @@ impl StreamRegistry {
                 None
             }
             OPERATION_OBSERVE_MEMBERS => {
-                members::open(state, request, writer, self);
+                members::open(state, request, writer, self, wire_schema);
                 None
             }
             OPERATION_OBSERVE_GIT_OVERVIEW => {

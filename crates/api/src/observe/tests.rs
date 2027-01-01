@@ -134,6 +134,7 @@ fn sidebar_uses_current_coverage_and_retains_running_count_under_attention_or_er
             permission,
             input: false,
         },
+        outcome_preview: None,
     };
     let task = |evidence| Work::Task {
         runtime_generation: nz(2),
@@ -195,4 +196,52 @@ fn sidebar_uses_current_coverage_and_retains_running_count_under_attention_or_er
         Activity::Unknown
     );
     assert_eq!(reduce_activity(None).running, 0);
+}
+
+#[test]
+fn outcome_preview_validation_enforces_bounds_and_single_line_text() {
+    assert_eq!(summary::validate_outcome_preview(None), Ok(()));
+    assert_eq!(
+        summary::validate_outcome_preview(Some("All tests passed — ready to ship.")),
+        Ok(())
+    );
+    let exact_cjk = "完成".repeat(summary::MAX_OUTCOME_PREVIEW_CHARS / 2);
+    assert_eq!(
+        exact_cjk.chars().count(),
+        summary::MAX_OUTCOME_PREVIEW_CHARS
+    );
+    assert_eq!(
+        summary::validate_outcome_preview(Some(&exact_cjk)),
+        Ok(())
+    );
+    let with_ellipsis = format!(
+        "{}…",
+        "a".repeat(summary::MAX_OUTCOME_PREVIEW_CHARS - 1)
+    );
+    assert_eq!(
+        summary::validate_outcome_preview(Some(&with_ellipsis)),
+        Ok(())
+    );
+
+    assert_eq!(
+        summary::validate_outcome_preview(Some("")),
+        Err(ObservationError::InvalidPayload)
+    );
+    assert_eq!(
+        summary::validate_outcome_preview(Some("   ")),
+        Err(ObservationError::InvalidPayload)
+    );
+    assert_eq!(
+        summary::validate_outcome_preview(Some("line one\nline two")),
+        Err(ObservationError::InvalidPayload)
+    );
+    assert_eq!(
+        summary::validate_outcome_preview(Some("bad\tcontrol")),
+        Err(ObservationError::InvalidPayload)
+    );
+    let too_long = "a".repeat(summary::MAX_OUTCOME_PREVIEW_CHARS + 1);
+    assert_eq!(
+        summary::validate_outcome_preview(Some(&too_long)),
+        Err(ObservationError::InvalidPayload)
+    );
 }

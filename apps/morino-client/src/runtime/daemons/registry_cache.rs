@@ -10,8 +10,8 @@ use std::{
 };
 
 use morino_api::{
-    BackendId, ServiceId, WorkspaceKey,
-    observe::summary::WorkspaceActivity,
+    BackendId, ServiceId, SessionKey, WorkspaceKey,
+    observe::summary::{MemberSummary, WorkspaceActivity},
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use morino_ui_core::runtime::activity::{ClientActivityMode, PlatformSyncPolicy};
@@ -36,6 +36,7 @@ pub(super) struct CachedRegistry {
     pub(super) member_backend: Option<BackendId>,
     pub(super) member_feed: MemberFeedState,
     pub(super) member_activity: HashMap<WorkspaceKey, WorkspaceActivity>,
+    pub(super) member_summaries: HashMap<SessionKey, MemberSummary>,
     pub(super) surface_snapshot: Option<Arc<WireSurfaceSnapshot>>,
     pub(super) surface_supported: bool,
     pub(super) host_agents_snapshot: Option<Arc<WireHostAgentsSnapshot>>,
@@ -64,6 +65,7 @@ impl CachedRegistry {
         }
         if self.member_backend.as_ref() != Some(&service.backend) {
             self.member_activity.clear();
+            self.member_summaries.clear();
             self.member_feed = MemberFeedState::Unknown;
             self.member_backend = Some(service.backend.clone());
         } else if self.service.as_ref() != Some(&service) {
@@ -143,17 +145,20 @@ impl CachedRegistry {
             MemberUpdate::Unchanged => false,
             MemberUpdate::Unavailable => self.mark_members_stale(),
             MemberUpdate::Inventory(next) => {
-                let workspace_set_changed = next.len() != self.workspaces.len()
+                let workspace_set_changed = next.activity.len() != self.workspaces.len()
                     || next
+                        .activity
                         .keys()
                         .any(|key| !self.workspaces.iter().any(|row| &row.key == key));
                 if workspace_set_changed && self.registry_refresh.is_none() {
                     self.next_registry_refresh = Some(Instant::now());
                 }
-                let changed =
-                    self.member_feed != MemberFeedState::Live || self.member_activity != next;
+                let changed = self.member_feed != MemberFeedState::Live
+                    || self.member_activity != next.activity
+                    || self.member_summaries != next.summaries;
                 self.member_feed = MemberFeedState::Live;
-                self.member_activity = next;
+                self.member_activity = next.activity;
+                self.member_summaries = next.summaries;
                 changed
             }
         }

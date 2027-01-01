@@ -54,6 +54,23 @@ pub struct Attention {
     pub input: bool,
 }
 
+/// Maximum Unicode scalar count permitted for a member outcome preview.
+pub const MAX_OUTCOME_PREVIEW_CHARS: usize = 120;
+
+/// Validates an optional single-line, bounded plain-text outcome preview.
+pub fn validate_outcome_preview(preview: Option<&str>) -> Result<(), ObservationError> {
+    let Some(text) = preview else {
+        return Ok(());
+    };
+    if text.trim().is_empty()
+        || text.chars().count() > MAX_OUTCOME_PREVIEW_CHARS
+        || text.chars().any(char::is_control)
+    {
+        return Err(ObservationError::InvalidPayload);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberSummary {
     pub session: SessionKey,
@@ -61,6 +78,8 @@ pub struct MemberSummary {
     pub membership_epoch: NonZeroU64,
     pub work: Work,
     pub attention: Attention,
+    /// Optional sanitized plain-text excerpt of the final assistant message when `work` succeeded.
+    pub outcome_preview: Option<String>,
 }
 
 /// Local execution facts only. Absence withdraws this service's evidence; it
@@ -88,6 +107,7 @@ impl WorkspaceMembers {
         let mut seen = HashSet::new();
         for member in &self.members {
             validate_member(&self.workspace, &member.session)?;
+            validate_outcome_preview(member.outcome_preview.as_deref())?;
             if !seen.insert(&member.session.session) {
                 return Err(ObservationError::InvalidPayload);
             }
@@ -261,6 +281,7 @@ impl Inventory {
                     }
                     for summary in upserts {
                         validate_member(&workspace, &summary.session)?;
+                        validate_outcome_preview(summary.outcome_preview.as_deref())?;
                         if !touched.insert(summary.session.clone()) {
                             return Err(ObservationError::InvalidPayload);
                         }

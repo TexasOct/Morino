@@ -9,7 +9,9 @@ mod descriptor;
 mod event;
 mod guard;
 mod host_agents;
+mod members;
 mod native;
+mod notification;
 mod preferences;
 mod registry;
 mod request;
@@ -37,7 +39,12 @@ pub use descriptor::{
 pub use event::{DomainEvent, EventBus, EventSubscription};
 pub use guard::{GuardArbitrator, GuardKind, GuardLease, GuardSnapshot};
 pub use host_agents::HostAgentsCache;
+pub use members::{MemberInventorySnapshot, MemberSummariesCache};
 pub use native::{NativeBodyCx, NativeHost};
+pub use notification::{
+    NotificationKind, NotificationLevel, NotificationTarget, SystemNotificationCommand,
+    SystemNotificationHandle, SystemNotificationIntent,
+};
 pub use preferences::ClientPreferencesService;
 pub use registry::{PluginRegistry, RegistryError};
 pub use request::RequestBus;

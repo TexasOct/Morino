@@ -16,8 +16,9 @@ use morino_ui_kit::{brand::AgentMark, style::StatusLight};
 use morino_ui_surface::{
     frame::activity::Ledger,
     plugin::{
-        DemandKey, DemandLedger, HandedOffWorker, PlacementHint, SearchEntry, Worker, WorkerCx,
-        WorkerHandle, WorkerRegistry,
+        DemandKey, DemandLedger, HandedOffWorker, MemberInventorySnapshot, MemberSummariesCache,
+        PlacementHint, SearchEntry, SystemNotificationHandle, Worker, WorkerCx, WorkerHandle,
+        WorkerRegistry,
     },
 };
 use nsh_core::prelude::{
@@ -31,6 +32,7 @@ use super::{
 };
 use crate::{
     controller::mailbox::SessionMailbox,
+    notifications::SessionNotificationProducer,
     plugin::{SessionsHandle, SessionsWorkspaceOwner},
     reading::row::SessionRow,
     window::{
@@ -75,6 +77,9 @@ pub(crate) struct SessionBinding {
     activity_tracker: RefCell<SessionActivityTracker>,
     reading_sessions: RefCell<HashSet<SessionKey>>,
     last_activity_workspace: RefCell<Option<WorkspaceKey>>,
+    notification_producer: RefCell<SessionNotificationProducer>,
+    notification_handle: RefCell<Option<SystemNotificationHandle>>,
+    member_cache: RefCell<Option<MemberSummariesCache>>,
 }
 
 impl SessionBinding {
@@ -99,6 +104,9 @@ impl SessionBinding {
             activity_tracker: RefCell::new(SessionActivityTracker::default()),
             reading_sessions: RefCell::new(HashSet::new()),
             last_activity_workspace: RefCell::new(None),
+            notification_producer: RefCell::new(SessionNotificationProducer::default()),
+            notification_handle: RefCell::new(None),
+            member_cache: RefCell::new(None),
         });
         let weak = Rc::downgrade(&binding);
         effect(move || {
@@ -214,6 +222,59 @@ impl SessionBinding {
 
     pub(super) fn set_locale(&self, locale: nsh_core::prelude::ReadSignal<Rc<RefCell<I18n>>>) {
         *self.locale.borrow_mut() = Some(locale);
+    }
+
+    pub(super) fn install_notifications(
+        &self,
+        member_cache: Option<MemberSummariesCache>,
+        notification_handle: Option<SystemNotificationHandle>,
+    ) {
+        *self.member_cache.borrow_mut() = member_cache;
+        *self.notification_handle.borrow_mut() = notification_handle;
+    }
+
+    fn session_display_title(&self, key: &SessionKey) -> Option<String> {
+        let copy = *self.locale.borrow();
+        let live = self.window.store.with_untracked(|store| {
+            let row = store.row(key)?;
+            let raw = row.title.trim();
+            if !raw.is_empty() && raw != key.session.0.as_str() && raw != "Untitled session" {
+                return Some(raw.to_owned());
+            }
+            let tab = SessionTab {
+                facts: store.tab_facts(&row.key, None),
+                state: Some(row.state.clone()),
+                copy,
+            };
+            let title = tab.title();
+            let trimmed = title.trim();
+            (!trimmed.is_empty()
+                && trimmed != key.session.0.as_str()
+                && trimmed != "Untitled session")
+                .then(|| trimmed.to_owned())
+        });
+        if live.is_some() {
+            return live;
+        }
+        self.visited_sessions
+            .borrow()
+            .get(&key.workspace)
+            .and_then(|entries| entries.iter().find(|entry| &entry.key == key))
+            .map(|entry| entry.title.trim().to_owned())
+            .filter(|title| {
+                !title.is_empty() && title != key.session.0.as_str() && title != "Untitled session"
+            })
+    }
+
+    fn observe_member_inventory(&self, inventory: &MemberInventorySnapshot) {
+        let Some(handle) = self.notification_handle.borrow().clone() else {
+            return;
+        };
+        self.notification_producer.borrow_mut().observe_inventory(
+            inventory,
+            &|key| self.session_display_title(key),
+            &handle,
+        );
     }
 
     pub(super) fn record_visited_sessions(&self, scope: &ScopeStamp) {
@@ -523,6 +584,27 @@ impl SessionBinding {
             let _ = self.naming.poll();
             self.record_visited_sessions(scope);
         });
+        if let Some(handle) = self.notification_handle.borrow().clone() {
+            let (snapshot_ready, rows) = self
+                .window
+                .store
+                .with_untracked(|store| (store.snapshot_ready, store.rows.clone()));
+            let workspace_title = scope.workspace.as_ref().and_then(|ws| {
+                self.member_cache.borrow().as_ref().and_then(|cache| {
+                    cache
+                        .snapshot()
+                        .with_untracked(|inv| inv.workspace_titles.get(ws).cloned())
+                })
+            });
+            self.notification_producer.borrow_mut().observe_active_rows(
+                scope,
+                snapshot_ready,
+                &rows,
+                &|key| self.session_display_title(key),
+                workspace_title.as_deref(),
+                &handle,
+            );
+        }
         crate::bridge::refresh_cache_from_engine();
     }
 }
@@ -562,7 +644,27 @@ impl<O: SessionsWorkspaceOwner> Worker for SessionsWorker<O> {
             .service::<SurfaceUpdates>()
             .expect("surface publication readers");
         let (handle, worker) = crate::plugin::build::<O>(env, Handle::current(), None);
+        crate::i18n::register();
         let state = SessionBinding::new(Some(handle.clone()));
+        let member_cache = cx.services.service::<MemberSummariesCache>();
+        let notification_handle = cx.services.service::<SystemNotificationHandle>();
+        state.install_notifications(
+            member_cache.as_deref().cloned(),
+            notification_handle.as_deref().cloned(),
+        );
+        if let Some(member_cache) = member_cache
+            && notification_handle.is_some()
+        {
+            let inventory_signal = member_cache.snapshot();
+            let weak_state = Rc::downgrade(&state);
+            effect(move || {
+                inventory_signal.with(|inventory| {
+                    if let Some(binding) = weak_state.upgrade() {
+                        binding.observe_member_inventory(inventory);
+                    }
+                });
+            });
+        }
         cx.services
             .register(Rc::new(WorkspaceAgents(state.agents.read_only())));
         let weak = Rc::downgrade(&state);

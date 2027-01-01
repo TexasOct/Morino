@@ -264,7 +264,7 @@ fn mismatched_release_ack_closes_the_connection_without_reacquiring() {
 
 #[test]
 fn incompatible_bootstrap_shuts_down_the_detached_reader_socket() {
-    let (client, server) = bootstrap_pair(WIRE_SCHEMA_VERSION - 1, &[], |mut lane, _session| {
+    let (client, server) = bootstrap_pair(MIN_WIRE_SCHEMA_VERSION - 1, &[], |mut lane, _session| {
         assert!(
             matches!(
                 lane.receive_timeout(Duration::from_secs(5)),

@@ -49,6 +49,7 @@ impl ResidentHub {
                 permission: !resource.permissions().is_empty(),
                 input: matches!(resource.runtime_state(), RuntimeState::WaitingForInput),
             },
+            outcome_preview: resource.member_outcome_preview(),
         };
         self.0.publish_if(
             |rows| rows.get(key) != Some(&next),

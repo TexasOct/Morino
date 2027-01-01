@@ -18,7 +18,9 @@ mod runtime;
 mod storage;
 mod surface;
 
+pub(crate) use core::enqueue_host_action;
 pub(crate) use hosts::notify_host_agents_revision;
+pub(crate) use notifications::publish_activation as publish_notification_activation;
 pub(crate) mod i18n;
 pub(crate) mod occlusion;
 pub(crate) mod plugins;

@@ -138,6 +138,7 @@ impl WorkspaceRegistryAdapter {
                         permission: false,
                         input: false,
                     },
+                    outcome_preview: None,
                 });
             }
             workspaces.push(WorkspaceMembers {

@@ -106,7 +106,7 @@ export function attachLiveUpdates(accessor: Accessor<UpdateSnapshot> | null) {
 
 export const getNotificationEvent = (): NotificationEvent => {
   const live = liveNotifications();
-  return live ? live() : { seq: 0, message: null, level: null };
+  return live ? live() : { seq: 0, activateSeq: 0, message: null, level: null };
 };
 
 export function attachLiveNotifications(accessor: Accessor<NotificationEvent> | null) {

@@ -120,7 +120,7 @@ mod tests {
         expected_service.backend.value = "different".into();
         assert!(foreign.validate().is_err());
         let mut old = execute();
-        old.schema = WIRE_SCHEMA_VERSION - 1;
+        old.schema = crate::MIN_WIRE_SCHEMA_VERSION - 1;
         assert!(old.validate().is_err());
     }
 

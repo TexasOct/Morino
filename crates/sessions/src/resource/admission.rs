@@ -240,7 +240,7 @@ mod tests {
         assert!(first_observation.is_some());
 
         let before = state(&resource);
-        let before_runtime = resource.runtime;
+        let before_runtime = resource.runtime.clone();
         let before_clocks = resource.tool_clocks.clone();
         let before_settings = (
             resource.settings.context,
@@ -395,7 +395,7 @@ mod tests {
         );
 
         let before = state(&resource);
-        let before_runtime = resource.runtime;
+        let before_runtime = resource.runtime.clone();
         let before_clocks = resource.tool_clocks.clone();
         let before_settings = (
             resource.settings.context,
@@ -440,7 +440,7 @@ mod tests {
         let mut resource = resource("preview-title");
         assert!(resource.summary.first_message.is_none());
         let before = state(&resource);
-        let before_runtime = resource.runtime;
+        let before_runtime = resource.runtime.clone();
         let before_stream = resource.transcript_revision().snapshot().stream;
         let before_prompt = resource.prompt_history_revision();
         let before_queue = resource.queue_source_revision();

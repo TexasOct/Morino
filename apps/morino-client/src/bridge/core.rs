@@ -69,7 +69,7 @@ fn flush_host_commands() {
     flush_host_commands_for_core(core.as_deref());
 }
 
-pub(super) fn enqueue_host_action(action: ActionKind, payload: Value) {
+pub(crate) fn enqueue_host_action(action: ActionKind, payload: Value) {
     PENDING_HOST_ACTIONS.with(|queue| {
         queue.borrow_mut().push(CoreHostCommand {
             action,

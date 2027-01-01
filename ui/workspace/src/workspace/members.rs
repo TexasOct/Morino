@@ -2,10 +2,10 @@
 use std::{collections::HashMap, sync::Arc, thread, time::Duration};
 
 use morino_api::{
-    ServiceId, WorkspaceKey,
+    ServiceId, SessionKey, WorkspaceKey,
     observe::{
         Baseline, Interest, Status,
-        summary::{Inventory, WorkspaceActivity, reduce_activity},
+        summary::{Inventory, MemberSummary, WorkspaceActivity, reduce_activity},
     },
 };
 use morino_ui_core::{
@@ -22,6 +22,12 @@ use morino_wire::{
     observe::{OPERATION_OBSERVE_MEMBERS, Receiver},
 };
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberInventoryUpdate {
+    pub activity: HashMap<WorkspaceKey, WorkspaceActivity>,
+    pub summaries: HashMap<SessionKey, MemberSummary>,
+}
+
 pub struct Members {
     stream: BoundSubscription,
     receiver: Receiver,
@@ -32,18 +38,31 @@ pub struct Members {
 
 impl Members {
     #[allow(clippy::result_unit_err)]
+    pub fn poll_inventory(&mut self) -> Result<Option<MemberInventoryUpdate>, ()> {
+        self.poll().map(|inventory| {
+            inventory.map(|inventory| {
+                let mut activity = HashMap::with_capacity(inventory.workspaces.len());
+                let mut summaries = HashMap::new();
+                for row in &inventory.workspaces {
+                    activity.insert(row.workspace.clone(), reduce_activity(Some(row)));
+                    for member in &row.members {
+                        summaries.insert(member.session.clone(), member.clone());
+                    }
+                }
+                MemberInventoryUpdate {
+                    activity,
+                    summaries,
+                }
+            })
+        })
+    }
+
+    #[allow(clippy::result_unit_err)]
     pub fn poll_activity(
         &mut self,
     ) -> Result<Option<HashMap<WorkspaceKey, WorkspaceActivity>>, ()> {
-        self.poll().map(|inventory| {
-            inventory.map(|inventory| {
-                inventory
-                    .workspaces
-                    .iter()
-                    .map(|row| (row.workspace.clone(), reduce_activity(Some(row))))
-                    .collect()
-            })
-        })
+        self.poll_inventory()
+            .map(|update| update.map(|update| update.activity))
     }
 
     pub fn open(

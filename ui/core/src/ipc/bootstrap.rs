@@ -50,7 +50,12 @@ impl ConnectedLane {
         } = lane;
         let connection = Connection::from_parts(reader, session.clone());
         let control_lane = Arc::new(ControlLane::new(cancel, revoke_output));
-        let outbound = Arc::new(Outbound::new(writer, session.limits, control_lane.clone()));
+        let outbound = Arc::new(Outbound::new_with_wire_schema(
+            writer,
+            session.limits,
+            control_lane.clone(),
+            session.wire_schema,
+        ));
         if let Err(error) = spawn_reader(
             connection,
             control_lane.clone(),

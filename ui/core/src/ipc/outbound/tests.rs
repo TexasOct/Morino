@@ -124,6 +124,7 @@ fn writer_with_probe(
             close_on_ping: close_on_ping.then(|| fence.clone()),
         })),
         limits: Limits::default(),
+        wire_schema: morino_wire::WIRE_SCHEMA_VERSION,
         lane: fence.clone(),
         heartbeat,
         probe_wake: Arc::default(),
@@ -230,4 +231,25 @@ fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
         Err(WriteError::Closed(_))
     ));
     assert_eq!(frames.lock_or_recover().len(), 2);
+}
+
+#[test]
+fn prepare_downgrades_request_schema_for_negotiated_older_peer() {
+    let limits = protocol::Limits::default();
+    let fence = Arc::new(ControlLane::new(Box::new(NoIo), |_| Vec::new()));
+    let outbound = Outbound::new_with_wire_schema(Box::new(NoIo), limits, fence, 30);
+    let request = OperationRequest::new(
+        RequestId::new("backend", Epoch(1), 9),
+        OperationName::new(OPERATION_QUERY).expect("valid operation"),
+    )
+    .with_arguments(serde_json::json!({
+        "schema": morino_wire::WIRE_SCHEMA_VERSION,
+        "payload": "keep",
+    }));
+    let PreparedRequest(frames) = outbound.prepare(&request).expect("prepare request");
+    assert_eq!(frames.len(), 1);
+    let (_, payload) = protocol::decode_payload(&frames[0], &limits).expect("decode payload");
+    let decoded: OperationRequest = protocol::deserialize(payload).expect("deserialize request");
+    assert_eq!(decoded.arguments["schema"], serde_json::json!(30));
+    assert_eq!(decoded.arguments["payload"], serde_json::json!("keep"));
 }

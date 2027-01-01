@@ -33,7 +33,9 @@ class R2CacheTests(unittest.TestCase):
 set -eu
 case "$3" in
   s3) cp "$5" "$HOME/snapshot"; echo "${8#cachekey=}" > "$HOME/key" ;;
-  s3api) cp "$HOME/snapshot" "${!#}"; cat "$HOME/key" ;;
+  s3api)
+    if [[ ! -e "$HOME/snapshot" ]]; then echo "(NoSuchKey)" >&2; exit 1; fi
+    cp "$HOME/snapshot" "${!#}"; cat "$HOME/key" ;;
   *) exit 1 ;;
 esac
 """)
@@ -47,6 +49,8 @@ esac
                        R2_ENDPOINT="https://example.invalid", CACHE_KEY="test-12345678",
                        CACHE_PATHS=str(source.parent), GITHUB_REF="refs/heads/test")
             cmd = ["bash", str(SCRIPT_PATH.with_name("r2.sh"))]
+            subprocess.run(cmd + ["restore"], env=env, check=True)
+            self.assertFalse(output.exists())
             self.assertNotEqual(subprocess.run(cmd + ["save"], env=env).returncode, 0)
             env["GITHUB_REF"] = "refs/heads/main"
             subprocess.run(cmd + ["save"], env=env, check=True)

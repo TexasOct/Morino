@@ -23,7 +23,7 @@ import {
   View,
   type BoxShadowLayer,
 } from "nsh";
-import { Button as BaseButton, Sheet } from "nsh/base";
+import { Button as BaseButton, Popover } from "nsh/base";
 import { FileDialog } from "nsh/desktop";
 import { trSession } from "../state/i18n";
 import { dispatchSessionCommand } from "../state/store";
@@ -54,17 +54,6 @@ async function encodePickedFiles(
   );
 }
 
-const waitForSheetDismiss = () =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, 120);
-  });
-
-/**
- * Dia composer panel combining the floating agent pill, bounded shelf
- * (extensions, permissions, queue, connect banner), completion popup,
- * elevated borderless card surface, `SourceEditor`, paperclip attachment
- * trigger, selector toolbar, `ProgressRing` context meter, Stop `■` and Send.
- */
 export function ComposerPanel(props: {
   sessionKeyJson: () => string;
   composer: () => ComposerSnapshotDto | null;
@@ -72,8 +61,10 @@ export function ComposerPanel(props: {
   host?: HostContext;
 }) {
   const inputFocused = signal(false);
-  const attachSheetOpen = signal(false);
+  const attachOpen = signal(false);
+  const hasEditorText = signal(false);
   let editorHandle: SourceEditorHandle | null = null;
+  let pickerInFlight = false;
   const useMobilePicker = () => !platform.desktop;
   const seenNotices = new Set<string>();
   let lastSessionKey = "";
@@ -118,10 +109,9 @@ export function ComposerPanel(props: {
           { x: 0, y: 1, blur: 0, spread: 0, color: token("glass-specular"), inset: true },
         ];
 
-  const pickPhotos = async () => {
-    const key = props.sessionKeyJson();
-    attachSheetOpen.set(false);
-    await waitForSheetDismiss();
+  const runPickPhotos = async (key: string) => {
+    if (pickerInFlight) return;
+    pickerInFlight = true;
     try {
       const picked = await Picker.pickImages({
         multiple: true,
@@ -143,15 +133,16 @@ export function ComposerPanel(props: {
           props.host,
         );
       }
-    } catch {
-      // Picker cancelled or unavailable.
+    } catch (err) {
+      console.warn("[composer] pickImages failed:", err);
+    } finally {
+      pickerInFlight = false;
     }
   };
 
-  const pickFiles = async () => {
-    const key = props.sessionKeyJson();
-    attachSheetOpen.set(false);
-    await waitForSheetDismiss();
+  const runPickFiles = async (key: string) => {
+    if (pickerInFlight) return;
+    pickerInFlight = true;
     try {
       const picked = await Picker.pickFiles({
         multiple: true,
@@ -179,18 +170,28 @@ export function ComposerPanel(props: {
           props.host,
         );
       }
-    } catch {
-      // Picker cancelled or unavailable.
+    } catch (err) {
+      console.warn("[composer] pickFiles failed:", err);
+    } finally {
+      pickerInFlight = false;
     }
+  };
+
+  const pickPhotos = () => {
+    const key = props.sessionKeyJson();
+    attachOpen.set(false);
+    void runPickPhotos(key);
+  };
+
+  const pickFiles = () => {
+    const key = props.sessionKeyJson();
+    attachOpen.set(false);
+    void runPickFiles(key);
   };
 
   const pickAttachments = () => {
     if (props.composer()?.attachDisabled) return;
     const key = props.sessionKeyJson();
-    if (useMobilePicker()) {
-      attachSheetOpen.set(true);
-      return;
-    }
     void FileDialog.openFiles({
       buttonLabel: trSession("composer-attachment-add", undefined, props.host),
     })
@@ -208,6 +209,15 @@ export function ComposerPanel(props: {
   const showStop = () => Boolean(props.composer()?.stopVisible);
 
   const showSend = () => Boolean(props.composer());
+
+  const hasReadyAttachments = () =>
+    Boolean(
+      props.composer()?.attachments.some(
+        (att) => !att.loading && !att.failedMessage,
+      ),
+    );
+  const hasContent = () => hasEditorText() || hasReadyAttachments();
+  const sendEmpty = () => !hasContent() && !props.composer()?.sendPending;
 
   const hasShelf = () => {
     const c = props.composer();
@@ -299,6 +309,7 @@ export function ComposerPanel(props: {
               sessionKeyJson={props.sessionKeyJson}
               composer={() => props.composer()!}
               onFocusChange={(f) => inputFocused.set(f)}
+              onHasTextChange={(has) => hasEditorText.set(has)}
               editorRef={(h) => {
                 editorHandle = h;
               }}
@@ -311,28 +322,141 @@ export function ComposerPanel(props: {
               isTouchCompact() ? "px-[10px] pt-0 pb-[7px]" : "px-[10px] pt-0 pb-[8px]"
             }`}
           >
-            <BaseButton
-              testID="session-composer-attach"
-              accessibilityLabel={trSession("composer-attachment-add", undefined, props.host)}
-              disabled={props.composer()!.attachDisabled}
-              onPress={pickAttachments}
-              class={`flex-none items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
-                isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
-              }`}
+            <If
+              when={useMobilePicker()}
+              else={
+                <BaseButton
+                  testID="session-composer-attach"
+                  accessibilityLabel={trSession("composer-attachment-add", undefined, props.host)}
+                  disabled={props.composer()!.attachDisabled}
+                  onPress={pickAttachments}
+                  class={`flex-none items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+                    isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
+                  }`}
+                >
+                  <View
+                    class={`items-center justify-center ${GLASS_CLASS.pill} ${
+                      isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
+                    }`}
+                    style={{ boxShadow: glassShadow() }}
+                  >
+                    <Icon
+                      name="paperclip"
+                      size={isTouchCompact() ? 17 : 15}
+                      tintColor={token("icon")}
+                    />
+                  </View>
+                </BaseButton>
+              }
             >
-              <View
-                class={`items-center justify-center ${GLASS_CLASS.pill} ${
-                  isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
-                }`}
-                style={{ boxShadow: glassShadow() }}
-              >
-                <Icon
-                  name="paperclip"
-                  size={isTouchCompact() ? 17 : 15}
-                  tintColor={token("icon")}
-                />
+              <View class="flex-none">
+                <Popover
+                  open={attachOpen()}
+                  onOpenChange={(e) => {
+                    if (e.open && (props.composer()?.attachDisabled || pickerInFlight)) {
+                      attachOpen.set(false);
+                      return;
+                    }
+                    attachOpen.set(e.open);
+                  }}
+                  placement="top"
+                  align="start"
+                  offset={8}
+                  closeOnPressOutside
+                  closeOnEscape
+                  popupClass="w-[264px] rounded-[18px] p-[6px] overflow-hidden transition-[opacity,transform] duration-[100ms] ease-out motion-reduce:transition-none"
+                  popupStartingClass="opacity-0 translate-y-[4px] scale-[0.97]"
+                  popupStyle={glassOverlayStyle("popover")}
+                  trigger={
+                    <BaseButton
+                      testID="session-composer-attach"
+                      accessibilityLabel={trSession("composer-attachment-add", undefined, props.host)}
+                      disabled={props.composer()!.attachDisabled}
+                      class={`flex-none items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+                        isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
+                      }`}
+                    >
+                      <View
+                        class={`items-center justify-center ${GLASS_CLASS.pill} ${
+                          isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
+                        }`}
+                        style={{ boxShadow: glassShadow() }}
+                      >
+                        <Icon
+                          name="paperclip"
+                          size={isTouchCompact() ? 17 : 15}
+                          tintColor={token("icon")}
+                        />
+                      </View>
+                    </BaseButton>
+                  }
+                >
+                  <View testID="session-attach-sheet" class="w-full flex-col gap-[2px]">
+                    <BaseButton
+                      testID="session-attach-photos"
+                      accessibilityLabel={trSession("composer-attachment-photos", undefined, props.host)}
+                      onPress={pickPhotos}
+                      class={`w-full min-h-[54px] flex-row items-center gap-3 rounded-[12px] px-2.5 py-2 hover:bg-foreground/[0.06] active:bg-foreground/[0.1] ${MOTION_CLASS.row}`}
+                      style={{ borderCurve: "continuous" }}
+                    >
+                      <View
+                        class="w-[34px] h-[34px] flex-none items-center justify-center rounded-[9px] bg-primary/14"
+                        style={{ borderCurve: "continuous" }}
+                      >
+                        <Icon name="image" size={18} tintColor={token("primary")} />
+                      </View>
+                      <View class="flex-1 min-w-0 flex-col items-start gap-0.5">
+                        <Text
+                          class={`${TYPE.mobileUi} font-medium text-foreground`}
+                          style={scaleUiRole("mobileUi", { numberOfLines: 1 })}
+                        >
+                          {trSession("composer-attachment-photos", undefined, props.host)}
+                        </Text>
+                        <Text
+                          class={`${TYPE.mobileMeta} text-muted-foreground`}
+                          style={scaleUiRole("mobileMeta", { numberOfLines: 1 })}
+                        >
+                          {trSession("composer-attachment-photos-hint", undefined, props.host)}
+                        </Text>
+                      </View>
+                      <Icon name="chevron-right" size={14} tintColor={token("muted-foreground")} />
+                    </BaseButton>
+
+                    <View class="mx-2.5 h-px bg-border/35" />
+
+                    <BaseButton
+                      testID="session-attach-files"
+                      accessibilityLabel={trSession("composer-attachment-files", undefined, props.host)}
+                      onPress={pickFiles}
+                      class={`w-full min-h-[54px] flex-row items-center gap-3 rounded-[12px] px-2.5 py-2 hover:bg-foreground/[0.06] active:bg-foreground/[0.1] ${MOTION_CLASS.row}`}
+                      style={{ borderCurve: "continuous" }}
+                    >
+                      <View
+                        class="w-[34px] h-[34px] flex-none items-center justify-center rounded-[9px] bg-foreground/[0.08]"
+                        style={{ borderCurve: "continuous" }}
+                      >
+                        <Icon name="file-text" size={18} tintColor={token("icon-active")} />
+                      </View>
+                      <View class="flex-1 min-w-0 flex-col items-start gap-0.5">
+                        <Text
+                          class={`${TYPE.mobileUi} font-medium text-foreground`}
+                          style={scaleUiRole("mobileUi", { numberOfLines: 1 })}
+                        >
+                          {trSession("composer-attachment-files", undefined, props.host)}
+                        </Text>
+                        <Text
+                          class={`${TYPE.mobileMeta} text-muted-foreground`}
+                          style={scaleUiRole("mobileMeta", { numberOfLines: 1 })}
+                        >
+                          {trSession("composer-attachment-files-hint", undefined, props.host)}
+                        </Text>
+                      </View>
+                      <Icon name="chevron-right" size={14} tintColor={token("muted-foreground")} />
+                    </BaseButton>
+                  </View>
+                </Popover>
               </View>
-            </BaseButton>
+            </If>
 
             <SelectorControls
               sessionKeyJson={props.sessionKeyJson}
@@ -395,7 +519,7 @@ export function ComposerPanel(props: {
                     undefined,
                     props.host,
                   )}
-                  disabled={props.composer()!.sendDisabled || props.composer()!.sendPending}
+                  disabled={props.composer()!.sendDisabled || props.composer()!.sendPending || sendEmpty()}
                   onPress={() => {
                     if (!editorHandle?.sendNow()) {
                       dispatchSessionCommand(
@@ -404,15 +528,22 @@ export function ComposerPanel(props: {
                       );
                     }
                   }}
-                  class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+                  class={`items-center justify-center rounded-full ${MOTION_CLASS.iconButton} disabled:active:scale-100 ${
                     isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
                   }`}
                 >
                   <View
-                    class={`items-center justify-center rounded-full bg-primary ${
+                    testID="session-composer-send-surface"
+                    class={`items-center justify-center rounded-full transition-[background-color,opacity] duration-[130ms] ease-out motion-reduce:transition-none ${
                       isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
+                    } ${
+                      sendEmpty()
+                        ? "border-[0.5px] border-glass-edge bg-glass-fill opacity-55"
+                        : "bg-primary opacity-100"
                     }`}
-                    style={{ boxShadow: glassLiftedShadow() }}
+                    style={{
+                      boxShadow: sendEmpty() ? glassShadow() : glassLiftedShadow(),
+                    }}
                   >
                     <If
                       when={props.composer()!.sendPending}
@@ -420,7 +551,7 @@ export function ComposerPanel(props: {
                         <Icon
                           name="arrow-up"
                           size={isTouchCompact() ? 18 : 16}
-                          tintColor={token("primary-foreground")}
+                          tintColor={token(sendEmpty() ? "icon" : "primary-foreground")}
                         />
                       }
                     >
@@ -435,94 +566,6 @@ export function ComposerPanel(props: {
             </View>
           </View>
         </View>
-
-        <If when={useMobilePicker()}>
-          <Sheet
-            open={attachSheetOpen()}
-            side="bottom"
-            closeOnEscape
-            closeOnBackdropPress
-            closeOnSwipe
-            grabber
-            grabberClass="w-full pt-2 pb-1 items-center justify-center"
-            grabberContent={<View class="w-[36px] h-[4px] rounded-full bg-border" />}
-            backdropClass="bg-black/40"
-            popupClass="flex-col w-full rounded-t-[24px] rounded-b-none overflow-hidden"
-            popupStyle={glassOverlayStyle("sheet")}
-            accessibilityLabel={trSession("composer-attachment-sheet-title", undefined, props.host)}
-            onOpenChange={(e) => attachSheetOpen.set(e.open)}
-          >
-            <View
-              testID="session-attach-sheet"
-              class="flex-col w-full"
-              style={{ paddingBottom: Math.max(16, safeArea().bottom) }}
-            >
-              <View class="flex-row items-center justify-between px-[16px] py-[8px] gap-2">
-                <Text
-                  class={`${TYPE.mobileBarTitle} font-semibold text-foreground truncate`}
-                  style={scaleUiRole("mobileBarTitle", { numberOfLines: 1 })}
-                >
-                  {trSession("composer-attachment-sheet-title", undefined, props.host)}
-                </Text>
-                <BaseButton
-                  testID="session-attach-sheet-close"
-                  accessibilityLabel={trSession("composer-attachment-close-preview", undefined, props.host)}
-                  onPress={() => attachSheetOpen.set(false)}
-                  class={`w-[36px] h-[36px] flex-none items-center justify-center ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`}
-                  style={{ boxShadow: glassShadow() }}
-                >
-                  <Icon name="close" size={16} tintColor={token("icon")} />
-                </BaseButton>
-              </View>
-
-              <View class="w-full h-px bg-border/45" />
-
-              <View class="flex-col px-[16px] pt-[12px] gap-[10px]">
-                <BaseButton
-                  testID="session-attach-photos"
-                  accessibilityLabel={trSession("composer-attachment-photos", undefined, props.host)}
-                  onPress={() => void pickPhotos()}
-                  class={`w-full min-h-[58px] flex-row items-center gap-3 rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 px-3.5 py-3 hover:bg-card active:bg-foreground/6 ${MOTION_CLASS.row}`}
-                  style={{ boxShadow: glassShadow() }}
-                >
-                  <View class="w-[38px] h-[38px] flex-none items-center justify-center rounded-[10px] bg-primary/12">
-                    <Icon name="layers" size={18} tintColor={token("icon-active")} />
-                  </View>
-                  <View class="flex-1 min-w-0 flex-col items-start gap-0.5">
-                    <Text class={`${TYPE.mobileUi} font-medium text-foreground`} style={scaleUiRole("mobileUi", { numberOfLines: 1 })}>
-                      {trSession("composer-attachment-photos", undefined, props.host)}
-                    </Text>
-                    <Text class={`${TYPE.mobileMeta} text-muted-foreground`} style={scaleUiRole("mobileMeta", { numberOfLines: 1 })}>
-                      {trSession("composer-attachment-photos-hint", undefined, props.host)}
-                    </Text>
-                  </View>
-                  <Icon name="chevron-right" size={16} tintColor={token("icon")} />
-                </BaseButton>
-
-                <BaseButton
-                  testID="session-attach-files"
-                  accessibilityLabel={trSession("composer-attachment-files", undefined, props.host)}
-                  onPress={() => void pickFiles()}
-                  class={`w-full min-h-[58px] flex-row items-center gap-3 rounded-[16px] border-[0.5px] border-glass-edge bg-card/90 px-3.5 py-3 hover:bg-card active:bg-foreground/6 ${MOTION_CLASS.row}`}
-                  style={{ boxShadow: glassShadow() }}
-                >
-                  <View class="w-[38px] h-[38px] flex-none items-center justify-center rounded-[10px] bg-foreground/7">
-                    <Icon name="file-text" size={18} tintColor={token("icon-active")} />
-                  </View>
-                  <View class="flex-1 min-w-0 flex-col items-start gap-0.5">
-                    <Text class={`${TYPE.mobileUi} font-medium text-foreground`} style={scaleUiRole("mobileUi", { numberOfLines: 1 })}>
-                      {trSession("composer-attachment-files", undefined, props.host)}
-                    </Text>
-                    <Text class={`${TYPE.mobileMeta} text-muted-foreground`} style={scaleUiRole("mobileMeta", { numberOfLines: 1 })}>
-                      {trSession("composer-attachment-files-hint", undefined, props.host)}
-                    </Text>
-                  </View>
-                  <Icon name="chevron-right" size={16} tintColor={token("icon")} />
-                </BaseButton>
-              </View>
-            </View>
-          </Sheet>
-        </If>
       </View>
     </If>
   );

@@ -14,7 +14,27 @@ pub(crate) fn run() {
         crate::__nsh_native_module(),
     ]);
     nsh_platform_ios::set_components(crate::__nsh_native_components_ios);
+    prewarm_picker_frameworks();
     nsh_ios_app::run_rust(app_root());
+}
+
+/// Loads `PhotosUI` and `UniformTypeIdentifiers` off the main thread at
+/// startup so the first photo/file picker open skips synchronous `dlopen`.
+fn prewarm_picker_frameworks() {
+    let _ = std::thread::Builder::new()
+        .name("ios-picker-prewarm".into())
+        .spawn(|| {
+            for path in [
+                c"/System/Library/Frameworks/PhotosUI.framework/PhotosUI",
+                c"/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers",
+            ] {
+                // SAFETY: system frameworks in dyld shared cache; handles stay loaded for process life,
+                // matching `nsh_platform_ios::picker`.
+                unsafe {
+                    let _ = libc::dlopen(path.as_ptr(), libc::RTLD_LAZY);
+                }
+            }
+        });
 }
 
 pub(crate) fn register_components(_components: &nsh_platform_ios::Components) {}

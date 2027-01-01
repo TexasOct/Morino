@@ -243,10 +243,18 @@ test("SubagentPane shares TranscriptView, falls back to evidence, and strictly g
     }
   }
 
+  // Empty steer composer disables and dims send until text is entered, then resets after send.
+  await app.waitUntil(() => app.accessibility("id:subagent-steer-send")?.disabled === true);
+  await app.waitUntil(() => (app.viewStyle("id:subagent-steer-send-surface")?.opacity ?? 1) < 0.7);
+
   // Sending dispatches steerSubagent and clears input.
   await app.type("id:subagent-steer-input", "Focus on refresh tokens");
+  await app.waitUntil(() => app.accessibility("id:subagent-steer-send")?.disabled !== true);
+  await app.waitUntil(() => (app.viewStyle("id:subagent-steer-send-surface")?.opacity ?? 0) > 0.99);
   await app.press("id:subagent-steer-send");
   await app.waitFor("text:steer:Focus on refresh tokens");
+  await app.waitUntil(() => app.accessibility("id:subagent-steer-send")?.disabled === true);
+  await app.waitUntil(() => (app.viewStyle("id:subagent-steer-send-surface")?.opacity ?? 1) < 0.7);
 
   // Byte limit blocks sending oversized messages.
   await app.press("id:subagent-mode-steerable-small-limit");
@@ -421,6 +429,34 @@ test("TSX composer renders queue, permission, extension, selectors, completion, 
   await app.waitFor("id:session-picker-search-model");
   await app.press("id:session-picker-opt-model-m6");
   await app.waitFor("text:cmd:composerSelectSetting:m6");
+
+  // Empty-content gating on Send: disabled + dimmed without text or attachments, whitespace stays disabled.
+  await app.clear("id:session-composer-input");
+  await app.press("id:fixture-toggle-attachments");
+  await app.waitUntil(() => app.accessibility("id:session-composer-send")?.disabled === true);
+  await app.waitUntil(() => (app.viewStyle("id:session-composer-send-surface")?.opacity ?? 1) < 0.7);
+
+  await app.type("id:session-composer-input", "   ");
+  await app.wait(160);
+  if (app.accessibility("id:session-composer-send")?.disabled !== true) {
+    throw new Error("expected send button to stay disabled for whitespace-only draft");
+  }
+  if ((app.viewStyle("id:session-composer-send-surface")?.opacity ?? 1) >= 0.7) {
+    throw new Error("expected send button surface to stay dimmed for whitespace-only draft");
+  }
+
+  await app.clear("id:session-composer-input");
+  await app.type("id:session-composer-input", "ready");
+  await app.waitUntil(() => app.accessibility("id:session-composer-send")?.disabled !== true);
+  await app.waitUntil(() => (app.viewStyle("id:session-composer-send-surface")?.opacity ?? 0) > 0.99);
+
+  await app.clear("id:session-composer-input");
+  await app.waitUntil(() => app.accessibility("id:session-composer-send")?.disabled === true);
+  await app.waitUntil(() => (app.viewStyle("id:session-composer-send-surface")?.opacity ?? 1) < 0.7);
+
+  await app.press("id:fixture-toggle-attachments");
+  await app.waitUntil(() => app.accessibility("id:session-composer-send")?.disabled !== true);
+  await app.waitUntil(() => (app.viewStyle("id:session-composer-send-surface")?.opacity ?? 0) > 0.99);
 });
 
 test("TSX mobile composer consolidates selectors into one bottom sheet", async () => {
@@ -455,6 +491,11 @@ test("TSX mobile composer attach button opens photo/file sheet and batch imports
     platform: "ios",
   });
   app.onPick((pick) => {
+    if (app.count("id:session-attach-sheet") !== 0) {
+      throw new Error(
+        `expected session-attach-sheet to unmount before ${pick.kind} picker opens`,
+      );
+    }
     if (!pick.multiple) {
       throw new Error(`expected multiple=true for ${pick.kind}`);
     }

@@ -269,6 +269,7 @@ const composer: ComposerSnapshotDto = {
 };
 
 const host = mock.createHost();
+const attachmentsEnabled = signal(true);
 
 function ComposerFixture() {
   return (
@@ -281,6 +282,13 @@ function ComposerFixture() {
           <Text testID="command-count-text">{String(commandCount())}</Text>
         </View>
         <View class="flex-row items-center gap-1 flex-none">
+          <BaseButton
+            testID="fixture-toggle-attachments"
+            onPress={() => attachmentsEnabled.update((v) => !v)}
+            class="px-2 py-1 rounded-[6px] bg-foreground/8 hover:bg-foreground/14"
+          >
+            <Text class="text-[11px] text-foreground">Att</Text>
+          </BaseButton>
           <BaseButton
             testID="fixture-locale-en"
             onPress={() => mock.setLocale("en-US")}
@@ -300,7 +308,10 @@ function ComposerFixture() {
       <View class="flex-1 min-h-0 flex-col justify-end">
         <ComposerPanel
           sessionKeyJson={() => TEST_SESSION_KEY}
-          composer={() => composer}
+          composer={() => ({
+            ...composer,
+            attachments: attachmentsEnabled() ? composer.attachments : [],
+          })}
           agentMarkKey={() => "pi"}
           host={host}
         />

@@ -144,7 +144,7 @@ function DesktopSettingPicker(props: {
     <View class="flex-col w-full">
       <If when={props.control().choices.length >= SEARCH_THRESHOLD}>
         <View class="flex-col">
-          <View class="h-[32px] w-full flex-row items-center gap-2 rounded-[9px] bg-foreground/6 focus-within:bg-foreground/9 px-2.5 transition-colors duration-[110ms] ease-out motion-reduce:transition-none">
+          <View class="h-[32px] w-full flex-row items-center gap-2 rounded-[9px] bg-glass-fill focus-within:bg-glass-fill-hover px-2.5 transition-colors duration-[110ms] ease-out motion-reduce:transition-none">
             <Icon name="search" size={13} tintColor={token("muted-foreground")} />
             <Input
               testID={`session-picker-search-${props.slot}`}
@@ -207,7 +207,7 @@ function DesktopSettingPicker(props: {
                     class={`w-full flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] ${MOTION_CLASS.row} ${
                       choice().selected
                         ? "bg-selected-row"
-                        : "hover:bg-foreground/6 active:bg-foreground/9"
+                        : "hover:bg-glass-fill active:bg-glass-fill-hover"
                     }`}
                   >
                     <If when={Boolean(props.showAgentIcon)}>
@@ -679,7 +679,7 @@ function MobileUnifiedSelector(props: {
                             </If>
                           </View>
                           <If when={choice().selected}>
-                            <Icon name="check" size={16} tintColor={token("icon-active")} />
+                            <Icon name="check" size={16} tintColor={token("primary")} />
                           </If>
                         </BaseButton>
                       )}

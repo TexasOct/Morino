@@ -1,5 +1,6 @@
 import {
   glassLiftedShadow,
+  glassShadow,
   Icon,
   isTouchCompact,
   MOTION_CLASS,
@@ -98,6 +99,7 @@ export function SubagentSteerComposer(props: {
     !props.steer().sending &&
     text().trim().length > 0 &&
     !overLimit();
+  const sendDisabledVisual = () => !canSubmit() && !props.steer().sending;
 
   const bottomInset = () => {
     if (!isTouchCompact()) return 8.25;
@@ -309,15 +311,22 @@ export function SubagentSteerComposer(props: {
                 accessibilityLabel={trSession("subagents-steer-send", undefined, props.host)}
                 disabled={!canSubmit()}
                 onPress={send}
-                class={`flex-none items-center justify-center rounded-full ${MOTION_CLASS.iconButton} ${
+                class={`flex-none items-center justify-center rounded-full ${MOTION_CLASS.iconButton} disabled:active:scale-100 ${
                   isTouchCompact() ? "w-[44px] h-[44px]" : "w-[30px] h-[30px]"
                 }`}
               >
                 <View
-                  class={`items-center justify-center rounded-full bg-primary ${
+                  testID="subagent-steer-send-surface"
+                  class={`items-center justify-center rounded-full transition-[background-color,opacity] duration-[130ms] ease-out motion-reduce:transition-none ${
                     isTouchCompact() ? "w-[36px] h-[36px]" : "w-[30px] h-[30px]"
+                  } ${
+                    sendDisabledVisual()
+                      ? "border-[0.5px] border-glass-edge bg-glass-fill opacity-55"
+                      : "bg-primary opacity-100"
                   }`}
-                  style={{ boxShadow: glassLiftedShadow() }}
+                  style={{
+                    boxShadow: sendDisabledVisual() ? glassShadow() : glassLiftedShadow(),
+                  }}
                 >
                   <If
                     when={props.steer().sending}
@@ -325,7 +334,7 @@ export function SubagentSteerComposer(props: {
                       <Icon
                         name="arrow-up"
                         size={isTouchCompact() ? 18 : 16}
-                        tintColor={token("primary-foreground")}
+                        tintColor={token(sendDisabledVisual() ? "icon" : "primary-foreground")}
                       />
                     }
                   >

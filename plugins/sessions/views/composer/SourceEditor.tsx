@@ -106,6 +106,7 @@ export function SourceEditor(props: {
   sessionKeyJson: () => string;
   composer: () => ComposerSnapshotDto;
   onFocusChange?: (focused: boolean) => void;
+  onHasTextChange?: (hasText: boolean) => void;
   editorRef?: (handle: SourceEditorHandle | null) => void;
   host?: HostContext;
 }) {
@@ -130,6 +131,14 @@ export function SourceEditor(props: {
   let caret: RawSelection = { anchor: 0, head: 0 };
   let lastEmitted: EmittedState | null = null;
   let lastRejectedId: number | null = null;
+  let lastReportedHasText: boolean | null = null;
+
+  const reportHasText = (value: string) => {
+    const next = value.trim().length > 0;
+    if (next === lastReportedHasText) return;
+    lastReportedHasText = next;
+    props.onHasTextChange?.(next);
+  };
 
   const emitChanged = (nextText: string, marked: boolean, force = false) => {
     if (adoptedId === null) return;
@@ -246,7 +255,18 @@ export function SourceEditor(props: {
     if (composing()) return;
     const parsed = parseJson(raw) as RawProposal | null;
     const req = parsed?.request;
-    if (!parsed || !req || typeof req.request_id !== "number") return;
+    if (!parsed || !req || typeof req.request_id !== "number") {
+      if (sessionChanged) {
+        currentText = "";
+        queueMicrotask(() => {
+          if (adoptedSessionKey === key && adoptedId === null) {
+            if (text() !== "") text.set("");
+            reportHasText("");
+          }
+        });
+      }
+      return;
+    }
     if (adoptedId === req.request_id) return;
 
     // Predecessor race check: only reject genuine intervening edits against the
@@ -326,6 +346,7 @@ export function SourceEditor(props: {
       if (nextText !== text()) {
         text.set(nextText);
       }
+      reportHasText(nextText);
       if (nextEditable !== editable()) {
         editable.set(nextEditable);
       }
@@ -578,6 +599,7 @@ export function SourceEditor(props: {
           caret = { anchor: nextPos, head: nextPos };
           currentText = e.value;
           text.set(e.value);
+          reportHasText(e.value);
           emitChanged(e.value, composing());
         }}
         onSelectionChange={(e: { start: number; end: number }) => {

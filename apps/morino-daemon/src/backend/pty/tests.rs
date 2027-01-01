@@ -521,7 +521,7 @@ async fn supervised_pty_preserves_replay_prelude_and_program_status_across_hando
             &workspace,
             &service_v1,
             id_v1,
-            b"printf '\\033]2;MorinoTitle\\007\\033]7501;state=working:id=t1:app=pi\\007READY\\n'\n"
+            b"printf '\\033]2;MorinoTitle\\007\\033]7501;state=working:id=t1:app=pi\\007READY\\n'; sleep 30\n"
                 .to_vec(),
         )
         .unwrap();

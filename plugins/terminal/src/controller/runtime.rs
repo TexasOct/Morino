@@ -31,12 +31,13 @@ use tokio::sync::mpsc::{self, Sender, error::TrySendError};
 use super::{TerminalScope, operation::Completion, wait};
 use crate::{
     images::Store,
-    palette::default_color,
+    palette::{default_color, is_dark_rgb},
     perf::Counter,
     pty::{ProgramStatus, Pty, PtyOpener},
     runtime::{TerminalFactory, TerminalRuntime, TerminalSize, TerminalStartError},
 };
 
+mod color_scheme;
 mod control;
 mod observe;
 
@@ -55,6 +56,13 @@ const TURN: Duration = Duration::from_millis(20);
 /// An exited process still accepts an explicit close receipt, so poll slowly.
 const EXITED_TURN: Duration = Duration::from_millis(200);
 
+pub(super) fn terminal_config() -> Config {
+    Config {
+        kitty_keyboard: true,
+        ..Config::default()
+    }
+}
+
 struct State {
     images: Arc<Store>,
     termini: Option<Arc<crate::termini::Stream>>,
@@ -64,6 +72,8 @@ struct State {
     closing: AtomicBool,
     exited: AtomicBool,
     focus_owned: AtomicBool,
+    color_scheme_reporting: AtomicBool,
+    last_queried_dark: Mutex<Option<bool>>,
     title: Mutex<String>,
     agent: Mutex<Option<Arc<TerminalAgentSnapshot>>>,
     program_status: Mutex<Option<ProgramStatus>>,
@@ -145,6 +155,9 @@ pub(super) struct TerminalEvents {
 impl EventListener for TerminalEvents {
     fn send_event(&self, event: Event) {
         let reply = match event {
+            // `alacritty_terminal` reports DEC Mode 2031 as unrecognized (`0`);
+            // `color_scheme::ColorSchemeScanner` emits the authoritative reply.
+            Event::PtyWrite(text) if text == "\x1b[?2031;0$y" => None,
             Event::PtyWrite(text) => Some(text),
             Event::Title(title) => {
                 *self.state.title.lock_or_recover() = bounded(title);
@@ -154,10 +167,17 @@ impl EventListener for TerminalEvents {
                 self.state.title.lock_or_recover().clear();
                 None
             }
-            Event::ColorRequest(index, format) => Some(format(default_color(
-                index,
-                *self.state.colors.lock_or_recover(),
-            ))),
+            Event::ColorRequest(index, format) => {
+                let defaults = *self.state.colors.lock_or_recover();
+                if self.state.focus_owned.load(Ordering::Acquire)
+                    && (index == alacritty_terminal::vte::ansi::NamedColor::Foreground as usize
+                        || index == alacritty_terminal::vte::ansi::NamedColor::Background as usize)
+                {
+                    *self.state.last_queried_dark.lock_or_recover() =
+                        Some(is_dark_rgb(defaults[1]));
+                }
+                Some(format(default_color(index, defaults)))
+            }
             // OSC 52 write: a program asks the system clipboard to take text.
             // Only the bounded payload crosses the thread boundary; the UI side
             // writes the pasteboard and never blocks this parser.
@@ -207,6 +227,7 @@ pub(super) struct Runtime {
     clear: Sender<Completion>,
     term: Arc<Mutex<Term<TerminalEvents>>>,
     state: Arc<State>,
+    replies: ReplySink,
     input: InputSender,
     worker: Mutex<Option<JoinHandle<()>>>,
     control: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -241,6 +262,7 @@ impl Runtime {
             TerminalSize::default(),
             Arc::new(Store::default()),
             None,
+            None,
         )
     }
 
@@ -251,6 +273,7 @@ impl Runtime {
         size: TerminalSize,
         images: Arc<Store>,
         termini: Option<Arc<crate::termini::Stream>>,
+        initial_colors: Option<[Rgb; 2]>,
     ) -> Result<Arc<Self>, TerminalStartError> {
         let (queue, receive) = mpsc::channel(INPUT_QUEUE);
         let (clear, clear_receive) = mpsc::channel(INPUT_QUEUE);
@@ -270,6 +293,8 @@ impl Runtime {
             closing: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             focus_owned: AtomicBool::new(initial_focus_owned),
+            color_scheme_reporting: AtomicBool::new(false),
+            last_queried_dark: Mutex::new(None),
             title: Mutex::new(String::new()),
             agent: Mutex::new(None),
             program_status: Mutex::new(None),
@@ -277,7 +302,7 @@ impl Runtime {
             error: Mutex::new(None),
             exit_code: Mutex::new(None),
             size: Mutex::new(size),
-            colors: Mutex::new([
+            colors: Mutex::new(initial_colors.unwrap_or([
                 Rgb {
                     r: 220,
                     g: 220,
@@ -288,7 +313,7 @@ impl Runtime {
                     g: 20,
                     b: 20,
                 },
-            ]),
+            ])),
             close_receipt: Mutex::new(None),
             control_error: Mutex::new(None),
             replies_drained: AtomicBool::new(false),
@@ -300,7 +325,7 @@ impl Runtime {
             state: state.clone(),
             replies: ReplySink(replies.clone()),
         };
-        let term = Arc::new(Mutex::new(Term::new(Config::default(), &size, events())));
+        let term = Arc::new(Mutex::new(Term::new(terminal_config(), &size, events())));
         let detached = Arc::new(AtomicBool::new(false));
         let worker_state = state.clone();
         let worker_term = term.clone();
@@ -383,6 +408,7 @@ impl Runtime {
             clear,
             term,
             state,
+            replies: ReplySink(replies),
             input,
             worker: Mutex::new(Some(worker)),
             control: Mutex::new(control_worker_handle),
@@ -518,7 +544,30 @@ impl TerminalRuntime for Runtime {
     }
 
     fn set_default_colors(&self, foreground: Rgb, background: Rgb) {
-        *self.state.colors.lock_or_recover() = [foreground, background];
+        let prev = {
+            let mut colors = self.state.colors.lock_or_recover();
+            let prev = *colors;
+            *colors = [foreground, background];
+            prev
+        };
+        if prev != [foreground, background] {
+            self.state.dirty.store(true, Ordering::Release);
+            let prev_dark = is_dark_rgb(prev[1]);
+            let next_dark = is_dark_rgb(background);
+            if prev_dark != next_dark
+                && self.state.color_scheme_reporting.load(Ordering::Acquire)
+                && self.state.focus_owned.load(Ordering::Acquire)
+            {
+                match self
+                    .replies
+                    .send(color_scheme::scheme_report(next_dark).into())
+                {
+                    Ok(()) => *self.state.last_queried_dark.lock_or_recover() = Some(next_dark),
+                    Err(error) => *self.state.error.lock_or_recover() = Some(error),
+                }
+            }
+            self.wake_observation();
+        }
     }
 
     fn default_color(index: usize, defaults: [Rgb; 2]) -> Rgb {
@@ -658,6 +707,7 @@ pub(super) struct ScopedFactory {
     scope: TerminalScope,
     attached: Option<u64>,
     initial_size: TerminalSize,
+    initial_colors: Option<[Rgb; 2]>,
     images: Option<Arc<Store>>,
     termini: Option<Arc<crate::termini::Stream>>,
 }
@@ -669,6 +719,7 @@ impl ScopedFactory {
             scope,
             attached: None,
             initial_size: TerminalSize::default(),
+            initial_colors: None,
             images: None,
             termini: None,
         }
@@ -680,6 +731,7 @@ impl ScopedFactory {
             scope,
             attached: Some(terminal),
             initial_size: TerminalSize::default(),
+            initial_colors: None,
             images: None,
             termini: None,
         }
@@ -689,6 +741,11 @@ impl ScopedFactory {
         if size.rows >= 2 && size.columns >= 2 {
             self.initial_size = size;
         }
+        self
+    }
+
+    pub(super) fn with_initial_colors(mut self, colors: Option<[Rgb; 2]>) -> Self {
+        self.initial_colors = colors;
         self
     }
 
@@ -733,6 +790,7 @@ impl TerminalFactory for ScopedFactory {
             size,
             self.images.unwrap_or_else(|| Arc::new(Store::default())),
             self.termini,
+            self.initial_colors,
         )
     }
 }

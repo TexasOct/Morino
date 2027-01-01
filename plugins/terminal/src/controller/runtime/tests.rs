@@ -17,6 +17,8 @@ fn events() -> TerminalEvents {
             closing: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             focus_owned: AtomicBool::new(true),
+            color_scheme_reporting: AtomicBool::new(false),
+            last_queried_dark: Mutex::new(None),
             title: Mutex::new(String::new()),
             agent: Mutex::new(None),
             program_status: Mutex::new(None),
@@ -200,4 +202,506 @@ fn an_oversized_clipboard_text_is_truncated_at_a_character_boundary() {
     let bounded = bounded_clipboard(text);
     assert!(bounded.len() <= MAX_CLIPBOARD);
     assert!(bounded.chars().all(|c| c == '字'));
+}
+
+#[test]
+fn light_default_color_requests_answer_light_theme_and_light_ansi_palette() {
+    let events = events();
+    *events.state.colors.lock_or_recover() = [
+        Rgb {
+            r: 0x1b,
+            g: 0x1d,
+            b: 0x23,
+        },
+        Rgb {
+            r: 0xf4,
+            g: 0xf7,
+            b: 0xfb,
+        },
+    ];
+    let replies = events.replies.clone();
+    let term = Mutex::new(Term::new(
+        Config::default(),
+        &TerminalSize::default(),
+        events,
+    ));
+    let mut processor: Processor = Processor::new();
+    processor.advance(
+        &mut *term.lock().unwrap(),
+        b"\x1b]10;?\x07\x1b]11;?\x07\x1b]4;1;?\x07",
+    );
+    assert_eq!(
+        replies.0.lock().unwrap().as_slice(),
+        b"\x1b]10;rgb:1b1b/1d1d/2323\x07\x1b]11;rgb:f4f4/f7f7/fbfb\x07\x1b]4;1;rgb:c9c9/3535/3535\x07"
+    );
+}
+
+#[test]
+fn color_scheme_queries_and_mode_2031_emit_live_notifications_on_theme_flip() {
+    use std::collections::VecDeque;
+
+    use crate::pty::{PtyRead, PtyStatus};
+
+    #[derive(Default)]
+    struct ColorPtyState {
+        output: Mutex<VecDeque<PtyRead>>,
+        wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        written: Mutex<Vec<u8>>,
+    }
+    struct ColorPty(Arc<ColorPtyState>);
+    impl Pty for ColorPty {
+        fn id(&self) -> u64 {
+            42
+        }
+        fn mapped_cursor(&self) -> u64 {
+            0
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            unreachable!("event-driven")
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            Ok(self.0.output.lock().unwrap().pop_front())
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.0.wake.lock().unwrap() = Some(wake);
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn parsed(&self, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self(self.0.clone())))
+        }
+        fn write(&self, bytes: &[u8]) -> Result<(), String> {
+            self.0.written.lock().unwrap().extend_from_slice(bytes);
+            Ok(())
+        }
+        fn resize(&self, _: TerminalSize) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let shared = Arc::new(ColorPtyState::default());
+    let runtime = Runtime::observe(
+        Box::new(ColorPty(shared.clone())),
+        WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    let payload = b"\x1b[?996n\x1b[?2031$p\x1b[?2031h\x1b[?2031$p";
+    shared.output.lock().unwrap().push_back(PtyRead {
+        bytes: payload.to_vec(),
+        next: payload.len() as u64,
+        status: PtyStatus::Running,
+        gap: false,
+        replay_prelude: Vec::new(),
+        program_status: None,
+        agent: None,
+        focus_owned: true,
+    });
+    if let Some(wake) = shared.wake.lock().unwrap().clone() {
+        wake();
+    }
+    let wait_for = |needle: &[u8]| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !shared
+            .written
+            .lock()
+            .unwrap()
+            .windows(needle.len())
+            .any(|w| w == needle)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "did not observe {needle:?} in {:?}",
+                String::from_utf8_lossy(&shared.written.lock().unwrap())
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    };
+    wait_for(b"\x1b[?997;1n\x1b[?2031;2$y\x1b[?2031;1$y");
+
+    runtime.set_default_colors(
+        Rgb {
+            r: 0x1b,
+            g: 0x1d,
+            b: 0x23,
+        },
+        Rgb {
+            r: 0xf4,
+            g: 0xf7,
+            b: 0xfb,
+        },
+    );
+    wait_for(b"\x1b[?997;2n");
+
+    runtime.set_default_colors(
+        Rgb {
+            r: 0xdc,
+            g: 0xdc,
+            b: 0xdc,
+        },
+        Rgb {
+            r: 0x14,
+            g: 0x14,
+            b: 0x14,
+        },
+    );
+    wait_for(b"\x1b[?997;2n\x1b[?997;1n");
+
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
+}
+
+#[test]
+fn replay_prelude_restores_mode_2031_without_replaying_queries() {
+    use std::collections::VecDeque;
+
+    use crate::pty::{PtyRead, PtyStatus};
+
+    #[derive(Default)]
+    struct PreludePtyState {
+        output: Mutex<VecDeque<PtyRead>>,
+        wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        written: Mutex<Vec<u8>>,
+    }
+    struct PreludePty(Arc<PreludePtyState>);
+    impl Pty for PreludePty {
+        fn id(&self) -> u64 {
+            43
+        }
+        fn mapped_cursor(&self) -> u64 {
+            0
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            unreachable!("event-driven")
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            Ok(self.0.output.lock().unwrap().pop_front())
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.0.wake.lock().unwrap() = Some(wake);
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn parsed(&self, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self(self.0.clone())))
+        }
+        fn write(&self, bytes: &[u8]) -> Result<(), String> {
+            self.0.written.lock().unwrap().extend_from_slice(bytes);
+            Ok(())
+        }
+        fn resize(&self, _: TerminalSize) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let shared = Arc::new(PreludePtyState::default());
+    let runtime = Runtime::observe(
+        Box::new(PreludePty(shared.clone())),
+        WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    shared.output.lock().unwrap().push_back(PtyRead {
+        bytes: Vec::new(),
+        next: 0,
+        status: PtyStatus::Running,
+        gap: false,
+        replay_prelude: b"\x1b[?2031h\x1b[?996n".to_vec(),
+        program_status: None,
+        agent: None,
+        focus_owned: true,
+    });
+    if let Some(wake) = shared.wake.lock().unwrap().clone() {
+        wake();
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !runtime.state.color_scheme_reporting.load(Ordering::Acquire) {
+        assert!(
+            Instant::now() < deadline,
+            "mode 2031 not restored from replay prelude"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        shared.written.lock().unwrap().is_empty(),
+        "queries inside replay_prelude must not emit replies"
+    );
+
+    runtime.set_default_colors(
+        Rgb {
+            r: 0x1b,
+            g: 0x1d,
+            b: 0x23,
+        },
+        Rgb {
+            r: 0xf4,
+            g: 0xf7,
+            b: 0xfb,
+        },
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while shared.written.lock().unwrap().as_slice() != b"\x1b[?997;2n" {
+        assert!(
+            Instant::now() < deadline,
+            "expected unsolicited light report after prelude restore, got {:?}",
+            String::from_utf8_lossy(&shared.written.lock().unwrap())
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
+}
+
+#[test]
+fn kitty_keyboard_query_replies_and_tracks_mode_stack() {
+    use std::collections::VecDeque;
+
+    use alacritty_terminal::term::TermMode;
+
+    use crate::pty::{PtyRead, PtyStatus};
+
+    #[derive(Default)]
+    struct KittyPtyState {
+        output: Mutex<VecDeque<PtyRead>>,
+        wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        written: Mutex<Vec<u8>>,
+    }
+    struct KittyPty(Arc<KittyPtyState>);
+    impl Pty for KittyPty {
+        fn id(&self) -> u64 {
+            44
+        }
+        fn mapped_cursor(&self) -> u64 {
+            0
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            unreachable!("event-driven")
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            Ok(self.0.output.lock().unwrap().pop_front())
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.0.wake.lock().unwrap() = Some(wake);
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn parsed(&self, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self(self.0.clone())))
+        }
+        fn write(&self, bytes: &[u8]) -> Result<(), String> {
+            self.0.written.lock().unwrap().extend_from_slice(bytes);
+            Ok(())
+        }
+        fn resize(&self, _: TerminalSize) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let shared = Arc::new(KittyPtyState::default());
+    let runtime = Runtime::observe(
+        Box::new(KittyPty(shared.clone())),
+        WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    let payload = b"\x1b[>5u\x1b[?u";
+    shared.output.lock().unwrap().push_back(PtyRead {
+        bytes: payload.to_vec(),
+        next: payload.len() as u64,
+        status: PtyStatus::Running,
+        gap: false,
+        replay_prelude: Vec::new(),
+        program_status: None,
+        agent: None,
+        focus_owned: true,
+    });
+    if let Some(wake) = shared.wake.lock().unwrap().clone() {
+        wake();
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while shared.written.lock().unwrap().as_slice() != b"\x1b[?5u" {
+        assert!(
+            Instant::now() < deadline,
+            "expected kitty keyboard reply \\x1b[?5u, got {:?}",
+            String::from_utf8_lossy(&shared.written.lock().unwrap())
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        runtime.with_term(|term| term.mode().contains(TermMode::DISAMBIGUATE_ESC_CODES)),
+        "expected DISAMBIGUATE_ESC_CODES mode to be active"
+    );
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
+}
+
+#[test]
+fn color_scheme_mid_boot_flip_and_focus_regain_sync_theme() {
+    use std::collections::VecDeque;
+
+    use crate::pty::{PtyRead, PtyStatus};
+
+    #[derive(Default)]
+    struct SyncPtyState {
+        output: Mutex<VecDeque<PtyRead>>,
+        wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        written: Mutex<Vec<u8>>,
+    }
+    struct SyncPty(Arc<SyncPtyState>);
+    impl Pty for SyncPty {
+        fn id(&self) -> u64 {
+            45
+        }
+        fn mapped_cursor(&self) -> u64 {
+            0
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            unreachable!("event-driven")
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            Ok(self.0.output.lock().unwrap().pop_front())
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.0.wake.lock().unwrap() = Some(wake);
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn parsed(&self, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self(self.0.clone())))
+        }
+        fn write(&self, bytes: &[u8]) -> Result<(), String> {
+            self.0.written.lock().unwrap().extend_from_slice(bytes);
+            Ok(())
+        }
+        fn resize(&self, _: TerminalSize) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let shared = Arc::new(SyncPtyState::default());
+    let runtime = Runtime::observe(
+        Box::new(SyncPty(shared.clone())),
+        WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    let push = |bytes: &[u8], next: u64, focus_owned: bool| {
+        shared.output.lock().unwrap().push_back(PtyRead {
+            bytes: bytes.to_vec(),
+            next,
+            status: PtyStatus::Running,
+            gap: false,
+            replay_prelude: Vec::new(),
+            program_status: None,
+            agent: None,
+            focus_owned,
+        });
+        if let Some(wake) = shared.wake.lock().unwrap().clone() {
+            wake();
+        }
+    };
+    let wait_for = |needle: &[u8]| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !shared
+            .written
+            .lock()
+            .unwrap()
+            .windows(needle.len())
+            .any(|w| w == needle)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "did not observe {needle:?} in {:?}",
+                String::from_utf8_lossy(&shared.written.lock().unwrap())
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    };
+
+    // 1. Program queries OSC 11 while dark (default [20, 20, 20]).
+    let query = b"\x1b]11;?\x1b\\";
+    let mut cursor = query.len() as u64;
+    push(query, cursor, true);
+    wait_for(b"\x1b]11;rgb:1414/1414/1414\x1b\\");
+
+    // 2. Theme flips to light before Mode 2031 is enabled; enabling Mode 2031 must push light.
+    runtime.set_default_colors(
+        Rgb {
+            r: 0x1b,
+            g: 0x1d,
+            b: 0x23,
+        },
+        Rgb {
+            r: 0xf4,
+            g: 0xf7,
+            b: 0xfb,
+        },
+    );
+    let enable = b"\x1b[?2031h";
+    cursor += enable.len() as u64;
+    push(enable, cursor, true);
+    wait_for(b"\x1b[?997;2n");
+
+    // 3. Lose focus, flip back to dark while unfocused (no report yet), then regain focus.
+    push(b"", cursor, false);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while runtime.focus_owned() {
+        assert!(Instant::now() < deadline, "focus_owned did not turn false");
+        thread::sleep(Duration::from_millis(2));
+    }
+    shared.written.lock().unwrap().clear();
+    runtime.set_default_colors(
+        Rgb {
+            r: 0xdc,
+            g: 0xdc,
+            b: 0xdc,
+        },
+        Rgb {
+            r: 0x14,
+            g: 0x14,
+            b: 0x14,
+        },
+    );
+    thread::sleep(Duration::from_millis(80));
+    assert!(
+        shared.written.lock().unwrap().is_empty(),
+        "unfocused terminal must not emit color-scheme report"
+    );
+    push(b"", cursor, true);
+    wait_for(b"\x1b[?997;1n");
+
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
 }

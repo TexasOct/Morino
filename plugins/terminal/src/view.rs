@@ -23,6 +23,7 @@ pub mod mailbox;
 mod mounts;
 mod nsh;
 mod observation;
+mod osc;
 mod page;
 pub mod paint;
 pub mod presentation;
@@ -40,8 +41,10 @@ pub use body::{
 pub use mounts::WindowMounts;
 pub(crate) use nsh::estimate_terminal_size;
 use nsh_core::prelude::*;
+pub use osc::TerminalProgress;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use retained::RetainedTerminalHost;
+pub(crate) use tab::DEFAULT_TERMINAL_TAB_TITLE;
 pub use tab::{
     ActivityScope, CloseSnapshot, ControllerSnapshot, KIND, KIND_ID, KIND_NAME, Kind,
     TabProjection, TerminalTab, TerminalTabLabel, activity, agent_product_name, close_kind,
@@ -110,6 +113,8 @@ pub struct TerminalLeaf {
     touch_keys: Option<Memo<bool>>,
     focus: Option<PanelFocus>,
     file_open: Option<FileOpenSink>,
+    shell_cwd: Option<Signal<Option<String>>>,
+    shell_progress: Option<Signal<Option<TerminalProgress>>>,
 }
 impl TerminalLeaf {
     pub fn new(controller: TerminalController, scope: TerminalScope, opener: PtyOpener) -> Self {
@@ -126,7 +131,17 @@ impl TerminalLeaf {
             touch_keys: None,
             focus: None,
             file_open: None,
+            shell_cwd: None,
+            shell_progress: None,
         }
+    }
+    pub fn with_shell_cwd(mut self, cwd: Signal<Option<String>>) -> Self {
+        self.shell_cwd = Some(cwd);
+        self
+    }
+    pub fn with_shell_progress(mut self, progress: Signal<Option<TerminalProgress>>) -> Self {
+        self.shell_progress = Some(progress);
+        self
     }
     pub fn with_file_open(mut self, open: FileOpenSink) -> Self {
         self.file_open = Some(open);

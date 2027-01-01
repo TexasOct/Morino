@@ -51,6 +51,14 @@ pub(super) trait TerminalBackend: 'static {
     ) -> Result<BindingView, String> {
         self.create(agent)
     }
+    fn create_with_options(
+        &self,
+        agent: Option<TerminalAgentKind>,
+        initial_size: TerminalSize,
+        _initial_colors: Option<[[u8; 3]; 2]>,
+    ) -> Result<BindingView, String> {
+        self.create_with_size(agent, initial_size)
+    }
     fn launch_if_idle(&self, request: u64) -> Result<(), String>;
     fn saved(&self, request: u64) -> Option<SavedTerminal>;
     fn restore(
@@ -93,7 +101,21 @@ impl<O: BindingOwner + 'static> TerminalBackend for TerminalHandle<O> {
         agent: Option<TerminalAgentKind>,
         initial_size: TerminalSize,
     ) -> Result<BindingView, String> {
+        self.create_with_options(agent, initial_size, None)
+    }
+
+    fn create_with_options(
+        &self,
+        agent: Option<TerminalAgentKind>,
+        initial_size: TerminalSize,
+        initial_colors: Option<[[u8; 3]; 2]>,
+    ) -> Result<BindingView, String> {
         let binding = self.admission().create(agent)?;
+        if let Some([foreground, background]) = initial_colors {
+            binding
+                .controller
+                .set_default_colors(foreground, background);
+        }
         let view = BindingView::from(&binding);
         binding.launch_with_size(initial_size)?;
         Ok(view)
@@ -375,7 +397,12 @@ impl TerminalBinding {
             return Err("Terminal worker unavailable".to_owned());
         };
         let initial_size = initial_terminal_size(host, placement);
-        let binding = backend.create_with_size(agent, initial_size)?;
+        let theme = crate::view::presentation::Theme::for_current_preset(nsh_core::element::dark());
+        let binding = backend.create_with_options(
+            agent,
+            initial_size,
+            Some([theme.foreground, theme.background]),
+        )?;
         let request = binding.request;
         let resource_key = binding.scope.terminal().as_str().to_owned();
         self.last_backend_revision.set(backend.revision());
@@ -419,8 +446,14 @@ fn initial_terminal_size(host: &HostBridge, placement: PlacementHint) -> Termina
         _ => {}
     }
     bounds[3] -= morino_ui_kit::design::dimension::PANE_HEADER;
+    let is_compact = host.snapshot.compact.get_untracked();
     let font = if let Some(prefs) = host.service::<ClientPreferencesService>() {
         let (size, line_height) = prefs.mono_typography.get_untracked();
+        let size = if is_compact {
+            size.saturating_sub(2).max(11)
+        } else {
+            size
+        };
         TerminalFont {
             family: Some(prefs.mono_font_family.get_untracked()),
             size: Some(f64::from(size)),
@@ -428,9 +461,14 @@ fn initial_terminal_size(host: &HostBridge, placement: PlacementHint) -> Termina
         }
     } else {
         let mono = host.snapshot.font_tokens.get_untracked().mono;
+        let size = if is_compact {
+            (mono.size - 2.0).max(11.0)
+        } else {
+            mono.size
+        };
         TerminalFont {
             family: Some(morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()),
-            size: Some(f64::from(mono.size)),
+            size: Some(f64::from(size)),
             ..TerminalFont::default()
         }
     };

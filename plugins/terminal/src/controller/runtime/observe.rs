@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alacritty_terminal::{Term, term::Config, vte::ansi::Processor};
+use alacritty_terminal::{Term, vte::ansi::Processor};
 use morino_domain::workspace::WorkspaceTerminalId;
 use morino_sync::PoisonExt;
 use tokio::sync::mpsc::{
@@ -22,11 +22,15 @@ use tokio::sync::mpsc::{
 
 use super::{
     EXITED_TURN, INPUT_QUEUE, READ_LIMIT, ReplySink, State, TURN, TerminalEvents, WRITE_LIMIT,
-    bounded, control::Input,
+    bounded,
+    color_scheme::{ColorSchemeEvent, ColorSchemeScanner, mode_report, scheme_report},
+    control::Input,
+    terminal_config,
 };
 use crate::{
     capture::Capture,
     controller::{operation::Completion, wait::Wait},
+    palette::is_dark_rgb,
     pty::{Pty, PtyStatus},
 };
 
@@ -59,6 +63,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
     // Image protocols are consumed before the parser: sixel, kitty and iTerm2
     // payloads are not text and must never reach the grid.
     let mut capture = Capture::new();
+    let mut color_scheme = ColorSchemeScanner::default();
     // Only live parser reservations belong in the version-specific estimate.
     struct ParserPresence<'a>(&'a State);
     impl Drop for ParserPresence<'_> {
@@ -144,12 +149,21 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 Ok(Input::Focus(size, completion)) => {
                     let result = remote.focus(size);
                     if result.is_ok() {
-                        state.focus_owned.store(true, Ordering::Release);
+                        let prev_focus = state.focus_owned.swap(true, Ordering::AcqRel);
                         if let Some(size) = size {
                             *state.size.lock_or_recover() = size;
                             term.lock_or_recover().resize(size);
                         }
                         replies.lock_or_recover().clear();
+                        if !prev_focus && state.color_scheme_reporting.load(Ordering::Acquire) {
+                            let dark = is_dark_rgb(state.colors.lock_or_recover()[1]);
+                            match ReplySink(replies.clone()).send(scheme_report(dark).into()) {
+                                Ok(()) => {
+                                    *state.last_queried_dark.lock_or_recover() = Some(dark);
+                                }
+                                Err(error) => *state.error.lock_or_recover() = Some(error),
+                            }
+                        }
                         state.dirty.store(true, Ordering::Release);
                     }
                     if let Some(completion) = completion {
@@ -293,6 +307,12 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
         if prev_focus != output.focus_owned {
             if !output.focus_owned {
                 replies.lock_or_recover().clear();
+            } else if state.color_scheme_reporting.load(Ordering::Acquire) {
+                let dark = is_dark_rgb(state.colors.lock_or_recover()[1]);
+                match ReplySink(replies.clone()).send(scheme_report(dark).into()) {
+                    Ok(()) => *state.last_queried_dark.lock_or_recover() = Some(dark),
+                    Err(error) => *state.error.lock_or_recover() = Some(error),
+                }
             }
             state.dirty.store(true, Ordering::Release);
         }
@@ -310,7 +330,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             // Never feed a discontinuous byte stream into the old parser.
             let size = *state.size.lock_or_recover();
             *term.lock_or_recover() = Term::new(
-                Config::default(),
+                terminal_config(),
                 &size,
                 TerminalEvents {
                     state: state.clone(),
@@ -319,6 +339,8 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             );
             parser = Processor::new();
             capture = Capture::new();
+            color_scheme.reset();
+            *state.last_queried_dark.lock_or_recover() = None;
             fresh_parser = true;
             state.dirty.store(true, Ordering::Release);
         }
@@ -326,6 +348,14 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             if let Some(stream) = &state.termini {
                 stream.reset(&output.replay_prelude);
             }
+            let mut prelude_scheme = ColorSchemeScanner::default();
+            prelude_scheme.feed(&output.replay_prelude, |event| {
+                if let ColorSchemeEvent::SetReporting(enabled) = event {
+                    state
+                        .color_scheme_reporting
+                        .store(enabled, Ordering::Release);
+                }
+            });
             parser.advance(&mut *term.lock_or_recover(), &output.replay_prelude);
             // Prelude is mode state, never stream credit.
             parser.stop_sync(&mut *term.lock_or_recover());
@@ -356,6 +386,61 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                             if let Some(stream) = &state.termini {
                                 stream.append(bytes);
                             }
+                            color_scheme.feed(bytes, |event| match event {
+                                ColorSchemeEvent::SetReporting(enabled) => {
+                                    state
+                                        .color_scheme_reporting
+                                        .store(enabled, Ordering::Release);
+                                    if enabled && state.focus_owned.load(Ordering::Acquire) {
+                                        let current_dark =
+                                            is_dark_rgb(state.colors.lock_or_recover()[1]);
+                                        let stale = state
+                                            .last_queried_dark
+                                            .lock_or_recover()
+                                            .is_some_and(|prev| prev != current_dark);
+                                        if stale {
+                                            match ReplySink(replies.clone())
+                                                .send(scheme_report(current_dark).into())
+                                            {
+                                                Ok(()) => {
+                                                    *state.last_queried_dark.lock_or_recover() =
+                                                        Some(current_dark);
+                                                }
+                                                Err(error) => {
+                                                    *state.error.lock_or_recover() = Some(error);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                ColorSchemeEvent::Query => {
+                                    if state.focus_owned.load(Ordering::Acquire) {
+                                        let dark = is_dark_rgb(state.colors.lock_or_recover()[1]);
+                                        match ReplySink(replies.clone())
+                                            .send(scheme_report(dark).into())
+                                        {
+                                            Ok(()) => {
+                                                *state.last_queried_dark.lock_or_recover() =
+                                                    Some(dark);
+                                            }
+                                            Err(error) => {
+                                                *state.error.lock_or_recover() = Some(error);
+                                            }
+                                        }
+                                    }
+                                }
+                                ColorSchemeEvent::ModeQuery => {
+                                    if state.focus_owned.load(Ordering::Acquire) {
+                                        let enabled =
+                                            state.color_scheme_reporting.load(Ordering::Acquire);
+                                        if let Err(error) = ReplySink(replies.clone())
+                                            .send(mode_report(enabled).into())
+                                        {
+                                            *state.error.lock_or_recover() = Some(error);
+                                        }
+                                    }
+                                }
+                            });
                             parser.advance(&mut *term.lock_or_recover(), bytes);
                         }
                     });

@@ -217,6 +217,13 @@ pub fn terminal_body(
         })
     };
     let occlusion = use_context::<Occlusion>();
+    effect({
+        let controller = leaf.controller.clone();
+        move || {
+            let theme = Theme::for_current_preset(nsh_core::element::dark());
+            controller.set_default_colors(theme.foreground, theme.background);
+        }
+    });
     let background = use_context::<TerminalBackgroundOpacity>()
         .map(|opacity| opacity.0)
         .or_else(ui_kit::style::current_canvas_opacity);
@@ -230,6 +237,8 @@ pub fn terminal_body(
             let focus = leaf.focus.clone();
             let visible = leaf.visible.clone();
             let file_open = leaf.file_open.clone();
+            let shell_cwd = leaf.shell_cwd;
+            let shell_progress = leaf.shell_progress;
             let frame_signal = observed.frame;
             let keys_copy = copy.clone();
             let controller = leaf.controller.clone();
@@ -252,6 +261,8 @@ pub fn terminal_body(
                             })
                         },
                         file_open: file_open.clone(),
+                        shell_cwd,
+                        shell_progress,
                     });
                     grid.setup();
                     let running = computed(move || {
@@ -264,8 +275,12 @@ pub fn terminal_body(
                     });
                     let keys_grid = grid.clone();
                     let keys_copy = keys_copy.clone();
-                    super::super::nsh::grid_container()
-                        .child(grid.view())
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .child(super::super::nsh::grid_container().child(grid.view()))
                         .child(when(
                             move || touch_keys.get() && show_grid.get(),
                             move || keys_grid.touch_keys(running, keys_copy.clone()),
@@ -277,7 +292,6 @@ pub fn terminal_body(
         }
         Some(worker) => {
             let alive = observed.alive.clone();
-            let controller = leaf.controller.clone();
             let file_open = leaf.file_open.clone();
             let file_visible = leaf.visible.clone();
             let grid = native(COMPONENT)
@@ -301,7 +315,6 @@ pub fn terminal_body(
                 })
                 .prop("theme", move || {
                     let theme = Theme::for_current_preset(nsh_core::element::dark());
-                    controller.set_default_colors(theme.foreground, theme.background);
                     serde_json::to_value(theme).expect("terminal theme")
                 })
                 .prop("clipboard", move || {

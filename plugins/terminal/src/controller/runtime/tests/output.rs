@@ -158,6 +158,7 @@ fn snapshot_request_compacts_the_live_replay_journal() {
         TerminalSize::default(),
         Arc::new(crate::images::Store::default()),
         Some(stream.clone()),
+        None,
     )
     .unwrap();
     let bytes = b"old line one\r\nold line two";

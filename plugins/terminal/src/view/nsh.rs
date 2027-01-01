@@ -25,6 +25,7 @@ use super::{
     emulator::{AlacrittyEmulator, ShellState},
     links, mailbox,
     observation::Worker,
+    osc::TerminalProgress,
     presentation::GRID_INSET,
     protocol::{self, Button, Command, Event, Frame, MouseKind},
 };
@@ -40,7 +41,7 @@ mod touch_keys;
 
 use alacritty_terminal::term::TermMode;
 use nsh_core::{
-    NodeId,
+    Cursor, NodeId,
     element::{ImageSrc, image},
     prelude::*,
 };
@@ -48,13 +49,27 @@ use nsh_core::{
 const SCROLLBACK_LINES: usize = 5_000;
 const RESIZE_SETTLE: Duration = Duration::from_millis(80);
 
+pub(super) fn grid_inset_for_width(width: f32) -> f32 {
+    if width.is_finite() && width > 0.0 && width <= morino_ui_kit::design::breakpoint::COMPACT {
+        morino_ui_kit::style::space::XS
+    } else {
+        GRID_INSET
+    }
+}
+
 pub(super) fn grid_container() -> View {
     view()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .p(px(GRID_INSET))
+        .p(move || {
+            px(if morino_ui_kit::style::is_mobile_layout() {
+                morino_ui_kit::style::space::XS
+            } else {
+                GRID_INSET
+            })
+        })
         .font_feature_settings("'liga' 0, 'calt' 0")
 }
 
@@ -91,23 +106,13 @@ fn line_height(natural: f32, size: f32, scale: f32, ratio: f32) -> f32 {
     (natural.max(1.0) * scale * ratio).ceil() / ratio
 }
 
-pub(super) const DARK_ANSI_COLORS: [u32; 16] = [
-    0x1b1d23, 0xcc4444, 0x58a65c, 0xbf941b, 0x477dcc, 0x9a59b5, 0x299a9d, 0xc8c8c8, 0x70757d,
-    0xee6666, 0x7dca7d, 0xe5c15c, 0x78a3ef, 0xc78cdd, 0x61c4c4, 0xf5f5f5,
-];
-
-pub(super) const LIGHT_ANSI_COLORS: [u32; 16] = [
-    0x1b1d23, 0xc93535, 0x157f45, 0x8f6400, 0x1c62b8, 0x9132a8, 0x0b7f88, 0x4b5563, 0x6b7280,
-    0xd9383a, 0x178a4c, 0xa87100, 0x2563eb, 0xa844c2, 0x0e8aa7, 0x27303f,
-];
-
 #[cfg(test)]
 fn nsh_terminal_palette(is_dark: bool) -> TerminalPalette {
     let theme = Theme::new(is_dark);
     let colors = if is_dark {
-        DARK_ANSI_COLORS
+        crate::palette::DARK_ANSI
     } else {
-        LIGHT_ANSI_COLORS
+        crate::palette::LIGHT_ANSI
     };
     let mut palette = TerminalPalette::default();
     palette.foreground = Some(row::to_hsla(theme.foreground));
@@ -174,8 +179,9 @@ pub(crate) fn estimate_terminal_size(
     bounds: [f32; 4],
     font: &TerminalFont,
 ) -> crate::runtime::TerminalSize {
-    let width = bounds[2] - 2.0 * GRID_INSET;
-    let height = bounds[3] - 2.0 * GRID_INSET;
+    let inset = grid_inset_for_width(bounds[2]);
+    let width = bounds[2] - 2.0 * inset;
+    let height = bounds[3] - 2.0 * inset;
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return crate::runtime::TerminalSize::default();
     }
@@ -215,6 +221,8 @@ pub(super) struct Inputs {
     pub blocked: Rc<dyn Fn() -> bool>,
     pub active: Rc<dyn Fn() -> bool>,
     pub file_open: Option<FileOpenSink>,
+    pub shell_cwd: Option<Signal<Option<String>>>,
+    pub shell_progress: Option<Signal<Option<TerminalProgress>>>,
 }
 
 pub(super) struct Grid {
@@ -226,6 +234,12 @@ pub(super) struct Grid {
     blocked: Rc<dyn Fn() -> bool>,
     active: Rc<dyn Fn() -> bool>,
     file_open: Option<FileOpenSink>,
+    shell_cwd_out: Option<Signal<Option<String>>>,
+    shell_progress_out: Option<Signal<Option<TerminalProgress>>>,
+    progress: Signal<Option<TerminalProgress>>,
+    pointer_cursor: Signal<Cursor>,
+    jump_index: Cell<Option<usize>>,
+    notification_serial: Cell<u64>,
     list: ElementRef,
     sink: ElementRef,
     owner: Owner,
@@ -277,6 +291,9 @@ pub(super) struct Grid {
     wheel_leftover: Cell<f64>,
     /// The cursor is in its on phase (a ~530ms blink while focused).
     cursor_on: Signal<bool>,
+    /// Sticky mobile touch modifiers consumed by the next key or typed input.
+    touch_ctrl: Signal<bool>,
+    touch_alt: Signal<bool>,
     blink_ticks: Cell<u8>,
     /// Coalesces reactive pump wakeups outside effect execution.
     pump_scheduled: Cell<bool>,
@@ -301,6 +318,12 @@ impl Grid {
             blocked: inputs.blocked,
             active: inputs.active,
             file_open: inputs.file_open,
+            shell_cwd_out: inputs.shell_cwd,
+            shell_progress_out: inputs.shell_progress,
+            progress: signal(None),
+            pointer_cursor: signal(Cursor::Auto),
+            jump_index: Cell::new(None),
+            notification_serial: Cell::new(0),
             list: element_ref(),
             sink: element_ref(),
             owner: Owner::current(),
@@ -338,6 +361,8 @@ impl Grid {
             finished_serial: Cell::new(0),
             wheel_leftover: Cell::new(0.0),
             cursor_on: signal(true),
+            touch_ctrl: signal(false),
+            touch_alt: signal(false),
             blink_ticks: Cell::new(33),
             pump_scheduled: Cell::new(false),
         })
@@ -353,9 +378,11 @@ impl Grid {
             .unwrap_or_default()
     }
 
-    fn feed_emu(&self, bytes: &[u8]) {
+    fn feed_emu_with_replay(&self, bytes: &[u8], replaying: bool) {
         let mut emu = self.emu.borrow_mut();
+        emu.set_replaying(replaying);
         emu.feed(bytes);
+        emu.set_replaying(false);
         let _ = emu.take_events();
         drop(emu);
         self.rev.update(|r| *r += 1);
@@ -393,6 +420,25 @@ impl Grid {
         }
     }
 
+    fn dismiss_keyboard(&self) {
+        self.pending_focus.set(false);
+        self.touch_ctrl.set(false);
+        self.touch_alt.set(false);
+        self.sink.blur();
+    }
+
+    fn take_touch_modifiers(&self) -> (bool, bool) {
+        let ctrl = self.touch_ctrl.get_untracked();
+        let alt = self.touch_alt.get_untracked();
+        if ctrl {
+            self.touch_ctrl.set(false);
+        }
+        if alt {
+            self.touch_alt.set(false);
+        }
+        (ctrl, alt)
+    }
+
     fn clear_input(&self) {
         let typed = self.sink_text.borrow().sent.encode_utf16().count() as u32;
         if typed > 0 {
@@ -402,15 +448,29 @@ impl Grid {
         }
     }
 
-    fn typed(&self, data: &str) {
+    fn send_typed(&self, data: &str) {
         if data.is_empty() {
             return;
         }
+        self.jump_index.set(None);
         self.input_rev.update(|r| *r += 1);
         self.cursor_on.set(true);
         self.blink_ticks.set(33);
         self.list.scroll_to_end(false);
         self.send(Command::Text(data.to_owned()));
+    }
+
+    fn typed(&self, data: &str) {
+        if data.is_empty() {
+            return;
+        }
+        let (ctrl, alt) = self.take_touch_modifiers();
+        let modified = ctrl || alt;
+        let payload = apply_touch_modifiers(data, ctrl, alt);
+        self.send_typed(&payload);
+        if modified {
+            self.clear_input();
+        }
     }
 
     fn sink_changed(&self, text: &str) {
@@ -444,7 +504,7 @@ impl Grid {
 
     fn paste_text(&self, text: &str) {
         let bracketed = self.emu.borrow().modes().bracketed_paste;
-        self.typed(&keys::encode_paste(text, bracketed));
+        self.send_typed(&keys::encode_paste(text, bracketed));
     }
 
     fn fit_cells(self: &Rc<Self>, frame: Bounds<Points>, metrics: Metrics) {
@@ -707,7 +767,7 @@ impl Grid {
                     || (!read.missed && marker_len <= DIRECT_REPLAY_MAX_BYTES);
                 if !allowed {
                     if !pending.is_empty() {
-                        self.feed_emu(&pending);
+                        self.feed_emu_with_replay(&pending, replaying);
                         pending.clear();
                     }
                     stream.request_snapshot();
@@ -717,7 +777,7 @@ impl Grid {
                     return;
                 }
                 if !pending.is_empty() {
-                    self.feed_emu(&pending);
+                    self.feed_emu_with_replay(&pending, replaying);
                     pending.clear();
                 }
                 self.replay_fallback.set(None);
@@ -727,7 +787,7 @@ impl Grid {
                 self.sent.set(None);
                 self.deferred.set(None);
                 debug_line(format_args!("nsh-terminal replay epoch {epoch}"));
-                self.feed_emu(b"\x1bc");
+                self.feed_emu_with_replay(b"\x1bc", true);
             }
             if !read.bytes.is_empty() {
                 if total == 0 {
@@ -743,7 +803,7 @@ impl Grid {
             self.offset.set(read.offset);
             if read.clear_after {
                 if !pending.is_empty() {
-                    self.feed_emu(&pending);
+                    self.feed_emu_with_replay(&pending, replaying);
                     pending.clear();
                 }
                 self.emu.borrow_mut().clear_local();
@@ -761,7 +821,7 @@ impl Grid {
             }
         }
         if !pending.is_empty() {
-            self.feed_emu(&pending);
+            self.feed_emu_with_replay(&pending, replaying);
         }
     }
 
@@ -934,14 +994,54 @@ impl Grid {
     }
 
     fn poll_shell(&self) {
-        let (finished, cwd) = {
-            let shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+        let (finished, cwd, progress, pointer, notifications) = {
+            let mut shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
             let finished = shell
                 .finished
                 .as_ref()
                 .map(|finished| (finished.serial, finished.code, finished.seconds));
-            (finished, shell.cwd.clone())
+            let notifications: Vec<_> = shell.notifications.drain(..).collect();
+            (
+                finished,
+                shell.cwd.clone(),
+                shell.progress,
+                shell.pointer,
+                notifications,
+            )
         };
+        let focused = self.terminal_focused();
+        if self.progress.get_untracked() != progress {
+            self.progress.set(progress);
+        }
+        if let Some(out) = self.shell_progress_out
+            && out.get_untracked() != progress
+        {
+            out.set(progress);
+        }
+        if self.pointer_cursor.get_untracked() != pointer {
+            self.pointer_cursor.set(pointer);
+        }
+        if let Some(out) = self.shell_cwd_out
+            && out.with_untracked(|current| *current != cwd)
+        {
+            out.set(cwd.clone());
+        }
+        for notice in notifications {
+            if notice.only_when_unfocused && focused {
+                continue;
+            }
+            let id = match notice.id {
+                Some(key) => format!("morino-terminal-osc99-{key}"),
+                None => {
+                    let serial = self.notification_serial.get().wrapping_add(1);
+                    self.notification_serial.set(serial);
+                    format!("morino-terminal-notify-{serial}")
+                }
+            };
+            drop(nsh_core::element::show_notification(
+                nsh_core::notifications::Notification::new(id, notice.title, notice.body),
+            ));
+        }
         if let Some((serial, code, seconds)) = finished
             && serial > self.finished_serial.get()
         {
@@ -951,18 +1051,122 @@ impl Grid {
                     "nsh-terminal command finished code={code:?} {seconds}s cwd={cwd:?}"
                 ));
             }
-            if let Some((title, body)) = super::emulator::completion_notice(
-                code,
-                seconds,
-                self.terminal_focused(),
-                cwd.as_deref(),
-            ) {
+            if let Some((title, body)) =
+                super::emulator::completion_notice(code, seconds, focused, cwd.as_deref())
+            {
                 let id = format!("morino-terminal-command-{serial}");
                 drop(nsh_core::element::show_notification(
                     nsh_core::notifications::Notification::new(id, title, body),
                 ));
             }
         }
+    }
+
+    fn jump_prompt(&self, prev: bool) {
+        let prompts: Vec<usize> = {
+            let shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+            shell.commands.iter().map(|b| b.prompt_line).collect()
+        };
+        if prompts.is_empty() {
+            return;
+        }
+        let animated = !reduce_motion();
+        if prev {
+            let target = self
+                .jump_index
+                .get()
+                .map_or(prompts.len() - 1, |idx| idx.saturating_sub(1));
+            self.jump_index.set(Some(target));
+            self.list
+                .scroll_to_index(prompts[target] as u32, percentage(0.0), px(0.0), animated);
+        } else {
+            let Some(current) = self.jump_index.get() else {
+                return;
+            };
+            if current + 1 < prompts.len() {
+                let target = current + 1;
+                self.jump_index.set(Some(target));
+                self.list.scroll_to_index(
+                    prompts[target] as u32,
+                    percentage(0.0),
+                    px(0.0),
+                    animated,
+                );
+            } else {
+                self.jump_index.set(None);
+                self.list.scroll_to_end(animated);
+            }
+        }
+    }
+
+    fn copy_last_command_output(&self) {
+        let range = {
+            let shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+            shell
+                .commands
+                .iter()
+                .rev()
+                .find_map(|block| Some((block.output_start_line?, block.output_end_line?)))
+        };
+        let Some((start, end)) = range else {
+            return;
+        };
+        let text = self.emu.borrow().extract_lines(start, end);
+        if !text.is_empty() {
+            drop(nsh_core::element::set_clipboard_text(text));
+        }
+    }
+
+    fn alt_click_move_cursor(&self, event: &PressEvent) -> bool {
+        if !event.modifiers.alt
+            || event.modifiers.cmd
+            || event.modifiers.ctrl
+            || self.tracking().is_some()
+            || self.alt_screen()
+        {
+            return false;
+        }
+        let input_start = {
+            let shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+            shell
+                .commands
+                .last()
+                .filter(|block| block.output_start_line.is_none())
+                .and_then(|block| block.input_start)
+        };
+        let Some((abs_line, start_col)) = input_start else {
+            return false;
+        };
+        let (rows, cols, cursor_col, first_screen) = {
+            let emu = self.emu.borrow();
+            let size = self.screen_size(&emu);
+            let Some(first_screen) = emu.line_count().checked_sub(usize::from(size.rows)) else {
+                return false;
+            };
+            (
+                size.rows,
+                size.cols,
+                emu.cursor_position().col,
+                first_screen,
+            )
+        };
+        let Some(prompt_row) = abs_line.checked_sub(first_screen) else {
+            return false;
+        };
+        if prompt_row >= usize::from(rows) {
+            return false;
+        }
+        let (clicked_col, clicked_row) = self.cell_in(event.position, cols, rows);
+        if usize::from(clicked_row) != prompt_row || clicked_col < start_col {
+            return false;
+        }
+        let delta = i32::from(clicked_col) - i32::from(cursor_col);
+        let steps = delta.unsigned_abs().min(200) as usize;
+        if steps > 0 {
+            let seq = if delta > 0 { "\x1b[C" } else { "\x1b[D" }.repeat(steps);
+            self.send_typed(&seq);
+        }
+        true
     }
 
     fn alt_screen(&self) -> bool {
@@ -1171,6 +1375,46 @@ impl Grid {
                 );
             }
         });
+        for (binding, prev) in [("cmd+up", true), ("cmd+down", false)] {
+            let grid = self.clone();
+            effect(move || {
+                if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
+                    let grid = grid.clone();
+                    on_key_with(
+                        binding,
+                        KeyOptions {
+                            when: nsh_core::keymap::When::Always,
+                            for_focus: true,
+                            ..Default::default()
+                        },
+                        move |_| {
+                            if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
+                                grid.jump_prompt(prev);
+                            }
+                        },
+                    );
+                }
+            });
+        }
+        let grid = self.clone();
+        effect(move || {
+            if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
+                let grid = grid.clone();
+                on_key_with(
+                    "cmd+shift+c",
+                    KeyOptions {
+                        when: nsh_core::keymap::When::Always,
+                        for_focus: true,
+                        ..Default::default()
+                    },
+                    move |_| {
+                        if (grid.active)() && !(grid.blocked)() && grid.terminal_focused() {
+                            grid.copy_last_command_output();
+                        }
+                    },
+                );
+            }
+        });
         for (binding, shift, alt) in [("shift+enter", true, false), ("alt+enter", false, true)] {
             let grid = self.clone();
             on_key_with(
@@ -1324,6 +1568,19 @@ impl Grid {
                         .map(|text| (col, text))
                 })
             };
+            let exit_mark = {
+                let grid = row_grid.clone();
+                computed(move || {
+                    grid.rev.get();
+                    let shell = grid.shell.lock().unwrap_or_else(|p| p.into_inner());
+                    shell
+                        .commands
+                        .iter()
+                        .rev()
+                        .find(|b| b.prompt_line == index && b.output_end_line.is_some())
+                        .and_then(|b| b.exit_code.map(|code| code == 0))
+                })
+            };
             view()
                 .h(move || Length::from(px(measured.get().line_height)))
                 .justify_center()
@@ -1344,6 +1601,7 @@ impl Grid {
                         dpr,
                         &pal,
                         cur,
+                        exit_mark.get(),
                     )
                 }))
                 .child(when(
@@ -1511,7 +1769,10 @@ impl Grid {
                 })
                 .text_size(move || Length::from(px(font.get().effective_size() as f32)))
                 .text_color(move || row::to_hsla(palette.get().foreground))
-                .on_press(move |_: &PressEvent| press_grid.focus_sink())
+                .on_press(move |event: &PressEvent| {
+                    let _ = press_grid.alt_click_move_cursor(event);
+                    press_grid.focus_sink();
+                })
                 .focusable(false)
                 .child(rows.selectable(true).flex_1().min_h(px(0.0)).on_layout(
                     move |b: &Bounds<Points>| {
@@ -1613,11 +1874,62 @@ impl Grid {
                 .into_element()
         });
         let wheel_grid = self.clone();
+        let pointer_cursor = self.pointer_cursor;
+        let progress_sig = self.progress;
+        let progress_bar = when(
+            move || progress_sig.get().is_some(),
+            move || {
+                use morino_ui_kit::design::ColorRole;
+                view()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(2.0))
+                    .pointer_events(PointerEvents::None)
+                    .bg(morino_ui_kit::style::surface_border())
+                    .child(
+                        view()
+                            .h_full()
+                            .w(move || match progress_sig.get() {
+                                Some(TerminalProgress::Normal(p))
+                                | Some(TerminalProgress::Error(Some(p)))
+                                | Some(TerminalProgress::Paused(Some(p))) => {
+                                    Length::from(percentage(f32::from(p).clamp(4.0, 100.0) / 100.0))
+                                }
+                                _ => Length::from(percentage(1.0)),
+                            })
+                            .opacity(move || match progress_sig.get() {
+                                Some(TerminalProgress::Indeterminate)
+                                | Some(TerminalProgress::Error(None))
+                                | Some(TerminalProgress::Paused(None)) => 0.65_f32,
+                                _ => 1.0_f32,
+                            })
+                            .bg(move || match progress_sig.get() {
+                                Some(TerminalProgress::Error(_)) => {
+                                    morino_ui_kit::style::color(ColorRole::Danger)
+                                }
+                                Some(TerminalProgress::Paused(_)) => {
+                                    morino_ui_kit::style::color(ColorRole::Warning)
+                                }
+                                _ => morino_ui_kit::style::color(ColorRole::Accent),
+                            }),
+                    )
+            },
+        );
         view()
             .relative()
             .flex_1()
             .w_full()
             .min_h(px(0.0))
+            .cursor(move || pointer_cursor.get())
+            .bg(move || {
+                palette
+                    .get()
+                    .explicit_background
+                    .map(|rgb| AdaptiveColor::from(row::to_hsla(rgb)))
+                    .unwrap_or(AdaptiveColor::TRANSPARENT)
+            })
             .on_layout(move |bounds: &Bounds<Points>| {
                 if pane.get_untracked() != Some(bounds.size) {
                     pane.set(Some(bounds.size));
@@ -1627,7 +1939,38 @@ impl Grid {
             .child(pictures)
             .child(terminal)
             .child(overlay)
+            .child(progress_bar)
             .into_element()
+    }
+}
+
+/// Applies sticky mobile `Ctrl`/`Alt` modifiers to text committed by the soft keyboard.
+pub(super) fn apply_touch_modifiers(data: &str, ctrl: bool, alt: bool) -> String {
+    if !ctrl && !alt {
+        return data.to_owned();
+    }
+    let mut chars = data.chars();
+    let transformed = match (ctrl, chars.next(), chars.next()) {
+        (true, Some(ch), None) => match ch {
+            'a'..='z' | 'A'..='Z' => {
+                let byte = ch.to_ascii_lowercase() as u8 - b'a' + 1;
+                String::from(byte as char)
+            }
+            '@' | ' ' => "\x00".to_owned(),
+            '[' => "\x1b".to_owned(),
+            '\\' => "\x1c".to_owned(),
+            ']' => "\x1d".to_owned(),
+            '^' => "\x1e".to_owned(),
+            '_' | '/' => "\x1f".to_owned(),
+            '?' => "\x7f".to_owned(),
+            _ => data.to_owned(),
+        },
+        _ => data.to_owned(),
+    };
+    if alt {
+        format!("\x1b{transformed}")
+    } else {
+        transformed
     }
 }
 

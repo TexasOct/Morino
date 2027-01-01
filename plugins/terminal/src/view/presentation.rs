@@ -146,7 +146,15 @@ mod tests {
             dark.color(NamedColor::Cursor as usize, &[]),
             dark.foreground
         );
-        for index in 0..256 {
+        for index in 0..16 {
+            let expected = |hex: u32| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
+            assert_eq!(
+                light.color(index, &[]),
+                expected(palette::LIGHT_ANSI[index])
+            );
+            assert_eq!(dark.color(index, &[]), expected(palette::DARK_ANSI[index]));
+        }
+        for index in 16..256 {
             assert_eq!(light.color(index, &[]), dark.color(index, &[]));
         }
         let mut overrides = vec![None; 269];

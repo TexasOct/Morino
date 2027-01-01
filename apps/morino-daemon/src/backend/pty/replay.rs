@@ -7,7 +7,7 @@ use vte::{Params, Parser, Perform};
 const PENDING_BYTES: usize = 512;
 // Only persistent input/screen modes, never transient synchronized-output mode.
 const MODES: &[u16] = &[
-    1, 6, 7, 12, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1042, 1049, 2004,
+    1, 6, 7, 12, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1042, 1049, 2004, 2031,
 ];
 
 #[derive(Default)]
@@ -359,6 +359,31 @@ mod tests {
         let parsed = parse_title(&[&prelude]);
         assert!(
             !parsed.is_empty() && parsed.len() <= morino_domain::workspace::MAX_OSC_TITLE_BYTES
+        );
+    }
+
+    #[test]
+    fn evicted_mode_2031_is_preserved_in_prelude_and_cleared_on_disable() {
+        let mut replay = Replay::default();
+        replay.evict(b"\x1b[?2031h");
+        assert!(
+            replay
+                .prelude()
+                .windows(8)
+                .any(|window| window == b"\x1b[?2031h")
+        );
+        replay.evict(b"\x1b[?2031l");
+        assert!(
+            !replay
+                .prelude()
+                .windows(8)
+                .any(|window| window == b"\x1b[?2031h")
+        );
+        assert!(
+            replay
+                .prelude()
+                .windows(8)
+                .any(|window| window == b"\x1b[?2031l")
         );
     }
 }

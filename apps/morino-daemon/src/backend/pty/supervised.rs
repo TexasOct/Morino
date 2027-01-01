@@ -290,7 +290,9 @@ async fn spawn_and_drive(
                 .map_err(|_| anyhow::anyhow!("PTY argument is not valid UTF-8"))?,
         );
     }
-    let mut env = Vec::with_capacity(extra_env.len() + 1);
+    let mut env = Vec::with_capacity(extra_env.len() + 3);
+    env.push(("COLORTERM".to_owned(), "truecolor".to_owned()));
+    env.push(("TERM_PROGRAM".to_owned(), "ghostty".to_owned()));
     for (k, v) in extra_env {
         if let (Ok(key), Ok(val)) = (k.into_string(), v.into_string()) {
             env.push((key, val));

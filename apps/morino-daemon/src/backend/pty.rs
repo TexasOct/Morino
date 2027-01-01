@@ -1632,7 +1632,11 @@ async fn spawn_pty(terminal: &Terminal, spec: LaunchSpec) -> anyhow::Result<Opti
     let mut config = PtyConfig::builder()
         .working_directory(&spec.root)
         .window_size(spec.size.columns, spec.size.rows)
-        .env("TERM", "xterm-256color");
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .env("TERM_PROGRAM", "ghostty")
+        .env_remove("TERM_PROGRAM_VERSION")
+        .env_remove("GHOSTTY_RESOURCES_DIR");
     for (name, value) in &spec.extra_env {
         config = config.env(name, value);
     }

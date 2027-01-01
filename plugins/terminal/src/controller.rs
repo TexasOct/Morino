@@ -470,7 +470,19 @@ impl TerminalController {
 
     /// Update OSC default-color replies independently of terminal output.
     pub fn set_default_colors(&self, foreground: [u8; 3], background: [u8; 3]) {
-        *self.inner.colors.lock_or_recover() = Some([foreground, background]);
+        let changed = {
+            let mut slot = self.inner.colors.lock_or_recover();
+            let next = Some([foreground, background]);
+            if *slot == next {
+                false
+            } else {
+                *slot = next;
+                true
+            }
+        };
+        if changed {
+            self.wake_observation();
+        }
     }
 
     /// Current observation generation; input fenced by another one is refused.

@@ -490,7 +490,11 @@ async fn spawn_pty(
     let mut cfg = PtyConfig::builder()
         .working_directory(Path::new(&cwd))
         .window_size(cols, rows)
-        .env("TERM", "xterm-256color");
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .env("TERM_PROGRAM", "ghostty")
+        .env_remove("TERM_PROGRAM_VERSION")
+        .env_remove("GHOSTTY_RESOURCES_DIR");
     for (k, v) in &env {
         cfg = cfg.env(k, v);
     }

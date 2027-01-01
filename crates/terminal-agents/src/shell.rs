@@ -219,7 +219,40 @@ impl ShellIntegration {
                 } else {
                     String::new()
                 };
-                fs::write(self.directory.path().join(file), format!("{restore}if (( _morino_zdot_set )); then export ZDOTDIR=\"$_morino_zdot\"; else unset ZDOTDIR; fi\n[[ -r \"${{ZDOTDIR-$HOME}}/{file}\" ]] && source \"${{ZDOTDIR-$HOME}}/{file}\"\n{prefix}{route}"))
+                let osc_hooks = if file == ".zshrc" {
+                    concat!(
+                        "if [[ -o interactive ]] && (( ! ${+_morino_osc_init} )); then\n",
+                        "  typeset -g _morino_osc_init=1\n",
+                        "  autoload -Uz add-zsh-hook\n",
+                        "  _morino_osc_urlencode() {\n",
+                        "    local s=\"$1\" out=\"\" i ch hex\n",
+                        "    local LC_ALL=C\n",
+                        "    for (( i = 1; i <= ${#s}; i++ )); do\n",
+                        "      ch=\"${s[i]}\"\n",
+                        "      case \"$ch\" in\n",
+                        "        [a-zA-Z0-9._~/-]) out+=\"$ch\" ;;\n",
+                        "        *) printf -v hex '%%%02X' \"'$ch\"; out+=\"$hex\" ;;\n",
+                        "      esac\n",
+                        "    done\n",
+                        "    REPLY=\"$out\"\n",
+                        "  }\n",
+                        "  _morino_osc_precmd() {\n",
+                        "    local rc=$?\n",
+                        "    local REPLY=\"\"\n",
+                        "    _morino_osc_urlencode \"$PWD\"\n",
+                        "    printf '\\033]133;D;%d\\007\\033]7;file://%s%s\\007\\033]133;A\\007' \"$rc\" \"${HOST:-}\" \"$REPLY\"\n",
+                        "  }\n",
+                        "  _morino_osc_preexec() {\n",
+                        "    printf '\\033]133;C\\007'\n",
+                        "  }\n",
+                        "  add-zsh-hook precmd _morino_osc_precmd\n",
+                        "  add-zsh-hook preexec _morino_osc_preexec\n",
+                        "fi\n",
+                    )
+                } else {
+                    ""
+                };
+                fs::write(self.directory.path().join(file), format!("{restore}if (( _morino_zdot_set )); then export ZDOTDIR=\"$_morino_zdot\"; else unset ZDOTDIR; fi\n[[ -r \"${{ZDOTDIR-$HOME}}/{file}\" ]] && source \"${{ZDOTDIR-$HOME}}/{file}\"\n{prefix}{osc_hooks}{route}"))
                     .map_err(|e| e.to_string())?;
             }
             env.push((
@@ -234,6 +267,14 @@ impl ShellIntegration {
             for (_, program) in KINDS {
                 bootstrap.push_str(&format!("if ! declare -F {program} >/dev/null; then {program}() {{ {} \"$@\"; }}; export -f {program}; fi\n", quote(bin.join(program).as_os_str())));
             }
+            bootstrap.push_str(
+                "if [[ -z \"${_MORINO_OSC_INIT:-}\" ]]; then\n\
+                 export _MORINO_OSC_INIT=1\n\
+                 _morino_osc_cmd='_morino_rc=$?; [[ $- == *i* ]] && printf \"\\033]133;D;%d\\007\\033]7;file://%s%s\\007\\033]133;A\\007\" \"$_morino_rc\" \"${HOSTNAME:-}\" \"$PWD\"'\n\
+                 if [[ -n \"${PROMPT_COMMAND:-}\" ]]; then export PROMPT_COMMAND=\"${PROMPT_COMMAND};${_morino_osc_cmd}\"; else export PROMPT_COMMAND=\"${_morino_osc_cmd}\"; fi\n\
+                 unset _morino_osc_cmd\n\
+                 fi\n",
+            );
             bootstrap.push_str("exec \"$0\" -l\n");
             return Ok((
                 vec![
@@ -867,6 +908,13 @@ rc
 login
 "
         );
+        let zshrc = fs::read_to_string(integration.directory.path().join(".zshrc")).unwrap();
+        assert!(zshrc.contains("ZDOTDIR"));
+        assert!(zshrc.contains("_morino_osc_precmd"));
+        assert!(zshrc.contains("133;A"));
+        assert!(zshrc.contains("133;C"));
+        assert!(zshrc.contains("133;D;"));
+        assert!(zshrc.contains("]7;file://"));
     }
 
     #[test]

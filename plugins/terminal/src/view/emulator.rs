@@ -6,6 +6,7 @@
 //! answers the program: this adapter never writes back.
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     fmt::{Debug, Formatter},
     rc::Rc,
     sync::{Arc, Mutex},
@@ -26,7 +27,12 @@ use nsh_base::{
     TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalLine,
     TerminalModes, TerminalRun, TerminalStyle,
 };
+use nsh_core::Cursor;
 
+use super::osc::{
+    KittyNotifications, PointerStack, ShellMark, TerminalNotification, TerminalProgress, parse_cwd,
+    parse_legacy_notification, parse_progress, parse_shell_mark,
+};
 use crate::runtime::TerminalSize;
 
 /// Bytes parsed while no listener cares: title and bell only.
@@ -39,13 +45,43 @@ impl EventListener for Events {
     }
 }
 
-/// What OSC 7 and OSC 133 tell the view about the shell in this terminal.
-#[derive(Default)]
+const MAX_COMMAND_BLOCKS: usize = 512;
+const MAX_PENDING_NOTIFICATIONS: usize = 32;
+
+/// One semantic command tracked from `OSC 133` marks in absolute line coordinates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CommandBlock {
+    pub(super) prompt_line: usize,
+    pub(super) input_start: Option<(usize, u16)>,
+    pub(super) output_start_line: Option<usize>,
+    pub(super) output_end_line: Option<usize>,
+    pub(super) exit_code: Option<i32>,
+}
+
+/// What OSC 7, 9/9;4/9;9, 22, 99, 133 and 777 tell the view about this terminal.
 pub(super) struct ShellState {
     pub(super) cwd: Option<String>,
+    pub(super) progress: Option<TerminalProgress>,
+    pub(super) pointer: Cursor,
+    pub(super) notifications: VecDeque<TerminalNotification>,
+    pub(super) commands: Vec<CommandBlock>,
     running: Option<Instant>,
     /// One finished command the view has not announced yet.
     pub(super) finished: Option<Finished>,
+}
+
+impl Default for ShellState {
+    fn default() -> Self {
+        Self {
+            cwd: None,
+            progress: None,
+            pointer: Cursor::Auto,
+            notifications: VecDeque::new(),
+            commands: Vec::new(),
+            running: None,
+            finished: None,
+        }
+    }
 }
 
 pub(super) struct Finished {
@@ -75,6 +111,64 @@ impl ShellState {
             seconds,
         });
     }
+
+    fn push_notification(&mut self, notification: TerminalNotification) {
+        if self.notifications.len() >= MAX_PENDING_NOTIFICATIONS {
+            self.notifications.pop_front();
+        }
+        self.notifications.push_back(notification);
+    }
+
+    fn push_prompt(&mut self, line: usize) {
+        self.progress = None;
+        if self.commands.len() >= MAX_COMMAND_BLOCKS {
+            self.commands.remove(0);
+        }
+        self.commands.push(CommandBlock {
+            prompt_line: line,
+            input_start: None,
+            output_start_line: None,
+            output_end_line: None,
+            exit_code: None,
+        });
+    }
+
+    fn mark_input_start(&mut self, line: usize, col: u16) {
+        if let Some(last) = self.commands.last_mut()
+            && last.output_end_line.is_none()
+            && last.output_start_line.is_none()
+        {
+            last.input_start = Some((line, col));
+            return;
+        }
+        self.push_prompt(line);
+        if let Some(last) = self.commands.last_mut() {
+            last.input_start = Some((line, col));
+        }
+    }
+
+    fn mark_output_start(&mut self, line: usize) {
+        self.command_started();
+        if let Some(last) = self.commands.last_mut()
+            && last.output_end_line.is_none()
+        {
+            last.output_start_line = Some(line);
+        }
+    }
+
+    fn mark_command_finished(&mut self, line: usize, code: Option<i32>, replaying: bool) {
+        if !replaying {
+            self.command_finished(code);
+        } else {
+            self.running = None;
+        }
+        if let Some(last) = self.commands.last_mut()
+            && last.output_end_line.is_none()
+        {
+            last.output_end_line = Some(line);
+            last.exit_code = code;
+        }
+    }
 }
 
 pub(super) struct AlacrittyEmulator {
@@ -82,9 +176,10 @@ pub(super) struct AlacrittyEmulator {
     parser: Processor,
     events: Events,
     scrollback: usize,
-    /// OSC 9/777 desktop notifications seen in the byte stream.
-    notifications: u64,
     osc: OscScan,
+    kitty_notifications: KittyNotifications,
+    pointer_stack: PointerStack,
+    replaying: bool,
     shell: Arc<Mutex<ShellState>>,
 }
 
@@ -107,8 +202,10 @@ impl AlacrittyEmulator {
             parser: Processor::new(),
             events,
             scrollback,
-            notifications: 0,
             osc: OscScan::default(),
+            kitty_notifications: KittyNotifications::default(),
+            pointer_stack: PointerStack::default(),
+            replaying: false,
             shell: Arc::default(),
         }
     }
@@ -190,6 +287,27 @@ impl AlacrittyEmulator {
     pub(super) fn clear_local(&mut self) {
         self.parser.stop_sync(&mut self.term);
         crate::clear::primary(&mut self.term);
+        let mut shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+        shell.commands.clear();
+    }
+
+    pub(super) fn set_replaying(&mut self, replaying: bool) {
+        self.replaying = replaying;
+    }
+
+    pub(super) fn extract_lines(&self, start: usize, end: usize) -> String {
+        let total = self.term.grid().total_lines();
+        if total == 0 || start >= total || end < start {
+            return String::new();
+        }
+        let end = end.min(total - 1);
+        let mut lines: Vec<String> = (start..=end)
+            .map(|idx| self.line(idx).text().trim_end().to_owned())
+            .collect();
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        lines.join("\n")
     }
 
     pub(super) fn color_overrides(&self) -> [Option<[u8; 3]>; 269] {
@@ -381,33 +499,57 @@ struct OscScan {
 }
 
 impl OscScan {
+    #[cfg(test)]
     fn feed(&mut self, bytes: &[u8], mut emit: impl FnMut(&str)) {
         for &byte in bytes {
-            if !self.open {
-                if byte == 0x1b {
-                    self.escaped = true;
-                } else if self.escaped {
-                    self.escaped = false;
-                    if byte == b']' {
-                        self.open = true;
-                        self.buffer.clear();
-                        self.overflow = false;
-                    }
-                }
-                continue;
+            if let Some(payload) = self.feed_byte(byte) {
+                emit(&payload);
             }
-            if self.escaped {
+        }
+    }
+
+    fn feed_byte(&mut self, byte: u8) -> Option<String> {
+        if !self.open {
+            if byte == 0x1b {
+                self.escaped = true;
+            } else if self.escaped {
                 self.escaped = false;
-                if byte == b'\\' {
-                    self.finish(&mut emit);
-                    continue;
+                if byte == b']' {
+                    self.open = true;
+                    self.buffer.clear();
+                    self.overflow = false;
                 }
-                self.push(0x1b);
             }
-            match byte {
-                0x07 => self.finish(&mut emit),
-                0x1b => self.escaped = true,
-                other => self.push(other),
+            return None;
+        }
+        if self.escaped {
+            self.escaped = false;
+            if byte == b'\\' {
+                return self.finish();
+            }
+            if byte == 0x18 || byte == 0x1a {
+                self.open = false;
+                self.buffer.clear();
+                self.overflow = false;
+                return None;
+            }
+            self.push(0x1b);
+        }
+        match byte {
+            0x07 => self.finish(),
+            0x18 | 0x1a => {
+                self.open = false;
+                self.buffer.clear();
+                self.overflow = false;
+                None
+            }
+            0x1b => {
+                self.escaped = true;
+                None
+            }
+            other => {
+                self.push(other);
+                None
             }
         }
     }
@@ -424,55 +566,13 @@ impl OscScan {
         self.buffer.push(byte);
     }
 
-    fn finish(&mut self, emit: &mut impl FnMut(&str)) {
+    fn finish(&mut self) -> Option<String> {
         self.open = false;
         self.escaped = false;
-        if !self.overflow && !self.buffer.is_empty() {
-            emit(&String::from_utf8_lossy(&self.buffer));
-        }
+        let result = (!self.overflow && !self.buffer.is_empty())
+            .then(|| String::from_utf8_lossy(&self.buffer).into_owned());
         self.buffer.clear();
-    }
-}
-
-/// OSC 7's `file://host/path`, percent-decoded.
-fn cwd_of(payload: &str) -> Option<String> {
-    let rest = payload.strip_prefix("7;file://")?;
-    let path = rest.split_once('/').map(|(_, path)| format!("/{path}"))?;
-    let bytes = path.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(&path[index + 1..index + 3], 16)
-        {
-            out.push(byte);
-            index += 3;
-            continue;
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    Some(String::from_utf8_lossy(&out).into_owned())
-}
-
-enum ShellMark {
-    Prompt,
-    CommandStarted,
-    Finished(Option<i32>),
-}
-
-/// OSC 133's `A` (prompt start), `C` (command started) and `D[;code]`.
-fn shell_mark(payload: &str) -> Option<ShellMark> {
-    let rest = payload.strip_prefix("133;")?;
-    let mut parts = rest.split(';');
-    match parts.next()? {
-        "A" | "B" => Some(ShellMark::Prompt),
-        "C" => Some(ShellMark::CommandStarted),
-        "D" => Some(ShellMark::Finished(
-            parts.next().and_then(|c| c.parse().ok()),
-        )),
-        _ => None,
+        result
     }
 }
 
@@ -497,23 +597,50 @@ pub(super) fn completion_notice(
     Some(("Terminal".to_owned(), format!("{exit}{place} · {seconds}s")))
 }
 
-/// OSC 9 (growl/iTerm2 body) or OSC 777 (`notify;title;body`), as (title, body).
-fn notification_of(payload: &str) -> Option<(String, String)> {
-    if let Some(body) = payload.strip_prefix("9;") {
-        let body = body.trim();
-        (!body.is_empty()).then(|| ("Terminal".to_owned(), body.to_owned()))
-    } else if let Some(rest) = payload.strip_prefix("777;notify;") {
-        let mut parts = rest.splitn(2, ';');
-        let title = parts.next().unwrap_or_default().trim();
-        let body = parts.next().unwrap_or_default().trim();
-        (!title.is_empty() || !body.is_empty()).then(|| {
-            (
-                if title.is_empty() { "Terminal" } else { title }.to_owned(),
-                body.to_owned(),
-            )
-        })
-    } else {
-        None
+impl AlacrittyEmulator {
+    fn handle_osc(&mut self, payload: &str) {
+        let grid = self.term.grid();
+        let abs_line = grid.history_size() + grid.cursor.point.line.0.max(0) as usize;
+        let col = grid.cursor.point.column.0 as u16;
+        if let Some(progress) = parse_progress(payload) {
+            self.shell
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .progress = progress;
+            return;
+        }
+        if let Some(cwd) = parse_cwd(payload) {
+            self.shell.lock().unwrap_or_else(|p| p.into_inner()).cwd = Some(cwd);
+            return;
+        }
+        if let Some(cursor) = self.pointer_stack.apply(payload) {
+            self.shell.lock().unwrap_or_else(|p| p.into_inner()).pointer = cursor;
+            return;
+        }
+        if let Some(mark) = parse_shell_mark(payload) {
+            let mut shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+            match mark {
+                ShellMark::PromptStart => shell.push_prompt(abs_line),
+                ShellMark::InputStart => shell.mark_input_start(abs_line, col),
+                ShellMark::OutputStart => shell.mark_output_start(abs_line),
+                ShellMark::Finished(code) => {
+                    shell.mark_command_finished(abs_line, code, self.replaying);
+                }
+            }
+            return;
+        }
+        let notification = self
+            .kitty_notifications
+            .feed(payload)
+            .or_else(|| parse_legacy_notification(payload));
+        if let Some(notification) = notification
+            && !self.replaying
+        {
+            self.shell
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push_notification(notification);
+        }
     }
 }
 
@@ -526,6 +653,12 @@ impl TerminalEmulator for AlacrittyEmulator {
                 self.parser.stop_sync(&mut self.term);
             }
             self.osc = OscScan::default();
+            self.kitty_notifications.reset();
+            self.pointer_stack.reset();
+            let mut shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
+            shell.progress = None;
+            shell.pointer = Cursor::Auto;
+            shell.commands.clear();
         } else if self
             .parser
             .sync_timeout()
@@ -534,32 +667,17 @@ impl TerminalEmulator for AlacrittyEmulator {
         {
             self.parser.stop_sync(&mut self.term);
         }
-        // Sniff the same bytes for desktop notifications, then parse normally.
-        let mut shown = Vec::new();
-        self.osc.feed(bytes, |payload| {
-            if let Some(notification) = notification_of(payload) {
-                shown.push(notification);
-                return;
+        let mut start = 0;
+        for (idx, &byte) in bytes.iter().enumerate() {
+            if let Some(payload) = self.osc.feed_byte(byte) {
+                self.parser.advance(&mut self.term, &bytes[start..=idx]);
+                self.handle_osc(&payload);
+                start = idx + 1;
             }
-            let mut shell = self.shell.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(cwd) = cwd_of(payload) {
-                shell.cwd = Some(cwd);
-            } else if let Some(mark) = shell_mark(payload) {
-                match mark {
-                    ShellMark::CommandStarted => shell.command_started(),
-                    ShellMark::Finished(code) => shell.command_finished(code),
-                    ShellMark::Prompt => {}
-                }
-            }
-        });
-        for (title, body) in shown {
-            self.notifications = self.notifications.wrapping_add(1);
-            let id = format!("morino-terminal-{}", self.notifications);
-            drop(nsh_core::element::show_notification(
-                nsh_core::notifications::Notification::new(id, title, body),
-            ));
         }
-        self.parser.advance(&mut self.term, bytes);
+        if start < bytes.len() {
+            self.parser.advance(&mut self.term, &bytes[start..]);
+        }
     }
 
     fn resize(&mut self, size: nsh_base::TerminalSize) {
@@ -965,29 +1083,36 @@ mod tests {
     #[test]
     fn osc7_reports_and_decodes_the_working_directory() {
         assert_eq!(
-            cwd_of("7;file://host/Users/texas/My%20Project").as_deref(),
+            parse_cwd("7;file://host/Users/texas/My%20Project").as_deref(),
             Some("/Users/texas/My Project")
         );
-        assert_eq!(cwd_of("7;file://host/"), Some("/".to_owned()));
-        assert_eq!(cwd_of("9;not a cwd"), None);
+        assert_eq!(parse_cwd("7;file://host/"), Some("/".to_owned()));
+        assert_eq!(parse_cwd("9;not a cwd"), None);
     }
 
     #[test]
     fn osc133_marks_command_boundaries() {
-        assert!(matches!(shell_mark("133;A"), Some(ShellMark::Prompt)));
         assert!(matches!(
-            shell_mark("133;C"),
-            Some(ShellMark::CommandStarted)
+            parse_shell_mark("133;A"),
+            Some(ShellMark::PromptStart)
         ));
         assert!(matches!(
-            shell_mark("133;D;2"),
+            parse_shell_mark("133;B"),
+            Some(ShellMark::InputStart)
+        ));
+        assert!(matches!(
+            parse_shell_mark("133;C"),
+            Some(ShellMark::OutputStart)
+        ));
+        assert!(matches!(
+            parse_shell_mark("133;D;2"),
             Some(ShellMark::Finished(Some(2)))
         ));
         assert!(matches!(
-            shell_mark("133;D"),
+            parse_shell_mark("133;D"),
             Some(ShellMark::Finished(None))
         ));
-        assert!(shell_mark("7;file:///x").is_none());
+        assert!(parse_shell_mark("7;file:///x").is_none());
     }
 
     #[test]
@@ -1011,7 +1136,7 @@ mod tests {
         scan.feed(b"done\x07", |p| payloads.push(p.to_owned()));
         assert_eq!(payloads, vec!["9;build done"]);
         assert_eq!(
-            notification_of(&payloads[0]),
+            parse_legacy_notification(&payloads[0]).map(|n| (n.title, n.body)),
             Some(("Terminal".to_owned(), "build done".to_owned()))
         );
     }
@@ -1019,7 +1144,7 @@ mod tests {
     #[test]
     fn osc777_splits_title_and_body_and_st_ends_the_string() {
         assert_eq!(
-            notification_of("777;notify;Build;done;ok"),
+            parse_legacy_notification("777;notify;Build;done;ok").map(|n| (n.title, n.body)),
             Some(("Build".to_owned(), "done;ok".to_owned()))
         );
         let mut scan = OscScan::default();
@@ -1028,6 +1153,54 @@ mod tests {
             payloads.push(p.to_owned())
         });
         assert_eq!(payloads, vec!["777;notify;Deploy;ready"]);
+    }
+
+    #[test]
+    fn emulator_tracks_progress_pointer_notifications_and_command_blocks() {
+        let shell = Arc::new(Mutex::new(ShellState::default()));
+        let mut emu = AlacrittyEmulator::with_shell(TerminalSize::new(80, 24), 100, shell.clone());
+
+        // Replaying history suppresses desktop alerts and completion notices.
+        emu.set_replaying(true);
+        emu.feed(b"\x1b]9;stale\x07\x1b]9;4;1;55\x07\x1b]9;9;/tmp/demo\x07\x1b]22;pointer\x07");
+        {
+            let state = shell.lock().unwrap();
+            assert!(state.notifications.is_empty());
+            assert_eq!(state.progress, Some(TerminalProgress::Normal(55)));
+            assert_eq!(state.cwd.as_deref(), Some("/tmp/demo"));
+            assert_eq!(state.pointer, Cursor::Pointer);
+        }
+
+        // Live notifications queue without firing on OSC 9;4 or OSC 9;9.
+        emu.set_replaying(false);
+        emu.feed(b"\x1b]99;i=job:p=title:d=0;CI\x07\x1b]99;i=job:p=body:d=1;Green\x07");
+        assert_eq!(shell.lock().unwrap().notifications.len(), 1);
+
+        // OSC 133 tracks prompt line, input start column, output block and exit code.
+        emu.feed(
+            b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07alpha\r\nbeta\r\n\x1b]133;D;0\x07",
+        );
+        let block = shell
+            .lock()
+            .unwrap()
+            .commands
+            .last()
+            .cloned()
+            .expect("block");
+        assert_eq!(block.prompt_line, 0);
+        assert_eq!(block.input_start, Some((0, 2)));
+        assert_eq!(block.output_start_line, Some(1));
+        assert_eq!(block.output_end_line, Some(3));
+        assert_eq!(block.exit_code, Some(0));
+        assert_eq!(shell.lock().unwrap().progress, None);
+        assert_eq!(emu.extract_lines(1, 2), "alpha\nbeta");
+
+        // Full reset clears progress, pointer and command history.
+        emu.feed(b"\x1bc");
+        let state = shell.lock().unwrap();
+        assert_eq!(state.progress, None);
+        assert_eq!(state.pointer, Cursor::Auto);
+        assert!(state.commands.is_empty());
     }
 
     #[test]

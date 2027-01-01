@@ -52,8 +52,9 @@ fn geometric_rows_mount_full_height_canvas_and_plain_rows_emit_none() {
     );
     let prompt_row = prompt_emu.rendered_row(0);
 
-    assert!(!row::row_needs_canvas(&plain_row, None));
-    assert!(row::row_needs_canvas(&prompt_row, None));
+    assert!(!row::row_needs_canvas(&plain_row, None, None));
+    assert!(row::row_needs_canvas(&plain_row, None, Some(true)));
+    assert!(row::row_needs_canvas(&prompt_row, None, None));
 
     #[component]
     fn RowHarness() -> impl IntoElement {
@@ -75,6 +76,7 @@ fn geometric_rows_mount_full_height_canvas_and_plain_rows_emit_none() {
                 14.0,
                 2.0,
                 &pal,
+                None,
                 None,
             ))
     }
@@ -236,7 +238,7 @@ fn inset_viewport_uses_every_complete_row_at_each_font_pitch() {
 }
 
 #[test]
-fn grid_container_insets_all_four_edges_equally() {
+fn grid_container_insets_desktop_and_compact_mobile_edges_equally() {
     use std::collections::HashMap;
 
     use nsh_core::{ApproxTextEngine, Core, MountItem, element::Root};
@@ -244,46 +246,82 @@ fn grid_container_insets_all_four_edges_equally() {
     use super::super::presentation::GRID_INSET;
 
     #[component]
-    fn TerminalGridHarness() -> impl IntoElement {
+    fn DesktopGridHarness() -> impl IntoElement {
+        grid_container()
+            .w(px(640.0))
+            .h(px(170.0))
+            .child(view().test_id("terminal-viewport").flex_1().w_full())
+    }
+
+    #[component]
+    fn MobileGridHarness() -> impl IntoElement {
         grid_container()
             .w(px(300.0))
             .h(px(170.0))
             .child(view().test_id("terminal-viewport").flex_1().w_full())
     }
 
-    let size = nsh_core::Size::new(px(300.0), px(170.0));
-    let mut core = Core::new(ApproxTextEngine, size);
-    core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<TerminalGridHarness>(|| ()));
+    for (width, expected_inset, mobile) in [
+        (640.0, GRID_INSET, false),
+        (300.0, morino_ui_kit::style::space::XS, true),
+    ] {
+        let size = nsh_core::Size::new(px(width), px(170.0));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_components(nsh_base::registry());
+        if mobile {
+            core.mount_root(&Root::new::<MobileGridHarness>(|| ()));
+        } else {
+            core.mount_root(&Root::new::<DesktopGridHarness>(|| ()));
+        }
 
-    let mut ids: HashMap<String, NodeId> = HashMap::new();
-    let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
-    for _ in 0..4 {
-        core.run_component_tasks();
-        if let Some(batch) = core.commit() {
-            for item in batch.items {
-                match item {
-                    MountItem::ViewProps { id, props } => {
-                        if let Some(test_id) = props.test_id {
-                            ids.insert(test_id.to_string(), id);
+        let mut ids: HashMap<String, NodeId> = HashMap::new();
+        let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
+        for _ in 0..4 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(test_id) = props.test_id {
+                                ids.insert(test_id.to_string(), id);
+                            }
                         }
+                        MountItem::Frame { id, frame } => {
+                            frames.insert(id, frame);
+                        }
+                        _ => {}
                     }
-                    MountItem::Frame { id, frame } => {
-                        frames.insert(id, frame);
-                    }
-                    _ => {}
                 }
             }
         }
-    }
 
-    let viewport = frames[&ids["terminal-viewport"]];
-    assert_eq!(viewport.origin.x.0, GRID_INSET);
-    assert_eq!(viewport.origin.y.0, GRID_INSET);
-    assert_eq!(viewport.size.width.0, 300.0 - 2.0 * GRID_INSET);
-    assert_eq!(viewport.size.height.0, 170.0 - 2.0 * GRID_INSET);
-    assert!(!ids.contains_key("reading-fade-top"));
-    assert!(!ids.contains_key("reading-fade-bottom"));
+        let viewport = frames[&ids["terminal-viewport"]];
+        assert_eq!(viewport.origin.x.0, expected_inset);
+        assert_eq!(viewport.origin.y.0, expected_inset);
+        assert_eq!(viewport.size.width.0, width - 2.0 * expected_inset);
+        assert_eq!(viewport.size.height.0, 170.0 - 2.0 * expected_inset);
+        assert!(!ids.contains_key("reading-fade-top"));
+        assert!(!ids.contains_key("reading-fade-bottom"));
+    }
+}
+
+#[test]
+fn apply_touch_modifiers_transforms_ctrl_and_alt_sequences() {
+    assert_eq!(apply_touch_modifiers("c", false, false), "c");
+    assert_eq!(apply_touch_modifiers("c", true, false), "\x03");
+    assert_eq!(apply_touch_modifiers("C", true, false), "\x03");
+    assert_eq!(apply_touch_modifiers("d", true, false), "\x04");
+    assert_eq!(apply_touch_modifiers(" ", true, false), "\x00");
+    assert_eq!(apply_touch_modifiers("[", true, false), "\x1b");
+    assert_eq!(apply_touch_modifiers("/", true, false), "\x1f");
+    assert_eq!(apply_touch_modifiers("?", true, false), "\x7f");
+    assert_eq!(apply_touch_modifiers("f", false, true), "\x1bf");
+    assert_eq!(apply_touch_modifiers("c", true, true), "\x1b\x03");
+    assert_eq!(apply_touch_modifiers("ab", true, false), "ab");
+    assert_eq!(apply_touch_modifiers("ab", false, true), "\x1bab");
+    assert_eq!(apply_touch_modifiers("中", true, false), "中");
+    assert_eq!(grid_inset_for_width(390.0), morino_ui_kit::style::space::XS);
+    assert_eq!(grid_inset_for_width(1024.0), GRID_INSET);
 }
 
 #[test]

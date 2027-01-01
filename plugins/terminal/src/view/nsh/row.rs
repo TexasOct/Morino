@@ -16,14 +16,12 @@ use nsh_core::{
     prelude::*,
 };
 
-use super::{
-    super::{
-        emulator::{RenderedCell, RenderedCursor, RenderedRow, RenderedStyle, UnderlineStyle},
-        glyphs::{self, CellRect, DrawOp, GlyphMetrics, PathCmd, SeamBleed},
-        presentation::Theme,
-    },
-    DARK_ANSI_COLORS, LIGHT_ANSI_COLORS,
+use super::super::{
+    emulator::{RenderedCell, RenderedCursor, RenderedRow, RenderedStyle, UnderlineStyle},
+    glyphs::{self, CellRect, DrawOp, GlyphMetrics, PathCmd, SeamBleed},
+    presentation::Theme,
 };
+use crate::palette::{DARK_ANSI, LIGHT_ANSI};
 
 #[inline]
 pub(super) fn to_rgb(hex: u32) -> [u8; 3] {
@@ -44,7 +42,7 @@ pub(super) fn to_hsla_alpha([r, g, b]: [u8; 3], alpha: f32) -> Hsla {
 /// 256-color fallback table matching xterm's cube and grayscale ramp.
 fn indexed_rgb(index: u8) -> [u8; 3] {
     match index {
-        0..=15 => to_rgb(DARK_ANSI_COLORS[usize::from(index)]),
+        0..=15 => to_rgb(DARK_ANSI[usize::from(index)]),
         16..=231 => {
             let n = index - 16;
             let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
@@ -76,33 +74,67 @@ pub(super) fn cursor_contrast_fg(cursor_rgb: [u8; 3]) -> [u8; 3] {
 pub(super) struct ResolvedPalette {
     pub(super) foreground: [u8; 3],
     pub(super) background: [u8; 3],
+    pub(super) explicit_background: Option<[u8; 3]>,
     pub(super) cursor: [u8; 3],
     pub(super) selection: [u8; 3],
+    pub(super) success: [u8; 3],
+    pub(super) danger: [u8; 3],
     pub(super) ansi: [[u8; 3]; 16],
     overrides: [Option<[u8; 3]>; 269],
 }
 
 impl ResolvedPalette {
     pub(super) fn new(is_dark: bool, overrides: [Option<[u8; 3]>; 269]) -> Self {
-        Self::from_theme(Theme::for_current_preset(is_dark), is_dark, overrides)
+        let resolve = |role| {
+            let pair = morino_ui_kit::style::resolved_rgb(role);
+            to_rgb(if is_dark { pair.dark } else { pair.light })
+        };
+        Self::from_theme_with_status(
+            Theme::for_current_preset(is_dark),
+            is_dark,
+            overrides,
+            resolve(morino_ui_kit::design::ColorRole::Success),
+            resolve(morino_ui_kit::design::ColorRole::Danger),
+        )
     }
 
+    #[cfg(test)]
     pub(super) fn from_theme(
         theme: Theme,
         is_dark: bool,
         overrides: [Option<[u8; 3]>; 269],
     ) -> Self {
-        let base = if is_dark {
-            DARK_ANSI_COLORS
-        } else {
-            LIGHT_ANSI_COLORS
+        let resolve = |role| {
+            let pair = morino_ui_kit::design::color(role);
+            to_rgb(if is_dark { pair.dark } else { pair.light })
         };
+        Self::from_theme_with_status(
+            theme,
+            is_dark,
+            overrides,
+            resolve(morino_ui_kit::design::ColorRole::Success),
+            resolve(morino_ui_kit::design::ColorRole::Danger),
+        )
+    }
+
+    fn from_theme_with_status(
+        theme: Theme,
+        is_dark: bool,
+        overrides: [Option<[u8; 3]>; 269],
+        success: [u8; 3],
+        danger: [u8; 3],
+    ) -> Self {
+        let base = if is_dark { DARK_ANSI } else { LIGHT_ANSI };
         let ansi = std::array::from_fn(|i| overrides[i].unwrap_or_else(|| to_rgb(base[i])));
+        let explicit_background = overrides[NamedColor::Background as usize];
         Self {
             foreground: overrides[NamedColor::Foreground as usize].unwrap_or(theme.foreground),
-            background: overrides[NamedColor::Background as usize].unwrap_or(theme.background),
+            background: explicit_background.unwrap_or(theme.background),
+            explicit_background,
             cursor: overrides[NamedColor::Cursor as usize].unwrap_or(theme.foreground),
             selection: theme.selection,
+            success,
+            danger,
             ansi,
             overrides,
         }
@@ -234,8 +266,12 @@ fn is_under_block_cursor(cell: &RenderedCell, cursor: Option<CursorPaint>) -> bo
     cursor.cursor.col >= cell.col && cursor.cursor.col < cell_end
 }
 
-pub(super) fn row_needs_canvas(row: &RenderedRow, cursor: Option<CursorPaint>) -> bool {
-    if cursor.is_some_and(|c| c.visible) {
+pub(super) fn row_needs_canvas(
+    row: &RenderedRow,
+    cursor: Option<CursorPaint>,
+    exit_mark: Option<bool>,
+) -> bool {
+    if exit_mark.is_some() || cursor.is_some_and(|c| c.visible) {
         return true;
     }
     row.cells.iter().any(|cell| {
@@ -381,8 +417,21 @@ fn build_row_painter(
     dpr: f32,
     palette: &ResolvedPalette,
     cursor: Option<CursorPaint>,
+    exit_mark: Option<bool>,
 ) -> Painter {
     let mut painter = Painter::new();
+
+    if let Some(ok) = exit_mark {
+        let bar_color = if ok {
+            to_hsla_alpha(palette.success, 0.55)
+        } else {
+            to_hsla_alpha(palette.danger, 0.85)
+        };
+        painter =
+            painter
+                .fill_color(bar_color)
+                .fill_rect(0.0, 2.0, 2.0, (line_height - 4.0).max(2.0));
+    }
 
     // 1a. Coalesced pixel-snapped cell backgrounds.
     for (start, end, rgb) in background_runs(&row.cells, palette) {
@@ -718,6 +767,7 @@ fn segment_view(mut runs: Vec<TextRun>) -> Text {
 }
 
 /// Renders one terminal row: optional canvas layer plus selectable text segments.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_row(
     row: &RenderedRow,
     font_css: &str,
@@ -727,9 +777,10 @@ pub(super) fn render_row(
     dpr: f32,
     palette: &ResolvedPalette,
     cursor: Option<CursorPaint>,
+    exit_mark: Option<bool>,
 ) -> Vec<AnyElement> {
     let mut children = Vec::new();
-    if row_needs_canvas(row, cursor) {
+    if row_needs_canvas(row, cursor, exit_mark) {
         let painter = build_row_painter(
             row,
             cell_width,
@@ -738,6 +789,7 @@ pub(super) fn render_row(
             dpr,
             palette,
             cursor,
+            exit_mark,
         );
         children.push(
             canvas(painter)

@@ -486,6 +486,7 @@ impl PanelProvider for TerminalProvider {
         let synced_host_ws = host.snapshot.workspace_id;
         let labels = computed(move || {
             let _ = binding_version.get();
+            let shell_cwd = intent_state.mounts.cwd(request);
             let synced_info = synced_id.as_ref().and_then(|id| {
                 let ws = intent_state
                     .backend
@@ -537,6 +538,13 @@ impl PanelProvider for TerminalProvider {
                         label.close_title = remote_title.clone();
                         label.accessibility = remote_title;
                     }
+                }
+                if label.title == crate::view::DEFAULT_TERMINAL_TAB_TITLE
+                    && let Some(dir_name) = shell_cwd.as_deref().and_then(cwd_basename)
+                {
+                    label.title = dir_name.to_owned();
+                    label.close_title = dir_name.to_owned();
+                    label.accessibility = dir_name.to_owned();
                 }
                 label
             })
@@ -853,6 +861,12 @@ impl PanelInstance for TerminalInstance {
                 move |live_binding, _| {
                     let binding = live_binding.get_untracked();
                     let req = binding.request;
+                    untracked(|| {
+                        let theme = crate::view::presentation::Theme::for_current_preset(dark());
+                        binding
+                            .controller
+                            .set_default_colors(theme.foreground, theme.background);
+                    });
                     if let Some(backend) = &state.backend {
                         let _ = backend.launch_if_idle(req);
                     }
@@ -865,8 +879,14 @@ impl PanelInstance for TerminalInstance {
                     let prefs = host.service::<ClientPreferencesService>();
                     let font_tokens = host.snapshot.font_tokens;
                     let font = computed(move || {
+                        let is_compact = compact.get();
                         if let Some(prefs) = &prefs {
                             let (size, line_height) = prefs.mono_typography.get();
+                            let size = if is_compact {
+                                size.saturating_sub(2).max(11)
+                            } else {
+                                size
+                            };
                             TerminalFont {
                                 family: Some(prefs.mono_font_family.get()),
                                 size: Some(f64::from(size)),
@@ -874,9 +894,14 @@ impl PanelInstance for TerminalInstance {
                             }
                         } else {
                             let mono = font_tokens.get().mono;
+                            let size = if is_compact {
+                                (mono.size - 2.0).max(11.0)
+                            } else {
+                                mono.size
+                            };
                             TerminalFont {
                                 family: Some(ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()),
-                                size: Some(f64::from(mono.size)),
+                                size: Some(f64::from(size)),
                                 ..TerminalFont::default()
                             }
                         }
@@ -887,6 +912,8 @@ impl PanelInstance for TerminalInstance {
                     let toast_host = host.clone();
                     let close_host = host.clone();
                     let leaf_id = host.snapshot.leaf_id;
+                    let shell_cwd = mount.cwd();
+                    let shell_progress = mount.progress();
                     let body = KIND.retained_body(
                         binding,
                         |leaf: TerminalLeaf| {
@@ -897,6 +924,8 @@ impl PanelInstance for TerminalInstance {
                             .with_composing(composing)
                             .with_visibility(move || visible.get())
                             .with_touch_keys(compact)
+                            .with_shell_cwd(shell_cwd)
+                            .with_shell_progress(shell_progress)
                             .with_font(move || font.get())
                         },
                         RetainedTerminalHost {
@@ -983,6 +1012,8 @@ impl PanelInstance for TerminalInstance {
     fn tab_presentation(&self) -> Option<TabPresentation> {
         let agent = self.agent;
         let status = self.status;
+        let state = self.state.clone();
+        let request = self.request;
         Some(TabPresentation {
             title: self.title,
             close_title: self.close_title,
@@ -1008,12 +1039,55 @@ impl PanelInstance for TerminalInstance {
                         None => view().into_element(),
                     }),
                 );
+                let progress_state = state.clone();
+                let progress = computed(move || progress_state.mounts.progress(request));
+                let progress_bar = when(
+                    move || progress.get().is_some(),
+                    move || {
+                        use crate::view::TerminalProgress;
+                        view()
+                            .w(px(18.0))
+                            .h(px(2.0))
+                            .ml(px(TAB_MARK_GAP))
+                            .rounded(px(1.0))
+                            .overflow_hidden()
+                            .bg(style::surface_border())
+                            .child(
+                                view()
+                                    .h_full()
+                                    .w(move || {
+                                        let width_pct = match progress.get() {
+                                            Some(TerminalProgress::Normal(p))
+                                            | Some(TerminalProgress::Error(Some(p)))
+                                            | Some(TerminalProgress::Paused(Some(p))) => {
+                                                f32::from(p).clamp(8.0, 100.0)
+                                            }
+                                            _ => 100.0,
+                                        };
+                                        Length::from(percentage(width_pct / 100.0))
+                                    })
+                                    .bg(move || {
+                                        use morino_ui_kit::design::ColorRole;
+                                        match progress.get() {
+                                            Some(TerminalProgress::Error(_)) => {
+                                                style::color(ColorRole::Danger)
+                                            }
+                                            Some(TerminalProgress::Paused(_)) => {
+                                                style::color(ColorRole::Warning)
+                                            }
+                                            _ => style::color(ColorRole::Accent),
+                                        }
+                                    }),
+                            )
+                    },
+                );
                 view()
                     .flex_row()
                     .flex_none()
                     .items_center()
                     .child(style::status_glyph(status, "terminal"))
                     .child(mark_slot)
+                    .child(progress_bar)
                     .into_element()
             }),
         })
@@ -1022,6 +1096,7 @@ impl PanelInstance for TerminalInstance {
     fn header_badge(&self) -> Option<AnyElement> {
         let vcs = self.host.service::<WorkspaceVcsService>()?;
         let state = self.state.clone();
+        let cwd_state = self.state.clone();
         let request = self.request;
         let restored_ws = self.restored.as_ref().map(|r| r.workspace.clone());
         let facts = computed(move || {
@@ -1034,6 +1109,16 @@ impl PanelInstance for TerminalInstance {
                 .or_else(|| restored_ws.clone())
                 .or_else(|| state.scope.get().workspace)?;
             vcs.0.summary_for(&ws)
+        });
+        let subdir = computed(move || {
+            let _ = cwd_state.binding_version.get();
+            let cwd = cwd_state.mounts.cwd(request)?;
+            let root = cwd_state
+                .backend
+                .as_ref()
+                .and_then(|backend| backend.binding(request))
+                .map(|binding| binding.scope.root().to_path_buf())?;
+            relative_cwd_label(&cwd, &root)
         });
         let branch = move || facts.get().and_then(|summary| summary.branch);
         let worktree = move || {
@@ -1055,6 +1140,17 @@ impl PanelInstance for TerminalInstance {
                 .items_center()
                 .gap(px(space::XS))
                 .pr(px(space::XXS))
+                .child(when(
+                    move || subdir.get().is_some(),
+                    move || {
+                        morino_ui_kit::badge::context_chip(
+                            "folder",
+                            "pane-header-cwd-chip",
+                            move || subdir.get().unwrap_or_default(),
+                            move || subdir.get().unwrap_or_default(),
+                        )
+                    },
+                ))
                 .child(when(
                     move || branch().is_some(),
                     move || {
@@ -1172,6 +1268,33 @@ impl PanelInstance for TerminalInstance {
             }
             _ => {}
         }
+    }
+}
+
+fn cwd_basename(cwd: &str) -> Option<&str> {
+    cwd.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+}
+
+fn relative_cwd_label(cwd: &str, root: &std::path::Path) -> Option<String> {
+    let rel = std::path::Path::new(cwd).strip_prefix(root).ok()?;
+    let parts: Vec<&str> = rel
+        .components()
+        .filter_map(|component| component.as_os_str().to_str())
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    if parts.len() <= 2 {
+        Some(parts.join("/"))
+    } else {
+        Some(format!(
+            "…/{}/{}",
+            parts[parts.len() - 2],
+            parts[parts.len() - 1]
+        ))
     }
 }
 

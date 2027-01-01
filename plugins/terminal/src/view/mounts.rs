@@ -4,13 +4,15 @@ use std::collections::HashMap;
 use morino_ui_surface::frame::close::ClosePrompt;
 use nsh_core::prelude::*;
 
-use super::{TabProjection, terminal_close_prompt};
+use super::{TabProjection, osc::TerminalProgress, terminal_close_prompt};
 
 #[derive(Clone, Copy)]
 pub struct WindowMounts {
     composing: Memo<bool>,
     pins: Signal<Vec<(u64, Signal<bool>)>>,
     projections: Signal<HashMap<u64, TabProjection>>,
+    cwds: Signal<HashMap<u64, Signal<Option<String>>>>,
+    progresses: Signal<HashMap<u64, Signal<Option<TerminalProgress>>>>,
 }
 
 impl Default for WindowMounts {
@@ -21,6 +23,8 @@ impl Default for WindowMounts {
             composing,
             pins,
             projections: signal_with(HashMap::new(), SignalEquals::Never),
+            cwds: signal_with(HashMap::new(), SignalEquals::Never),
+            progresses: signal_with(HashMap::new(), SignalEquals::Never),
         }
     }
 }
@@ -34,6 +38,16 @@ impl WindowMounts {
         self.projections.read_only()
     }
 
+    pub fn cwd(&self, request: u64) -> Option<String> {
+        self.cwds
+            .with(|map| map.get(&request).and_then(|sig| sig.get()))
+    }
+
+    pub fn progress(&self, request: u64) -> Option<TerminalProgress> {
+        self.progresses
+            .with(|map| map.get(&request).and_then(|sig| sig.get()))
+    }
+
     /// The close confirmation for one mounted terminal, by request. The prompt
     /// is the terminal's own reading of that tab's agent or program facts.
     pub fn close_prompt(&self, request: u64) -> ClosePrompt {
@@ -44,17 +58,33 @@ impl WindowMounts {
 
     pub fn mount(self, request: u64) -> TerminalMount {
         let pin = signal(false);
+        let cwd = signal(None::<String>);
+        let progress = signal(None::<TerminalProgress>);
         self.pins.update(|pins| pins.push((request, pin)));
+        self.cwds.update(|map| {
+            map.insert(request, cwd);
+        });
+        self.progresses.update(|map| {
+            map.insert(request, progress);
+        });
         cleanup(move || {
             self.pins
                 .update(|pins| pins.retain(|(id, _)| *id != request));
             self.projections.update(|projections| {
                 projections.remove(&request);
             });
+            self.cwds.update(|map| {
+                map.remove(&request);
+            });
+            self.progresses.update(|map| {
+                map.remove(&request);
+            });
         });
         TerminalMount {
             request,
             pin,
+            cwd,
+            progress,
             projections: self.projections,
         }
     }
@@ -73,12 +103,22 @@ impl WindowMounts {
 pub struct TerminalMount {
     request: u64,
     pin: Signal<bool>,
+    cwd: Signal<Option<String>>,
+    progress: Signal<Option<TerminalProgress>>,
     projections: Signal<HashMap<u64, TabProjection>>,
 }
 
 impl TerminalMount {
     pub fn composing(&self) -> Signal<bool> {
         self.pin
+    }
+
+    pub fn cwd(&self) -> Signal<Option<String>> {
+        self.cwd
+    }
+
+    pub fn progress(&self) -> Signal<Option<TerminalProgress>> {
+        self.progress
     }
 
     pub fn publish(&self, projection: TabProjection) {

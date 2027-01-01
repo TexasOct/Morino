@@ -69,8 +69,15 @@ impl Worker {
                 ScopedFactory::launch(opener, scope.clone()).with_initial_size(initial_size)
             }
         };
-        let factory = factory.with_images(Some(self.images.clone()));
-        let factory = factory.with_termini(self.termini.clone());
+        let initial_colors = *self.requested_colors.lock_or_recover();
+        if let Some(colors) = initial_colors {
+            self.colors = colors;
+        }
+        let rgb = |[r, g, b]: [u8; 3]| alacritty_terminal::vte::ansi::Rgb { r, g, b };
+        let factory = factory
+            .with_initial_colors(initial_colors.map(|[fg, bg]| [rgb(fg), rgb(bg)]))
+            .with_images(Some(self.images.clone()))
+            .with_termini(self.termini.clone());
         self.settlement = Some(StartSettlement::launch(factory, scope.root()));
         self.dirty = true;
     }

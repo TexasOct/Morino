@@ -14,6 +14,7 @@ pub(crate) fn run() {
         crate::__nsh_native_module(),
     ]);
     nsh_platform_ios::set_components(crate::__nsh_native_components_ios);
+    crate::platform::push::install_process_hooks();
     prewarm_picker_frameworks();
     nsh_ios_app::run_rust(app_root());
 }

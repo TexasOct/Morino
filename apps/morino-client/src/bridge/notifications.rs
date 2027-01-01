@@ -284,6 +284,11 @@ impl MorinoNotifications {
         center_service().is_some_and(|svc| svc.mark_all_read())
     }
 
+    /// Clears non-pending recent notifications across online hosts (keeps active pending tasks).
+    pub fn clear_recent() -> bool {
+        center_service().is_some_and(|svc| svc.clear_recent())
+    }
+
     /// Routes to a notification's target workspace/resource and marks it read.
     pub fn open_notification(backend: String, id: String) -> bool {
         center_service().is_some_and(|svc| svc.open_notification(&backend, &id))

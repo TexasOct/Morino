@@ -715,6 +715,8 @@ messages! {
     NotificationsTitle,
     NotificationsBadgeLabel,
     NotificationsMarkAllRead,
+    NotificationsClearRecent,
+    NotificationsClearRecentLabel,
     NotificationsMarkRead,
     NotificationsMarkUnread,
     NotificationsOpenSettings,

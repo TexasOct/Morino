@@ -27,7 +27,10 @@
       "NSBonjourServices": [
         "_morino._tcp"
       ],
-      "NSLocalNetworkUsageDescription": "Morino discovers and pairs with nearby Morino desktop hosts on your local network."
+      "NSLocalNetworkUsageDescription": "Morino discovers and pairs with nearby Morino desktop hosts on your local network.",
+      "UIBackgroundModes": [
+        "remote-notification"
+      ]
     }
   },
   "rust": [

@@ -31,6 +31,7 @@ semver               = "1"
 serde.workspace      = true
 serde_json.workspace = true
 tokio.workspace      = true
+ureq.workspace       = true
 url.workspace        = true
 # sys-locale                        = { workspace = true, optional = true }
 
@@ -77,6 +78,7 @@ tempfile = { workspace = true, optional = true }
 # The UIKit runner and the backend its root, components and views run on.
 block2 = "0.6.2"
 nsh-ios-app.workspace = true
+nsh-platform-apple.workspace = true
 nsh-platform-ios = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
 objc2 = "0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
@@ -94,13 +96,16 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
     "block2",
 ] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+nsh_android = { package = "nsh-platform-android", version = "=0.12.0", default-features = false }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 alacritty_terminal    = { workspace = true }
 block2                = "0.6.2"
 nsh-platform-macos    = { workspace = true, optional = true }
 nsh-updater.workspace = true
 tempfile.workspace    = true
-ureq.workspace        = true
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
 nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
 # Direct platform factory for the composition probes.

@@ -19,6 +19,11 @@ pub(crate) struct DeliveryDecision {
 }
 
 /// Evaluates §6.2 delivery policy without touching OS or UI APIs.
+///
+/// When `remote_push_registered` is `true` for the target backend on a device
+/// receiving APNs/FCM push, `Task` banners during `Background` /
+/// `SystemSuspended` are suppressed locally so the daemon's immediate remote
+/// push does not produce a duplicate banner.
 pub(crate) fn evaluate_delivery(
     record: &NotificationRecord,
     deliverable: bool,
@@ -26,6 +31,7 @@ pub(crate) fn evaluate_delivery(
     target_visible: bool,
     prefs: &NotificationPreferences,
     availability: NotifierAvailability,
+    remote_push_registered: bool,
 ) -> DeliveryDecision {
     if record.is_resolved() {
         return DeliveryDecision {
@@ -56,9 +62,14 @@ pub(crate) fn evaluate_delivery(
         );
     let show_banner = match activity {
         ClientActivityMode::ForegroundActive => is_urgent,
-        ClientActivityMode::VisibleUnfocused
-        | ClientActivityMode::Background
-        | ClientActivityMode::SystemSuspended => is_urgent || prefs.notify_on_completion,
+        ClientActivityMode::VisibleUnfocused => is_urgent || prefs.notify_on_completion,
+        ClientActivityMode::Background | ClientActivityMode::SystemSuspended => {
+            if remote_push_registered && record.disposition == NotificationDisposition::Task {
+                false
+            } else {
+                is_urgent || prefs.notify_on_completion
+            }
+        }
     };
     DeliveryDecision {
         show_banner,

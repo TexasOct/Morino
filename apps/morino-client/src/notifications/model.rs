@@ -99,6 +99,10 @@ pub(crate) enum IncomingNotificationEvent {
         id: NotificationId,
         read: bool,
     },
+    Pruned {
+        backend: BackendId,
+        ids: Vec<NotificationId>,
+    },
 }
 
 /// Fallback notification raised by legacy plugins for non-authoritative daemons.
@@ -262,7 +266,14 @@ impl NotificationAggregator {
                         read: read_at_ms.is_some(),
                     });
                 }
-                NotificationDelta::Pruned { .. } => {}
+                NotificationDelta::Pruned { ids } => {
+                    if !ids.is_empty() {
+                        events.push(IncomingNotificationEvent::Pruned {
+                            backend: entry.backend.clone(),
+                            ids: ids.clone(),
+                        });
+                    }
+                }
             }
         }
 
@@ -403,6 +414,25 @@ impl NotificationAggregator {
     #[deprecated(
         note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
     )]
+    #[allow(deprecated)]
+    pub(crate) fn clear_legacy_recent(&mut self) -> Vec<u64> {
+        let mut removed = HashSet::new();
+        self.legacy_records.retain(|notice| {
+            let keep = notice.disposition == NotificationDisposition::Task && !notice.resolved;
+            if !keep {
+                removed.insert(notice.id);
+            }
+            keep
+        });
+        if !removed.is_empty() {
+            self.legacy_index.retain(|_, id| !removed.contains(id));
+        }
+        removed.into_iter().collect()
+    }
+
+    #[deprecated(
+        note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
+    )]
     #[allow(dead_code, deprecated)]
     pub(crate) fn legacy_notices(&self) -> &[LegacyNotice] {
         &self.legacy_records
@@ -446,6 +476,37 @@ impl NotificationAggregator {
                 .filter(|r| !r.is_read() && !r.is_resolved())
                 .count();
         }
+    }
+
+    pub(crate) fn optimistic_clear_recent(&mut self, backend: &BackendId) -> Vec<NotificationId> {
+        let Some(bucket) = self.hosts.get_mut(backend) else {
+            return Vec::new();
+        };
+        let Some(baseline) = &mut bucket.baseline else {
+            return Vec::new();
+        };
+        let mut removed = Vec::new();
+        baseline.records.retain(|record| {
+            if record.is_pending_task() {
+                true
+            } else {
+                removed.push(record.id.clone());
+                false
+            }
+        });
+        if !removed.is_empty() {
+            baseline.unread_count = baseline
+                .records
+                .iter()
+                .filter(|r| !r.is_read() && !r.is_resolved())
+                .count();
+            baseline.pending_count = baseline
+                .records
+                .iter()
+                .filter(|r| r.is_pending_task())
+                .count();
+        }
+        removed
     }
 
     pub(crate) fn online_authoritative_backends(&self) -> Vec<BackendId> {

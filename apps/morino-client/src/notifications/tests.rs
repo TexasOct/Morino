@@ -142,6 +142,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             true,
             &prefs,
             NotifierAvailability::Authorized,
+            false,
         );
         assert!(!d.show_banner);
         assert!(d.auto_mark_read);
@@ -156,6 +157,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             false,
             &prefs,
             NotifierAvailability::Authorized,
+            false,
         )
         .show_banner
     );
@@ -167,6 +169,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             false,
             &prefs,
             NotifierAvailability::Authorized,
+            false,
         )
         .show_banner
     );
@@ -178,6 +181,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             false,
             &prefs,
             NotifierAvailability::Authorized,
+            false,
         )
         .show_banner
     );
@@ -191,6 +195,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             false,
             &prefs,
             NotifierAvailability::Authorized,
+            false,
         )
         .show_banner
     );
@@ -204,6 +209,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             false,
             &no_completion,
             NotifierAvailability::Authorized,
+            false,
         )
         .show_banner
     );
@@ -215,6 +221,58 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             false,
             &no_completion,
             NotifierAvailability::Authorized,
+            false,
+        )
+        .show_banner
+    );
+
+    // Background with remote push registered suppresses local Task banners (remote wins)
+    // while keeping Event banners eligible.
+    assert!(
+        !evaluate_delivery(
+            &task,
+            true,
+            ClientActivityMode::Background,
+            false,
+            &prefs,
+            NotifierAvailability::Authorized,
+            true,
+        )
+        .show_banner
+    );
+    assert!(
+        !evaluate_delivery(
+            &task,
+            true,
+            ClientActivityMode::SystemSuspended,
+            false,
+            &prefs,
+            NotifierAvailability::Authorized,
+            true,
+        )
+        .show_banner
+    );
+    assert!(
+        evaluate_delivery(
+            &done,
+            true,
+            ClientActivityMode::Background,
+            false,
+            &prefs,
+            NotifierAvailability::Authorized,
+            true,
+        )
+        .show_banner
+    );
+    assert!(
+        evaluate_delivery(
+            &task,
+            true,
+            ClientActivityMode::VisibleUnfocused,
+            false,
+            &prefs,
+            NotifierAvailability::Authorized,
+            true,
         )
         .show_banner
     );
@@ -228,6 +286,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             false,
             &prefs,
             NotifierAvailability::Authorized,
+            false,
         )
         .show_banner
     );
@@ -247,6 +306,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
                 false,
                 &prefs,
                 availability,
+                false,
             )
             .show_banner
         );
@@ -261,6 +321,7 @@ fn delivery_matrix_covers_visibility_activity_severity_permissions_and_prefs() {
             false,
             &disabled,
             NotifierAvailability::Authorized,
+            false,
         )
         .show_banner
     );
@@ -597,4 +658,78 @@ fn legacy_session_resource_roundtrips_without_double_wrapping() {
             session_id: SessionId::new("legacy-plain"),
         }
     );
+}
+
+#[test]
+fn optimistic_clear_recent_keeps_pending_tasks_and_emits_pruned_events() {
+    let b1 = BackendId::parse("b1").unwrap();
+    let pending = make_record(
+        "p1",
+        NotificationDisposition::Task,
+        NotificationSeverity::Warning,
+        1,
+        10,
+    );
+    let mut resolved = make_record(
+        "r1",
+        NotificationDisposition::Task,
+        NotificationSeverity::Warning,
+        2,
+        20,
+    );
+    resolved.resolved_at_ms = Some(20);
+    resolved.resolution = Some(NotificationResolution::SourceResolved);
+    let event = make_record(
+        "e1",
+        NotificationDisposition::Event,
+        NotificationSeverity::Success,
+        1,
+        30,
+    );
+
+    let mut snap = Snapshot::connecting(1);
+    snap.daemons = vec![daemon_row("b1", true)];
+    snap.authoritative_notification_backends = Arc::new([b1.clone()].into_iter().collect());
+    snap.notification_baselines = Arc::new(
+        [(
+            b1.clone(),
+            Arc::new(NotificationBaseline {
+                backend: b1.clone(),
+                service_epoch: 1,
+                records: vec![pending.clone(), resolved.clone(), event.clone()],
+                unread_count: 2,
+                pending_count: 1,
+            }),
+        )]
+        .into_iter()
+        .collect(),
+    );
+
+    let mut agg = NotificationAggregator::default();
+    agg.sync_snapshot(&snap);
+
+    let removed = agg.optimistic_clear_recent(&b1);
+    assert_eq!(removed.len(), 2);
+    assert!(removed.contains(&resolved.id));
+    assert!(removed.contains(&event.id));
+    assert!(!removed.contains(&pending.id));
+    let view = agg.build_view(NotifierAvailability::Authorized, None, None, 0);
+    assert_eq!(view.items.len(), 1);
+    assert_eq!(view.items[0].record.id, pending.id);
+    assert_eq!(view.pending_count, 1);
+    assert_eq!(view.unread_count, 1);
+
+    // Incoming Pruned delta from another client surfaces as IncomingNotificationEvent::Pruned.
+    snap.notification_deltas = Arc::new(vec![SequencedNotificationDelta {
+        seq: 1,
+        backend: b1.clone(),
+        delta: NotificationDelta::Pruned {
+            ids: vec![event.id.clone()],
+        },
+    }]);
+    let events = agg.sync_snapshot(&snap);
+    assert!(events.contains(&IncomingNotificationEvent::Pruned {
+        backend: b1,
+        ids: vec![event.id],
+    }));
 }

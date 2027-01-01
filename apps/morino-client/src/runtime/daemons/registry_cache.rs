@@ -43,6 +43,7 @@ pub(super) struct CachedRegistry {
     pub(super) host_agents_supported: bool,
     pub(super) notifications_baseline: Option<Arc<NotificationBaseline>>,
     pub(super) notifications_supported: bool,
+    pub(super) notifications_push_supported: bool,
     pub(super) pending_notification_deltas: Vec<NotificationDelta>,
     next_registry_refresh: Option<Instant>,
     registry_refresh: Option<JoinHandle<Result<(ServiceId, RegistrySnapshot), ()>>>,
@@ -133,6 +134,7 @@ impl CachedRegistry {
         self.host_agents_supported = false;
         self.notifications_baseline = None;
         self.notifications_supported = false;
+        self.notifications_push_supported = false;
         self.pending_notification_deltas.clear();
         self.service = None;
     }
@@ -227,8 +229,11 @@ impl CachedRegistry {
 
     pub(super) fn poll_notifications(&mut self, owner: &mut BackendOwner, connected: bool) -> bool {
         let supported = connected && owner.supports_notifications();
-        let mut changed = self.notifications_supported != supported;
+        let push_supported = connected && owner.supports_notifications_push();
+        let mut changed = self.notifications_supported != supported
+            || self.notifications_push_supported != push_supported;
         self.notifications_supported = supported;
+        self.notifications_push_supported = push_supported;
         if !supported {
             if self.notifications_baseline.take().is_some() {
                 changed = true;

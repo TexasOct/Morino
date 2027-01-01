@@ -121,6 +121,12 @@ impl UserPaths {
             .join("client")
             .join("paired-credentials")
     }
+    pub fn push_credentials(&self) -> PathBuf {
+        self.root
+            .join("secrets")
+            .join("client")
+            .join("push-credentials")
+    }
     pub fn updater_cache(&self) -> PathBuf {
         self.root.join("cache").join("updater").join("downloads")
     }
@@ -267,6 +273,10 @@ mod tests {
             expected_root.join("secrets/client/paired-credentials")
         );
         assert_eq!(
+            paths.push_credentials(),
+            expected_root.join("secrets/client/push-credentials")
+        );
+        assert_eq!(
             paths.updater_cache(),
             expected_root.join("cache/updater/downloads")
         );
@@ -317,6 +327,10 @@ mod tests {
         assert_eq!(
             paths.paired_credentials(),
             expected_root.join("secrets/client/paired-credentials")
+        );
+        assert_eq!(
+            paths.push_credentials(),
+            expected_root.join("secrets/client/push-credentials")
         );
     }
 

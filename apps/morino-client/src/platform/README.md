@@ -21,6 +21,7 @@
 | `material.rs`、`startup.rs` | 共享窗口材质策略（AppKit / GPUI Fast）与双宿主共用的 session 准备/收尾 |
 | `appkit.rs`、`gpui.rs`、`ios.rs` | AppKit、GPUI Fast 与 iOS 宿主适配器 |
 | `host.rs`、`power.rs`、`quit.rs`、`tray.rs`、`os.rs` | 渲染剖面与 `Drag`、电源策略、退出/重启分发、激活策略与少量系统服务 |
+| `push.rs` | 远程推送平台适配器（iOS APNs / `set_foreign_handler`、Android FCM foreign handler / JNI、非移动端 no-op 与测试记录桩） |
 | `native/` | 两个 macOS 宿主共用的保留式原生视图（Composer、终端，以及插件通过 `NativeViewRegistrar` 注册的通用视图） |
 | `../../tests/support/nsh_harness.rs` | 无头 NSH 挂载测试夹具（`crate::harness`） |
 

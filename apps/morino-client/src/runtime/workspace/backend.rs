@@ -64,6 +64,7 @@ pub(crate) struct BackendOwner {
     notifications: Option<NotificationsStream>,
     next_notifications: Option<Instant>,
     notifications_supported: bool,
+    notifications_push_supported: bool,
     form_factor: ClientFormFactor,
 }
 
@@ -128,6 +129,7 @@ impl BackendOwner {
             notifications: None,
             next_notifications: None,
             notifications_supported: false,
+            notifications_push_supported: false,
             form_factor: crate::ipc::surface::client_form_factor(),
         }
     }
@@ -149,6 +151,7 @@ impl BackendOwner {
         self.notifications = None;
         self.next_notifications = None;
         self.notifications_supported = false;
+        self.notifications_push_supported = false;
         self.link.disconnect();
     }
 
@@ -185,6 +188,9 @@ impl BackendOwner {
         }
         self.notifications_supported = self.link.control().ok().is_some_and(|control| {
             crate::ipc::notifications::daemon_supports_notifications(control.bootstrap())
+        });
+        self.notifications_push_supported = self.link.control().ok().is_some_and(|control| {
+            crate::ipc::notifications::daemon_supports_notifications_push(control.bootstrap())
         });
         if self.notifications_supported {
             self.next_notifications = Some(Instant::now());
@@ -326,6 +332,10 @@ impl BackendOwner {
 
     pub(in crate::runtime) fn supports_notifications(&self) -> bool {
         self.notifications_supported
+    }
+
+    pub(in crate::runtime) fn supports_notifications_push(&self) -> bool {
+        self.notifications_push_supported
     }
 
     /// Poll this owner's `observe.notifications` stream on its original control lane.

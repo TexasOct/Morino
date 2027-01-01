@@ -193,6 +193,7 @@ pub struct Snapshot {
     /// DEPRECATED(notifications-legacy): capability cutover flag disabling
     /// legacy client-side notification inference for daemons advertising `notifications.v1`.
     pub authoritative_notification_backends: Arc<HashSet<BackendId>>,
+    pub push_supported_backends: Arc<HashSet<BackendId>>,
     pub revalidate_seq: u64,
     pub route_sync_seq: u64,
     pub archive: ArchiveView,
@@ -275,6 +276,7 @@ impl Snapshot {
             notification_baselines: Default::default(),
             notification_deltas: Default::default(),
             authoritative_notification_backends: Default::default(),
+            push_supported_backends: Default::default(),
             revalidate_seq: 0,
             route_sync_seq: 0,
             registry_request: None,

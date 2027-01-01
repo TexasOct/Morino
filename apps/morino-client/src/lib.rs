@@ -64,6 +64,8 @@ pub fn app_components(components: &nsh_platform_ios::Components) {
 /// registry instead.
 #[nsh_core::prelude::native_module("morino-client/native")]
 pub fn native(registry: &mut nsh_core::element::Registry) {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    platform::push::install_process_hooks();
     bridge::register(registry);
 }
 

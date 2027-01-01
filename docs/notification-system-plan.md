@@ -482,6 +482,17 @@ P0–P2 描述通用能力和桌面交付范围。移动端按第 11.1 节推进
 - 默认锁屏仅展示通用摘要，携带最小定位信息。点击或冷启动后连接对应主机并核验最新状态，
   已解决或过期的审批仅展示结果。在线端及时撤回，离线端恢复后对账。
 
+##### M5a–M5c 实现状态与真机上线清单
+
+- **M5a（已完成）**：daemon `notifications.push.v1` 能力位、`RegisterPush` / `UnregisterPush` / `ReportPresence` 契约、多端在线仲裁（`ForegroundActive > VisibleUnfocused > BackgroundGrace > Parked`）、`DaemonPushOutbox`（`401/404/410` CAS 清理、`429/5xx` 退避重试、撤回时 `unregister_push`）与 L3 真实 daemon 集成测试。
+- **M5b（已完成）**：`crates/relay/src/push.rs` 与 `apps/morino-relay/src/push.rs` 内置 Push Gateway（`/v1/push/register` `POST`/`DELETE`、`/v1/push/send` `POST`、分片 SQLite Durable Object `PushRegistry`、能力令牌 SHA-256 存储、60/min 限流、通用锁屏摘要、`PUSH_DRY_RUN=true`、可选 `PUSH_REQUIRE_RELAY_AUTH=true`、ES256 APNs JWT / RS256 FCM OAuth2 签名缓存）。
+- **M5c（已完成）**：客户端 `push_supported_backends` 能力探测、桌面/移动端全量 `ReportPresence` 上报、私有 `0o600` 凭据存储（`secrets/client/push-credentials/registrations.json`）、Push Gateway 注册/刷新/`401`/`404`/`410` 回退重注册与注销、多主机 `RegisterPush`/`UnregisterPush` 同步、移动端后台 `Task` 远程推送去重、APNs/FCM 点击载荷解析与冷启动路由、iOS APNs delegate 与 `UIBackgroundModes: ["remote-notification"]`、Android FCM foreign handler 与 Java/JNI 桥接（[android/README.md](../apps/morino-client/android/README.md)）。
+- **真机上线待配置凭证**：
+  1. Apple Developer 启用 Push Notifications capability，配置 APNs `.p8` Auth Key（`APNS_TEAM_ID`、`APNS_KEY_ID`、`APNS_PRIVATE_KEY_PEM`、`APNS_BUNDLE_ID=app.morino.client`）。
+  2. Firebase 创建项目并获取 `google-services` XML 资源与 Service Account JSON（`FCM_PROJECT_ID`、`FCM_CLIENT_EMAIL`、`FCM_PRIVATE_KEY_PEM`），按 [android/README.md](../apps/morino-client/android/README.md) 打包 `firebase-messaging` AAR。
+  3. 在 `apps/morino-relay` 使用 `wrangler secret put` 写入上述密钥并部署 Worker（自托管可在 `morino-relay-server` 不启用 `push_gateway` 返回 `503`）。
+  4. **M5d（暂缓）**：Android 可选前台服务 `BackgroundKeepAlive`。
+
 #### 第五批：Android 可选前台服务
 
 面向内网或无 Google 服务设备，默认关闭。设置中说明耗电和常驻通知，用户显式启用且

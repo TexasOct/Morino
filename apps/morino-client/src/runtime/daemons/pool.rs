@@ -81,6 +81,7 @@ pub(in crate::runtime) struct DaemonPool {
     notification_baselines: Arc<HashMap<BackendId, Arc<NotificationBaseline>>>,
     // DEPRECATED(notifications-legacy): capability cutover flag for legacy client-side notification fallback.
     authoritative_notification_backends: Arc<HashSet<BackendId>>,
+    push_supported_backends: Arc<HashSet<BackendId>>,
     notification_deltas: VecDeque<SequencedNotificationDelta>,
     notification_deltas_snapshot: Arc<Vec<SequencedNotificationDelta>>,
     next_notification_seq: u64,
@@ -1499,7 +1500,15 @@ impl DaemonPool {
             }
             let mut next_notification_baselines = HashMap::new();
             let mut next_authoritative_backends = HashSet::new();
+            let mut next_push_backends = HashSet::new();
             let mut drained_deltas = false;
+            if primary_connected
+                && let Some(service) = &self.primary_cached.service
+            {
+                if self.primary_cached.notifications_push_supported {
+                    next_push_backends.insert(service.backend.clone());
+                }
+            }
             if primary_connected
                 && self.primary_cached.notifications_supported
                 && let Some(service) = &self.primary_cached.service
@@ -1521,6 +1530,12 @@ impl DaemonPool {
                 self.primary_cached.pending_notification_deltas.clear();
             }
             for sec in self.secondary.iter_mut() {
+                if sec.connected
+                    && sec.cached.notifications_push_supported
+                    && let Some(service) = &sec.cached.service
+                {
+                    next_push_backends.insert(service.backend.clone());
+                }
                 if sec.connected
                     && sec.cached.notifications_supported
                     && let Some(service) = &sec.cached.service
@@ -1556,6 +1571,9 @@ impl DaemonPool {
             }
             if *self.authoritative_notification_backends != next_authoritative_backends {
                 self.authoritative_notification_backends = Arc::new(next_authoritative_backends);
+            }
+            if *self.push_supported_backends != next_push_backends {
+                self.push_supported_backends = Arc::new(next_push_backends);
             }
             model.daemons = self.build_rows(primary, primary_connected);
             self.dirty = false;
@@ -1609,6 +1627,13 @@ impl DaemonPool {
         ) {
             model.authoritative_notification_backends =
                 self.authoritative_notification_backends.clone();
+            report.changed = true;
+        }
+        if !Arc::ptr_eq(
+            &self.push_supported_backends,
+            &model.push_supported_backends,
+        ) {
+            model.push_supported_backends = self.push_supported_backends.clone();
             report.changed = true;
         }
         report

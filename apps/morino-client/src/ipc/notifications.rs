@@ -23,8 +23,9 @@ use morino_wire::{
     catalog::WireBootstrap,
     lifecycle::WireSubscriptionEventBody,
     notifications::{
-        FEATURE_NOTIFICATIONS, OPERATION_NOTIFICATIONS_COMMAND, OPERATION_OBSERVE_NOTIFICATIONS,
-        WireNotificationCommand, WireNotificationCommandReply, WireNotificationCommandRequest,
+        FEATURE_NOTIFICATIONS, FEATURE_NOTIFICATIONS_PUSH, OPERATION_NOTIFICATIONS_COMMAND,
+        OPERATION_OBSERVE_NOTIFICATIONS, WireNotificationCommand, WireNotificationCommandReply,
+        WireNotificationCommandRequest,
     },
     observe::{Receiver, WireChange, WireDelivery},
 };
@@ -36,6 +37,15 @@ pub(crate) fn daemon_supports_notifications(bootstrap: &WireBootstrap) -> bool {
         .features
         .iter()
         .any(|feature| feature == FEATURE_NOTIFICATIONS)
+}
+
+/// Whether a connected daemon advertises `notifications.push.v1`.
+pub(crate) fn daemon_supports_notifications_push(bootstrap: &WireBootstrap) -> bool {
+    bootstrap
+        .capabilities
+        .features
+        .iter()
+        .any(|feature| feature == FEATURE_NOTIFICATIONS_PUSH)
 }
 
 pub(crate) enum NotificationStreamUpdate {

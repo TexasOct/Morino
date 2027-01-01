@@ -90,6 +90,7 @@ notify = "=9.0.1"
 nsh-base = { version = "0.12", default-features = false, features = ["editor"] }
 nsh-core = { version = "0.12" }
 nsh-ios-app = { version = "0.12", default-features = false }
+nsh-platform-apple = { version = "0.12", default-features = false }
 nsh-platform-gpui = { version = "0.12", default-features = false }
 nsh-platform-ios = { version = "0.12", default-features = false }
 nsh-platform-macos = { version = "0.12", default-features = false }

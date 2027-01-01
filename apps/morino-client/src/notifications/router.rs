@@ -198,6 +198,11 @@ impl NotificationRouter {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_pending_for_test(&self) -> bool {
+        self.pending.is_some()
+    }
+
     #[deprecated(
         note = "DEPRECATED(notifications-legacy): fallback click routing for daemons without notifications.v1"
     )]

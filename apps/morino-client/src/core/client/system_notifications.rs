@@ -49,11 +49,15 @@ use crate::{
             RoutingNotice,
         },
         policy::{DeliveryTracker, desired_badge_count, evaluate_delivery},
+        push::{OsPushToken, PushCoordinator},
         router::{ActivationAction, NotificationRouter, session_resource_key},
     },
-    platform::notifications::{
-        NotifierAvailability, ParsedSystemNotificationId, SystemNotificationId,
-        SystemNotificationRequest, SystemNotifier, open_system_settings,
+    platform::{
+        notifications::{
+            NotifierAvailability, ParsedSystemNotificationId, SystemNotificationId,
+            SystemNotificationRequest, SystemNotifier, open_system_settings,
+        },
+        push::{RemotePushEvent, RemotePushPort},
     },
     runtime::Connection,
 };
@@ -77,10 +81,10 @@ fn map_status(availability: NotifierAvailability) -> NotificationSystemStatus {
 
 fn parse_activity_mode(raw: &str) -> ClientActivityMode {
     match raw {
-        "foreground_active" => ClientActivityMode::ForegroundActive,
-        "visible_unfocused" => ClientActivityMode::VisibleUnfocused,
+        "foregroundActive" | "foreground_active" => ClientActivityMode::ForegroundActive,
+        "visibleUnfocused" | "visible_unfocused" => ClientActivityMode::VisibleUnfocused,
         "background" => ClientActivityMode::Background,
-        "system_suspended" => ClientActivityMode::SystemSuspended,
+        "systemSuspended" | "system_suspended" => ClientActivityMode::SystemSuspended,
         _ => ClientActivityMode::ForegroundActive,
     }
 }
@@ -220,6 +224,7 @@ struct EngineInner {
     aggregator: NotificationAggregator,
     tracker: DeliveryTracker,
     router: NotificationRouter,
+    push: PushCoordinator,
     // DEPRECATED(notifications-legacy): tracks OS banners emitted from legacy plugin intents.
     legacy_delivered: HashSet<u64>,
     highlight: Option<(BackendId, NotificationId)>,
@@ -233,6 +238,7 @@ impl Default for EngineInner {
             aggregator: NotificationAggregator::default(),
             tracker: DeliveryTracker::default(),
             router: NotificationRouter::default(),
+            push: PushCoordinator::disabled(),
             legacy_delivered: HashSet::new(),
             highlight: None,
             notice: None,
@@ -245,6 +251,8 @@ impl Default for EngineInner {
 pub(crate) struct NotificationCenterService {
     inner: RefCell<EngineInner>,
     notifier: SystemNotifier,
+    remote_push: RemotePushPort,
+    push_wake_fn: Arc<dyn Fn() + Send + Sync>,
     locale: Rc<RefCell<I18n>>,
     connection: Option<Rc<Connection>>,
     link_model: Signal<Snapshot>,
@@ -386,6 +394,49 @@ impl NotificationCenterService {
                     dispatched = true;
                 }
             }
+        }
+        self.publish_view();
+        dispatched
+    }
+
+    pub(crate) fn clear_recent(&self) -> bool {
+        let mut dispatched = false;
+        let mut to_withdraw = Vec::new();
+        let backends = {
+            let mut inner = self.inner.borrow_mut();
+            // DEPRECATED(notifications-legacy): clear fallback legacy non-pending notices.
+            #[allow(deprecated)]
+            let removed_legacy = inner.aggregator.clear_legacy_recent();
+            #[allow(deprecated)]
+            if !removed_legacy.is_empty() {
+                for legacy_id in removed_legacy {
+                    if inner.legacy_delivered.remove(&legacy_id) {
+                        to_withdraw.push(SystemNotificationId::legacy(legacy_id));
+                    }
+                }
+                dispatched = true;
+            }
+            inner.aggregator.online_authoritative_backends()
+        };
+        if let Some(connection) = &self.connection {
+            for backend in backends {
+                if connection
+                    .send_notification_command(backend.clone(), NotificationCommand::ClearRecent)
+                    .is_ok()
+                {
+                    let mut inner = self.inner.borrow_mut();
+                    let removed = inner.aggregator.optimistic_clear_recent(&backend);
+                    for id in removed {
+                        if let Some(sys_id) = inner.tracker.take_withdrawal(&backend, &id) {
+                            to_withdraw.push(sys_id);
+                        }
+                    }
+                    dispatched = true;
+                }
+            }
+        }
+        if !to_withdraw.is_empty() {
+            self.notifier.withdraw(&to_withdraw);
         }
         self.publish_view();
         dispatched
@@ -541,6 +592,13 @@ impl NotificationCenterService {
         prefs: &NotificationPreferences,
     ) {
         let availability = self.notifier.availability();
+        self.remote_push
+            .set_foreground_active(context.activity == ClientActivityMode::ForegroundActive);
+        if prefs.system_enabled && availability == NotifierAvailability::Authorized {
+            self.remote_push.ensure_registered();
+        } else if !prefs.system_enabled {
+            self.remote_push.mark_unregistered();
+        }
         let now = Instant::now();
         let now_millis = now_ms();
         let mut to_present = Vec::new();
@@ -550,6 +608,57 @@ impl NotificationCenterService {
 
         {
             let mut inner = self.inner.borrow_mut();
+            let _ = inner.push.drain_async_results();
+            for event in self.remote_push.take_events() {
+                match event {
+                    RemotePushEvent::Token {
+                        platform,
+                        token,
+                        environment,
+                    } => {
+                        inner.push.set_os_token(OsPushToken {
+                            platform,
+                            token,
+                            environment,
+                        });
+                    }
+                    RemotePushEvent::Tap {
+                        backend,
+                        notification_id,
+                    } => {
+                        if let Some(sys_id) =
+                            inner.tracker.take_withdrawal(&backend, &notification_id)
+                        {
+                            to_withdraw.push(sys_id);
+                        }
+                        let EngineInner {
+                            aggregator, router, ..
+                        } = &mut *inner;
+                        actions.extend(router.route_authoritative(
+                            backend,
+                            notification_id,
+                            aggregator,
+                            context.active_workspace.as_ref(),
+                            context.surface_workspace.as_ref(),
+                            now,
+                        ));
+                    }
+                    RemotePushEvent::TokenError(err) => {
+                        eprintln!(
+                            "morino-client: failed to register device for remote push notifications: {err}"
+                        );
+                    }
+                }
+            }
+            inner.push.reconcile(
+                snapshot,
+                context.activity,
+                prefs,
+                availability,
+                self.connection.as_ref(),
+                &self.push_wake_fn,
+                now,
+            );
             let events = inner.aggregator.sync_snapshot(snapshot);
             for event in events {
                 match event {
@@ -559,6 +668,7 @@ impl NotificationCenterService {
                         deliverable,
                     } => {
                         let visible = context.authoritative_target_visible(&backend, &record);
+                        let remote_push_registered = inner.push.is_backend_registered(&backend);
                         let decision = evaluate_delivery(
                             &record,
                             deliverable,
@@ -566,6 +676,7 @@ impl NotificationCenterService {
                             visible,
                             prefs,
                             availability,
+                            remote_push_registered,
                         );
                         if decision.auto_mark_read {
                             auto_mark_reads.push((backend.clone(), record.id.clone()));
@@ -606,6 +717,13 @@ impl NotificationCenterService {
                         }
                     }
                     IncomingNotificationEvent::ReadChanged { read: false, .. } => {}
+                    IncomingNotificationEvent::Pruned { backend, ids } => {
+                        for id in ids {
+                            if let Some(sys_id) = inner.tracker.take_withdrawal(&backend, &id) {
+                                to_withdraw.push(sys_id);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -894,18 +1012,54 @@ pub(super) fn install_system_notifications(
     }
 
     let handle = handle?;
-    let notifier = if crate::core::process::is_test_runner() {
-        SystemNotifier::noop()
+    let (notifier, remote_push, push) = if crate::core::process::is_test_runner() {
+        (
+            SystemNotifier::noop(),
+            RemotePushPort::noop(),
+            PushCoordinator::disabled(),
+        )
     } else {
-        SystemNotifier::nsh()
+        (
+            SystemNotifier::nsh(),
+            RemotePushPort::platform(),
+            PushCoordinator::new(
+                morino_paths::UserPaths::discover().push_credentials(),
+                crate::persistence::preferences::paired_credentials_directory(),
+            ),
+        )
     };
     notifier.start();
+    remote_push.start();
+
+    let push_async_notify = Arc::new(tokio::sync::Notify::new());
+    let push_async_wake = signal(0u64);
+    let push_wake_notify = Arc::clone(&push_async_notify);
+    let push_wake_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        push_wake_notify.notify_one();
+    });
+    let push_wake_cancelled = cancelled.clone();
+    sync_owner.run(move || {
+        let _ = spawn(async move {
+            loop {
+                push_async_notify.notified().await;
+                if push_wake_cancelled.get() {
+                    break;
+                }
+                untracked(|| push_async_wake.update(|n| *n = n.wrapping_add(1)));
+            }
+        });
+    });
 
     let system_status = signal(map_status(notifier.availability()));
     let prefs_signal = settings.map(SettingsPanel::notification_preferences);
     let service = Rc::new(NotificationCenterService {
-        inner: RefCell::new(EngineInner::default()),
+        inner: RefCell::new(EngineInner {
+            push,
+            ..EngineInner::default()
+        }),
         notifier: notifier.clone(),
+        remote_push: remote_push.clone(),
+        push_wake_fn,
         locale: locale_cell,
         connection: link.connection.clone(),
         link_model: link.model,
@@ -958,10 +1112,13 @@ pub(super) fn install_system_notifications(
     let sync_surface = surface.clone();
     let sync_service = Rc::clone(&service);
     let notifier_wake = notifier.wake_signal();
+    let remote_push_wake = remote_push.wake_signal();
     let frame_rev = surface.frame_revision_signal();
     effect(move || {
         let _ = intent_wake.get();
         let _ = notifier_wake.get();
+        let _ = remote_push_wake.get();
+        let _ = push_async_wake.get();
         let _ = frame_rev.get();
         if let Some(prefs) = prefs_signal {
             prefs.with(|_| {});
@@ -999,6 +1156,8 @@ mod tests {
         let svc = NotificationCenterService {
             inner: RefCell::new(EngineInner::default()),
             notifier: notifier.clone(),
+            remote_push: RemotePushPort::recording(),
+            push_wake_fn: Arc::new(|| {}),
             locale: Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
             connection: None,
             link_model: model,
@@ -1140,5 +1299,231 @@ mod tests {
             visible_resources: HashSet::from([canonical]),
         };
         assert!(!stale_surface.authoritative_target_visible(&backend, &rec));
+    }
+
+    #[test]
+    fn parse_activity_mode_accepts_camel_and_snake_case_tags() {
+        assert_eq!(
+            parse_activity_mode("foregroundActive"),
+            ClientActivityMode::ForegroundActive
+        );
+        assert_eq!(
+            parse_activity_mode("foreground_active"),
+            ClientActivityMode::ForegroundActive
+        );
+        assert_eq!(
+            parse_activity_mode("visibleUnfocused"),
+            ClientActivityMode::VisibleUnfocused
+        );
+        assert_eq!(
+            parse_activity_mode("visible_unfocused"),
+            ClientActivityMode::VisibleUnfocused
+        );
+        assert_eq!(parse_activity_mode("background"), ClientActivityMode::Background);
+        assert_eq!(
+            parse_activity_mode("systemSuspended"),
+            ClientActivityMode::SystemSuspended
+        );
+        assert_eq!(
+            parse_activity_mode("system_suspended"),
+            ClientActivityMode::SystemSuspended
+        );
+    }
+
+    #[test]
+    fn remote_push_tap_routes_cold_start_and_resolves_once_baseline_arrives() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let notifier = SystemNotifier::recording(NotifierAvailability::Authorized);
+        let remote_push = RemotePushPort::recording();
+        let model = signal(Snapshot::connecting(1));
+        let svc = NotificationCenterService {
+            inner: RefCell::new(EngineInner::default()),
+            notifier,
+            remote_push: remote_push.clone(),
+            push_wake_fn: Arc::new(|| {}),
+            locale: Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            connection: None,
+            link_model: model,
+            surface: None,
+            view: signal(NotificationCenterView::default()),
+            system_status: signal(NotificationSystemStatus::Authorized),
+            prefs_signal: None,
+        };
+        // DEPRECATED(notifications-legacy): fallback handle test fixture.
+        #[allow(deprecated)]
+        let handle = SystemNotificationHandle::new();
+        let backend = BackendId::parse("b-cold").unwrap();
+        let nid = NotificationId::parse("n-cold").unwrap();
+        let ws = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("ws-cold").unwrap(),
+        };
+
+        // Cold-start tap arrives while host is still offline.
+        remote_push.inject_event(RemotePushEvent::Tap {
+            backend: backend.clone(),
+            notification_id: nid.clone(),
+        });
+        let offline = Snapshot::connecting(1);
+        let context = DeliveryContext {
+            activity: ClientActivityMode::ForegroundActive,
+            active_workspace: None,
+            surface_workspace: None,
+            visible_resources: HashSet::new(),
+        };
+        svc.sync_tick(&offline, &handle, &context, &NotificationPreferences::default());
+        // Pending cold-start tap should wait while host is offline (no fallback center notice yet).
+        assert_eq!(svc.inner.borrow().open_center_seq, 0);
+        assert!(
+            svc.inner
+                .borrow()
+                .router
+                .has_pending_for_test(),
+            "cold-start tap must stay pending while host is offline"
+        );
+
+        // Once baseline arrives, pending cold-start tap resolves and transitions to SwitchWorkspace
+        // (keeping workspace target pending until UI switches into `ws`).
+        let mut online = Snapshot::connecting(2);
+        online.authoritative_notification_backends = Arc::new(HashSet::from([backend.clone()]));
+        let rec = NotificationRecord {
+            id: nid,
+            key: NotificationKey::new(NotificationProducer::sessions(), "k-cold").unwrap(),
+            template: NotificationTemplate::SessionPermissionNeeded,
+            args: NotificationArgs::default(),
+            severity: NotificationSeverity::Warning,
+            disposition: NotificationDisposition::Task,
+            target: NotificationTarget {
+                workspace_id: ws.workspace.clone(),
+                resource: NotificationResource::Workspace,
+                focus: None,
+            },
+            service_epoch: 1,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+            revision: 1,
+            read_at_ms: None,
+            resolved_at_ms: None,
+            resolution: None,
+        };
+        online.notification_baselines = Arc::new(HashMap::from([(
+            backend.clone(),
+            Arc::new(morino_api::notifications::NotificationBaseline {
+                backend,
+                service_epoch: 1,
+                records: vec![rec],
+                unread_count: 1,
+                pending_count: 1,
+            }),
+        )]));
+        // Switch straight into matching workspace so pending resolves completely with no fallback notice.
+        let matching_context = DeliveryContext {
+            activity: ClientActivityMode::ForegroundActive,
+            active_workspace: Some(ws.clone()),
+            surface_workspace: Some(ws),
+            visible_resources: HashSet::new(),
+        };
+        svc.sync_tick(
+            &online,
+            &handle,
+            &matching_context,
+            &NotificationPreferences::default(),
+        );
+        assert!(!svc.inner.borrow().router.has_pending_for_test());
+        assert_eq!(svc.inner.borrow().open_center_seq, 0);
+    }
+
+    #[test]
+    fn pruned_delta_withdraws_delivered_os_banner() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let notifier = SystemNotifier::recording(NotifierAvailability::Authorized);
+        let model = signal(Snapshot::connecting(1));
+        let svc = NotificationCenterService {
+            inner: RefCell::new(EngineInner::default()),
+            notifier: notifier.clone(),
+            remote_push: RemotePushPort::recording(),
+            push_wake_fn: Arc::new(|| {}),
+            locale: Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            connection: None,
+            link_model: model,
+            surface: None,
+            view: signal(NotificationCenterView::default()),
+            system_status: signal(NotificationSystemStatus::Authorized),
+            prefs_signal: None,
+        };
+        // DEPRECATED(notifications-legacy): fallback handle test fixture.
+        #[allow(deprecated)]
+        let handle = SystemNotificationHandle::new();
+        let backend = BackendId::parse("b1").unwrap();
+        let ws = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("ws-1").unwrap(),
+        };
+        let rec = NotificationRecord {
+            id: NotificationId::parse("n-prune").unwrap(),
+            key: NotificationKey::new(NotificationProducer::sessions(), "k-prune").unwrap(),
+            template: NotificationTemplate::SessionTurnCompleted,
+            args: NotificationArgs::default(),
+            severity: NotificationSeverity::Success,
+            disposition: NotificationDisposition::Event,
+            target: NotificationTarget {
+                workspace_id: ws.workspace.clone(),
+                resource: NotificationResource::Workspace,
+                focus: None,
+            },
+            service_epoch: 1,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+            revision: 1,
+            read_at_ms: None,
+            resolved_at_ms: None,
+            resolution: None,
+        };
+        let mut snap = Snapshot::connecting(1);
+        snap.notification_baselines = Arc::new(HashMap::from([(
+            backend.clone(),
+            Arc::new(morino_api::notifications::NotificationBaseline {
+                backend: backend.clone(),
+                service_epoch: 1,
+                records: vec![rec.clone()],
+                unread_count: 1,
+                pending_count: 0,
+            }),
+        )]));
+        snap.notification_deltas = Arc::new(vec![
+            morino_ui_workspace::snapshot::SequencedNotificationDelta {
+                seq: 1,
+                backend: backend.clone(),
+                delta: morino_api::notifications::NotificationDelta::Upsert {
+                    record: rec.clone(),
+                    deliverable: true,
+                },
+            },
+        ]);
+        let context = DeliveryContext {
+            activity: ClientActivityMode::Background,
+            active_workspace: Some(ws.clone()),
+            surface_workspace: Some(ws),
+            visible_resources: HashSet::new(),
+        };
+        svc.sync_tick(&snap, &handle, &context, &NotificationPreferences::default());
+        assert_eq!(notifier.presented().len(), 1);
+
+        snap.notification_deltas = Arc::new(vec![
+            morino_ui_workspace::snapshot::SequencedNotificationDelta {
+                seq: 2,
+                backend: backend.clone(),
+                delta: morino_api::notifications::NotificationDelta::Pruned {
+                    ids: vec![rec.id.clone()],
+                },
+            },
+        ]);
+        svc.sync_tick(&snap, &handle, &context, &NotificationPreferences::default());
+        assert_eq!(
+            notifier.withdrawn(),
+            vec![SystemNotificationId::authoritative(&backend, &rec.id).as_str()]
+        );
     }
 }

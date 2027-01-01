@@ -13,6 +13,7 @@ pub(crate) mod host;
 pub(crate) mod material;
 pub(crate) mod notifications;
 pub(crate) mod power;
+pub(crate) mod push;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod os;

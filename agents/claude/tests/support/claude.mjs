@@ -17,12 +17,17 @@ const home = process.env.CLAUDE_CONFIG_DIR;
 const slug = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");
 const transcript = home ? path.join(home, "projects", slug, `${session}.jsonl`) : null;
 let turn = 0;
+let inFlightTurn = false;
 let lastTool = null;
 let pendingPermission = null;
 const pendingPermissions = new Map();
 let pendingHook = null;
 let permissionAt = args.indexOf("--permission-mode");
 let permissionMode = permissionAt >= 0 ? args[permissionAt + 1] : mode.startsWith("permission") ? "manual" : "default";
+const allowBypass =
+  args.includes("--allow-dangerously-skip-permissions") ||
+  args.includes("--dangerously-skip-permissions") ||
+  permissionMode === "bypassPermissions";
 let selectedModel = args.includes("--model") ? args[args.indexOf("--model") + 1] : "default";
 let effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1] : "medium";
 
@@ -55,7 +60,7 @@ emit({
   session_id: session,
   cwd: process.cwd(),
   model: "claude-sonnet-4-5",
-  permissionMode: "manual",
+  permissionMode,
   tools: ["Bash", "Read", "Write"],
   slash_commands: ["review"],
   agents: [],
@@ -97,17 +102,18 @@ function resultFrame(subtype, isError, text) {
 }
 
 function assistantText(text, id) {
+  const entryUuid = uuid("assistant");
   emit({
     type: "assistant",
     session_id: session,
     parent_tool_use_id: null,
-    uuid: uuid("assistant"),
+    uuid: entryUuid,
     timestamp: new Date().toISOString(),
     message: {
       id,
       type: "message",
       role: "assistant",
-      model: "claude-sonnet-4-5",
+      model: mode === "routed-thinking" ? "group/auto-deepseek-v4-1-flash" : "claude-sonnet-4-5",
       content: [{ type: "text", text }],
       stop_reason: "end_turn",
       usage: { input_tokens: 11, output_tokens: 7, cache_read_input_tokens: 3 },
@@ -115,14 +121,46 @@ function assistantText(text, id) {
   });
   record({
     type: "assistant",
-    uuid: uuid("assistant"),
+    uuid: entryUuid,
     parentUuid: null,
     message: {
       id,
       role: "assistant",
-      model: "claude-sonnet-4-5",
+      model: mode === "routed-thinking" ? "group/auto-deepseek-v4-1-flash" : "claude-sonnet-4-5",
       content: [{ type: "text", text }],
+      stop_reason: "end_turn",
       usage: { input_tokens: 11, output_tokens: 7, cache_read_input_tokens: 3 },
+    },
+  });
+}
+
+function assistantThinking(thinking, id) {
+  const entryUuid = uuid("thinking");
+  emit({
+    type: "assistant",
+    session_id: session,
+    parent_tool_use_id: null,
+    uuid: entryUuid,
+    timestamp: new Date().toISOString(),
+    message: {
+      id,
+      type: "message",
+      role: "assistant",
+      model: mode === "routed-thinking" ? "group/auto-deepseek-v4-1-flash" : "claude-sonnet-4-5",
+      content: [{ type: "thinking", thinking }],
+      stop_reason: null,
+    },
+  });
+  record({
+    type: "assistant",
+    uuid: entryUuid,
+    parentUuid: null,
+    message: {
+      id,
+      role: "assistant",
+      model: mode === "routed-thinking" ? "group/auto-deepseek-v4-1-flash" : "claude-sonnet-4-5",
+      content: [{ type: "thinking", thinking }],
+      stop_reason: null,
     },
   });
 }
@@ -136,6 +174,19 @@ function runTurn(text, content) {
     parentUuid: null,
     message: { role: "user", content },
   });
+  if (mode === "multi-turn-thinking") {
+    record({
+      type: "user",
+      uuid: uuid("meta"),
+      parentUuid: null,
+      isMeta: true,
+      turnCompanion: true,
+      message: {
+        role: "user",
+        content: [{ type: "text", text: "[Image: source: /tmp/companion.png]" }],
+      },
+    });
+  }
   emit({ type: "system", subtype: "status", status: "requesting", session_id: session, uuid: uuid("status") });
   emit({
     type: "stream_event",
@@ -145,9 +196,17 @@ function runTurn(text, content) {
     uuid: uuid("stream"),
     event: {
       type: "message_start",
-      message: { id, role: "assistant", model: "claude-sonnet-4-5", content: [] },
+      message: {
+        id,
+        role: "assistant",
+        model: mode === "routed-thinking" ? "group/auto-deepseek-v4-1-flash" : "claude-sonnet-4-5",
+        content: [],
+      },
     },
   });
+  if (mode === "multi-turn-thinking") {
+    assistantThinking(`thought-${turn}`, id);
+  }
   emit({
     type: "stream_event",
     session_id: session,
@@ -166,7 +225,15 @@ function runTurn(text, content) {
       event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } },
     });
   }
-  assistantText("hello", id);
+  assistantText(mode === "multi-turn-thinking" ? `reply-${turn}` : "hello", id);
+  if (mode === "multi-turn-thinking") {
+    record({
+      type: "system",
+      subtype: "stop_hook_summary",
+      uuid: uuid("stop-hook"),
+      parentUuid: null,
+    });
+  }
   for (const event of [
     { type: "content_block_stop", index: 0 },
     { type: "message_delta", delta: { stop_reason: "end_turn" } },
@@ -195,9 +262,10 @@ function runTurn(text, content) {
       content: [{ type: "tool_use", id: toolId, name: "Bash", input }],
       stop_reason: "tool_use",
     };
+    const toolUuid = uuid("assistant");
     record({
       type: "assistant",
-      uuid: uuid("assistant"),
+      uuid: toolUuid,
       parentUuid: null,
       message: toolMessage,
     });
@@ -205,7 +273,7 @@ function runTurn(text, content) {
       type: "assistant",
       session_id: session,
       parent_tool_use_id: null,
-      uuid: uuid("assistant"),
+      uuid: toolUuid,
       message: toolMessage,
     });
     lastTool = toolId;
@@ -273,18 +341,36 @@ function runTurn(text, content) {
     toolResult(toolId, false, "hi");
     return;
   }
-  if (mode === "follow-up" && turn === 1) {
+  if (
+    (mode === "follow-up" ||
+      mode === "follow-up-send-now" ||
+      mode === "follow-up-failed" ||
+      mode === "active") &&
+    turn === 1
+  ) {
+    inFlightTurn = true;
+    if (mode === "active") {
+      return;
+    }
     const deadline = Date.now() + 15000;
     const timer = setInterval(() => {
+      if (!inFlightTurn) {
+        clearInterval(timer);
+        return;
+      }
       assert.ok(Date.now() < deadline, "Backend must release the first turn");
       if (!fs.existsSync("continue-turn-1")) return;
       clearInterval(timer);
-      assert.equal(turn, 1);
-      resultFrame("success", false, "hello");
+      inFlightTurn = false;
+      if (mode === "follow-up-failed") {
+        resultFrame("error_during_execution", true, "turn failed");
+      } else {
+        resultFrame("success", false, "hello");
+      }
     }, 10);
     return;
   }
-  if (mode === "wait") {
+  if (mode === "wait" || mode === "routed-thinking") {
     return;
   }
   emit({ type: "system", subtype: "status", status: "idle", session_id: session, uuid: uuid("status") });
@@ -432,6 +518,16 @@ rl.on("line", (line) => {
       .map((block) => block.text)
       .join(" ");
     if (text.includes("abort")) return;
+    if (inFlightTurn) {
+      record({
+        type: "user",
+        uuid: uuid("user"),
+        parentUuid: null,
+        message: { role: "user", content: frame.message.content },
+      });
+      assistantText(`steered:${text}`, `msg_${turn}_steer`);
+      return;
+    }
     runTurn(text, frame.message.content);
     return;
   }
@@ -497,10 +593,28 @@ rl.on("line", (line) => {
     case "initialize":
       success({
         commands: [{ name: "review", description: "Review the current diff" }],
-        models: [
-          { value: "default", displayName: "Default (recommended)", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] },
-          { value: "sonnet", displayName: "Sonnet", supportsEffort: true },
-        ],
+        models:
+          mode === "routed-thinking"
+            ? [
+                {
+                  value: "default",
+                  resolvedModel: "auto/deepseek-v4.1-flash[1m]",
+                  displayName: "Default (recommended)",
+                  supportsEffort: true,
+                  supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+                },
+                {
+                  value: "auto/deepseek-v4.1-flash[1m]",
+                  resolvedModel: "auto/deepseek-v4.1-flash[1m]",
+                  displayName: "DeepSeek V4.1 Flash",
+                  supportsEffort: true,
+                  supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+                },
+              ]
+            : [
+                { value: "default", displayName: "Default (recommended)", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] },
+                { value: "sonnet", displayName: "Sonnet", supportsEffort: true },
+              ],
         agents: [],
         session_state: "idle",
         current_permission_mode: permissionMode,
@@ -515,7 +629,11 @@ rl.on("line", (line) => {
       break;
     case "apply_flag_settings": {
       const level = frame.request.settings?.effortLevel;
-      if (!["low", "medium", "high"].includes(level)) failure("invalid effort");
+      const allowed =
+        mode === "routed-thinking"
+          ? ["low", "medium", "high", "xhigh", "max"]
+          : ["low", "medium", "high"];
+      if (!allowed.includes(level)) failure("invalid effort");
       else {
         if (mode !== "ignore-effort") effort = level;
         success({});
@@ -523,8 +641,19 @@ rl.on("line", (line) => {
       break;
     }
     case "set_permission_mode":
-      if (!["default", "manual", "acceptEdits", "plan", "dontAsk"].includes(frame.request.mode)) failure("invalid mode");
-      else {
+      if (frame.request.mode === "bypassPermissions" && !allowBypass) {
+        emit({
+          type: "control_response",
+          response: {
+            subtype: "error",
+            request_id: id,
+            error: "Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions",
+            error_code: "bypass_not_launched",
+          },
+        });
+      } else if (!["default", "manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"].includes(frame.request.mode)) {
+        failure("invalid mode");
+      } else {
         permissionMode = frame.request.mode === "manual" ? "default" : frame.request.mode;
         success({ mode: permissionMode });
         emit({ type: "system", subtype: "status", status: null, permissionMode, session_id: session });
@@ -535,6 +664,18 @@ rl.on("line", (line) => {
       else success({ title: frame.request.title });
       break;
     case "interrupt":
+      inFlightTurn = false;
+      record({
+        type: "user",
+        uuid: uuid("interrupt"),
+        parentUuid: null,
+        interruptedByCancel: true,
+        rowSource: "harness",
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "[Request interrupted by user]" }],
+        },
+      });
       success({ still_queued: [] });
       resultFrame("error_during_execution", true, "Request interrupted by user");
       break;

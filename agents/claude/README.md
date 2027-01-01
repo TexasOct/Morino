@@ -24,10 +24,16 @@ normalization, native `projects/` transcript references and subprocess lifetime.
 
 - Emits the same `SessionEvent` vocabulary as Pi, Codex and ACP; no product branch above.
 - Capabilities are declared only where the adapter implements them: streaming deltas,
-  tool events, usage, saved history, model and effort selection, live permission modes,
-  session rename, offline model catalog, approvals and subagent observation. The daemon
-  registration adds host-managed follow-ups. Queue steering, compaction, extension UI
-  and bash remain unsupported.
+  tool events, usage, saved history, queue steering, model and effort selection, live
+  permission modes, session rename, offline model catalog, approvals and subagent
+  observation. The daemon registration adds host-managed follow-ups, queue control,
+  and queue resume (`follow_up::wrap_with_steering`). Compaction, extension UI and
+  bash remain unsupported.
+- Mid-turn queue steering writes a standard `user` frame on stdin while a turn is active
+  (`Projection::turn_active`, cleared only on `result`, not on mid-turn `status: idle`)
+  and emits only `MessageEnd(User)` without a duplicate `AgentStart`/`TurnStart`; the
+  running turn settles with one `result` frame. Idle `PromptDelivery::Steer` fails
+  closed, and `follow_up::Host` converts idle queued steers into `PromptDelivery::Now`.
 - [Agent SDK streaming](https://code.claude.com/docs/en/agent-sdk/streaming-output) and
   the [Claude ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/v2/stream.ts)
   distinguish partial previews from complete assistant blocks. Claude Code 2.1.330 was
@@ -39,16 +45,38 @@ normalization, native `projects/` transcript references and subprocess lifetime.
   telemetry does not create a timeline entry.
 - Effort choices come from `supportedEffortLevels`, not `supportsEffort` alone.
   A draft with a supported selection launches with `--effort`; a live change sends
-  `apply_flag_settings` and verifies `get_settings.applied.effort`. The mode picker
-  sends `set_permission_mode` for the observed interactive mode (`default` or `manual`),
-  `acceptEdits`, `plan` or `dontAsk` against a live session. It verifies the returned
-  mode and accepts the CLI's canonical interactive spelling. The composer dismisses
-  each permission request after a successful response write or native settlement.
+  `apply_flag_settings` and verifies `get_settings.applied.effort`. Per-message API
+  `message.model` values never overwrite an established catalog model, so mid-turn
+  effort changes stay available behind routing proxies. The mode picker sends
+  `set_permission_mode` for the observed interactive mode (`default` or `manual`),
+  observed `auto`, `acceptEdits`, `plan`, `dontAsk`, or `bypassPermissions` against a
+  live session. Sessions launch with `--allow-dangerously-skip-permissions` (unless
+  `--safe-mode` is configured) so live switching into and out of `bypassPermissions`
+  works without changing the default startup mode. It verifies the returned mode and
+  accepts the CLI's canonical interactive spelling. Ordinary disk transcript records
+  (`user`, `assistant`, `tool_result`) reconcile semantically and by native `uuid`
+  against live frames, empty non-boundary `system` records stay metadata-only, and
+  synthetic harness/meta `user` records (such as `[Request interrupted by user]`,
+  `[Request interrupted by user for tool use]`, `interruptedByCancel`,
+  `rowSource: "harness"`, `isMeta`, `isVisibleInTranscriptOnly`, `isCompactSummary`,
+  `<local-command-*>`, `<command-name>`, `<system-reminder>`, `<task-notification>`,
+  and `[Image: ...]`) are marked `MessageVisibility::Hidden` and skipped in
+  saved-session `first_message` discovery while preserving their `EntryMeta` (`uuid` /
+  `parentUuid`) chains. The composer dismisses each permission request after a
+  successful response write or native settlement.
 - Subagent observation is native, not inferred: `system/task_started|task_progress|
   task_updated|task_notification` carry the run identity, and each child keeps its own
   transcript under `<session>/subagents/agent-<task_id>.jsonl`. `refresh` re-reads those
-  files and never claims a complete inventory; `inspect` returns the child messages,
-  final output and a `ChildSessionHistory` locator.
+  files and never claims a complete inventory; `inspect` trims any incomplete trailing
+  line, decodes child history via `history::decode_child` (clearing `annotation` on
+  ordinary child messages and threading entries linearly so parallel `tool_use` /
+  `tool_result` fan-outs stay in active ancestry), and pins `execution_leaf_id` only for
+  terminal runs so live `HistoryWatch` keeps streaming running children.
+  `ClaudeCatalog::native_ref` maps `<projects>/<slug>/<parent>/subagents/agent-*.jsonl`
+  (including canonicalized project roots) to the parent session locator and
+  `read_child_history` decodes captured child bytes with `history::decode_child`.
+  `Worker::run` also polls `pending_inspects` every 500ms when non-empty so children
+  opened before their transcript appears promote to `HistoryWatch` promptly.
 - Steering uses the only host-to-child channel the protocol has: a second `initialize`
   registers a `PreToolUse` host callback, and the agent then delegates each tool boundary
   with `agent_id`. A queued message is injected as `additionalContext` for that exact

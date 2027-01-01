@@ -160,6 +160,123 @@ function makeSnapshot(overrides: Partial<SubagentPanelSnapshotDto>): SubagentPan
   };
 }
 
+function makeScrollableSubagentRows(extra: number): TranscriptRowDto[] {
+  const rows: TranscriptRowDto[] = [
+    {
+      id: "sub-group",
+      presentation: "assistant",
+      activityVisual: "tool",
+      activityState: "succeeded",
+      alertTone: null,
+      group: true,
+      disclosure: true,
+      expandable: true,
+      error: false,
+      repeatCount: 1,
+      title: "Ran 1 tool",
+      summary: "Bash · ls",
+      status: "",
+      activityStatus: "done",
+      accessibilityLabel: "Tool group",
+      sentAtText: null,
+      workStartedAtMs: null,
+      workFooter: false,
+      executionDurationText: null,
+      turnBreakAfter: false,
+      replyCopyText: null,
+      replyTimestamp: null,
+      sections: [],
+      children: [
+        {
+          id: "sub-tool",
+          presentation: "assistant",
+          activityVisual: "tool",
+          activityState: "succeeded",
+          alertTone: null,
+          group: false,
+          disclosure: true,
+          expandable: true,
+          error: false,
+          repeatCount: 1,
+          title: "Bash",
+          summary: "ls",
+          status: "",
+          activityStatus: "done",
+          accessibilityLabel: "Bash",
+          sentAtText: null,
+          workStartedAtMs: null,
+          workFooter: false,
+          executionDurationText: null,
+          turnBreakAfter: false,
+          replyCopyText: null,
+          replyTimestamp: null,
+          sections: [
+            {
+              key: "sub-tool:out",
+              presentation: "code",
+              streaming: false,
+              label: "Output",
+              text: "Cargo.toml\nREADME.md",
+              kind: "code",
+              codeLanguage: "text",
+              formatted: null,
+              hasImage: false,
+              imageLabel: null,
+              imageMime: null,
+              file: null,
+            },
+          ],
+          children: [],
+        },
+      ],
+    },
+  ];
+  for (let i = 1; i <= 24 + extra; i += 1) {
+    rows.push({
+      id: `sub-long-${i}`,
+      presentation: i % 2 === 0 ? "assistant" : "user",
+      activityVisual: "other",
+      activityState: null,
+      alertTone: null,
+      group: false,
+      disclosure: false,
+      expandable: false,
+      error: false,
+      repeatCount: 1,
+      title: "",
+      summary: "",
+      status: "",
+      activityStatus: "",
+      accessibilityLabel: `Message ${i}`,
+      sentAtText: null,
+      workStartedAtMs: null,
+      workFooter: false,
+      executionDurationText: null,
+      turnBreakAfter: false,
+      replyCopyText: null,
+      replyTimestamp: null,
+      sections: [
+        {
+          key: `sub-long-${i}:0`,
+          presentation: "body",
+          streaming: false,
+          label: "",
+          text: `Subagent finding ${i}: verified architecture boundary line ${i}.`,
+          kind: "plain",
+          codeLanguage: null,
+          formatted: null,
+          hasImage: false,
+          imageLabel: null,
+          imageMime: null,
+          file: null,
+        },
+      ],
+      children: [],
+    });
+  }
+  return rows;
+}
+
 mock.setSubagentSnapshot(makeSnapshot({}));
 const ctx = mock.createSubagentPanelContext();
 const ctx2 = mock.createSubagentPanelContext();
@@ -400,6 +517,36 @@ function SubagentFixture() {
           onPress={() => showSecondary.update((v) => !v)}
         >
           <Text>Toggle Secondary</Text>
+        </BaseButton>
+        <BaseButton
+          testID="subagent-mode-free-browse"
+          onPress={() =>
+            mock.setSubagentSnapshot(
+              makeSnapshot({
+                observationRevision: 10,
+                publication: 10,
+                subscribed: true,
+                rows: makeScrollableSubagentRows(0),
+              }),
+            )
+          }
+        >
+          <Text>Free Browse</Text>
+        </BaseButton>
+        <BaseButton
+          testID="subagent-mode-free-browse-append"
+          onPress={() =>
+            mock.setSubagentSnapshot(
+              makeSnapshot({
+                observationRevision: 11,
+                publication: 11,
+                subscribed: true,
+                rows: makeScrollableSubagentRows(2),
+              }),
+            )
+          }
+        >
+          <Text>Free Browse Append</Text>
         </BaseButton>
         <BaseButton
           testID="subagent-mode-overflow-stress"

@@ -1,7 +1,7 @@
 //! Native transcript decoding. One JSONL line is one source record; this module
 //! never writes, migrates or re-encodes the agent's own store.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{ErrorKind, Read as _},
     path::{Path, PathBuf},
@@ -12,7 +12,9 @@ use morino_agent_protocol::{AgentCatalogError, ModelIdentity, RecordedSelection}
 use morino_domain::session::{
     activity::ActivityState,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    message::{ContentBlock, HistoryReconciliation, MessageRole, NormalizedMessage},
+    message::{
+        ContentBlock, HistoryReconciliation, MessageRole, MessageVisibility, NormalizedMessage,
+    },
     tool::ToolPresentation,
     usage::{TokenUsage, UsageSnapshot},
 };
@@ -139,6 +141,45 @@ pub(crate) fn resolve_tool_result(
     message.result_presentation = Some(presentation);
 }
 
+/// Whether a Claude Code `user` record is harness-injected or metadata-only
+/// and should stay hidden from the rendered chat timeline while keeping its
+/// `EntryMeta` (`uuid` / `parentUuid`) intact for canonical chain continuity.
+pub(crate) fn is_synthetic_user_record(raw: &Value, blocks: &[ContentBlock]) -> bool {
+    if raw["interruptedByCancel"].as_bool() == Some(true)
+        || raw["isMeta"].as_bool() == Some(true)
+        || raw["isVisibleInTranscriptOnly"].as_bool() == Some(true)
+        || raw["isCompactSummary"].as_bool() == Some(true)
+        || raw["rowSource"].as_str() == Some("harness")
+    {
+        return true;
+    }
+    if blocks.is_empty()
+        || !blocks
+            .iter()
+            .all(|block| matches!(block, ContentBlock::Text(_)))
+    {
+        return false;
+    }
+    let text = blocks
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trimmed = text.trim();
+    matches!(
+        trimmed,
+        "[Request interrupted by user]" | "[Request interrupted by user for tool use]"
+    ) || trimmed.starts_with("<local-command-caveat>")
+        || trimmed.starts_with("<local-command-stdout>")
+        || trimmed.starts_with("<command-name>")
+        || trimmed.starts_with("<system-reminder>")
+        || trimmed.starts_with("<task-notification>")
+        || (trimmed.starts_with("[Image: ") && trimmed.ends_with(']') && !trimmed.contains('\n'))
+}
+
 /// Normalize one transcript record into one or more ordered entries, carrying
 /// tool-call identities from earlier assistant records onto `tool_result`s.
 pub(crate) fn record_entries(
@@ -183,6 +224,9 @@ pub(crate) fn record_entries(
             message.annotation = sidechain;
             message.is_error = is_error;
             message.state = Some(state);
+            if !sidechain {
+                message.history_reconciliation = HistoryReconciliation::NormalizedContent;
+            }
             message.tool_call_id = token(&item["tool_use_id"]).map(str::to_owned);
             resolve_tool_result(&mut message, tools);
             entries.push(SessionEntry {
@@ -222,28 +266,39 @@ pub(crate) fn record_entries(
         }
         "user" | "assistant" | "system" => {
             let content_blocks = blocks(content);
-            let mut presentations = crate::tools::presentations_for_blocks(&content_blocks);
-            for (id, presentation) in &mut presentations {
-                if let Some((_, cached)) = tools.get(id) {
-                    *presentation = cached.clone();
+            if kind_name == "system" && content_blocks.is_empty() {
+                SessionEntryKind::ContextMetadata
+            } else {
+                let mut presentations = crate::tools::presentations_for_blocks(&content_blocks);
+                for (id, presentation) in &mut presentations {
+                    if let Some((_, cached)) = tools.get(id) {
+                        *presentation = cached.clone();
+                    }
                 }
+                let mut message = NormalizedMessage::new(role, content_blocks, raw.clone());
+                message.source_entry_id = id.clone();
+                message.producer_message_id = token(&raw["message"]["id"]).map(str::to_owned);
+                message.model_identity = token(&raw["message"]["model"])
+                    .map(|model| (MODEL_PROVIDER.to_owned(), Some(model.to_owned())));
+                message.context_tokens = context_tokens(&raw["message"]["usage"]);
+                message.stop_reason = token(&raw["message"]["stop_reason"]).map(str::to_owned);
+                message.state = Some(ActivityState::Succeeded);
+                // The CLI wraps disk transcript records with extra metadata that
+                // live frames omit, so reconcile ordinary entries semantically.
+                if matches!(message.role, MessageRole::User | MessageRole::Assistant) && !sidechain
+                {
+                    message.history_reconciliation = HistoryReconciliation::NormalizedContent;
+                }
+                if message.role == MessageRole::User
+                    && is_synthetic_user_record(raw, &message.blocks)
+                {
+                    message.visibility = MessageVisibility::Hidden;
+                    message.title_eligible = false;
+                }
+                message.annotation = sidechain;
+                message.tool_presentations = presentations;
+                SessionEntryKind::Message(message)
             }
-            let mut message = NormalizedMessage::new(role, content_blocks, raw.clone());
-            message.source_entry_id = id.clone();
-            message.producer_message_id = token(&raw["message"]["id"]).map(str::to_owned);
-            message.model_identity = token(&raw["message"]["model"])
-                .map(|model| (MODEL_PROVIDER.to_owned(), Some(model.to_owned())));
-            message.context_tokens = context_tokens(&raw["message"]["usage"]);
-            message.stop_reason = token(&raw["message"]["stop_reason"]).map(str::to_owned);
-            message.state = Some(ActivityState::Succeeded);
-            // The CLI assigns transcript metadata after accepting the input.
-            // Reconcile each ordinary prompt with its live, pre-UUID frame.
-            if message.role == MessageRole::User && !sidechain {
-                message.history_reconciliation = HistoryReconciliation::NormalizedContent;
-            }
-            message.annotation = sidechain;
-            message.tool_presentations = presentations;
-            SessionEntryKind::Message(message)
         }
         "summary" => {
             let text = raw["summary"].as_str().unwrap_or_default();
@@ -334,6 +389,86 @@ pub(crate) fn decode(bytes: &[u8], leaf: Option<&str>) -> Result<HistoryBatch, A
             return Err(AgentCatalogError::Corrupt {
                 detail: "requested Claude Code leaf is absent from the transcript".into(),
             });
+        }
+        leaf_id = Some(leaf.to_owned());
+    }
+    Ok(HistoryBatch {
+        entries,
+        leaf_id,
+        usage: usage.map(|last| {
+            let mut snapshot = UsageSnapshot::default();
+            snapshot.counters_available = Some(true);
+            snapshot.context_tokens = context;
+            snapshot.provider = Some(MODEL_PROVIDER.into());
+            snapshot.model = model.clone();
+            snapshot.last = last.clone();
+            snapshot.total = last;
+            snapshot
+        }),
+        hooks: Vec::new(),
+        hook_retention: None,
+    })
+}
+
+/// Complete materialized history for a Claude Code subagent transcript.
+/// Subagent files mark every record `isSidechain: true` and fan out `parentUuid`
+/// across parallel tool calls/results; decoding treats ordinary child messages
+/// as primary entries and threads them linearly in file order so `child_ancestry`
+/// and tool call/result pairing retain every message.
+pub(crate) fn decode_child(
+    bytes: &[u8],
+    leaf: Option<&str>,
+) -> Result<HistoryBatch, AgentCatalogError> {
+    let text = std::str::from_utf8(bytes).map_err(corrupt)?;
+    let mut entries = Vec::new();
+    let mut tools = HashMap::new();
+    let mut seen_ids = HashSet::new();
+    let mut prev_id: Option<String> = None;
+    let mut usage: Option<TokenUsage> = None;
+    let mut context = None;
+    let mut model = None;
+    let mut leaf_id = None;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let raw: Value = serde_json::from_str(line).map_err(corrupt)?;
+        if raw["type"].as_str() == Some("assistant")
+            && let Some(usage_value) = raw["message"]["usage"].as_object()
+        {
+            let counter = |key: &str| usage_value.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let mut last = TokenUsage::default();
+            last.input = counter("input_tokens");
+            last.cached_input = counter("cache_read_input_tokens");
+            last.cache_write_input = counter("cache_creation_input_tokens");
+            last.output = counter("output_tokens");
+            usage = Some(last);
+            context = context_tokens(&raw["message"]["usage"]);
+            model = token(&raw["message"]["model"]).map(str::to_owned);
+        }
+        let produced = record_entries(&raw, &mut tools);
+        for mut entry in produced {
+            if let SessionEntryKind::Message(ref mut msg) = entry.kind {
+                msg.annotation = false;
+            }
+            let Some(id) = entry.meta.id.clone().filter(|id| !id.is_empty()) else {
+                return Err(corrupt("missing Claude Code child entry id"));
+            };
+            if !seen_ids.insert(id.clone()) {
+                return Err(corrupt("duplicate Claude Code child entry id"));
+            }
+            entry.meta.parent_id = prev_id.replace(id.clone());
+            if matches!(entry.kind, SessionEntryKind::Message(_)) {
+                leaf_id = Some(id);
+            }
+            entries.push(entry);
+        }
+    }
+    if let Some(leaf) = leaf {
+        if !entries
+            .iter()
+            .any(|entry| entry.meta.id.as_deref() == Some(leaf))
+        {
+            return Err(corrupt(
+                "requested Claude Code child leaf is absent from the transcript",
+            ));
         }
         leaf_id = Some(leaf.to_owned());
     }
@@ -451,7 +586,11 @@ pub(crate) fn facts(path: &Path, cap: usize) -> Result<Facts, AgentCatalogError>
         if tool_results(content).is_some() {
             continue;
         }
-        let text = blocks(content)
+        let content_blocks = blocks(content);
+        if is_synthetic_user_record(&raw, &content_blocks) {
+            continue;
+        }
+        let text = content_blocks
             .iter()
             .filter_map(|block| match block {
                 ContentBlock::Text(text) => Some(text.as_str()),
@@ -669,5 +808,99 @@ mod tests {
         assert_eq!(second.tool_call_id.as_deref(), Some("c2"));
         assert_eq!(second.tool_name.as_deref(), Some("Bash"));
         assert!(second.is_error);
+    }
+
+    #[test]
+    fn synthetic_user_records_are_hidden_preserving_parent_chain_and_skipped_in_facts() {
+        let lines = [
+            r#"{"type":"user","uuid":"meta0","parentUuid":null,"isMeta":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"text","text":"[Image: source: /tmp/img.png]"}]}}"#,
+            r#"{"type":"user","uuid":"int0","parentUuid":"meta0","interruptedByCancel":true,"rowSource":"harness","cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
+            r#"{"type":"user","uuid":"int_legacy","parentUuid":"int0","cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#,
+            r#"{"type":"user","uuid":"caveat","parentUuid":"int_legacy","isMeta":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"text","text":"<local-command-caveat>internal</local-command-caveat>"}]}}"#,
+            r#"{"type":"user","uuid":"cmd","parentUuid":"caveat","cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"text","text":"<command-name>/model</command-name>"}]}}"#,
+            r#"{"type":"user","uuid":"out","parentUuid":"cmd","cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"text","text":"<local-command-stdout>Set model</local-command-stdout>"}]}}"#,
+            r#"{"type":"user","uuid":"vis","parentUuid":"out","isVisibleInTranscriptOnly":true,"isCompactSummary":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"text","text":"compacted summary"}]}}"#,
+            r#"{"type":"user","uuid":"real","parentUuid":"vis","cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"text","text":"actual prompt"}]}}"#,
+        ];
+        let body = format!("{}\n", lines.join("\n"));
+        let batch = decode(body.as_bytes(), None).expect("decoded");
+        assert_eq!(batch.entries.len(), lines.len());
+        for entry in &batch.entries[..lines.len() - 1] {
+            let SessionEntryKind::Message(msg) = &entry.kind else {
+                panic!("expected message entry for {:?}", entry.meta.id);
+            };
+            assert_eq!(
+                msg.visibility,
+                MessageVisibility::Hidden,
+                "synthetic entry {:?} must be hidden",
+                entry.meta.id
+            );
+            assert!(!msg.title_eligible);
+        }
+        let real = &batch.entries[lines.len() - 1];
+        assert_eq!(real.meta.id.as_deref(), Some("real"));
+        assert_eq!(real.meta.parent_id.as_deref(), Some("vis"));
+        let SessionEntryKind::Message(real_msg) = &real.kind else {
+            panic!("expected real message");
+        };
+        assert_eq!(real_msg.visibility, MessageVisibility::Visible);
+
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("s-1.jsonl");
+        std::fs::write(&path, body).expect("write");
+        let discovered = facts(&path, 64 * 1024).expect("facts");
+        assert_eq!(discovered.first_message.as_deref(), Some("actual prompt"));
+    }
+
+    #[test]
+    fn decode_child_clears_sidechain_annotation_and_preserves_parallel_tool_calls() {
+        let lines = [
+            r#"{"type":"user","uuid":"u1","parentUuid":null,"isSidechain":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":"Audit repo"}}"#,
+            r#"{"type":"assistant","uuid":"t1","parentUuid":"u1","isSidechain":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"}}],"usage":{"input_tokens":8,"output_tokens":3}}}"#,
+            r#"{"type":"assistant","uuid":"t2","parentUuid":"t1","isSidechain":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"c2","name":"Read","input":{"file_path":"a.rs"}}],"usage":{"input_tokens":8,"output_tokens":3}}}"#,
+            r#"{"type":"user","uuid":"r1","parentUuid":"t1","isSidechain":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"a.rs"}]}}"#,
+            r#"{"type":"user","uuid":"r2","parentUuid":"t2","isSidechain":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c2","content":"fn main() {}"}]}}"#,
+            r#"{"type":"assistant","uuid":"a2","parentUuid":"r2","isSidechain":true,"cwd":"/tmp/ws","sessionId":"s-1","message":{"id":"m2","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"done"}]}}"#,
+        ];
+        let body = format!("{}\n", lines.join("\n"));
+        let batch = decode_child(body.as_bytes(), None).expect("decoded child");
+        assert_eq!(batch.leaf_id.as_deref(), Some("a2"));
+        assert_eq!(batch.usage.as_ref().map(|u| u.last.input), Some(8));
+        let ancestry = batch.child_ancestry().expect("linear child ancestry");
+        let ids: Vec<_> = ancestry
+            .entries
+            .iter()
+            .filter_map(|e| e.meta.id.as_deref())
+            .collect();
+        assert_eq!(ids, vec!["u1", "t1", "t2", "r1", "r2", "a2"]);
+        for entry in &ancestry.entries {
+            let SessionEntryKind::Message(msg) = &entry.kind else {
+                panic!("expected message");
+            };
+            assert!(
+                !msg.annotation,
+                "child message {:?} must not stay marked as annotation",
+                entry.meta.id
+            );
+        }
+        let SessionEntryKind::Message(r1) = &ancestry.entries[3].kind else {
+            panic!("expected tool result");
+        };
+        assert_eq!(r1.tool_name.as_deref(), Some("Bash"));
+        assert!(r1.result_presentation.is_some());
+
+        // Execution leaf truncates cleanly and missing leaf / duplicate UUID are rejected.
+        let pinned = decode_child(body.as_bytes(), Some("r1")).expect("pinned child");
+        assert_eq!(pinned.leaf_id.as_deref(), Some("r1"));
+        assert_eq!(pinned.child_ancestry().unwrap().entries.len(), 4);
+        assert!(matches!(
+            decode_child(body.as_bytes(), Some("missing")),
+            Err(AgentCatalogError::Corrupt { .. })
+        ));
+        let dup = format!("{}\n{}\n", lines[0], lines[0]);
+        assert!(matches!(
+            decode_child(dup.as_bytes(), None),
+            Err(AgentCatalogError::Corrupt { .. })
+        ));
     }
 }

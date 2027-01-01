@@ -24,7 +24,7 @@ impl AgentProfile for Profile {
         }
     }
     fn capabilities(&self) -> AgentCapabilities {
-        follow_up::capabilities(morino_claude::capabilities())
+        follow_up::capabilities_with_steering(morino_claude::capabilities())
     }
     fn settings_discovery(&self) -> SettingsDiscovery {
         // Model discovery is one bounded handshake with the installed CLI; no
@@ -72,7 +72,7 @@ impl AgentProfile for Profile {
 struct Factory(ClaudeConfig);
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
-        follow_up::wrap(
+        follow_up::wrap_with_steering(
             ClaudeHost::new(self.0.clone()),
             ClaudeHost::validate_prompt,
             morino_claude::turn_failed,

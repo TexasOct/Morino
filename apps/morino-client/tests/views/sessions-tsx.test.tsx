@@ -328,6 +328,44 @@ test("SubagentPane shares TranscriptView, falls back to evidence, and strictly g
   }
 });
 
+test("SubagentPane supports free scrolling, jump-to-latest, and persistent disclosure expansion across live updates", async () => {
+  const app = await open("./fixtures/SessionsSubagentHarness.tsx", {
+    width: 920,
+    height: 700,
+    platform: "macos",
+  });
+
+  await app.waitFor("id:subagent-pane");
+  await app.press("id:subagent-mode-free-browse");
+  await app.waitFor("id:session-transcript-list");
+  await app.waitFor("Subagent finding 24: verified architecture boundary line 24.");
+
+  if (app.shows("id:session-jump-latest")) {
+    throw new Error("expected jump-to-latest hidden at bottom");
+  }
+
+  // Wheel upward to disengage tail-follow and surface jump-to-latest.
+  await app.wheel("id:session-transcript-list", { x: 0, y: -360 });
+  await app.waitFor("id:session-jump-latest");
+
+  // Live appends must keep jump-to-latest visible (not yank the reader back).
+  await app.press("id:subagent-mode-free-browse-append");
+  await app.wait(120);
+  if (!app.shows("id:session-jump-latest")) {
+    throw new Error("expected jump-to-latest to stay visible after live subagent append while browsing");
+  }
+
+  // Scroll to top and expand the collapsed tool group; it must remain expanded across live updates.
+  await app.wheel("id:session-transcript-list", { x: 0, y: -2400 });
+  await app.waitFor("id:session-disclosure-sub-group");
+  await app.press("id:session-disclosure-sub-group");
+  await app.waitFor("id:session-disclosure-sub-tool");
+
+  // Jump back to latest hides the floating button.
+  await app.press("id:session-jump-latest");
+  await app.waitUntil(() => !app.shows("id:session-jump-latest"));
+});
+
 test("TSX composer renders queue, permission, extension, selectors, completion, context meter, and dispatches commands", async () => {
   const app = await open("./fixtures/SessionsComposerHarness.tsx", {
     width: 920,

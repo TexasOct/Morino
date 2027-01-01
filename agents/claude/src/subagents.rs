@@ -1006,11 +1006,34 @@ pub(crate) fn inspect(
             };
         }
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let resolved_status = file
+        .as_ref()
+        .map(|file| {
+            if file.finished {
+                SubagentState::Complete
+            } else {
+                known
+                    .map(|view| view.state)
+                    .unwrap_or(SubagentState::Running)
+            }
+        })
+        .or_else(|| known.map(|view| view.state))
+        .unwrap_or(SubagentState::Running);
+    let finished = is_terminal(resolved_status);
+    let complete_bytes = if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        bytes
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(&[][..], |idx| &bytes[..=idx])
+    } else {
+        &bytes[..]
+    };
+    let text = String::from_utf8_lossy(complete_bytes);
     let mut messages = Vec::new();
     let mut raw_entries = Vec::new();
     let mut malformed = 0u64;
     let mut omitted = 0u64;
+    let mut raw_entries_omitted = 0u64;
     let mut task = None;
     let mut final_output = None;
     let mut leaf = None;
@@ -1099,6 +1122,7 @@ pub(crate) fn inspect(
         if raw_entries.len() < MAX_MESSAGES {
             raw_entries.push(raw.clone());
         } else {
+            raw_entries_omitted = raw_entries_omitted.saturating_add(1);
             omitted = omitted.saturating_add(1);
         }
         for (kind, text, name, tool_call_id, is_error) in produced {
@@ -1121,7 +1145,8 @@ pub(crate) fn inspect(
             });
         }
     }
-    let history = history::decode(&bytes, None).ok();
+    let execution_leaf = finished.then(|| leaf.clone()).flatten();
+    let history = history::decode_child(complete_bytes, execution_leaf.as_deref()).ok();
     let child = ChildSessionHistory {
         locator: Some(ChildHistorySource {
             path: path.clone(),
@@ -1130,11 +1155,11 @@ pub(crate) fn inspect(
         version: 1,
         session_id: Some(owner.to_owned()),
         leaf_id: leaf.clone(),
-        execution_leaf_id: leaf,
+        execution_leaf_id: execution_leaf,
         task_entry_id: task_entry,
         entries: raw_entries,
         truncated: ChildHistoryTruncated {
-            earlier: false,
+            earlier: raw_entries_omitted > 0,
             oversized_records: 0,
             malformed_records: malformed,
             partial_records: 0,
@@ -1159,20 +1184,7 @@ pub(crate) fn inspect(
             .is_some_and(|text| text.len() >= MAX_TEXT),
         transcript: false,
     };
-    reply.status = Some(
-        file.as_ref()
-            .map(|file| {
-                if file.finished {
-                    SubagentState::Complete
-                } else {
-                    known
-                        .map(|view| view.state)
-                        .unwrap_or(SubagentState::Running)
-                }
-            })
-            .or_else(|| known.map(|view| view.state))
-            .unwrap_or(SubagentState::Running),
-    );
+    reply.status = Some(resolved_status);
     Inspection { reply, history }
 }
 
@@ -1881,5 +1893,62 @@ mod tests {
                 .and_then(|a| a.current_tool.as_deref()),
             None
         );
+    }
+
+    #[test]
+    fn running_child_inspection_hydrates_linear_history_without_pinning_leaf_or_dropping_partial_tail()
+    {
+        let root = tempfile::tempdir().expect("root");
+        let dir = child_fixture(root.path(), "agent-live");
+        std::fs::write(
+            dir.subagents().join("agent-agent-live.meta.json"),
+            json!({
+                "agentType": "Explore",
+                "isBuiltIn": true,
+                "description": "live probe",
+                "toolUseId": "call_live",
+                "spawnDepth": 1,
+                "finished": false
+            })
+            .to_string(),
+        )
+        .expect("meta");
+        let entries = [
+            json!({"type":"user","uuid":"u1","parentUuid":null,"isSidechain":true,"message":{"role":"user","content":"Audit"}}),
+            json!({"type":"assistant","uuid":"t1","parentUuid":"u1","isSidechain":true,"message":{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"}}]}}),
+            json!({"type":"assistant","uuid":"t2","parentUuid":"t1","isSidechain":true,"message":{"role":"assistant","content":[{"type":"tool_use","id":"c2","name":"Read","input":{"file_path":"a.rs"}}]}}),
+            json!({"type":"user","uuid":"r1","parentUuid":"t1","isSidechain":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","is_error":false,"content":"a.rs"}]}}),
+            json!({"type":"user","uuid":"r2","parentUuid":"t2","isSidechain":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c2","is_error":false,"content":"ok"}]}}),
+        ];
+        let mut text: String = entries.iter().map(|entry| format!("{entry}\n")).collect();
+        // Append an incomplete trailing line simulating an in-flight write.
+        text.push_str(r#"{"type":"assistant","uuid":"partial""#);
+        std::fs::write(dir.transcript("agent-live"), text).expect("transcript");
+
+        let inspection = inspect(
+            &request("agent-live", 100),
+            &dir,
+            "session-1",
+            "claude:session-1:3",
+            4,
+            None,
+        );
+        assert_eq!(inspection.reply.status, Some(SubagentState::Running));
+        let child_history = inspection.reply.history.as_ref().expect("child history");
+        assert_eq!(child_history.leaf_id.as_deref(), Some("r2"));
+        assert_eq!(
+            child_history.execution_leaf_id, None,
+            "running child must not pin execution_leaf_id"
+        );
+        assert_eq!(child_history.truncated.malformed_records, 0);
+        let batch = inspection.history.expect("hydrated batch");
+        assert_eq!(batch.leaf_id.as_deref(), Some("r2"));
+        let ancestry = batch.child_ancestry().expect("linear ancestry");
+        assert_eq!(ancestry.entries.len(), 5);
+        for entry in &ancestry.entries {
+            if let morino_domain::session::history::SessionEntryKind::Message(msg) = &entry.kind {
+                assert!(!msg.annotation);
+            }
+        }
     }
 }

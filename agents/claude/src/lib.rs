@@ -154,6 +154,7 @@ pub fn capabilities() -> AgentCapabilities {
         .with(Capability::ToolEvents)
         .with(Capability::UsageReporting)
         .with(Capability::SavedHistory)
+        .with(Capability::QueueSteering)
         .with(Capability::ModelSwitch)
         .with(Capability::ThinkingLevels)
         .with(Capability::SessionOptions)

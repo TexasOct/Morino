@@ -117,6 +117,20 @@ impl TimelineItem {
                 if history.raw == live.raw {
                     return true;
                 }
+                let same_source_id = history
+                    .source_entry_id
+                    .as_deref()
+                    .filter(|id| !id.trim().is_empty())
+                    .is_some_and(|id| live.source_entry_id.as_deref() == Some(id));
+                if same_source_id
+                    && history.role == live.role
+                    && history.visibility == live.visibility
+                    && history.tool_call_id == live.tool_call_id
+                    && history.annotation == live.annotation
+                    && history.blocks == live.blocks
+                {
+                    return true;
+                }
                 if history.history_reconciliation != HistoryReconciliation::NormalizedContent {
                     return false;
                 }

@@ -8,10 +8,13 @@
 //!   and bounded history-pagination verifier.
 //! * [`subagents`]: Assume-Guarantee trace oracle for subagent observations
 //!   and active control receipts.
+//! * [`ui_delivery`]: trace oracle for UI-delivered timeline convergence,
+//!   chronology, settings continuity, and advertised option honesty.
 
 pub mod engine;
 pub mod protocol;
 pub mod subagents;
+pub mod ui_delivery;
 
 pub use engine::{
     Counterexample, DeterministicRng, InvariantViolation, ModelCheckReport, StateModel,
@@ -21,3 +24,4 @@ pub use protocol::{
     ProtocolTraceOracle, verify_history_page_source, verify_host_capability_soundness,
 };
 pub use subagents::SubagentTraceOracle;
+pub use ui_delivery::UiDeliveryOracle;

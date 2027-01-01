@@ -999,4 +999,163 @@ mod tests {
                 .any(|row| row.activity_state == Some(ActivityState::Succeeded))
         );
     }
+
+    #[test]
+    fn claude_style_parallel_tool_child_history_projects_paired_rows_with_stable_ids() {
+        use morino_domain::session::{
+            activity::ActivityState,
+            history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+            message::{ContentBlock, MessageRole, NormalizedMessage},
+            subagents::observation::ObservationInspectReply,
+        };
+
+        let msg_entry = |id: &str, parent: Option<&str>, msg: NormalizedMessage| SessionEntry {
+            meta: EntryMeta::new(
+                Some(id.into()),
+                parent.map(str::to_owned),
+                None,
+                json!({ "id": id }),
+            ),
+            kind: SessionEntryKind::Message(msg),
+        };
+        let mk_msg = |role: MessageRole, blocks: Vec<ContentBlock>| {
+            let mut msg = NormalizedMessage::new(role, blocks, json!({}));
+            msg.annotation = false;
+            msg
+        };
+        let mk_tool_call = |id: &str, parent: Option<&str>, call_id: &str, name: &str| {
+            msg_entry(
+                id,
+                parent,
+                mk_msg(
+                    MessageRole::Assistant,
+                    vec![ContentBlock::ToolCall {
+                        id: call_id.into(),
+                        name: name.into(),
+                        arguments: json!({ "command": "ls" }).into(),
+                        argument_buffer: String::new(),
+                    }],
+                ),
+            )
+        };
+        let mk_tool_result = |id: &str, parent: Option<&str>, call_id: &str, text: &str| {
+            let mut msg = mk_msg(MessageRole::ToolResult, vec![ContentBlock::Text(text.into())]);
+            msg.tool_call_id = Some(call_id.into());
+            msg.state = Some(ActivityState::Succeeded);
+            msg_entry(id, parent, msg)
+        };
+
+        let entries_v1 = vec![
+            msg_entry(
+                "u1",
+                None,
+                mk_msg(MessageRole::User, vec![ContentBlock::Text("Audit".into())]),
+            ),
+            msg_entry(
+                "th1",
+                Some("u1"),
+                mk_msg(
+                    MessageRole::Assistant,
+                    vec![ContentBlock::Thinking("Plan search".into())],
+                ),
+            ),
+            mk_tool_call("t1", Some("th1"), "c1", "Bash"),
+            mk_tool_call("t2", Some("t1"), "c2", "Read"),
+            mk_tool_result("r1", Some("t2"), "c1", "a.rs"),
+            mk_tool_result("r2", Some("r1"), "c2", "fn main() {}"),
+        ];
+        let reply: ObservationInspectReply = serde_json::from_value(json!({
+            "kind": "morino.subagents.inspect-reply",
+            "version": 1,
+            "requestId": "claude-inspect-1",
+            "revision": 1,
+            "target": {
+                "ownerSessionUuid": "parent",
+                "providerId": "claude",
+                "runId": "agent-1",
+                "nodeId": "agent-1",
+                "epoch": "claude:parent:1"
+            },
+            "fields": { "task": "available", "transcript": "available", "output": "absent" },
+            "truncated": { "task": false, "messages": 0, "finalOutput": false, "transcript": false }
+        }))
+        .unwrap();
+        let make_inspection = |entries: Vec<SessionEntry>, leaf: &str| ObservationInspection {
+            reply: reply.clone(),
+            history: Some(HistoryBatch {
+                entries,
+                leaf_id: Some(leaf.into()),
+                usage: None,
+                hooks: vec![],
+                hook_retention: None,
+            }),
+            source: format!("claude:{leaf}"),
+        };
+
+        let mut reader = Reader::default();
+        assert!(reader.adopt(&make_inspection(entries_v1.clone(), "r2")));
+        let first = reader.reading().unwrap();
+        assert_eq!(
+            first.status,
+            ReadingStatus::Canonical {
+                ancestry: 6,
+                tail: 0
+            }
+        );
+        assert!(!first.rows.is_empty());
+        let first_ids: Vec<_> = first.rows.iter().map(|row| row.id).collect();
+        let paired_v1: Vec<_> = first
+            .rows
+            .iter()
+            .flat_map(|row| std::iter::once(row).chain(row.children.iter()))
+            .filter(|row| !row.group && row.activity_state == Some(ActivityState::Succeeded))
+            .collect();
+        assert_eq!(
+            paired_v1.len(),
+            2,
+            "both parallel tool calls must pair with their results"
+        );
+
+        let mut entries_v2 = entries_v1;
+        entries_v2.push(mk_tool_call("t3", Some("r2"), "c3", "Bash"));
+        entries_v2.push(mk_tool_result("r3", Some("t3"), "c3", "done"));
+        entries_v2.push(msg_entry(
+            "a2",
+            Some("r3"),
+            mk_msg(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("Final findings".into())],
+            ),
+        ));
+        assert!(reader.adopt(&make_inspection(entries_v2, "a2")));
+        let second = reader.reading().unwrap();
+        assert_eq!(
+            second.status,
+            ReadingStatus::Canonical {
+                ancestry: 9,
+                tail: 0
+            }
+        );
+        assert!(
+            second.rows.len() > first.rows.len(),
+            "incremental update appends rows"
+        );
+        assert_eq!(
+            second
+                .rows
+                .iter()
+                .take(first_ids.len() - 1)
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            first_ids[..first_ids.len() - 1],
+            "existing row IDs remain stable across live updates"
+        );
+        let paired_v2 = second
+            .rows
+            .iter()
+            .flat_map(|row| std::iter::once(row).chain(row.children.iter()))
+            .filter(|row| !row.group && row.activity_state == Some(ActivityState::Succeeded))
+            .count();
+        assert_eq!(paired_v2, 3);
+    }
 }

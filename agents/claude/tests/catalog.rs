@@ -528,3 +528,119 @@ fn claude_pages_certify_native_uuid_links_and_exclude_split_and_unknown_records(
     single_certified.reverse();
     assert_eq!(single_certified, ["u0", "a1", "a2"]);
 }
+
+#[test]
+fn native_ref_and_read_child_history_support_claude_subagent_transcripts() {
+    let fixture = transcript("rich", "hello");
+    let catalog = ClaudeCatalog::new(fixture.config.clone());
+    let saved = catalog
+        .saved_sessions(&fixture.workspace, &fixture.workspace)
+        .expect("saved sessions")
+        .remove(0);
+    let parent_file = saved.summary.session_file.clone().expect("parent file");
+    let child_dir = parent_file.with_extension("").join("subagents");
+    std::fs::create_dir_all(&child_dir).expect("child dir");
+    let child_path = child_dir.join("agent-child-abc.jsonl");
+    let lines = [
+        serde_json::json!({
+            "type": "user",
+            "uuid": "cu1",
+            "parentUuid": null,
+            "isSidechain": true,
+            "cwd": fixture.workspace,
+            "sessionId": saved.summary.id.0,
+            "message": { "role": "user", "content": "Inspect architecture" }
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": "ct1",
+            "parentUuid": "cu1",
+            "isSidechain": true,
+            "cwd": fixture.workspace,
+            "sessionId": saved.summary.id.0,
+            "message": {
+                "id": "cm1",
+                "role": "assistant",
+                "content": [{ "type": "tool_use", "id": "tc1", "name": "Bash", "input": { "command": "ls" } }]
+            }
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": "ct2",
+            "parentUuid": "ct1",
+            "isSidechain": true,
+            "cwd": fixture.workspace,
+            "sessionId": saved.summary.id.0,
+            "message": {
+                "id": "cm1",
+                "role": "assistant",
+                "content": [{ "type": "tool_use", "id": "tc2", "name": "Read", "input": { "file_path": "lib.rs" } }]
+            }
+        }),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "cr1",
+            "parentUuid": "ct1",
+            "isSidechain": true,
+            "cwd": fixture.workspace,
+            "sessionId": saved.summary.id.0,
+            "message": {
+                "role": "user",
+                "content": [{ "type": "tool_result", "tool_use_id": "tc1", "content": "lib.rs" }]
+            }
+        }),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "cr2",
+            "parentUuid": "ct2",
+            "isSidechain": true,
+            "cwd": fixture.workspace,
+            "sessionId": saved.summary.id.0,
+            "message": {
+                "role": "user",
+                "content": [{ "type": "tool_result", "tool_use_id": "tc2", "content": "pub fn ok() {}" }]
+            }
+        }),
+    ];
+    let bytes: Vec<u8> = lines
+        .iter()
+        .map(|entry| format!("{entry}\n"))
+        .collect::<String>()
+        .into_bytes();
+    std::fs::write(&child_path, &bytes).expect("write child transcript");
+
+    // Canonicalized path (e.g. /private/var on macOS) resolves to parent session locator.
+    let canon_child = std::fs::canonicalize(&child_path).expect("canonical child");
+    let native = catalog
+        .native_ref(&child_dir, &canon_child)
+        .expect("subagent transcript locator");
+    assert_eq!(native, saved.native);
+
+    // Non-agent files under subagents/ stay rejected.
+    assert!(
+        catalog
+            .native_ref(&child_dir, &child_dir.join("agent-child-abc.meta.json"))
+            .is_none()
+    );
+
+    let batch = catalog
+        .read_child_history(&saved.summary.id, &native, &bytes, None)
+        .expect("decoded child history");
+    let ancestry = batch.child_ancestry().expect("linear ancestry");
+    assert_eq!(ancestry.entries.len(), 5);
+    assert_eq!(batch.leaf_id.as_deref(), Some("cr2"));
+
+    // Pinning an execution_leaf restricts ancestry to that point.
+    let pinned = catalog
+        .read_child_history(&saved.summary.id, &native, &bytes, Some("cr1"))
+        .expect("pinned child history");
+    assert_eq!(pinned.leaf_id.as_deref(), Some("cr1"));
+    assert_eq!(pinned.child_ancestry().unwrap().entries.len(), 4);
+
+    // Wrong parent session id fails closed.
+    assert!(
+        catalog
+            .read_child_history(&SessionId::new("foreign-session"), &native, &bytes, None)
+            .is_err()
+    );
+}

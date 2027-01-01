@@ -551,13 +551,6 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             );
             return false;
         }
-        if !self.observe_prompt_naming(id, generation, request, &response) {
-            rejected(
-                "prompt_naming_correlation",
-                response.command.as_deref().unwrap_or("unknown"),
-            );
-            return false;
-        }
         let Some(receipt) = self.state.services.runtime.correlate(id, request) else {
             rejected(
                 "unowned_request",
@@ -572,6 +565,9 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             // every projection effect. Stale scope never reaches settings,
             // history, recovery, cache-first or bootstrap code.
             rejected("stale_history_source", "get_entries");
+            if self.state.history.history_refresh.remove(id) {
+                self.refresh_settings_history(id);
+            }
             return false;
         }
         if matches!(
@@ -885,7 +881,31 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                             .sessions
                             .get(id)
                             .is_some_and(|r| !r.conversation().history_entries.is_empty());
-                    let mode = if no_replay_append {
+                    let first_turn_live_catchup = !recovering
+                        && !receipt.cursor
+                        && !batch.entries.is_empty()
+                        && !self
+                            .state
+                            .sessions
+                            .opening
+                            .sessions
+                            .get(id)
+                            .is_some_and(|opening| opening.needs_full_reconciliation)
+                        && self.state.sessions.get(id).is_some_and(|r| {
+                            r.settings.synchronized
+                                && r.settings
+                                    .operation
+                                    .as_ref()
+                                    .is_none_or(|op| op.history_done)
+                                && r.conversation().history_entries.is_empty()
+                                && r.conversation().hidden_history_entries.is_empty()
+                                && r.conversation().last_entry_id.is_none()
+                                && r.conversation().leaf_id.is_none()
+                                && r.conversation().timeline.iter().any(|item| {
+                                    matches!(item, morino_domain::TimelineItem::Message(_))
+                                })
+                        });
+                    let mode = if no_replay_append || first_turn_live_catchup {
                         HistoryApplyMode::Incremental
                     } else if recovering || !receipt.cursor {
                         HistoryApplyMode::Full

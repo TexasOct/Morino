@@ -2538,3 +2538,467 @@ fn stateful_property_test_whole_protocol_oracle() {
         "post_exit_event"
     );
 }
+
+#[test]
+fn formal_bfs_live_history_ui_delivery_preserves_order_and_uniqueness() {
+    use morino_agent_protocol::{
+        SessionSelection, SessionSettingsFacts,
+        verify::{StateModel, UiDeliveryOracle, explore_bfs},
+    };
+    use morino_domain::session::{
+        activity::ActivityState,
+        conversation::{HistoryApplyMode, TimelineItem},
+        event::SessionEvent,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+        message::{ContentBlock, HistoryReconciliation, MessageRole, NormalizedMessage},
+        settings::{SessionOption, SessionOptionChange, SessionOptionChoice},
+    };
+    use serde_json::json;
+
+    const CANONICAL: [&str; 5] = [
+        "user-1",
+        "Thinking: t1-think",
+        "t1-reply",
+        "user-2",
+        "t2-reply",
+    ];
+
+    fn make_live(idx: usize) -> NormalizedMessage {
+        let (uuid, role, blocks, stop) = match idx {
+            0 => (
+                "u1",
+                MessageRole::User,
+                vec![ContentBlock::Text("user-1".into())],
+                None,
+            ),
+            1 => (
+                "t1-th",
+                MessageRole::Assistant,
+                vec![ContentBlock::Thinking("t1-think".into())],
+                None,
+            ),
+            2 => (
+                "t1-tx",
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("t1-reply".into())],
+                None,
+            ),
+            3 => (
+                "u2",
+                MessageRole::User,
+                vec![ContentBlock::Text("user-2".into())],
+                None,
+            ),
+            4 => (
+                "t2-tx",
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("t2-reply".into())],
+                Some("end_turn"),
+            ),
+            _ => unreachable!(),
+        };
+        let mut msg = NormalizedMessage::new(role, blocks, json!({"wire": idx, "uuid": uuid}));
+        if idx > 0 && idx != 3 {
+            msg.source_entry_id = Some(uuid.into());
+        }
+        msg.state = (idx != 2).then_some(ActivityState::Succeeded);
+        msg.stop_reason = stop.map(str::to_owned);
+        msg
+    }
+
+    fn make_disk_entry(idx: usize) -> SessionEntry {
+        let (uuid, parent, role, blocks, stop) = match idx {
+            0 => (
+                "u1",
+                None,
+                MessageRole::User,
+                vec![ContentBlock::Text("user-1".into())],
+                None,
+            ),
+            1 => (
+                "t1-th",
+                Some("u1"),
+                MessageRole::Assistant,
+                vec![ContentBlock::Thinking("t1-think".into())],
+                None,
+            ),
+            2 => (
+                "t1-tx",
+                Some("t1-th"),
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("t1-reply".into())],
+                Some("end_turn"),
+            ),
+            3 => (
+                "u2",
+                Some("t1-tx"),
+                MessageRole::User,
+                vec![ContentBlock::Text("user-2".into())],
+                None,
+            ),
+            4 => (
+                "t2-tx",
+                Some("u2"),
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("t2-reply".into())],
+                Some("end_turn"),
+            ),
+            _ => unreachable!(),
+        };
+        let mut msg = NormalizedMessage::new(
+            role,
+            blocks,
+            json!({"disk": true, "uuid": uuid, "parentUuid": parent}),
+        );
+        msg.source_entry_id = Some(uuid.into());
+        msg.state = Some(ActivityState::Succeeded);
+        msg.stop_reason = stop.map(str::to_owned);
+        msg.history_reconciliation = HistoryReconciliation::NormalizedContent;
+        SessionEntry {
+            meta: EntryMeta::new(
+                Some(uuid.into()),
+                parent.map(str::to_owned),
+                None,
+                json!({"id": uuid}),
+            ),
+            kind: SessionEntryKind::Message(msg),
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    struct State {
+        live: u8,
+        disk: u8,
+        cursor: u8,
+        work_dur: bool,
+        reads: u8,
+        trace: Vec<Step>,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    enum Step {
+        Live(u8),
+        WorkDuration,
+        Read { full: bool, start: u8, end: u8 },
+    }
+
+    #[derive(Clone, Debug)]
+    enum Action {
+        LiveNext,
+        PersistNext,
+        WorkDuration,
+        ReadIncremental,
+        ReadFull,
+    }
+
+    impl State {
+        fn replay(&self) -> Result<UiDeliveryOracle, String> {
+            let mut oracle = UiDeliveryOracle::new();
+            for step in &self.trace {
+                match *step {
+                    Step::Live(idx) => {
+                        oracle
+                            .record_session_event(&SessionEvent::MessageEnd {
+                                message: make_live(idx as usize),
+                            })
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Step::WorkDuration => {
+                        oracle
+                            .record_work_duration(Duration::from_secs(12))
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Step::Read { full, start, end } => {
+                        let entries = (start..end)
+                            .map(|i| make_disk_entry(i as usize))
+                            .collect::<Vec<_>>();
+                        let leaf_id = entries.last().and_then(|e| e.meta.id.clone());
+                        oracle
+                            .record_history_batch(
+                                HistoryBatch {
+                                    entries,
+                                    leaf_id,
+                                    usage: None,
+                                    hooks: Vec::new(),
+                                    hook_retention: None,
+                                },
+                                if full {
+                                    HistoryApplyMode::Full
+                                } else {
+                                    HistoryApplyMode::Incremental
+                                },
+                            )
+                            .map_err(|e| e.to_string())?;
+                        oracle
+                            .assert_chronological_subsequence(&CANONICAL)
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            oracle
+                .assert_chronological_subsequence(&CANONICAL)
+                .map_err(|e| e.to_string())?;
+            Ok(oracle)
+        }
+    }
+
+    struct DeliveryModel;
+    impl StateModel for DeliveryModel {
+        type State = State;
+        type Action = Action;
+
+        fn init_states(&self) -> Vec<Self::State> {
+            vec![State {
+                live: 0,
+                disk: 0,
+                cursor: 0,
+                work_dur: false,
+                reads: 0,
+                trace: Vec::new(),
+            }]
+        }
+
+        fn actions(&self, s: &Self::State) -> Vec<Self::Action> {
+            let mut out = Vec::new();
+            if s.live < 5 {
+                out.push(Action::LiveNext);
+            }
+            if s.disk < s.live {
+                out.push(Action::PersistNext);
+            }
+            if s.live == 3 && !s.work_dur {
+                out.push(Action::WorkDuration);
+            }
+            if s.cursor < s.disk && s.reads < 2 {
+                out.push(Action::ReadIncremental);
+                if s.disk == 5 && s.live == 5 {
+                    out.push(Action::ReadFull);
+                }
+            }
+            out
+        }
+
+        fn step(&self, s: &Self::State, action: &Self::Action) -> Self::State {
+            let mut next = s.clone();
+            match action {
+                Action::LiveNext => {
+                    next.trace.push(Step::Live(next.live));
+                    next.live += 1;
+                }
+                Action::PersistNext => {
+                    next.disk += 1;
+                }
+                Action::WorkDuration => {
+                    next.work_dur = true;
+                    next.trace.push(Step::WorkDuration);
+                }
+                Action::ReadIncremental => {
+                    next.trace.push(Step::Read {
+                        full: false,
+                        start: next.cursor,
+                        end: next.disk,
+                    });
+                    next.cursor = next.disk;
+                    next.reads += 1;
+                }
+                Action::ReadFull => {
+                    next.trace.push(Step::Read {
+                        full: true,
+                        start: 0,
+                        end: next.disk,
+                    });
+                    next.cursor = next.disk;
+                    next.reads += 1;
+                }
+            }
+            next
+        }
+
+        fn check_invariants(&self, state: &Self::State) -> Result<(), String> {
+            let _ = state.replay()?;
+            Ok(())
+        }
+
+        fn check_terminal_liveness(&self, state: &Self::State) -> Result<(), String> {
+            let oracle = state.replay()?;
+            if state.cursor < state.disk {
+                return Ok(());
+            }
+            let live_left = oracle
+                .conversation()
+                .timeline
+                .iter()
+                .filter(|item| matches!(item, TimelineItem::Message(_)))
+                .count();
+            if live_left != 0 {
+                return Err(format!(
+                    "terminal state left {live_left} un-reconciled live rows"
+                ));
+            }
+            let rendered: Vec<String> = oracle
+                .conversation()
+                .timeline
+                .iter()
+                .filter_map(|item| match item {
+                    TimelineItem::HistoryMessage(m) => Some(m.plain_text()),
+                    _ => None,
+                })
+                .collect();
+            let expected: Vec<String> = CANONICAL.iter().map(|s| (*s).to_owned()).collect();
+            if rendered != expected {
+                return Err(format!(
+                    "terminal order mismatch: {rendered:?} != {expected:?}"
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    let report = explore_bfs(&DeliveryModel, 20_000)
+        .expect("all live/history interleavings preserve UI order and uniqueness");
+    assert!(report.states_explored > 50);
+    assert!(report.terminal_states > 0);
+
+    // Negative controls on UiDeliveryOracle.
+    let mut dup_oracle = UiDeliveryOracle::new();
+    let mut live_dup = make_live(2);
+    live_dup.source_entry_id = Some("dup-id".into());
+    dup_oracle
+        .record_session_event(&SessionEvent::MessageEnd { message: live_dup })
+        .unwrap();
+    let mut hist_dup = make_disk_entry(2);
+    hist_dup.meta.id = Some("dup-id".into());
+    let SessionEntryKind::Message(ref mut hmsg) = hist_dup.kind else {
+        unreachable!()
+    };
+    hmsg.source_entry_id = Some("dup-id".into());
+    hmsg.blocks = vec![ContentBlock::Text("different-body".into())];
+    assert_eq!(
+        dup_oracle
+            .record_history_batch(
+                HistoryBatch {
+                    entries: vec![hist_dup],
+                    leaf_id: Some("dup-id".into()),
+                    usage: None,
+                    hooks: Vec::new(),
+                    hook_retention: None,
+                },
+                HistoryApplyMode::Incremental,
+            )
+            .unwrap_err()
+            .invariant,
+        "no_duplicate_source_entry_id"
+    );
+
+    let mut order_oracle = UiDeliveryOracle::new();
+    order_oracle
+        .record_session_event(&SessionEvent::MessageEnd {
+            message: make_live(3),
+        })
+        .unwrap();
+    order_oracle
+        .record_session_event(&SessionEvent::MessageEnd {
+            message: make_live(2),
+        })
+        .unwrap();
+    assert_eq!(
+        order_oracle
+            .assert_chronological_subsequence(&CANONICAL)
+            .unwrap_err()
+            .invariant,
+        "turn_chronology_monotonicity"
+    );
+
+    let mut settings_oracle = UiDeliveryOracle::new();
+    let initial = SessionSelection {
+        session_id: "s1".into(),
+        model: None,
+        thinking_level: Some(ThinkingLevel::High),
+        session_name: None,
+        session_file: None,
+        is_streaming: Some(false),
+        is_compacting: Some(false),
+        settings: Some(
+            SessionSettingsFacts::discovered(1, Vec::new(), true, true)
+                .with_thinking_levels(vec![ThinkingLevel::Low, ThinkingLevel::High])
+                .with_options(vec![SessionOption::new(
+                    "permissionMode",
+                    "Permission Mode",
+                    "default",
+                    vec![
+                        SessionOptionChoice::new("default", "Default"),
+                        SessionOptionChoice::new("bypassPermissions", "Bypass Permissions"),
+                    ],
+                )]),
+        ),
+    };
+    settings_oracle.record_selection(&initial).unwrap();
+    let mut collapsed = initial.clone();
+    collapsed.is_streaming = Some(true);
+    collapsed.settings = Some(
+        SessionSettingsFacts::discovered(2, Vec::new(), true, false)
+            .with_thinking_levels(Vec::new()),
+    );
+    assert_eq!(
+        settings_oracle
+            .record_selection(&collapsed)
+            .unwrap_err()
+            .invariant,
+        "streaming_thinking_stability"
+    );
+    assert_eq!(
+        settings_oracle
+            .record_setting_intent_outcome(
+                &SessionIntent::SetThinking {
+                    level: ThinkingLevel::High,
+                },
+                false,
+            )
+            .unwrap_err()
+            .invariant,
+        "ui_advertised_thinking_honesty"
+    );
+    assert_eq!(
+        settings_oracle
+            .record_setting_intent_outcome(
+                &SessionIntent::SetOption(SessionOptionChange::new(
+                    "permissionMode",
+                    "bypassPermissions",
+                )),
+                false,
+            )
+            .unwrap_err()
+            .invariant,
+        "ui_advertised_option_honesty"
+    );
+
+    let mut interrupted_oracle = UiDeliveryOracle::new();
+    let interrupted_msg = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("[Request interrupted by user]".into())],
+        json!({"type": "user"}),
+    );
+    assert_eq!(
+        interrupted_oracle
+            .record_session_event(&SessionEvent::MessageEnd {
+                message: interrupted_msg,
+            })
+            .unwrap_err()
+            .invariant,
+        "no_redundant_synthetic_user_bubble"
+    );
+
+    let mut meta_oracle = UiDeliveryOracle::new();
+    let meta_msg = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("companion text".into())],
+        json!({"type": "user", "isMeta": true}),
+    );
+    assert_eq!(
+        meta_oracle
+            .record_session_event(&SessionEvent::MessageEnd { message: meta_msg })
+            .unwrap_err()
+            .invariant,
+        "no_redundant_synthetic_user_bubble"
+    );
+}

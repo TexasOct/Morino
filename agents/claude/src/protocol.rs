@@ -19,7 +19,7 @@ use morino_domain::session::{
     PromptImage,
     activity::ActivityState,
     event::SessionEvent,
-    message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+    message::{ContentBlock, MessageDelta, MessageRole, MessageVisibility, NormalizedMessage},
     settings::{SessionOption, SessionOptionChoice},
     tool::ToolPresentation,
     usage::{TokenUsage, UsageObservation, UsageSnapshot},
@@ -174,12 +174,24 @@ pub(crate) const MODES: &[(&str, &str)] = &[
     ("default", "Default"),
     ("manual", "Manual"),
     ("acceptEdits", "Accept Edits"),
+    ("auto", "Auto"),
     ("plan", "Plan"),
     ("dontAsk", "Deny Unapproved Tools"),
+    ("bypassPermissions", "Bypass Permissions"),
 ];
+
+fn mode_choice(id: &str, label: &str) -> SessionOptionChoice {
+    let choice = SessionOptionChoice::new(id, label);
+    if id == "bypassPermissions" {
+        choice.with_details(Some("Skip all permission prompts".into()), None)
+    } else {
+        choice
+    }
+}
 
 pub(crate) fn offline_permission_mode_option(current: Option<&str>) -> SessionOption {
     let manual_mode = current == Some("manual");
+    let auto_mode = current == Some("auto");
     let current = current
         .filter(|value| MODES.iter().any(|(id, _)| id == value))
         .unwrap_or("default");
@@ -192,9 +204,10 @@ pub(crate) fn offline_permission_mode_option(current: Option<&str>) -> SessionOp
             .filter(|(id, _)| match *id {
                 "manual" => manual_mode,
                 "default" => !manual_mode,
+                "auto" => auto_mode,
                 _ => true,
             })
-            .map(|(id, label)| SessionOptionChoice::new(*id, *label))
+            .map(|(id, label)| mode_choice(id, label))
             .collect(),
     )
     .with_details(None, Some("mode".into()))
@@ -316,6 +329,13 @@ fn token(value: &Value) -> Option<&str> {
     value
         .as_str()
         .filter(|text| !text.is_empty() && text.len() <= 512 && !text.chars().any(char::is_control))
+}
+
+fn strip_context_suffix(id: &str) -> &str {
+    match id.rsplit_once('[') {
+        Some((base, suffix)) if !base.is_empty() && suffix.ends_with(']') => base,
+        _ => id,
+    }
 }
 
 pub(crate) fn model_from_wire(value: &Value) -> Option<AvailableModel> {
@@ -461,7 +481,7 @@ mod catalog_option_tests {
             .find(|option| option.id == MODE_OPTION)
             .expect("offline permission modes");
         assert_eq!(option.current, "default");
-        assert_eq!(option.choices.len(), 4);
+        assert_eq!(option.choices.len(), 5);
         assert!(
             option
                 .choices
@@ -469,6 +489,14 @@ mod catalog_option_tests {
                 .any(|choice| choice.value == "default")
         );
         assert!(!option.choices.iter().any(|choice| choice.value == "manual"));
+        assert!(!option.choices.iter().any(|choice| choice.value == "auto"));
+        assert!(
+            option
+                .choices
+                .iter()
+                .any(|choice| choice.value == "bypassPermissions"
+                    && choice.label == "Bypass Permissions")
+        );
         assert!(
             option
                 .choices
@@ -482,7 +510,7 @@ mod catalog_option_tests {
             .find(|option| option.id == MODE_OPTION)
             .expect("manual offline permission modes");
         assert_eq!(manual_option.current, "manual");
-        assert_eq!(manual_option.choices.len(), 4);
+        assert_eq!(manual_option.choices.len(), 5);
         assert!(
             manual_option
                 .choices
@@ -495,7 +523,33 @@ mod catalog_option_tests {
                 .iter()
                 .any(|choice| choice.value == "default")
         );
+        let auto = catalog_from_models(Vec::new(), &json!({"current_permission_mode": "auto"}));
+        let auto_option = auto
+            .session_options
+            .iter()
+            .find(|option| option.id == MODE_OPTION)
+            .expect("auto offline permission modes");
+        assert_eq!(auto_option.current, "auto");
+        assert_eq!(auto_option.choices.len(), 6);
+        assert!(
+            auto_option
+                .choices
+                .iter()
+                .any(|choice| choice.value == "auto")
+        );
+        let bypass = catalog_from_models(
+            Vec::new(),
+            &json!({"current_permission_mode": "bypassPermissions"}),
+        );
+        let bypass_option = bypass
+            .session_options
+            .iter()
+            .find(|option| option.id == MODE_OPTION)
+            .expect("bypass offline permission modes");
+        assert_eq!(bypass_option.current, "bypassPermissions");
         assert!(known_mode("acceptEdits"));
+        assert!(known_mode("auto"));
+        assert!(known_mode("bypassPermissions"));
         assert!(!known_mode("invented"));
     }
 }
@@ -684,14 +738,17 @@ impl StreamBlockKind {
 pub(crate) struct Projection {
     session: String,
     model: Option<String>,
+    observed_message_model: Option<String>,
     permission_mode: Option<String>,
     manual_mode: bool,
+    auto_mode: bool,
     effort: Option<ThinkingLevel>,
     settings_observed: bool,
     settings_revision: u64,
     commands: CommandInventory,
     command_revision: u64,
     models: Vec<AvailableModel>,
+    turn_active: bool,
     streaming: bool,
     compacting: bool,
     aborted: bool,
@@ -714,14 +771,17 @@ impl Projection {
         Self {
             session,
             model: None,
+            observed_message_model: None,
             permission_mode: None,
             manual_mode: false,
+            auto_mode: false,
             effort: None,
             settings_observed: false,
             settings_revision: 0,
             commands: CommandInventory::default(),
             command_revision: 0,
             models: Vec::new(),
+            turn_active: false,
             streaming: false,
             compacting: false,
             aborted: false,
@@ -762,7 +822,12 @@ impl Projection {
         }
     }
 
+    pub(crate) fn turn_active(&self) -> bool {
+        self.turn_active
+    }
+
     pub(crate) fn prompt_accepted(&mut self, frame: &Value) -> Vec<AgentEvent> {
+        self.turn_active = true;
         self.streaming = true;
         // The CLI does not echo ordinary user prompts on the output stream.
         // Publish only after the input frame has been written successfully.
@@ -773,6 +838,14 @@ impl Projection {
             AgentEvent::Session(SessionEvent::TurnStart),
             AgentEvent::Session(SessionEvent::MessageEnd { message }),
         ]
+    }
+
+    pub(crate) fn steer_accepted(&mut self, frame: &Value) -> Vec<AgentEvent> {
+        // Mid-turn steering injects a user frame into the running turn without
+        // starting a new turn or emitting a duplicate AgentStart/TurnStart.
+        let mut message = self.message(MessageRole::User, &frame["message"]["content"], frame);
+        message.state = Some(ActivityState::Succeeded);
+        vec![AgentEvent::Session(SessionEvent::MessageEnd { message })]
     }
 
     fn next_sequence(&mut self) -> u64 {
@@ -814,7 +887,10 @@ impl Projection {
                 .or_else(|| token(&event["message"]["id"]))
                 .map(str::to_owned);
             if let Some(model) = token(&event["message"]["model"]) {
-                self.model = Some(model.to_owned());
+                self.observed_message_model = Some(model.to_owned());
+                if self.model.is_none() {
+                    self.model = Some(model.to_owned());
+                }
             }
             return;
         }
@@ -909,10 +985,14 @@ impl Projection {
             return;
         }
         if let Some(model) = token(&raw["message"]["model"]) {
-            self.model = Some(model.to_owned());
+            self.observed_message_model = Some(model.to_owned());
+            if self.model.is_none() {
+                self.model = Some(model.to_owned());
+            }
         }
         let mut message = self.message(MessageRole::Assistant, &raw["message"]["content"], raw);
         message.source_entry_id = token(&raw["uuid"]).map(str::to_owned);
+        message.state = Some(ActivityState::Succeeded);
         let matches_active = self.stream_block.as_ref().is_some_and(|active| {
             message.producer_message_id.as_deref() == Some(active.message_id.as_str())
                 && message
@@ -1018,6 +1098,9 @@ impl Projection {
             return;
         }
         let mut message = message;
+        if crate::history::is_synthetic_user_record(raw, &message.blocks) {
+            message.visibility = MessageVisibility::Hidden;
+        }
         message.annotation = true;
         message.title_eligible = false;
         message.state = Some(ActivityState::Succeeded);
@@ -1027,6 +1110,7 @@ impl Projection {
     fn result(&mut self, raw: &Value, events: &mut Vec<AgentEvent>) {
         self.stream_message_id = None;
         self.stream_block = None;
+        self.turn_active = false;
         self.streaming = false;
         self.compacting = false;
         if let Some(snapshot) = usage_snapshot(raw, self.model.as_deref()) {
@@ -1074,7 +1158,14 @@ impl Projection {
             }
         }
         if let Some(model) = token(&raw["model"]) {
-            self.model = Some(model.to_owned());
+            let keep_existing = self
+                .model
+                .as_deref()
+                .is_some_and(|existing| self.resolve_catalog_model(existing).is_some())
+                && self.resolve_catalog_model(model).is_none();
+            if !keep_existing {
+                self.model = Some(model.to_owned());
+            }
         }
         self.observe_mode(&raw["permissionMode"]);
         Vec::new()
@@ -1103,9 +1194,11 @@ impl Projection {
             && self.permission_mode.as_deref() != Some(mode)
         {
             // CLI generations call the interactive mode "manual" or "default".
-            // Remember the observed spelling across plan and edit mode changes.
+            // Remember observed spellings across plan and edit mode changes.
             if matches!(mode, "manual" | "default") {
                 self.manual_mode = mode == "manual";
+            } else if mode == "auto" {
+                self.auto_mode = true;
             }
             self.permission_mode = Some(mode.to_owned());
             self.settings_revision = self.settings_revision.saturating_add(1);
@@ -1146,9 +1239,37 @@ impl Projection {
         if self.model.as_deref() == Some(requested) {
             return true;
         }
+        if self
+            .model
+            .as_deref()
+            .is_some_and(|current| strip_context_suffix(current) == strip_context_suffix(requested))
+        {
+            return true;
+        }
+        if let Some(current) = self.model.as_deref()
+            && self
+                .models
+                .iter()
+                .find(|model| model.id == requested)
+                .is_some_and(|req_model| {
+                    req_model
+                        .metadata
+                        .get("resolvedModel")
+                        .and_then(token)
+                        .is_some_and(|resolved| {
+                            resolved == current
+                                || strip_context_suffix(resolved) == strip_context_suffix(current)
+                        })
+                })
+        {
+            return true;
+        }
         self.selected_model().is_some_and(|selected| {
             selected.id == requested
                 || selected.metadata.get("resolvedModel").and_then(token) == Some(requested)
+                || self
+                    .resolve_catalog_model(requested)
+                    .is_some_and(|req_model| req_model.id == selected.id)
         })
     }
 
@@ -1257,8 +1378,8 @@ impl Projection {
         self.effort.as_ref()
     }
 
-    pub(crate) fn selected_model(&self) -> Option<AvailableModel> {
-        let id = self.model.as_deref()?;
+    fn resolve_catalog_model(&self, id: &str) -> Option<&AvailableModel> {
+        let stripped = strip_context_suffix(id);
         let family = ["sonnet", "opus", "haiku"]
             .into_iter()
             .find(|alias| id.contains(&format!("-{alias}-")) || id.ends_with(&format!("-{alias}")));
@@ -1270,7 +1391,26 @@ impl Projection {
                     .iter()
                     .find(|model| model.metadata.get("resolvedModel").and_then(token) == Some(id))
             })
+            .or_else(|| {
+                self.models
+                    .iter()
+                    .find(|model| strip_context_suffix(&model.id) == stripped)
+            })
+            .or_else(|| {
+                self.models.iter().find(|model| {
+                    model
+                        .metadata
+                        .get("resolvedModel")
+                        .and_then(token)
+                        .is_some_and(|resolved| strip_context_suffix(resolved) == stripped)
+                })
+            })
             .or_else(|| family.and_then(|alias| self.models.iter().find(|model| model.id == alias)))
+    }
+
+    pub(crate) fn selected_model(&self) -> Option<AvailableModel> {
+        let id = self.model.as_deref()?;
+        self.resolve_catalog_model(id)
             .cloned()
             .or_else(|| model_from_wire(&json!({"value": id})))
     }
@@ -1288,7 +1428,7 @@ impl Projection {
         let choices = MODES
             .iter()
             .filter(|(id, _)| self.can_set_mode(id))
-            .map(|(id, label)| SessionOptionChoice::new(*id, *label))
+            .map(|(id, label)| mode_choice(id, label))
             .collect();
         Some(
             SessionOption::new(MODE_OPTION, "Permission Mode", current, choices)
@@ -1301,6 +1441,7 @@ impl Projection {
             && match mode {
                 "manual" => self.manual_mode,
                 "default" => !self.manual_mode,
+                "auto" => self.auto_mode,
                 _ => MODES.iter().any(|(id, _)| *id == mode),
             }
     }
@@ -2153,5 +2294,665 @@ mod tests {
         );
         assert_eq!(selected.thinking_level, Some(ThinkingLevel::Medium));
         assert!(selected.settings.unwrap().thinking_available);
+    }
+
+    #[test]
+    fn routed_message_model_and_init_never_clobber_resolved_catalog_model() {
+        let mut projection = Projection::new("session".into());
+        projection.initialize(
+            &json!({
+                "current_permission_mode": "auto",
+                "models": [
+                    {
+                        "value": "default",
+                        "resolvedModel": "auto/deepseek-v4.1-flash[1m]",
+                        "displayName": "Default",
+                        "supportsEffort": true,
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+                    },
+                    {
+                        "value": "auto/deepseek-v4.1-flash[1m]",
+                        "resolvedModel": "auto/deepseek-v4.1-flash[1m]",
+                        "displayName": "DeepSeek V4.1 Flash",
+                        "supportsEffort": true,
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+                    }
+                ]
+            }),
+            false,
+        );
+        projection.observe_settings(&json!({
+            "applied": { "model": "auto/deepseek-v4.1-flash[1m]", "effort": "high" }
+        }));
+        assert!(projection.model_matches("default"));
+        assert!(projection.model_matches("auto/deepseek-v4.1-flash"));
+        assert!(projection.can_set_mode("auto"));
+        assert!(projection.can_set_mode("bypassPermissions"));
+
+        // Upstream router rewrites message.model in init, stream_event, and assistant.
+        projection.frame(frame(
+            "system",
+            json!({
+                "subtype": "init",
+                "session_id": "session",
+                "model": "group/auto-deepseek-v4-1-flash",
+                "permissionMode": "acceptEdits"
+            }),
+        ));
+        projection.frame(frame(
+            "stream_event",
+            json!({
+                "api_message_id": "msg_routed",
+                "event": {
+                    "type": "message_start",
+                    "message": {
+                        "id": "msg_routed",
+                        "role": "assistant",
+                        "model": "group/auto-deepseek-v4-1-flash"
+                    }
+                }
+            }),
+        ));
+        let assistant = projection.frame(frame(
+            "assistant",
+            json!({
+                "uuid": "a-routed",
+                "message": {
+                    "id": "msg_routed",
+                    "role": "assistant",
+                    "model": "group/auto-deepseek-v4-1-flash",
+                    "content": [{"type": "text", "text": "ok"}],
+                    "stop_reason": "end_turn"
+                }
+            }),
+        ));
+        assert!(assistant.events.iter().any(|ev| matches!(
+            ev,
+            AgentEvent::Session(SessionEvent::MessageEnd { message })
+                if message.state == Some(ActivityState::Succeeded)
+        )));
+        assert_eq!(
+            projection.thinking_levels(),
+            [
+                ThinkingLevel::Low,
+                ThinkingLevel::Medium,
+                ThinkingLevel::High,
+                ThinkingLevel::Xhigh,
+                ThinkingLevel::Max,
+            ]
+        );
+        assert!(projection.selection().settings.unwrap().thinking_available);
+    }
+
+    #[test]
+    fn live_synthetic_user_frames_are_hidden_while_real_prompts_stay_visible() {
+        let mut projection = Projection::new("session".into());
+        let interrupted = projection.frame(frame(
+            "user",
+            json!({
+                "interruptedByCancel": true,
+                "rowSource": "harness",
+                "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}
+            }),
+        ));
+        assert!(matches!(
+            interrupted.events.as_slice(),
+            [AgentEvent::Session(SessionEvent::MessageEnd { message })]
+                if message.visibility == MessageVisibility::Hidden && !message.title_eligible
+        ));
+
+        let meta_img = projection.frame(frame(
+            "user",
+            json!({
+                "isMeta": true,
+                "message": {"role": "user", "content": [{"type": "text", "text": "[Image: source: /tmp/a.png]"}]}
+            }),
+        ));
+        assert!(matches!(
+            meta_img.events.as_slice(),
+            [AgentEvent::Session(SessionEvent::MessageEnd { message })]
+                if message.visibility == MessageVisibility::Hidden
+        ));
+
+        let accepted = projection.prompt_accepted(&prompt_frame("real question", &[], "session"));
+        assert!(accepted.iter().any(|ev| matches!(
+            ev,
+            AgentEvent::Session(SessionEvent::MessageEnd { message })
+                if message.role == MessageRole::User && message.visibility == MessageVisibility::Visible
+        )));
+    }
+
+    #[test]
+    fn formal_bfs_claude_multiturn_live_and_history_reconcile_without_duplication() {
+        use morino_agent_protocol::verify::{StateModel, UiDeliveryOracle, explore_bfs};
+        use morino_domain::session::conversation::HistoryApplyMode;
+
+        const CANONICAL: [&str; 5] = [
+            "first-q",
+            "Thinking: think-1",
+            "reply-1",
+            "second-q",
+            "reply-2",
+        ];
+
+        let disk_lines = [
+            json!({"type":"user","uuid":"u1","parentUuid":null,"cwd":"/ws","sessionId":"s","timestamp":"2027-01-01T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"first-q"}]}}),
+            json!({"type":"user","uuid":"meta1","parentUuid":"u1","cwd":"/ws","sessionId":"s","isMeta":true,"turnCompanion":true,"timestamp":"2027-01-01T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"[Image: source: /tmp/a.png]"}]}}),
+            json!({"type":"assistant","uuid":"a1-th","parentUuid":"meta1","cwd":"/ws","sessionId":"s","version":"2.1.358","message":{"id":"m1","role":"assistant","model":"group/auto-deepseek-v4-1-flash","content":[{"type":"thinking","thinking":"think-1"}],"stop_reason":null}}),
+            json!({"type":"assistant","uuid":"a1-tx","parentUuid":"a1-th","cwd":"/ws","sessionId":"s","version":"2.1.358","message":{"id":"m1","role":"assistant","model":"group/auto-deepseek-v4-1-flash","content":[{"type":"text","text":"reply-1"}],"stop_reason":"end_turn"}}),
+            json!({"type":"system","subtype":"stop_hook_summary","uuid":"sys1","parentUuid":"a1-tx","cwd":"/ws","sessionId":"s","timestamp":"2027-01-01T00:00:01Z"}),
+            json!({"type":"user","uuid":"int1","parentUuid":"sys1","cwd":"/ws","sessionId":"s","interruptedByCancel":true,"rowSource":"harness","timestamp":"2027-01-01T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
+            json!({"type":"user","uuid":"u2","parentUuid":"int1","cwd":"/ws","sessionId":"s","timestamp":"2027-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"text","text":"second-q"}]}}),
+            json!({"type":"assistant","uuid":"a2-tx","parentUuid":"u2","cwd":"/ws","sessionId":"s","version":"2.1.358","message":{"id":"m2","role":"assistant","model":"group/auto-deepseek-v4-1-flash","content":[{"type":"text","text":"reply-2"}],"stop_reason":"end_turn"}}),
+        ];
+
+        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+        struct State {
+            live: u8,
+            disk: u8,
+            cursor: u8,
+            reads: Vec<(bool, u8, u8)>,
+        }
+
+        #[derive(Clone, Debug)]
+        enum Action {
+            LiveNext,
+            PersistNext,
+            ReadIncremental,
+            ReadFull,
+        }
+
+        let live_events_for = |proj: &mut Projection, idx: u8| -> Vec<AgentEvent> {
+            match idx {
+                0 => proj.prompt_accepted(&prompt_frame("first-q", &[], "s")),
+                1 => proj
+                    .frame(frame(
+                        "assistant",
+                        json!({"uuid":"a1-th","parent_tool_use_id":null,"message":{"id":"m1","role":"assistant","model":"group/auto-deepseek-v4-1-flash","content":[{"type":"thinking","thinking":"think-1"}],"stop_reason":null}}),
+                    ))
+                    .events,
+                2 => proj
+                    .frame(frame(
+                        "assistant",
+                        json!({"uuid":"a1-tx","parent_tool_use_id":null,"message":{"id":"m1","role":"assistant","model":"group/auto-deepseek-v4-1-flash","content":[{"type":"text","text":"reply-1"}],"stop_reason":null}}),
+                    ))
+                    .events,
+                3 => proj.prompt_accepted(&prompt_frame("second-q", &[], "s")),
+                4 => proj
+                    .frame(frame(
+                        "assistant",
+                        json!({"uuid":"a2-tx","parent_tool_use_id":null,"message":{"id":"m2","role":"assistant","model":"group/auto-deepseek-v4-1-flash","content":[{"type":"text","text":"reply-2"}],"stop_reason":"end_turn"}}),
+                    ))
+                    .events,
+                _ => unreachable!(),
+            }
+        };
+
+        let disk_count = |live: u8| match live {
+            0 => 0,
+            1 => 2, // includes isMeta companion
+            2 => 3,
+            3 => 6, // includes stop_hook_summary and interruptedByCancel harness user record
+            4 => 7,
+            _ => 8,
+        };
+
+        let replay = |state: &State| -> Result<UiDeliveryOracle, String> {
+            let mut proj = Projection::new("s".into());
+            let mut oracle = UiDeliveryOracle::new();
+            for step in 0..state.live {
+                for ev in live_events_for(&mut proj, step) {
+                    if let AgentEvent::Session(session_event) = ev {
+                        oracle
+                            .record_session_event(&session_event)
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            for &(is_full, start, end) in &state.reads {
+                let raw = disk_lines[start as usize..end as usize]
+                    .iter()
+                    .map(|v| format!("{v}\n"))
+                    .collect::<String>();
+                let batch =
+                    crate::history::decode(raw.as_bytes(), None).map_err(|e| e.to_string())?;
+                oracle
+                    .record_history_batch(
+                        batch,
+                        if is_full {
+                            HistoryApplyMode::Full
+                        } else {
+                            HistoryApplyMode::Incremental
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                oracle
+                    .assert_chronological_subsequence(&CANONICAL)
+                    .map_err(|e| e.to_string())?;
+            }
+            oracle
+                .assert_chronological_subsequence(&CANONICAL)
+                .map_err(|e| e.to_string())?;
+            Ok(oracle)
+        };
+
+        struct ClaudeModel<'a> {
+            replay: &'a dyn Fn(&State) -> Result<UiDeliveryOracle, String>,
+            disk_count: &'a dyn Fn(u8) -> u8,
+        }
+
+        impl StateModel for ClaudeModel<'_> {
+            type State = State;
+            type Action = Action;
+
+            fn init_states(&self) -> Vec<Self::State> {
+                vec![State {
+                    live: 0,
+                    disk: 0,
+                    cursor: 0,
+                    reads: Vec::new(),
+                }]
+            }
+
+            fn actions(&self, s: &Self::State) -> Vec<Self::Action> {
+                let mut actions = Vec::new();
+                if s.live < 5 {
+                    actions.push(Action::LiveNext);
+                }
+                if s.disk < (self.disk_count)(s.live) {
+                    actions.push(Action::PersistNext);
+                }
+                if s.cursor < s.disk && s.reads.len() < 2 {
+                    actions.push(Action::ReadIncremental);
+                    if s.live == 5 && s.disk == 8 {
+                        actions.push(Action::ReadFull);
+                    }
+                }
+                actions
+            }
+
+            fn step(&self, s: &Self::State, action: &Self::Action) -> Self::State {
+                let mut next = s.clone();
+                match action {
+                    Action::LiveNext => next.live += 1,
+                    Action::PersistNext => next.disk += 1,
+                    Action::ReadIncremental => {
+                        next.reads.push((false, next.cursor, next.disk));
+                        next.cursor = next.disk;
+                    }
+                    Action::ReadFull => {
+                        next.reads.push((true, 0, next.disk));
+                        next.cursor = next.disk;
+                    }
+                }
+                next
+            }
+
+            fn check_invariants(&self, state: &Self::State) -> Result<(), String> {
+                let _ = (self.replay)(state)?;
+                Ok(())
+            }
+        }
+
+        let model = ClaudeModel {
+            replay: &replay,
+            disk_count: &disk_count,
+        };
+        let report = explore_bfs(&model, 10_000)
+            .expect("Claude multi-turn live/history interleavings converge cleanly");
+        assert!(report.states_explored > 50);
+    }
+
+    #[test]
+    fn formal_stateful_claude_ui_delivery_settings_and_timeline() {
+        use morino_agent_protocol::{
+            SessionIntent,
+            verify::{UiDeliveryOracle, run_stateful_model},
+        };
+        use morino_domain::session::{
+            conversation::HistoryApplyMode, settings::SessionOptionChange,
+        };
+
+        #[derive(Clone, Debug)]
+        enum Op {
+            Prompt,
+            StreamRoutedAssistant,
+            ReadHistory { full: bool },
+            SetThinking(ThinkingLevel),
+            SetMode(&'static str),
+        }
+
+        let executed = run_stateful_model(
+            0..48,
+            24,
+            |rng, _| match rng.gen_range(5) {
+                0 => Op::Prompt,
+                1 => Op::StreamRoutedAssistant,
+                2 => Op::ReadHistory {
+                    full: rng.gen_bool(),
+                },
+                3 => Op::SetThinking(match rng.gen_range(3) {
+                    0 => ThinkingLevel::Low,
+                    1 => ThinkingLevel::High,
+                    _ => ThinkingLevel::Off,
+                }),
+                _ => Op::SetMode(match rng.gen_range(4) {
+                    0 => "default",
+                    1 => "plan",
+                    2 => "bypassPermissions",
+                    _ => "auto",
+                }),
+            },
+            |ops| {
+                let mut proj = Projection::new("s".into());
+                proj.initialize(
+                    &json!({
+                        "current_permission_mode": "auto",
+                        "models": [{
+                            "value": "default",
+                            "resolvedModel": "auto/deepseek-v4.1-flash[1m]",
+                            "displayName": "Default",
+                            "supportsEffort": true,
+                            "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+                        }]
+                    }),
+                    false,
+                );
+                proj.observe_settings(&json!({
+                    "applied": { "model": "auto/deepseek-v4.1-flash[1m]", "effort": "high" }
+                }));
+                let mut oracle = UiDeliveryOracle::new();
+                oracle
+                    .record_selection(&proj.selection())
+                    .map_err(|e| e.to_string())?;
+                let mut transcript = Vec::<Value>::new();
+                let mut turn = 0usize;
+                for op in ops {
+                    match op {
+                        Op::Prompt => {
+                            turn += 1;
+                            let text = format!("prompt-{turn}");
+                            let frame = prompt_frame(&text, &[], "s");
+                            for ev in proj.prompt_accepted(&frame) {
+                                if let AgentEvent::Session(session_event) = ev {
+                                    oracle
+                                        .record_session_event(&session_event)
+                                        .map_err(|e| e.to_string())?;
+                                }
+                            }
+                            transcript.push(json!({
+                                "type": "user",
+                                "uuid": format!("u-{turn}"),
+                                "parentUuid": Value::Null,
+                                "message": {"role": "user", "content": [{"type": "text", "text": text}]}
+                            }));
+                        }
+                        Op::StreamRoutedAssistant => {
+                            turn += 1;
+                            let uuid = format!("a-{turn}");
+                            let text = format!("reply-{turn}");
+                            let msg_id = format!("msg-{turn}");
+                            let start = proj.frame(frame(
+                                "stream_event",
+                                json!({
+                                    "api_message_id": msg_id,
+                                    "event": {
+                                        "type": "message_start",
+                                        "message": {"id": msg_id, "role": "assistant", "model": "group/auto-deepseek-v4-1-flash"}
+                                    }
+                                }),
+                            ));
+                            let end = proj.frame(frame(
+                                "assistant",
+                                json!({
+                                    "uuid": uuid,
+                                    "message": {
+                                        "id": msg_id,
+                                        "role": "assistant",
+                                        "model": "group/auto-deepseek-v4-1-flash",
+                                        "content": [{"type": "text", "text": text}],
+                                        "stop_reason": "end_turn"
+                                    }
+                                }),
+                            ));
+                            for ev in start.events.into_iter().chain(end.events) {
+                                if let AgentEvent::Session(session_event) = ev {
+                                    oracle
+                                        .record_session_event(&session_event)
+                                        .map_err(|e| e.to_string())?;
+                                }
+                            }
+                            oracle
+                                .record_selection(&proj.selection())
+                                .map_err(|e| e.to_string())?;
+                            transcript.push(json!({
+                                "type": "assistant",
+                                "uuid": uuid,
+                                "parentUuid": Value::Null,
+                                "version": "2.1.358",
+                                "message": {
+                                    "id": msg_id,
+                                    "role": "assistant",
+                                    "model": "group/auto-deepseek-v4-1-flash",
+                                    "content": [{"type": "text", "text": text}],
+                                    "stop_reason": "end_turn"
+                                }
+                            }));
+                        }
+                        Op::ReadHistory { full } => {
+                            let raw = transcript
+                                .iter()
+                                .map(|v| format!("{v}\n"))
+                                .collect::<String>();
+                            let batch = crate::history::decode(raw.as_bytes(), None)
+                                .map_err(|e| e.to_string())?;
+                            oracle
+                                .record_history_batch(
+                                    batch,
+                                    if *full {
+                                        HistoryApplyMode::Full
+                                    } else {
+                                        HistoryApplyMode::Incremental
+                                    },
+                                )
+                                .map_err(|e| e.to_string())?;
+                        }
+                        Op::SetThinking(level) => {
+                            let ok = proj.thinking_levels().contains(level);
+                            if ok {
+                                proj.observe_settings(&json!({
+                                    "applied": {
+                                        "model": "auto/deepseek-v4.1-flash[1m]",
+                                        "effort": level.as_str()
+                                    }
+                                }));
+                            }
+                            oracle
+                                .record_setting_intent_outcome(
+                                    &SessionIntent::SetThinking {
+                                        level: level.clone(),
+                                    },
+                                    ok,
+                                )
+                                .map_err(|e| e.to_string())?;
+                            oracle
+                                .record_selection(&proj.selection())
+                                .map_err(|e| e.to_string())?;
+                        }
+                        Op::SetMode(mode) => {
+                            let ok = proj.can_set_mode(mode);
+                            if ok {
+                                proj.observe_mode(&json!(mode));
+                            }
+                            oracle
+                                .record_setting_intent_outcome(
+                                    &SessionIntent::SetOption(SessionOptionChange::new(
+                                        MODE_OPTION,
+                                        *mode,
+                                    )),
+                                    ok,
+                                )
+                                .map_err(|e| e.to_string())?;
+                            oracle
+                                .record_selection(&proj.selection())
+                                .map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
+        .expect("stateful Claude UI delivery properties hold");
+        assert_eq!(executed, 48);
+    }
+
+    #[test]
+    fn mid_turn_steer_emits_no_duplicate_turn_start_and_reconciles_ui() {
+        use morino_agent_protocol::verify::UiDeliveryOracle;
+        use morino_domain::session::conversation::HistoryApplyMode;
+
+        let mut proj = Projection::new("s".into());
+        proj.initialize(&json!({ "models": [] }), false);
+        assert!(!proj.turn_active());
+
+        let mut oracle = UiDeliveryOracle::new();
+
+        // Turn 1 starts.
+        let p1 = prompt_frame("first", &[], "s");
+        let p1_events = proj.prompt_accepted(&p1);
+        assert!(proj.turn_active());
+        assert_eq!(
+            p1_events
+                .iter()
+                .filter(|ev| matches!(
+                    ev,
+                    AgentEvent::Session(SessionEvent::AgentStart | SessionEvent::TurnStart)
+                ))
+                .count(),
+            2
+        );
+        for ev in p1_events {
+            if let AgentEvent::Session(session_event) = ev {
+                oracle
+                    .record_session_event(&session_event)
+                    .expect("prompt event satisfies UI oracle");
+            }
+        }
+
+        // Mid-turn status: idle before `result` must NOT clear `turn_active`.
+        let _ = proj.frame(frame("system", json!({ "subtype": "status", "status": "idle" })));
+        assert!(proj.turn_active());
+
+        // Mid-turn steer emits only MessageEnd(User) — no duplicate AgentStart/TurnStart.
+        let steer = prompt_frame("redirect now", &[], "s");
+        let steer_events = proj.steer_accepted(&steer);
+        assert_eq!(steer_events.len(), 1);
+        assert!(matches!(
+            &steer_events[0],
+            AgentEvent::Session(SessionEvent::MessageEnd { message })
+                if message.role == MessageRole::User && message.plain_text() == "redirect now"
+        ));
+        for ev in steer_events {
+            if let AgentEvent::Session(session_event) = ev {
+                oracle
+                    .record_session_event(&session_event)
+                    .expect("steer event satisfies UI oracle");
+            }
+        }
+
+        // Assistant responds to steered prompt and single result settles the turn.
+        let reply = proj.frame(frame(
+            "assistant",
+            json!({
+                "uuid": "a-steer",
+                "message": {
+                    "id": "msg-steer",
+                    "role": "assistant",
+                    "model": "claude-sonnet-4-5",
+                    "content": [
+                        { "type": "thinking", "thinking": "switching focus" },
+                        { "type": "text", "text": "redirected reply" }
+                    ],
+                    "stop_reason": "end_turn"
+                }
+            }),
+        ));
+        for ev in reply.events {
+            if let AgentEvent::Session(session_event) = ev {
+                oracle
+                    .record_session_event(&session_event)
+                    .expect("assistant event satisfies UI oracle");
+            }
+        }
+        let settled = proj.frame(frame(
+            "result",
+            json!({
+                "subtype": "success",
+                "is_error": false,
+                "result": "redirected reply",
+                "usage": { "input_tokens": 5, "output_tokens": 3 }
+            }),
+        ));
+        assert!(!proj.turn_active());
+        assert_eq!(
+            settled
+                .events
+                .iter()
+                .filter(|ev| matches!(ev, AgentEvent::Session(SessionEvent::AgentSettled)))
+                .count(),
+            1
+        );
+        for ev in settled.events {
+            if let AgentEvent::Session(session_event) = ev {
+                oracle
+                    .record_session_event(&session_event)
+                    .expect("settled event satisfies UI oracle");
+            }
+        }
+
+        let transcript = [
+            json!({
+                "type": "user",
+                "uuid": "u-1",
+                "parentUuid": Value::Null,
+                "message": { "role": "user", "content": [{ "type": "text", "text": "first" }] }
+            }),
+            json!({
+                "type": "user",
+                "uuid": "u-steer",
+                "parentUuid": "u-1",
+                "message": { "role": "user", "content": [{ "type": "text", "text": "redirect now" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "uuid": "a-steer",
+                "parentUuid": "u-steer",
+                "message": {
+                    "id": "msg-steer",
+                    "role": "assistant",
+                    "model": "claude-sonnet-4-5",
+                    "content": [
+                        { "type": "thinking", "thinking": "switching focus" },
+                        { "type": "text", "text": "redirected reply" }
+                    ],
+                    "stop_reason": "end_turn"
+                }
+            }),
+        ]
+        .iter()
+        .map(|entry| format!("{entry}\n"))
+        .collect::<String>();
+        let batch = crate::history::decode(transcript.as_bytes(), None).expect("decoded history");
+        oracle
+            .record_history_batch(batch, HistoryApplyMode::Full)
+            .expect("full history reconciles steered turn cleanly");
+        oracle
+            .assert_chronological_subsequence(&[
+                "first",
+                "redirect now",
+                "Thinking: switching focus",
+                "redirected reply",
+            ])
+            .expect("steered turn stays strictly ordered without duplicate bodies");
     }
 }

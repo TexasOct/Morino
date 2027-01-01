@@ -34,6 +34,7 @@ pub(super) fn capabilities_with_steering(base: AgentCapabilities) -> AgentCapabi
     capabilities(base).with(Capability::QueueSteering)
 }
 
+#[cfg(test)]
 pub(super) fn wrap(
     native: impl AgentRuntimeHost + 'static,
     validate: fn(&SessionIntent) -> Result<(), AgentCommandError>,
@@ -645,6 +646,21 @@ mod tests {
     #[test]
     fn claude_follow_ups_are_visible_before_dispatch_and_land_once_in_order() {
         exercise_queue("claude", "follow-up");
+    }
+
+    #[test]
+    fn claude_send_now_promotes_the_tail_follow_up_on_the_real_backend_process() {
+        exercise_queue("claude", "follow-up-send-now");
+    }
+
+    #[test]
+    fn claude_stop_clears_follow_ups_before_interrupt() {
+        exercise_queue("claude", "active");
+    }
+
+    #[test]
+    fn claude_failed_turn_retains_queue_until_explicit_resume() {
+        exercise_queue("claude", "follow-up-failed");
     }
 
     #[test]

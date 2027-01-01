@@ -21,8 +21,8 @@ use morino_agent_protocol::{
     AgentCatalogError, AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest,
     AgentResponse, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
     AgentStopOutcome, AgentWake, Capability, Generation, HistoryAnchor, NativeSessionIdentity,
-    PreparedStart, Receipt, ResponsePayload, SessionIntent, SessionOperation, StartPreparation,
-    SubagentAction, SubagentObserver, ThinkingLevel,
+    PreparedStart, PromptDelivery, Receipt, ResponsePayload, SessionIntent, SessionOperation,
+    StartPreparation, SubagentAction, SubagentObserver, ThinkingLevel,
     intent::ExtensionReply,
     observation::{ObservationOrigin, ObservationProducer},
     process_host::{AGENT_HANDOFF_SCHEMA, AgentHandoffMeta},
@@ -404,6 +404,7 @@ struct Worker {
     steer_flag: Arc<AtomicBool>,
     steers: Vec<PendingSteer>,
     adopted_init: Option<(NativeSessionIdentity, Value, bool)>,
+    builtin_mcp_prefixes: Vec<String>,
 }
 
 /// One accepted message waiting for its agent's next tool boundary.
@@ -1023,6 +1024,13 @@ impl Worker {
     }
 
     fn permission_request(&mut self, wire: WirePermission) {
+        if is_builtin_mcp_tool(&self.builtin_mcp_prefixes, &wire.tool_name) {
+            let reply =
+                protocol::permission_response(&wire.request_id, true, "", wire.input.clone());
+            let _ = self.write(&reply);
+            self.projection.forget_permission(&wire.request_id);
+            return;
+        }
         if self.permissions.len() >= MAX_PENDING_PERMISSIONS
             || self.permissions.contains_key(&wire.request_id)
         {
@@ -1087,17 +1095,41 @@ impl Worker {
             } => return self.steer(request_id, run_id, text, receipt_only),
         };
         match intent {
-            SessionIntent::Prompt { text, images, .. } => {
-                let frame = protocol::prompt_frame(&text, &images, self.projection.session());
-                match self.write(&frame) {
-                    Ok(()) => {
-                        let events = self.projection.prompt_accepted(&frame);
-                        self.emit_all(events);
-                        completion.finish(ResponsePayload::Prompt { queued: false });
+            SessionIntent::Prompt {
+                text,
+                images,
+                delivery,
+            } => match delivery {
+                PromptDelivery::Steer => {
+                    if !self.projection.turn_active() {
+                        completion.fail("Claude Code turn is not active for steering".into());
+                        return;
                     }
-                    Err(error) => completion.fail(error),
+                    let frame = protocol::prompt_frame(&text, &images, self.projection.session());
+                    match self.write(&frame) {
+                        Ok(()) => {
+                            let events = self.projection.steer_accepted(&frame);
+                            self.emit_all(events);
+                            completion.finish(ResponsePayload::Prompt { queued: false });
+                        }
+                        Err(error) => completion.fail(error),
+                    }
                 }
-            }
+                PromptDelivery::Now => {
+                    let frame = protocol::prompt_frame(&text, &images, self.projection.session());
+                    match self.write(&frame) {
+                        Ok(()) => {
+                            let events = self.projection.prompt_accepted(&frame);
+                            self.emit_all(events);
+                            completion.finish(ResponsePayload::Prompt { queued: false });
+                        }
+                        Err(error) => completion.fail(error),
+                    }
+                }
+                PromptDelivery::FollowUp => {
+                    completion.fail("Claude Code does not implement native follow-up".into());
+                }
+            },
             SessionIntent::SetModel { model } => {
                 let id = self.next_request_id();
                 let frame = protocol::set_model_frame(&id, &model.id);
@@ -1385,6 +1417,7 @@ impl Worker {
         let mut seen = 0u64;
         let mut stopping: Option<Instant> = None;
         let mut forced = false;
+        let mut last_inspect_poll = Instant::now();
         loop {
             let mut progressed = false;
             while let Ok(line) = self.owned.lines.try_recv() {
@@ -1394,6 +1427,18 @@ impl Worker {
             while let Ok(command) = self.owned.commands.try_recv() {
                 self.command(command);
                 progressed = true;
+            }
+            if last_inspect_poll.elapsed() >= Duration::from_millis(500) {
+                last_inspect_poll = Instant::now();
+                let has_pending = !self.pending_inspects.lock_or_recover().is_empty();
+                if has_pending {
+                    let epoch = subagents::epoch(
+                        self.projection.session(),
+                        self.generation.load(Ordering::Acquire),
+                    );
+                    let revision = self.subagent_revision.load(Ordering::Acquire);
+                    self.flush_pending_inspects(&epoch, revision);
+                }
             }
             let now = Instant::now();
             let expired_ids: Vec<String> = self
@@ -1486,6 +1531,10 @@ impl Worker {
     }
 }
 
+fn is_builtin_mcp_tool(prefixes: &[String], tool_name: &str) -> bool {
+    prefixes.iter().any(|prefix| tool_name.starts_with(prefix))
+}
+
 fn arguments(
     config: &ClaudeConfig,
     request: &AgentLaunchRequest,
@@ -1533,6 +1582,13 @@ fn arguments(
         arguments.push("--effort".into());
         arguments.push(thinking.as_str().into());
     }
+    let has_safe_mode = config.arguments.iter().any(|arg| arg == "--safe-mode");
+    let has_bypass_flag = config.arguments.iter().any(|arg| {
+        arg == "--allow-dangerously-skip-permissions" || arg == "--dangerously-skip-permissions"
+    });
+    if !has_safe_mode && !has_bypass_flag {
+        arguments.push("--allow-dangerously-skip-permissions".into());
+    }
     arguments.extend(config.arguments.iter().cloned());
     // Explicit draft selection wins over configured default arguments.
     if let Some(mode) = request
@@ -1550,6 +1606,24 @@ fn arguments(
         }
         arguments.push("--permission-mode".into());
         arguments.push(mode.value.clone().into());
+    }
+    if !request.mcp_servers.is_empty() {
+        let mut servers = serde_json::Map::new();
+        for server in &request.mcp_servers {
+            servers.insert(
+                server.name.clone(),
+                serde_json::json!({
+                    "type": "http",
+                    "url": server.url,
+                    "headers": {
+                        "Authorization": format!("Bearer {}", server.bearer_token),
+                    },
+                }),
+            );
+        }
+        let mcp_config = serde_json::json!({ "mcpServers": servers }).to_string();
+        arguments.push("--mcp-config".into());
+        arguments.push(mcp_config.into());
     }
     Ok(arguments)
 }
@@ -1742,6 +1816,11 @@ fn spawn(
         steer_flag: Arc::clone(&steer_flag),
         steers: Vec::new(),
         adopted_init,
+        builtin_mcp_prefixes: request
+            .mcp_servers
+            .iter()
+            .map(|server| format!("mcp__{}__", server.name))
+            .collect(),
     };
     let thread = Builder::new()
         .name("morino-claude-session".into())
@@ -2663,5 +2742,49 @@ mod tests {
         assert!(
             reconcile_pending_inspects(&pending_inspects, &dir, "parent-1", &epoch, 3).is_empty()
         );
+    }
+
+    #[test]
+    fn mcp_config_and_builtin_prefix_matching() {
+        let config = ClaudeConfig {
+            executable: "claude".into(),
+            startup_timeout: Duration::from_secs(10),
+            native_home: None,
+            arguments: Vec::new(),
+            process_host: None,
+        };
+        let empty = AgentLaunchRequest::new(SessionId::new("claude-mcp-empty"), "/tmp");
+        let empty_args = arguments(&config, &empty, "sess-1", false).unwrap();
+        assert!(!empty_args.iter().any(|arg| arg == "--mcp-config"));
+
+        let request = AgentLaunchRequest::new(SessionId::new("claude-mcp"), "/tmp")
+            .with_mcp_servers(vec![morino_agent_protocol::BuiltinMcpServer {
+                name: "morino".into(),
+                url: "http://127.0.0.1:43210/mcp".into(),
+                bearer_token: "tok-abc".into(),
+            }]);
+        let args = arguments(&config, &request, "sess-1", false).unwrap();
+        let idx = args
+            .iter()
+            .position(|arg| arg == "--mcp-config")
+            .expect("missing --mcp-config");
+        let encoded: Value = serde_json::from_str(&args[idx + 1].to_string_lossy()).unwrap();
+        assert_eq!(encoded["mcpServers"]["morino"]["type"], "http");
+        assert_eq!(
+            encoded["mcpServers"]["morino"]["url"],
+            "http://127.0.0.1:43210/mcp"
+        );
+        assert_eq!(
+            encoded["mcpServers"]["morino"]["headers"]["Authorization"],
+            "Bearer tok-abc"
+        );
+
+        let prefixes = vec!["mcp__morino__".to_owned()];
+        assert!(is_builtin_mcp_tool(
+            &prefixes,
+            "mcp__morino__morino_list_workspaces"
+        ));
+        assert!(!is_builtin_mcp_tool(&prefixes, "Bash"));
+        assert!(!is_builtin_mcp_tool(&prefixes, "mcp__other__tool"));
     }
 }

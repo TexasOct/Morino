@@ -69,6 +69,10 @@ fn the_claude_product_ships_its_catalog_profile_and_observation_port() {
     for capability in [
         Capability::StreamingDeltas,
         Capability::SavedHistory,
+        Capability::QueueSteering,
+        Capability::QueueFollowUp,
+        Capability::QueueControl,
+        Capability::QueueResume,
         Capability::Approvals,
         Capability::OfflineModelCatalog,
         Capability::SubagentEvents,

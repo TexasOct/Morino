@@ -98,7 +98,7 @@ fn startup_effort_and_live_settings_use_native_readback() {
         .success
     );
     assert!(
-        !setting_response(
+        setting_response(
             &mut host,
             SessionIntent::SetOption(SessionOptionChange::new(
                 "permissionMode",
@@ -107,10 +107,17 @@ fn startup_effort_and_live_settings_use_native_readback() {
         )
         .success
     );
+    assert!(
+        !setting_response(
+            &mut host,
+            SessionIntent::SetOption(SessionOptionChange::new("permissionMode", "invented"))
+        )
+        .success
+    );
     let changed = read(&mut host);
     assert_eq!(changed.thinking_level, Some(ThinkingLevel::Low));
     let changed = changed.settings.unwrap();
-    assert_eq!(changed.options[0].current, "plan");
+    assert_eq!(changed.options[0].current, "bypassPermissions");
     assert!(changed.revision > facts.revision);
 }
 
@@ -460,10 +467,11 @@ fn permission_requests_wait_without_consumer_and_settle_after_reattach() {
             _ => None,
         })
         .expect("permission request");
-    assert!(!events.iter().any(|event| matches!(
-        event,
-        AgentEvent::PermissionSettled { .. }
-    )));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::PermissionSettled { .. }))
+    );
 
     // Submitting a decision while no consumer is attached fails without dropping it.
     let refused_receipt = host
@@ -477,15 +485,14 @@ fn permission_requests_wait_without_consumer_and_settle_after_reattach() {
         .expect("command queued for worker refusal");
     let refused = drain_until(
         &mut host,
-        |event| {
-            matches!(event, AgentEvent::Response(r) if r.id.as_deref() == Some(refused_receipt.as_str()) && !r.success)
-        },
+        |event| matches!(event, AgentEvent::Response(r) if r.id.as_deref() == Some(refused_receipt.as_str()) && !r.success),
         "refused without consumer",
     );
-    assert!(!refused.iter().any(|event| matches!(
-        event,
-        AgentEvent::PermissionSettled { .. }
-    )));
+    assert!(
+        !refused
+            .iter()
+            .any(|event| matches!(event, AgentEvent::PermissionSettled { .. }))
+    );
 
     // Once a consumer attaches, one decision settles the pending request.
     let _guard = consumer.acquire();
@@ -1120,7 +1127,14 @@ fn a_child_that_finishes_before_a_boundary_refuses_the_message() {
 #[test]
 fn interactive_permission_mode_can_be_restored_after_plan() {
     let mut host = start(&Fixture::new("permission"));
-    for target in ["plan", "manual", "acceptEdits", "dontAsk", "default"] {
+    for target in [
+        "plan",
+        "manual",
+        "acceptEdits",
+        "dontAsk",
+        "bypassPermissions",
+        "default",
+    ] {
         let ResponsePayload::Selection(Ok(selection)) =
             setting_response(&mut host, SessionIntent::ReadSelection).payload
         else {
@@ -1218,4 +1232,549 @@ fn formal_protocol_oracle_verifies_claude_host_session() {
             .record_envelope(&envelope)
             .expect("claude shutdown envelope satisfies protocol oracle");
     }
+}
+
+#[test]
+fn mid_turn_thinking_switch_succeeds_when_upstream_rewrites_message_model() {
+    use morino_agent_protocol::verify::UiDeliveryOracle;
+
+    let fixture = Fixture::new("routed-thinking");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    let started = host.start(fixture.request()).expect("started");
+    let mut proto_oracle = ProtocolTraceOracle::new(morino_claude::capabilities());
+    let mut ui_oracle = UiDeliveryOracle::new();
+    proto_oracle
+        .record_start(&SessionId::new(SESSION), &started)
+        .expect("valid start");
+
+    let ResponsePayload::Selection(Ok(initial)) =
+        setting_response(&mut host, SessionIntent::ReadSelection).payload
+    else {
+        panic!("missing initial selection")
+    };
+    ui_oracle
+        .record_selection(&initial)
+        .expect("initial selection satisfies UI oracle");
+
+    host.send(
+        &SessionId::new(SESSION),
+        SessionIntent::Prompt {
+            text: "analyze".into(),
+            images: Vec::new(),
+            delivery: PromptDelivery::Now,
+        },
+    )
+    .expect("prompt admitted");
+    let events = drain_until(
+        &mut host,
+        |event| {
+            matches!(
+                event,
+                AgentEvent::Session(SessionEvent::MessageEnd { message })
+                    if message.role == MessageRole::Assistant
+            )
+        },
+        "mid-turn routed assistant message",
+    );
+    for event in &events {
+        match event {
+            AgentEvent::Session(session_event) => ui_oracle
+                .record_session_event(session_event)
+                .expect("streamed event satisfies UI oracle"),
+            AgentEvent::SelectionChanged(selection) => ui_oracle
+                .record_selection(selection)
+                .expect("streaming selection keeps thinking levels"),
+            _ => {}
+        }
+    }
+
+    // While the turn is still running after upstream rewrote message.model,
+    // switching effort must still succeed and match advertised choices.
+    for target in [ThinkingLevel::Low, ThinkingLevel::Xhigh] {
+        let intent = SessionIntent::SetThinking { level: target };
+        let response = setting_response(&mut host, intent.clone());
+        assert!(
+            response.success,
+            "mid-turn SetThinking failed: {:?}",
+            response.error
+        );
+        ui_oracle
+            .record_setting_intent_outcome(&intent, response.success)
+            .expect("advertised effort outcome matches UI oracle");
+    }
+
+    let ResponsePayload::Selection(Ok(after)) =
+        setting_response(&mut host, SessionIntent::ReadSelection).payload
+    else {
+        panic!("missing selection after mid-turn switch")
+    };
+    assert_eq!(after.thinking_level, Some(ThinkingLevel::Xhigh));
+    ui_oracle
+        .record_selection(&after)
+        .expect("updated selection satisfies UI oracle");
+    assert!(
+        host.stop(&SessionId::new(SESSION), Duration::from_secs(2))
+            .is_terminal()
+    );
+}
+
+#[test]
+fn bypass_permission_mode_works_at_launch_and_live_round_trip() {
+    use morino_agent_protocol::verify::UiDeliveryOracle;
+
+    let fixture = Fixture::new("rich");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    let mut request = fixture.request();
+    request.selection.options = vec![SessionOptionChange::new(
+        "permissionMode",
+        "bypassPermissions",
+    )];
+    host.start(request).expect("started with bypassPermissions");
+    let mut ui_oracle = UiDeliveryOracle::new();
+
+    let read = |host: &mut ClaudeHost| match setting_response(host, SessionIntent::ReadSelection)
+        .payload
+    {
+        ResponsePayload::Selection(Ok(selection)) => selection,
+        other => panic!("expected selection, got {other:?}"),
+    };
+    let initial = read(&mut host);
+    ui_oracle
+        .record_selection(&initial)
+        .expect("initial bypass selection valid");
+    assert_eq!(
+        initial.settings.unwrap().options[0].current,
+        "bypassPermissions"
+    );
+
+    for target in ["plan", "default", "bypassPermissions"] {
+        let intent = SessionIntent::SetOption(SessionOptionChange::new("permissionMode", target));
+        let response = setting_response(&mut host, intent.clone());
+        assert!(
+            response.success,
+            "failed switching to {target}: {response:?}"
+        );
+        ui_oracle
+            .record_setting_intent_outcome(&intent, response.success)
+            .expect("advertised permission mode matches outcome");
+        let updated = read(&mut host);
+        ui_oracle
+            .record_selection(&updated)
+            .expect("updated selection valid");
+        assert_eq!(updated.settings.unwrap().options[0].current, target);
+    }
+    assert!(
+        host.stop(&SessionId::new(SESSION), Duration::from_secs(2))
+            .is_terminal()
+    );
+}
+
+#[test]
+fn multiturn_delayed_history_read_does_not_duplicate_previous_assistant_body() {
+    use morino_agent_protocol::verify::UiDeliveryOracle;
+    use morino_domain::session::conversation::HistoryApplyMode;
+
+    let fixture = Fixture::new("multi-turn-thinking");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    host.start(fixture.request()).expect("started");
+    let mut ui_oracle = UiDeliveryOracle::new();
+
+    let run_prompt = |host: &mut ClaudeHost, ui_oracle: &mut UiDeliveryOracle, text: &str| {
+        host.send(
+            &SessionId::new(SESSION),
+            SessionIntent::Prompt {
+                text: text.into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .expect("prompt admitted");
+        let events = drain_until(
+            host,
+            |event| matches!(event, AgentEvent::Session(SessionEvent::AgentSettled)),
+            "settled turn",
+        );
+        for event in &events {
+            if let AgentEvent::Session(session_event) = event {
+                ui_oracle
+                    .record_session_event(session_event)
+                    .expect("live event keeps UI timeline clean");
+            }
+        }
+    };
+
+    run_prompt(&mut host, &mut ui_oracle, "first-question");
+    run_prompt(&mut host, &mut ui_oracle, "second-question");
+
+    let head = setting_response(
+        &mut host,
+        SessionIntent::ReadHistory {
+            anchor: HistoryAnchor::Head,
+        },
+    );
+    let ResponsePayload::History(Some(batch)) = head.payload else {
+        panic!("expected history batch");
+    };
+    let anchor = batch
+        .entries
+        .first()
+        .and_then(|entry| entry.meta.id.clone())
+        .expect("first entry id");
+    ui_oracle
+        .record_history_batch(batch, HistoryApplyMode::Incremental)
+        .expect("delayed incremental head read reconciles without duplication");
+    ui_oracle
+        .assert_chronological_subsequence(&[
+            "first-question",
+            "Thinking: thought-1",
+            "reply-1",
+            "second-question",
+            "Thinking: thought-2",
+            "reply-2",
+        ])
+        .expect("turns stay in strict chronological order");
+
+    let after = setting_response(
+        &mut host,
+        SessionIntent::ReadHistory {
+            anchor: HistoryAnchor::After(anchor),
+        },
+    );
+    let ResponsePayload::History(Some(after_batch)) = after.payload else {
+        panic!("expected anchored history batch");
+    };
+    ui_oracle
+        .record_history_batch(after_batch, HistoryApplyMode::Incremental)
+        .expect("anchored incremental read reconciles without duplication");
+    ui_oracle
+        .assert_chronological_subsequence(&[
+            "first-question",
+            "Thinking: thought-1",
+            "reply-1",
+            "second-question",
+            "Thinking: thought-2",
+            "reply-2",
+        ])
+        .expect("turns remain ordered after anchored read");
+
+    assert!(
+        host.stop(&SessionId::new(SESSION), Duration::from_secs(2))
+            .is_terminal()
+    );
+}
+
+#[test]
+fn interrupted_and_meta_synthetic_user_records_are_filtered_from_ui_timeline() {
+    use morino_agent_protocol::verify::UiDeliveryOracle;
+    use morino_domain::session::conversation::{HistoryApplyMode, TimelineItem};
+
+    let fixture = Fixture::new("multi-turn-thinking");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    host.start(fixture.request()).expect("started");
+    let mut ui_oracle = UiDeliveryOracle::new();
+
+    let send_and_collect = |host: &mut ClaudeHost, ui_oracle: &mut UiDeliveryOracle, text: &str| {
+        host.send(
+            &SessionId::new(SESSION),
+            SessionIntent::Prompt {
+                text: text.into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .expect("prompt admitted");
+        let events = drain_until(
+            host,
+            |event| matches!(event, AgentEvent::Session(SessionEvent::AgentSettled)),
+            "settled turn",
+        );
+        for event in &events {
+            if let AgentEvent::Session(session_event) = event {
+                ui_oracle
+                    .record_session_event(session_event)
+                    .expect("live event satisfies UI oracle");
+            }
+        }
+    };
+
+    send_and_collect(&mut host, &mut ui_oracle, "first-real");
+    let abort_receipt = host
+        .send(&SessionId::new(SESSION), SessionIntent::Abort)
+        .expect("abort admitted");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut saw_abort_ack = false;
+    let mut saw_settled = false;
+    while std::time::Instant::now() < deadline && !(saw_abort_ack && saw_settled) {
+        let batch = host.poll();
+        for envelope in &batch {
+            if matches!(
+                &envelope.kind,
+                AgentEvent::Response(r) if r.id.as_deref() == Some(abort_receipt.as_str()) && r.success
+            ) {
+                saw_abort_ack = true;
+            }
+            if matches!(
+                &envelope.kind,
+                AgentEvent::Session(SessionEvent::AgentSettled)
+            ) {
+                saw_settled = true;
+            }
+            if let AgentEvent::Session(session_event) = &envelope.kind {
+                ui_oracle
+                    .record_session_event(session_event)
+                    .expect("abort event satisfies UI oracle");
+            }
+        }
+        if !(saw_abort_ack && saw_settled) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(
+        saw_abort_ack && saw_settled,
+        "timed out waiting for abort ack ({saw_abort_ack}) and settled ({saw_settled})"
+    );
+    send_and_collect(&mut host, &mut ui_oracle, "second-real");
+
+    let head = setting_response(
+        &mut host,
+        SessionIntent::ReadHistory {
+            anchor: HistoryAnchor::Head,
+        },
+    );
+    let ResponsePayload::History(Some(batch)) = head.payload else {
+        panic!("expected history batch");
+    };
+    ui_oracle
+        .record_history_batch(batch, HistoryApplyMode::Full)
+        .expect("full history filters synthetic harness/meta user rows");
+
+    let visible_users: Vec<String> = ui_oracle
+        .conversation()
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg)
+                if msg.role == MessageRole::User =>
+            {
+                Some(msg.plain_text())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(visible_users, vec!["first-real", "second-real"]);
+    assert!(
+        host.stop(&SessionId::new(SESSION), Duration::from_secs(2))
+            .is_terminal()
+    );
+}
+
+#[test]
+fn mid_turn_steer_writes_user_frame_without_duplicate_turn_start_and_reconciles_ui() {
+    use morino_agent_protocol::verify::UiDeliveryOracle;
+    use morino_domain::session::conversation::HistoryApplyMode;
+
+    let fixture = Fixture::new("follow-up-send-now");
+    let mut host = ClaudeHost::new(fixture.config.clone());
+    let started = host.start(fixture.request()).expect("started");
+    let mut proto_oracle = ProtocolTraceOracle::new(morino_claude::capabilities());
+    let mut ui_oracle = UiDeliveryOracle::new();
+    proto_oracle
+        .record_start(&SessionId::new(SESSION), &started)
+        .expect("valid start");
+
+    let drain_envelopes = |host: &mut ClaudeHost,
+                           predicate: &dyn Fn(&AgentEvent) -> bool,
+                           label: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut envelopes = Vec::new();
+        while std::time::Instant::now() < deadline {
+            for envelope in host.poll() {
+                let done = predicate(&envelope.kind);
+                envelopes.push(envelope);
+                if done {
+                    return envelopes;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out waiting for {label}: {envelopes:#?}");
+    };
+
+    // Idle steering must be refused without starting a turn.
+    let idle_steer_intent = SessionIntent::Prompt {
+        text: "too early".into(),
+        images: Vec::new(),
+        delivery: PromptDelivery::Steer,
+    };
+    let idle_steer_receipt = host
+        .send(&SessionId::new(SESSION), idle_steer_intent.clone())
+        .expect("idle steer intent admitted");
+    proto_oracle
+        .record_intent(&idle_steer_intent, Ok(&idle_steer_receipt))
+        .expect("idle steer intent recorded");
+    let idle_steer_envelopes = drain_envelopes(
+        &mut host,
+        &|event| {
+            matches!(event, AgentEvent::Response(response)
+                if response.id.as_deref() == Some(idle_steer_receipt.as_str()))
+        },
+        "idle steer response",
+    );
+    let mut idle_steer = None;
+    for envelope in &idle_steer_envelopes {
+        proto_oracle
+            .record_envelope(envelope)
+            .expect("idle steer envelope satisfies protocol oracle");
+        if let AgentEvent::Response(response) = &envelope.kind
+            && response.id.as_deref() == Some(idle_steer_receipt.as_str())
+        {
+            idle_steer = Some(response.as_ref().clone());
+        }
+    }
+    let idle_steer = idle_steer.expect("idle steer response");
+    assert!(
+        !idle_steer.success,
+        "steering while idle must fail: {idle_steer:?}"
+    );
+
+    // Start turn 1 (held open until continue-turn-1 is created).
+    let first_intent = SessionIntent::Prompt {
+        text: "first".into(),
+        images: Vec::new(),
+        delivery: PromptDelivery::Now,
+    };
+    let first_receipt = host
+        .send(&SessionId::new(SESSION), first_intent.clone())
+        .expect("turn 1 admitted");
+    proto_oracle
+        .record_intent(&first_intent, Ok(&first_receipt))
+        .expect("turn 1 recorded");
+    let start_envelopes = drain_envelopes(
+        &mut host,
+        &|event| {
+            matches!(
+                event,
+                AgentEvent::Session(SessionEvent::MessageEnd { message })
+                    if message.role == MessageRole::Assistant
+            )
+        },
+        "turn 1 assistant streamed",
+    );
+    let mut agent_starts = 0usize;
+    let mut turn_starts = 0usize;
+    for envelope in &start_envelopes {
+        proto_oracle
+            .record_envelope(envelope)
+            .expect("turn 1 envelope satisfies protocol oracle");
+        if let AgentEvent::Session(session_event) = &envelope.kind {
+            if matches!(session_event, SessionEvent::AgentStart) {
+                agent_starts += 1;
+            }
+            if matches!(session_event, SessionEvent::TurnStart) {
+                turn_starts += 1;
+            }
+            ui_oracle
+                .record_session_event(session_event)
+                .expect("turn 1 event satisfies UI oracle");
+        }
+    }
+    assert_eq!(agent_starts, 1);
+    assert_eq!(turn_starts, 1);
+
+    // Send mid-turn steer while turn 1 is active.
+    let steer_intent = SessionIntent::Prompt {
+        text: "redirect now".into(),
+        images: Vec::new(),
+        delivery: PromptDelivery::Steer,
+    };
+    let steer_receipt = host
+        .send(&SessionId::new(SESSION), steer_intent.clone())
+        .expect("steer admitted");
+    proto_oracle
+        .record_intent(&steer_intent, Ok(&steer_receipt))
+        .expect("steer recorded");
+    let steer_envelopes = drain_envelopes(
+        &mut host,
+        &|event| {
+            matches!(
+                event,
+                AgentEvent::Session(SessionEvent::MessageEnd { message })
+                    if message.role == MessageRole::Assistant
+                        && message.plain_text().contains("steered:redirect now")
+            )
+        },
+        "steered assistant response",
+    );
+    assert!(steer_envelopes.iter().any(|envelope| matches!(
+        &envelope.kind,
+        AgentEvent::Response(response)
+            if response.id.as_deref() == Some(steer_receipt.as_str())
+                && response.success
+                && matches!(response.payload, ResponsePayload::Prompt { queued: false })
+    )));
+    for envelope in &steer_envelopes {
+        proto_oracle
+            .record_envelope(envelope)
+            .expect("steer envelope satisfies protocol oracle");
+        if let AgentEvent::Session(session_event) = &envelope.kind {
+            assert!(
+                !matches!(
+                    session_event,
+                    SessionEvent::AgentStart | SessionEvent::TurnStart
+                ),
+                "mid-turn steer must not emit duplicate AgentStart/TurnStart: {session_event:?}"
+            );
+            ui_oracle
+                .record_session_event(session_event)
+                .expect("steer event satisfies UI oracle");
+        }
+    }
+
+    // Release turn 1 -> exactly one AgentSettled.
+    std::fs::write(fixture.workspace.join("continue-turn-1"), "ok").expect("release turn 1");
+    let settle_envelopes = drain_envelopes(
+        &mut host,
+        &|event| matches!(event, AgentEvent::Session(SessionEvent::AgentSettled)),
+        "steered turn settled",
+    );
+    assert_eq!(
+        settle_envelopes
+            .iter()
+            .filter(|envelope| matches!(
+                envelope.kind,
+                AgentEvent::Session(SessionEvent::AgentSettled)
+            ))
+            .count(),
+        1
+    );
+    for envelope in &settle_envelopes {
+        proto_oracle
+            .record_envelope(envelope)
+            .expect("settle envelope satisfies protocol oracle");
+        if let AgentEvent::Session(session_event) = &envelope.kind {
+            ui_oracle
+                .record_session_event(session_event)
+                .expect("settle event satisfies UI oracle");
+        }
+    }
+
+    let head = setting_response(
+        &mut host,
+        SessionIntent::ReadHistory {
+            anchor: HistoryAnchor::Head,
+        },
+    );
+    let ResponsePayload::History(Some(batch)) = head.payload else {
+        panic!("expected history batch");
+    };
+    ui_oracle
+        .record_history_batch(batch, HistoryApplyMode::Full)
+        .expect("full history reconciles steered turn cleanly");
+    ui_oracle
+        .assert_chronological_subsequence(&["first", "redirect now", "steered:redirect now"])
+        .expect("steered messages stay in chronological order");
+    assert!(
+        host.stop(&SessionId::new(SESSION), Duration::from_secs(2))
+            .is_terminal()
+    );
 }

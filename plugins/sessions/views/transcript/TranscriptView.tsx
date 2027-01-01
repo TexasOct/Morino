@@ -124,6 +124,9 @@ export function TranscriptView(props: {
   };
 
   const updateGeometry = (nextContentHeight: number, nextViewportHeight: number) => {
+    const prevContentHeight = contentHeight;
+    const wasScrollable =
+      viewportHeight > 0 && contentHeight > viewportHeight + AT_LATEST_TOLERANCE;
     contentHeight = nextContentHeight;
     viewportHeight = nextViewportHeight;
     const key = sessionKey();
@@ -138,6 +141,20 @@ export function TranscriptView(props: {
       autoFillCount = 0;
       lastAutoFillScope = "";
       clearUnderflowTimer();
+    }
+    if (
+      Date.now() < disclosureHoldUntil &&
+      wasScrollable &&
+      atLatest() &&
+      scrollable &&
+      nextContentHeight > prevContentHeight + AT_LATEST_TOLERANCE &&
+      nextContentHeight - (Math.max(0, scrollOffsetY) + nextViewportHeight) > AT_LATEST_TOLERANCE
+    ) {
+      setAtLatest(false);
+      syncFollow(false);
+    } else if (!scrollable && !atLatest() && !history().detached && !history().hasNewer) {
+      setAtLatest(true);
+      syncFollow(true);
     }
   };
 

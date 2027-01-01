@@ -70,7 +70,7 @@ Morino 不实现 agent，它通过一个中性端口驱动外部 agent 产品。
 | --- | --- | --- |
 | `morino-pi` | Pi RPC/JSONL 子进程；拥有协议名、意图适配、原生回执关联、子进程语义、保存格式与 SDK/插件兼容 | 子代理观察的扩展宿主 |
 | `morino-codex` | 原生 Codex App Server（JSONL、请求关联、thread/turn/item 身份、原生存储引用、子进程生命周期、并发权限队列、`skills/list` 与 `skills/changed` 斜杠技能发现） | 不依赖 Pi 或 GPUI |
-| `morino-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件历史，`control_request` 承载中断、改名与并发 `can_use_tool` 授权队列；子代理由原生 task 帧与每个子会话记录观察，steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `MORINO_CLAUDE_PATH` 覆盖可执行文件；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
+| `morino-claude` | Claude Code `--print` 子进程的双向 stream-json：初始化握手发布命令与模型，逐块 delta 与会话文件历史，运行期 `user` 帧支持队列插话（`QueueSteering`，无重复 `AgentStart`/`TurnStart`），`control_request` 承载中断、改名与并发 `can_use_tool` 授权队列；子代理由原生 task 帧与每个子会话记录观察（`decode_child` 线性串联并行工具调用并接入 `HistoryWatch`），steer 借助宿主 `PreToolUse` 回调在子代理下一个工具边界注入 | `MORINO_CLAUDE_PATH` 覆盖可执行文件；daemon 包装层补齐 `QueueFollowUp`/`QueueControl`/`QueueResume`；无应答方的授权请求失败关闭；steer 只在注册回调成功且子代理仍有工具边界时可达 |
 | `morino-acp` | 官方 `agent-client-protocol` SDK（`process` feature）承载 JSON-RPC/stdio，本 crate 显式拥有进程关闭与回收 | 承载 Antigravity（`agy acp`，`MORINO_AGY_PATH` 覆盖）等 ACP 产品；产品描述符只区分原生 locator 命名空间、存储 root 与模型／命令来源 |
 
 四者都把已接受的更新映射到同一套 `morino_domain::session::event::SessionEvent`，
@@ -195,7 +195,7 @@ bundle 文件名：
 
 ### 形式化协议验证
 
-`morino-agent-protocol::verify` 提供零外部依赖的 BFS 模型检查器、确定性 PRNG 与有状态收缩校验（`SubagentTraceOracle`、`ProtocolTraceOracle`、`verify_host_capability_soundness`、`verify_history_page_source`），覆盖观察收敛、终态回执单调吸收、队列 custody、取消与多槽位权限 fail-closed、自动审批选项选择以及 Claude / Pi / Codex / ACP v1+v2 四大适配器。
+`morino-agent-protocol::verify` 提供零外部依赖的 BFS 模型检查器、确定性 PRNG 与有状态收缩校验（`SubagentTraceOracle`、`ProtocolTraceOracle`、`UiDeliveryOracle`、`verify_host_capability_soundness`、`verify_history_page_source`），覆盖观察收敛、终态回执单调吸收、队列 custody、取消与多槽位权限 fail-closed、自动审批选项选择、送达 UI 的实时/历史时间线去重与顺序收敛、隐藏及冗余合成用户气泡过滤（如 `[Request interrupted by user]`、`isMeta` 与 `rowSource: "harness"`）、流式期间思考级别稳定性与权限选项一致性（含 Claude `bypassPermissions` 与观察到的 `auto`），以及 Claude / Pi / Codex / ACP v1+v2 四大适配器。
 
 ## 新增一个 agent
 

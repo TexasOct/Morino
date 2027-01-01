@@ -20,7 +20,10 @@ use morino_agent_protocol::{
 };
 use morino_domain::{
     SessionId,
-    session::catalog::{RuntimeState, SessionSummary},
+    session::{
+        catalog::{RuntimeState, SessionSummary},
+        history::HistoryBatch,
+    },
 };
 use serde_json::Value;
 
@@ -222,14 +225,46 @@ impl AgentCatalog for ClaudeCatalog {
 
     fn native_ref(&self, _workspace: &Path, path: &Path) -> Option<NativeSessionRef> {
         let home = self.home().ok()?;
-        let relative = path.strip_prefix(home.join("projects")).ok()?;
-        if relative.components().count() != 2 {
-            return None;
-        }
-        let session = path.file_stem()?.to_str()?;
+        let projects = home.join("projects");
+        let relative = match path.strip_prefix(&projects) {
+            Ok(rel) => rel.to_path_buf(),
+            Err(_) => {
+                let canon = std::fs::canonicalize(&projects).ok()?;
+                path.strip_prefix(canon).ok()?.to_path_buf()
+            }
+        };
+        let components: Vec<_> = relative.components().collect();
+        let session = match components.as_slice() {
+            [_, _] => path.file_stem()?.to_str()?,
+            [_, parent, subagents_dir, file]
+                if subagents_dir.as_os_str() == "subagents"
+                    && file.as_os_str().to_str().is_some_and(|name| {
+                        name.starts_with("agent-") && name.ends_with(".jsonl")
+                    }) =>
+            {
+                parent.as_os_str().to_str()?
+            }
+            _ => return None,
+        };
         storage::identity(&home, session)
             .ok()
             .map(|identity| identity.locator)
+    }
+
+    fn read_child_history(
+        &self,
+        expected: &SessionId,
+        native: &NativeSessionRef,
+        bytes: &[u8],
+        execution_leaf: Option<&str>,
+    ) -> Result<HistoryBatch, AgentCatalogError> {
+        let identity = decode_identity(native)?;
+        if identity.session_id != *expected {
+            return Err(AgentCatalogError::Corrupt {
+                detail: "native Claude Code identity mismatch".into(),
+            });
+        }
+        history::decode_child(bytes, execution_leaf)
     }
 
     fn saved_sessions(

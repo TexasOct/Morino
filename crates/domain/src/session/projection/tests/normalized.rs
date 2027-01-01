@@ -39,6 +39,47 @@ fn reconciliation_permission_is_explicit_and_not_a_native_tag_or_role_guess() {
 }
 
 #[test]
+fn matching_source_entry_id_reconciles_live_and_history_across_envelope_differences() {
+    let mut live = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("hello".into())],
+        json!({"type": "assistant", "uuid": "uuid-1", "parent_tool_use_id": null}),
+    );
+    live.source_entry_id = Some("uuid-1".into());
+    live.state = None;
+    live.stop_reason = None;
+
+    let mut history = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("hello".into())],
+        json!({"type": "assistant", "uuid": "uuid-1", "parentUuid": "prev", "version": "2.1.358"}),
+    );
+    history.source_entry_id = Some("uuid-1".into());
+    history.state = Some(ActivityState::Succeeded);
+    history.stop_reason = Some("end_turn".into());
+
+    let projected = TimelineItem::Message(live.clone());
+    assert!(TimelineItem::HistoryMessage(history.clone()).replaces_live_projection(&projected));
+
+    let mut different_id = history.clone();
+    different_id.source_entry_id = Some("uuid-2".into());
+    assert!(!TimelineItem::HistoryMessage(different_id).replaces_live_projection(&projected));
+
+    let mut different_blocks = history.clone();
+    different_blocks.blocks = vec![ContentBlock::Text("changed".into())];
+    assert!(!TimelineItem::HistoryMessage(different_blocks).replaces_live_projection(&projected));
+
+    let mut blank_id = history;
+    blank_id.source_entry_id = Some("   ".into());
+    let mut blank_live = live;
+    blank_live.source_entry_id = Some("   ".into());
+    assert!(
+        !TimelineItem::HistoryMessage(blank_id)
+            .replaces_live_projection(&TimelineItem::Message(blank_live))
+    );
+}
+
+#[test]
 fn generic_history_reconciles_only_adapter_authorized_saved_wrappers() {
     for semantic in [false, true] {
         let mut state = ConversationState::default();

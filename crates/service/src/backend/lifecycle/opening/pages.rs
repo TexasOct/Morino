@@ -257,17 +257,22 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                                         .read_meta(&fence.key.session, &fence.native.locator)
                                         .ok()
                                         .flatten();
+                                    let truncated = entries
+                                        .first()
+                                        .is_some_and(|entry| entry.parent_id.is_some());
+                                    let shallower_truncated = truncated
+                                        && meta
+                                            .as_ref()
+                                            .is_some_and(|m| m.entry_count > entries.len());
                                     let needs_sync = !entries.is_empty()
                                         && !has_durable_window
+                                        && !shallower_truncated
                                         && meta.as_ref().is_none_or(|m| {
                                             m.entry_count < entries.len()
                                                 || m.leaf_id != confirmed_leaf_id
                                         });
                                     if needs_sync {
-                                        let truncated = entries
-                                            .first()
-                                            .is_some_and(|entry| entry.parent_id.is_some());
-                                        if let Ok(synced) = durable_history.replace_full(
+                                        match durable_history.replace_full(
                                             &fence.key.session,
                                             &fence.native.locator,
                                             0,
@@ -275,7 +280,19 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                                             &entries,
                                             truncated,
                                         ) {
-                                            meta = Some(synced);
+                                            Ok(synced) => meta = Some(synced),
+                                            Err(error)
+                                                if meta
+                                                    .as_ref()
+                                                    .is_none_or(|m| m.entry_count == 0) =>
+                                            {
+                                                return Err(HistoryPageError::Catalog(
+                                                    AgentCatalogError::Io {
+                                                        detail: error.detail,
+                                                    },
+                                                ));
+                                            }
+                                            Err(_) => {}
                                         }
                                     }
                                     if let Some(meta) = meta

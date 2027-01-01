@@ -2670,3 +2670,139 @@ fn durable_history_incremental_append_preserves_epoch_and_omitted_prefix() {
         Some(morino_domain::HistoryCursor::new(1, 1))
     );
 }
+
+#[test]
+fn durable_history_page_open_preserves_deeper_store_against_shallower_truncated_slice() {
+    let shared_dir = tempdir().unwrap();
+    let trace = Arc::new(Trace::default());
+    let catalog = Arc::new(RuntimeHistoryCatalog {
+        fake: Fake {
+            key: "acp",
+            saved: vec![SessionId::new("saved")],
+            trace,
+        },
+        runtime_history: true,
+    });
+    let mut h = open_backend_at_dir(shared_dir.path(), catalog, "gen-one");
+    let key = h.session_key("saved");
+    let locator = NativeSessionRef::opaque("acp", "saved");
+    h.worker
+        .state
+        .services
+        .registry
+        .admit_native_sessions(
+            &h.workspace.workspace,
+            vec![(
+                key.session.clone(),
+                AgentKey::new("acp"),
+                NativeSessionIdentity::new(key.session.clone(), locator.clone()),
+            )],
+        )
+        .unwrap();
+
+    let full = runtime_history_batch(1500);
+    let metas: Vec<_> = full.entries.iter().map(|e| e.meta.clone()).collect();
+    h.worker
+        .state
+        .history
+        .durable_history
+        .replace_full(
+            &key.session,
+            &locator,
+            0,
+            Some("e-1499".into()),
+            &metas,
+            false,
+        )
+        .unwrap();
+
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    run_jobs(&mut h);
+
+    // Simulate a live resource whose confirmed entries were replaced with a shallower
+    // truncated tail (first entry has `parent_id.is_some()`, fewer entries, and newer leaf).
+    let truncated_tail: Vec<_> = (1450..1505)
+        .map(|i| {
+            let parent = (i > 0).then(|| format!("e-{}", i - 1));
+            make_runtime_entry(&format!("e-{i}"), parent.as_deref(), &format!("msg-{i}"))
+        })
+        .collect();
+    let leaf_id = Some("e-1504".to_owned());
+    {
+        let resource = h
+            .worker
+            .state
+            .sessions
+            .sessions
+            .get_mut(&key.session)
+            .expect("retained session");
+        resource.apply_labeled_history_batch(
+            HistoryBatch {
+                entries: truncated_tail,
+                leaf_id,
+                usage: None,
+                hooks: Vec::new(),
+                hook_retention: None,
+            },
+            HistoryApplyMode::Full,
+        );
+    }
+    if let Some(opening) = h
+        .worker
+        .state
+        .sessions
+        .opening
+        .sessions
+        .get_mut(&key.session)
+    {
+        opening.reading = None;
+    }
+
+    let mut cursor = None;
+    let mut oldest = None;
+    for _ in 0..32 {
+        let page_req = h
+            .backend
+            .query(Query::SessionHistoryPage {
+                session: key.clone(),
+                before: cursor,
+                anchor: None,
+                strict_anchor: false,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        run_jobs(&mut h);
+        let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page))) =
+            page_req.try_poll().unwrap()
+        else {
+            panic!("expected disk-backed history page");
+        };
+        if let Some(first) = page.entries.first().and_then(|e| e.meta.id.clone()) {
+            oldest = Some(first);
+        }
+        cursor = page.next_older.clone();
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(oldest.as_deref(), Some("e-0"));
+    let meta = h
+        .worker
+        .state
+        .history
+        .durable_history
+        .read_meta(&key.session, &locator)
+        .unwrap()
+        .unwrap();
+    assert_eq!(meta.entry_count, 1500);
+}

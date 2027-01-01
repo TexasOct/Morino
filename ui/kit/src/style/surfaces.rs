@@ -15,48 +15,75 @@ pub fn canvas_opacity(mode: SurfaceMode, dark: bool) -> f32 {
     palette(mode, SurfaceRole::Canvas, 0.0).fill[usize::from(dark)].alpha
 }
 
-pub fn canvas_shadows() -> [nsh_core::element::BoxShadow; 2] {
+pub fn canvas_shadows() -> Vec<nsh_core::element::BoxShadow> {
     canvas_shadows_for(false)
 }
 
-pub fn canvas_shadows_for(dark: bool) -> [nsh_core::element::BoxShadow; 2] {
+pub fn canvas_shadows_for(dark: bool) -> Vec<nsh_core::element::BoxShadow> {
     canvas_shadows_for_preset(None, ThemeIntensity::default(), dark)
 }
 
-/// Resolves the theme-mixed 2-layer outer shadow for floating content containers
-/// (`PaneCard`, `RightDrawer`, `MainPage`, empty canvas).
+/// Resolves the theme-mixed outer shadow (and dark-mode inner specular rim)
+/// for floating content containers (`PaneCard`, `RightDrawer`, `MainPage`,
+/// empty canvas).
 ///
 /// Light mode blends the active preset's deep chromatic `ink` with the neutral
-/// shadow anchor; dark mode blends `SCRIM_DARK` with the preset's dark `shell`
-/// so shadows inherit the ambient theme hue instead of looking muddy or flat.
+/// shadow anchor across 2 outer layers. Dark mode uses chroma-preserving HSL
+/// darkening of `pane`/`shell` for 2 tighter outer layers (avoiding black
+/// muddiness and split-gap collapse) plus a subtle theme-mixed `inset` edge
+/// rim so dark panes separate crisply from lighter dark shells.
 pub fn canvas_shadows_for_preset(
     preset: Option<ThemePreset>,
     intensity: ThemeIntensity,
     dark: bool,
-) -> [nsh_core::element::BoxShadow; 2] {
+) -> Vec<nsh_core::element::BoxShadow> {
     use nsh_core::element::BoxShadow;
     let surfaces = crate::design::surface_palette_with_intensity(preset, intensity);
     if dark {
-        let ambient_rgb = mix_rgb(SCRIM_DARK, surfaces.shell.dark, 0.28);
-        let contact_rgb = mix_rgb(SCRIM_DARK, surfaces.shell.dark, 0.16);
-        [
+        let ambient_rgb = darken_chromatic_rgb(
+            mix_rgb(surfaces.pane.dark, surfaces.shell.dark, 0.45),
+            0.30,
+            1.35,
+            0.060,
+        );
+        let contact_rgb = darken_chromatic_rgb(
+            mix_rgb(surfaces.pane.dark, surfaces.shell.dark, 0.20),
+            0.18,
+            1.25,
+            0.038,
+        );
+        let rim_rgb = mix_rgb(surfaces.ink.dark, surfaces.window_edge.dark, 0.35);
+        vec![
             BoxShadow {
-                offset_y: px(4.0),
-                blur: px(18.0),
+                offset_y: px(3.0),
+                blur: px(12.0),
+                spread: px(-2.0),
                 color: hsla(Paint {
                     rgb: ambient_rgb,
-                    alpha: 0.56,
+                    alpha: 0.40,
                 })
                 .into(),
                 ..BoxShadow::default()
             },
             BoxShadow {
                 offset_y: px(1.0),
-                blur: px(4.0),
-                spread: px(0.5),
+                blur: px(3.0),
+                spread: px(0.0),
                 color: hsla(Paint {
                     rgb: contact_rgb,
-                    alpha: 0.44,
+                    alpha: 0.46,
+                })
+                .into(),
+                ..BoxShadow::default()
+            },
+            BoxShadow {
+                offset_y: px(0.25),
+                blur: px(0.0),
+                spread: px(0.75),
+                inset: true,
+                color: hsla(Paint {
+                    rgb: rim_rgb,
+                    alpha: 0.11,
                 })
                 .into(),
                 ..BoxShadow::default()
@@ -65,7 +92,7 @@ pub fn canvas_shadows_for_preset(
     } else {
         let ambient_rgb = mix_rgb(surfaces.ink.light, SHADE_SHADOW, 0.22);
         let contact_rgb = mix_rgb(surfaces.ink.light, SHADE_SHADOW, 0.35);
-        [
+        vec![
             BoxShadow {
                 offset_y: px(4.0),
                 blur: px(16.0),
@@ -91,9 +118,9 @@ pub fn canvas_shadows_for_preset(
     }
 }
 
-/// Reactive closure returning the current theme-mixed outer shadows for
+/// Reactive closure returning the current theme-mixed shadows for
 /// `SurfaceRole::Canvas` containers, tracking preset, intensity, and dark mode.
-pub fn canvas_shadows_reactive() -> impl Fn() -> [nsh_core::element::BoxShadow; 2] + 'static {
+pub fn canvas_shadows_reactive() -> impl Fn() -> Vec<nsh_core::element::BoxShadow> + 'static {
     let accent = super::preset::accent_memos();
     move || {
         let (preset, intensity) = match accent {
@@ -444,6 +471,81 @@ pub fn mix_rgb(rgb: u32, target: u32, weight: f32) -> u32 {
         (a + (b - a) * w).round().clamp(0.0, 255.0) as u32
     };
     (mix(16) << 16) | (mix(8) << 8) | mix(0)
+}
+
+fn rgb_to_hsl(rgb: u32) -> (f32, f32, f32) {
+    let r = ((rgb >> 16) & 0xff) as f32 / 255.0;
+    let g = ((rgb >> 8) & 0xff) as f32 / 255.0;
+    let b = (rgb & 0xff) as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    if (max - min).abs() < f32::EPSILON {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if (max - r).abs() < f32::EPSILON {
+        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
+    } else if (max - g).abs() < f32::EPSILON {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> u32 {
+    let hue_to_rgb = |p: f32, q: f32, mut t: f32| -> f32 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    let (r, g, b) = if s.abs() < f32::EPSILON {
+        (l, l, l)
+    } else {
+        let q = if l < 0.5 {
+            l * (1.0 + s)
+        } else {
+            l + s - l * s
+        };
+        let p = 2.0 * l - q;
+        (
+            hue_to_rgb(p, q, h + 1.0 / 3.0),
+            hue_to_rgb(p, q, h),
+            hue_to_rgb(p, q, h - 1.0 / 3.0),
+        )
+    };
+    let ch = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u32;
+    (ch(r) << 16) | (ch(g) << 8) | ch(b)
+}
+
+fn darken_chromatic_rgb(
+    rgb: u32,
+    lightness_scale: f32,
+    saturation_boost: f32,
+    max_lightness: f32,
+) -> u32 {
+    let (h, s, l) = rgb_to_hsl(rgb);
+    let next_l = (l * lightness_scale).clamp(0.012, max_lightness);
+    let next_s = (s * saturation_boost).min(0.85);
+    hsl_to_rgb(h, next_s, next_l)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

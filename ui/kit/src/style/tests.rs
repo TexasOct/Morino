@@ -1326,7 +1326,11 @@ fn floating_surfaces_use_soft_shadows_in_both_themes() {
             .chain(composer_shadows_for(dark))
             .chain(drag_ghost_shadows_for(dark))
         {
-            assert!(shadow.blur.0 > 0.0);
+            if shadow.inset {
+                assert!(shadow.spread.0 > 0.0);
+            } else {
+                assert!(shadow.blur.0 > 0.0);
+            }
         }
     }
 }
@@ -1339,39 +1343,57 @@ fn canvas_shadows_mix_with_theme_preset_and_intensity() {
             canvas_shadows_for_preset(Some(ThemePreset::Original), default_intensity, dark);
         let blue = canvas_shadows_for_preset(Some(ThemePreset::Blue), default_intensity, dark);
         let rose = canvas_shadows_for_preset(Some(ThemePreset::Rose), default_intensity, dark);
-        assert_ne!(
-            blue[0].color, original[0].color,
-            "dark={dark} ambient blue vs original"
-        );
-        assert_ne!(
-            blue[1].color, original[1].color,
-            "dark={dark} contact blue vs original"
-        );
-        assert_ne!(
-            rose[0].color, original[0].color,
-            "dark={dark} ambient rose vs original"
-        );
-        assert_ne!(
-            rose[1].color, original[1].color,
-            "dark={dark} contact rose vs original"
-        );
-        assert_ne!(blue[0].color, rose[0].color, "dark={dark} blue vs rose");
-        for shadow in original.into_iter().chain(blue).chain(rose) {
-            assert!(shadow.blur.0 > 0.0);
+        let expected_len = if dark { 3 } else { 2 };
+        assert_eq!(original.len(), expected_len, "dark={dark} original len");
+        assert_eq!(blue.len(), expected_len, "dark={dark} blue len");
+        assert_eq!(rose.len(), expected_len, "dark={dark} rose len");
+        for idx in 0..expected_len {
+            assert_ne!(
+                blue[idx].color, original[idx].color,
+                "dark={dark} layer {idx} blue vs original"
+            );
+            assert_ne!(
+                rose[idx].color, original[idx].color,
+                "dark={dark} layer {idx} rose vs original"
+            );
+            assert_ne!(
+                blue[idx].color, rose[idx].color,
+                "dark={dark} layer {idx} blue vs rose"
+            );
+        }
+        if dark {
+            for set in [&original, &blue, &rose] {
+                assert!(!set[0].inset && set[0].blur.0 > 0.0 && set[0].spread.0 <= 0.0);
+                assert!(!set[1].inset && set[1].blur.0 > 0.0 && set[1].spread.0 == 0.0);
+                assert!(set[2].inset && set[2].spread.0 > 0.0);
+            }
+        } else {
+            for set in [&original, &blue, &rose] {
+                for shadow in set {
+                    assert!(!shadow.inset && shadow.blur.0 > 0.0);
+                }
+            }
         }
     }
-    let soft_blue = canvas_shadows_for_preset(
-        Some(ThemePreset::Blue),
-        ThemeIntensity::new(2).unwrap(),
-        false,
-    );
-    let vivid_blue = canvas_shadows_for_preset(
-        Some(ThemePreset::Blue),
-        ThemeIntensity::new(9).unwrap(),
-        false,
-    );
-    assert_ne!(soft_blue[0].color, vivid_blue[0].color);
-    assert_ne!(soft_blue[1].color, vivid_blue[1].color);
+    for dark in [false, true] {
+        let soft_blue = canvas_shadows_for_preset(
+            Some(ThemePreset::Blue),
+            ThemeIntensity::new(2).unwrap(),
+            dark,
+        );
+        let vivid_blue = canvas_shadows_for_preset(
+            Some(ThemePreset::Blue),
+            ThemeIntensity::new(9).unwrap(),
+            dark,
+        );
+        assert_eq!(soft_blue.len(), vivid_blue.len());
+        for idx in 0..soft_blue.len() {
+            assert_ne!(
+                soft_blue[idx].color, vivid_blue[idx].color,
+                "dark={dark} layer {idx} intensity 2 vs 9"
+            );
+        }
+    }
 }
 
 #[test]

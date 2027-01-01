@@ -564,6 +564,55 @@ class InstallerReleaseTests(unittest.TestCase):
                 "https://example.com/app.tar.gz",
             )
 
+    def test_update_rolling_nightly_continues_when_tag_ref_patch_fails(self):
+        calls = []
+
+        def fake_subprocess_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[:3] == ["gh", "release", "view"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[:2] == ["gh", "api"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    1,
+                    "",
+                    "gh: Resource not accessible by integration (HTTP 403)",
+                )
+            raise AssertionError(f"unexpected subprocess.run call: {cmd}")
+
+        gh_calls = []
+
+        def fake_gh(*args):
+            gh_calls.append(args)
+            return b""
+
+        with patch.object(publish_release.subprocess, "run", side_effect=fake_subprocess_run), \
+                patch.object(publish_release, "gh", side_effect=fake_gh):
+            publish_release.update_rolling_nightly(
+                "nightly-202612312350-6677b9794238",
+                "6677b9794238a2d17e617a6d9b52499f2d453f8c",
+                Path("latest.json"),
+                Path("latest.json.sig"),
+            )
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][0:3], ["gh", "api", f"repos/{nightly.REPO}/git/refs/tags/nightly"])
+        self.assertEqual(len(gh_calls), 2)
+        self.assertEqual(
+            gh_calls[0],
+            (
+                "release",
+                "upload",
+                "nightly",
+                Path("latest.json"),
+                Path("latest.json.sig"),
+                "--clobber",
+                "--repo",
+                nightly.REPO,
+            ),
+        )
+        self.assertEqual(gh_calls[1][0:3], ("release", "edit", "nightly"))
+
 
 if __name__ == "__main__":
     unittest.main()

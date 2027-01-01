@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import macos_release
@@ -342,16 +343,30 @@ def update_rolling_nightly(tag, commit, latest, signature):
         check=False,
     )
     if existing.returncode == 0:
-        gh(
-            "api",
-            f"repos/{REPO}/git/refs/tags/nightly",
-            "-X",
-            "PATCH",
-            "-f",
-            f"sha={commit}",
-            "-F",
-            "force=true",
+        ref_update = subprocess.run(
+            [
+                "gh",
+                "api",
+                f"repos/{REPO}/git/refs/tags/nightly",
+                "-X",
+                "PATCH",
+                "-f",
+                f"sha={commit}",
+                "-F",
+                "force=true",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
         )
+        if ref_update.returncode != 0:
+            detail = (ref_update.stderr or ref_update.stdout).strip()
+            print(
+                f"warning: skipped moving refs/tags/nightly to {commit} ({detail}); "
+                "GitHub GITHUB_TOKEN blocks ref updates across .github/workflows/ changes. "
+                "Continuing to update rolling nightly release manifest assets.",
+                file=sys.stderr,
+            )
         gh("release", "upload", "nightly", latest, signature, "--clobber", "--repo", REPO)
         gh(
             "release",

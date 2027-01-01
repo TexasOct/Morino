@@ -1257,9 +1257,9 @@ pub mod dimension {
     pub const MOBILE_ICON_BUTTON_MD: f32 = MOBILE_DIALOG_ACTION;
     pub const MOBILE_ICON_BUTTON_LG: f32 = MOBILE_TOUCH;
     /// User message bubble max width ratio on mobile phones.
-    pub const MOBILE_HEADER: f32 = 60.0;
-    pub const MOBILE_HEADER_TYPING: f32 = 56.0;
-    pub const MOBILE_HEADER_SHORT: f32 = 50.0;
+    pub const MOBILE_HEADER: f32 = 54.0;
+    pub const MOBILE_HEADER_TYPING: f32 = 50.0;
+    pub const MOBILE_HEADER_SHORT: f32 = 46.0;
     pub const MOBILE_TABS_HEIGHT: f32 = 48.0;
     pub const MOBILE_TABS_SHORT: f32 = 44.0;
     pub const MOBILE_TAB_BUTTON: f32 = 38.0;

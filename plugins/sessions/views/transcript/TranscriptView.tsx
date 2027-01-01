@@ -369,7 +369,7 @@ export function TranscriptView(props: {
               }}
               testID="session-transcript-list"
               class="flex-1 min-w-0 min-h-0"
-              contentClass={isTouchCompact() ? "pt-1.5 pb-5" : "pt-4 pb-6"}
+              contentClass={isTouchCompact() ? "pt-3.5 pb-5" : "pt-4 pb-6"}
             bounces={false}
             keyboardDismissMode={isTouchCompact() ? "interactive" : undefined}
             fadingEdgeLength={{

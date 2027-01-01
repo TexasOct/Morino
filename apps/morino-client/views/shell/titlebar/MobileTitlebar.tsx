@@ -20,8 +20,8 @@ import { dispatch } from "@/host/actions";
 import { runCommand } from "@/host/commands";
 import { usesCustomWindowControls } from "@/host/window";
 import { getAddMenuEntries, getPanelSpec } from "@/plugins/registry";
-import { workspaceHostLabel } from "@/shell/sidebar/model";
-import { getHostFilter, isDrawerOpen, t, workspace } from "@/state";
+import { workspaceHostLabel, workspaceMetadata } from "@/shell/sidebar/model";
+import { getHostFilter, isDrawerOpen, isSidebarOpen, t, workspace } from "@/state";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
 import { resolvePanelHostState } from "@/surface/connectionPillModel";
 import {
@@ -61,21 +61,43 @@ export function MobileTitlebar() {
   const addSheetFromTabs = signal(false);
   const tabSheet = createSheetTransition(tabSheetOpen);
   const addSheet = createSheetTransition(addSheetOpen);
+  const activeWsRow = () => {
+    const snap = workspace();
+    const key = snap.selectedWorkspaceKey ?? getActiveWorkspaceKey();
+    return key ? (snap.workspaces ?? []).find((entry) => entry.key === key) ?? null : null;
+  };
+  const currentPanel = () => activePanel();
   const title = () => {
     if (page() === "settings") return t("settings-title");
+    if (!hasWorkspace()) return "Morino";
+    const panel = currentPanel();
+    if (panel?.title) return panel.title;
     const key = workspace().selectedWorkspaceKey ?? getActiveWorkspaceKey();
     if (!key) return "Morino";
-    const row = (workspace().workspaces ?? []).find((entry) => entry.key === key);
-    return row?.title ?? key;
+    return activeWsRow()?.title ?? key;
   };
   const subtitle = () => {
     const snap = workspace();
-    const key = snap.selectedWorkspaceKey ?? getActiveWorkspaceKey();
-    const row = key ? (snap.workspaces ?? []).find((entry) => entry.key === key) : undefined;
-    const parts = [row?.projectTitle, row ? workspaceHostLabel(snap, row) : ""].filter((part): part is string => Boolean(part));
-    if (parts.length > 0) return parts.join(" · ");
+    const row = activeWsRow();
+    if (row) {
+      const meta = workspaceMetadata(row);
+      const hostLabel = workspaceHostLabel(snap, row);
+      const multiHost = (snap.hosts ?? []).length > 1;
+      const parts = currentPanel()
+        ? [row.projectTitle, row.title, meta.branch, multiHost ? hostLabel : ""]
+        : [row.projectTitle, meta.branch, hostLabel];
+      return parts.filter((part): part is string => Boolean(part)).join(" · ");
+    }
     const host = (snap.hosts ?? []).find((h) => h.connected) ?? (snap.hosts ?? [])[0];
     return snap.serverHostname ?? host?.hostname ?? host?.label ?? "";
+  };
+  const dotTone = (): StatusTone => {
+    const phase = titlebarPhase();
+    if (phase !== "connected") return phaseTone(phase);
+    const status = currentPanel()?.status;
+    if (status === "error") return "error";
+    if (status === "running") return "running";
+    return "done";
   };
   const isSettings = () => page() === "settings";
   const titlebarPhase = () =>
@@ -95,53 +117,79 @@ export function MobileTitlebar() {
   return (
     <View
       testID="shell-titlebar-mobile"
-      class={`flex-1 flex-row items-center gap-1 min-w-0 ${usesCustomWindowControls() ? "pl-4 pr-1" : "pl-4 pr-2"}`}
+      class={`flex-1 flex-row items-center gap-0.5 min-w-0 ${usesCustomWindowControls() ? "pl-1.5 pr-1" : "pl-1.5 pr-1.5"}`}
     >
-      <BaseButton
-        testID="mobile-workspace-trigger"
-        accessibilityLabel={t("navigator-current-workspace-sessions")}
-        onPress={() => void runCommand(isSettings() ? "shell.close" : "shell.sidebar")}
-        class={`flex-1 flex-row items-center gap-2 min-w-0 min-h-[44px] rounded-[12px] ${usesCustomWindowControls() ? "px-2" : "pl-0 pr-2"} py-1 hover:bg-glass-fill-hover ${MOTION_CLASS.button}`}
+      <If
+        when={isSettings()}
+        else={
+          <BaseButton
+            testID="mobile-sidebar-trigger"
+            selected={isSidebarOpen()}
+            accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell-show-sidebar")}
+            onPress={() => void runCommand("shell.sidebar")}
+            class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover flex-none ${MOTION_CLASS.iconButton}`}
+          >
+            <Icon
+              name={isSidebarOpen() ? "panel-left-fill" : "panel-left"}
+              size={20}
+              tintColor={token("icon")}
+            />
+          </BaseButton>
+        }
       >
-        <If
-          when={isSettings()}
-          else={
-            <If
-              when={hasWorkspace()}
-              else={<BrandLogo size={RESPONSIVE.mobileBrandHeaderLogo} />}
-            >
-              <StatusDot tone={phaseTone(titlebarPhase())} size={7} />
-            </If>
-          }
+        <BaseButton
+          testID="mobile-settings-back"
+          accessibilityLabel={t("shell-back")}
+          onPress={() => void runCommand("shell.close")}
+          class={`h-[44px] w-[44px] items-center justify-center rounded-full hover:bg-glass-fill-hover flex-none ${MOTION_CLASS.iconButton}`}
         >
-          <View class="h-8 w-8 items-center justify-center rounded-full">
-            <Icon name="chevron-left" size={18} tintColor={token("icon-active")} />
-          </View>
+          <Icon name="chevron-left" size={20} tintColor={token("icon-active")} />
+        </BaseButton>
+      </If>
+      <View class="flex-1 flex-row items-center gap-2 min-w-0 pr-1">
+        <If when={!isSettings() && !hasWorkspace()}>
+          <BrandLogo size={RESPONSIVE.mobileBrandHeaderLogo} />
         </If>
-        <View class="flex-col min-w-0 flex-1">
+        <View class="flex-col min-w-0 flex-1 gap-[1px]">
           <Text
             testID="mobile-titlebar-title"
             class="text-foreground"
             style={{
               numberOfLines: 1,
-              fontSize: TYPO.mobileBarTitle.size,
-              lineHeight: TYPO.mobileBarTitle.lineHeight,
+              fontSize: isSettings() || !hasWorkspace() ? TYPO.mobileBarTitle.size : 16,
+              lineHeight: isSettings() || !hasWorkspace() ? TYPO.mobileBarTitle.lineHeight : 20,
               fontWeight: 600,
             }}
           >
             {title()}
           </Text>
           <If when={!isSettings() && subtitle().length > 0}>
-            <Text
-              testID="mobile-titlebar-subtitle"
-              class={`${TYPE.mobileMeta} text-muted-foreground`}
-              style={{ numberOfLines: 1 }}
+            <If
+              when={hasWorkspace()}
+              else={
+                <Text
+                  testID="mobile-titlebar-subtitle"
+                  class={`${TYPE.mobileMeta} text-muted-foreground`}
+                  style={{ numberOfLines: 1 }}
+                >
+                  {subtitle()}
+                </Text>
+              }
             >
-              {subtitle()}
-            </Text>
+              <View class="flex-row items-center gap-1.5 min-w-0">
+                <StatusDot tone={dotTone()} size={6} />
+                <Text
+                  testID="mobile-titlebar-subtitle"
+                  class="min-w-0 shrink truncate text-[12.5px] leading-[16px] text-muted-foreground"
+                  style={{ numberOfLines: 1 }}
+                >
+                  {subtitle()}
+                </Text>
+              </View>
+            </If>
           </If>
         </View>
-      </BaseButton>
+      </View>
       <If when={!showingPage() && !hasWorkspace()}>
         <View class="flex-row items-center flex-none">
           <BaseButton

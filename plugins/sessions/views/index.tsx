@@ -18,10 +18,12 @@ import { SessionPane } from "./SessionPane";
 import { SubagentPane } from "./SubagentPane";
 import { ImageLightbox } from "./transcript/ImageLightbox";
 import { trCommon } from "./state/i18n";
+import { getArchivedSubagentKeys, projectVisibleSubagents } from "./header/subagents";
 import {
   dispatchSessionCommand,
   openSessionRename,
   readSessionMetaOnce,
+  readSessionSubagents,
   resourceKeyToSessionJson,
   useWorkspaceSessionsSnapshot,
 } from "./state/store";
@@ -86,6 +88,13 @@ export const sessionsPlugin: MorinoPlugin = definePlugin({
       },
       renderHeaderActions(ctx) {
         return <SessionHeaderBadges ctx={ctx} />;
+      },
+      hideCompactHeader(ctx) {
+        const key = resourceKeyToSessionJson(ctx.instance().resourceKey);
+        if (!key) return true;
+        const raw = readSessionSubagents(key);
+        if (!raw) return true;
+        return projectVisibleSubagents(raw, getArchivedSubagentKeys(key, ctx.host)) === null;
       },
       handleAction(ctx, action) {
         if (action !== "refresh") return false;

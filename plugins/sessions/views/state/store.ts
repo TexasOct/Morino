@@ -589,21 +589,24 @@ export function useSessionHeader(
   });
 }
 
+export function readSessionSubagents(
+  sessionKeyJson: string | null,
+): SubagentHeaderSummaryDto | null {
+  const adapter = getSessionsBridge();
+  adapter.subscribe();
+  localRev();
+  if (!sessionKeyJson) return null;
+  try {
+    return adapter.sessionSubagents(sessionKeyJson);
+  } catch {
+    return null;
+  }
+}
+
 export function useSessionSubagents(
   sessionKeyJson: () => string | null,
 ): Accessor<SubagentHeaderSummaryDto | null> {
-  return computed(() => {
-    const adapter = getSessionsBridge();
-    adapter.subscribe();
-    localRev();
-    const key = sessionKeyJson();
-    if (!key) return null;
-    try {
-      return adapter.sessionSubagents(key);
-    } catch {
-      return null;
-    }
-  });
+  return computed(() => readSessionSubagents(sessionKeyJson()));
 }
 
 export function useSessionSnapshot(

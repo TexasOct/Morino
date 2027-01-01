@@ -348,7 +348,7 @@ mod tests {
     fn mobile_tokens_meet_touch_and_chrome_contract() {
         assert_eq!(dimension::MOBILE_TOUCH, 44.0);
         assert_eq!(dimension::ANDROID_TOUCH, 48.0);
-        assert_eq!(dimension::MOBILE_HEADER, 60.0);
+        assert_eq!(dimension::MOBILE_HEADER, 54.0);
         assert_eq!(shape::MOBILE_PANE, 20.0);
         assert_eq!(shape::MOBILE_DIALOG, 22.0);
         assert_eq!(shape::MOBILE_SHEET, 24.0);

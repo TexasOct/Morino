@@ -21,7 +21,7 @@ test("sidebar presentation switches Docked, Overlay and FullScreen without mutat
   await app.waitFor("id:shell-titlebar-mobile");
   check(app.count("id:host-pill") === 0, "compact titlebar uses mobile row");
   check(app.count("id:sidebar-fullscreen-panel") === 0, "fullscreen sidebar starts hidden");
-  await app.press("id:mobile-workspace-trigger");
+  await app.press("id:mobile-sidebar-trigger");
   await app.waitFor("id:sidebar-fullscreen-panel");
   check(app.layout("id:sidebar-fullscreen-panel")!.width >= 479, "fullscreen sidebar covers the window");
   await app.press("id:mobile-sidebar-close");
@@ -109,4 +109,25 @@ test("shell modals notify RetainedLayer occlusion through the shared Dialog", as
   await app.waitFor("occluded");
   await app.press("id:archive-dialog-close");
   await app.waitFor("clear");
+});
+
+test("compact mobile header merges session title and opens left drawer from header icon", async () => {
+  const app = await open("../../App.tsx", { width: 480, height: 780 });
+  await app.waitFor("id:session-mounts-1");
+  await app.waitFor("id:shell-titlebar-mobile");
+  await app.waitFor("id:mobile-titlebar-title");
+  check(app.count("id:pane-header") === 0, "compact session panel without subagents hides duplicate pane header");
+  check(app.count("id:mobile-sidebar-trigger") === 1, "left sidebar button is visible");
+  check(app.count("id:mobile-tab-count-trigger") === 1, "tab count button remains visible");
+  check(app.count("id:mobile-add-tab-trigger") === 1, "add tab button remains visible");
+  check(app.count("id:mobile-titlebar-tools") === 1, "tools drawer button remains visible");
+
+  await app.press("id:mobile-sidebar-trigger");
+  await app.waitFor("id:sidebar-fullscreen-panel");
+  check(app.count("id:sidebar-search") === 1, "original fullscreen sidebar shows search bar");
+  check(app.count("id:sidebar-view-switcher") === 1, "original fullscreen sidebar shows view switcher");
+  check(app.count("id:sidebar-add-project") === 1, "original fullscreen sidebar shows add project button");
+
+  await app.press("id:mobile-sidebar-close");
+  await app.waitFor("id:sidebar-fullscreen-panel", { state: "gone" });
 });

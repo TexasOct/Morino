@@ -45,6 +45,9 @@ export const terminalPlugin: MorinoPlugin = definePlugin({
       closeOrderWeight: 20,
       requiresBackend: true,
       headerDivider: "none",
+      hideCompactHeader() {
+        return true;
+      },
       render(ctx) {
         const current = ctx.instance();
         const count = (mountCounts.get(current.id) ?? 0) + 1;

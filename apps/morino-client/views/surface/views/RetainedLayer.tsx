@@ -1,5 +1,5 @@
 import { LAYOUT, MOTION } from "@morino/kit";
-import { computed, createAnimatedValue, effect, reduceMotion, token, View } from "nsh";
+import { computed, createAnimatedValue, effect, platform, reduceMotion, token, View } from "nsh";
 import { MorinoOcclusion } from "morino-client/native";
 import { getPanelContribution, renderPluginPanel } from "@/plugins/registry";
 import { FocusBoundary } from "@/surface/views/FocusBoundary";
@@ -334,11 +334,20 @@ export function RetainedLayer() {
                   ? "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[13px] bg-pane"
                   : settleStateForSelf()
                     ? "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px] bg-pane"
-                    : "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px]"}
+                    : isCompactLayout()
+                      ? !headerVisible()
+                        ? "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-t-[20px] rounded-b-none"
+                        : "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-none"
+                      : "relative flex-1 flex-col min-w-0 min-h-0 overflow-hidden rounded-b-[11px]"}
                 style={{
-                  marginLeft: 1,
-                  marginRight: 1,
-                  marginBottom: 1,
+                  marginTop: !dragStateForSelf() && !settleStateForSelf() && isCompactLayout() && !headerVisible() ? 1 : 0,
+                  marginLeft: !dragStateForSelf() && !settleStateForSelf() && isCompactLayout() ? 0 : 1,
+                  marginRight: !dragStateForSelf() && !settleStateForSelf() && isCompactLayout() ? 0 : 1,
+                  marginBottom: !dragStateForSelf() && !settleStateForSelf() && isCompactLayout() ? 0 : 1,
+                  borderCurve:
+                    !dragStateForSelf() && !settleStateForSelf() && isCompactLayout() && !headerVisible()
+                      ? platform.os === "android" ? "circular" : "continuous"
+                      : undefined,
                   pointerEvents: lifted() ? "none" : "auto",
                 }}
               >

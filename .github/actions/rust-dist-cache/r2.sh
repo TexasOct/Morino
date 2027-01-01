@@ -7,15 +7,23 @@ export AWS_DEFAULT_REGION=auto AWS_PAGER="" AWS_REQUEST_CHECKSUM_CALCULATION=whe
 prefix=${CACHE_KEY%-*}-
 object="nsh/v1/${prefix}latest.tar.zst"
 archive=$(mktemp "$RUNNER_TEMP/morino-cache.XXXXXXXX")
-trap 'rm -f "$archive"' EXIT
+trap 'rm -f "$archive" "$archive.err"' EXIT
 s3=(aws --endpoint-url "$R2_ENDPOINT")
 
 case "$1" in
   restore)
-    matched=$("${s3[@]}" s3api get-object --bucket "$R2_BUCKET" --key "$object" \
-      --query Metadata.cachekey --output text "$archive") || exit 1
+    if ! matched=$("${s3[@]}" s3api get-object --bucket "$R2_BUCKET" --key "$object" \
+      --query Metadata.cachekey --output text "$archive" 2>"$archive.err"); then
+      if grep -q '(NoSuchKey)' "$archive.err"; then
+        echo "No R2 snapshot for $object yet"
+        exit 0
+      fi
+      cat "$archive.err" >&2
+      exit 1
+    fi
     [[ "$matched" == "$prefix"* && "${matched#"$prefix"}" =~ ^[0-9a-f]{8}$ ]]
     zstd -dc "$archive" | tar -xf - -C "$HOME"
+    echo "Restored R2 snapshot $matched"
     echo "matched=$matched" >> "$GITHUB_OUTPUT"
     if [[ "$matched" == "$CACHE_KEY" ]]; then echo "hit=true" >> "$GITHUB_OUTPUT"; fi
     ;;

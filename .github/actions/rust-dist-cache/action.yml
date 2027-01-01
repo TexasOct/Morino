@@ -78,6 +78,7 @@ runs:
       if: ${{ endsWith(inputs.scope, '-nsh') }}
       shell: bash
       env:
+        SOURCE: ${{ steps.r2.outputs.matched && 'R2' || steps.restore-nsh.outputs.cache-matched-key && 'GitHub' || 'none' }}
         REQUESTED: ${{ steps.resolve-nsh.outputs.cache-key }}
         MATCHED: ${{ steps.r2.outputs.matched || steps.restore-nsh.outputs.cache-matched-key }}
         STARTED: ${{ steps.resolve-nsh.outputs.started }}
@@ -89,6 +90,7 @@ runs:
         fi
         {
           printf '### NSH and Cargo cache — %s (%ss)\n' "$result" "$(( $(date +%s) - STARTED ))"
+          printf 'Source: %s\n' "$SOURCE"
           printf 'Requested `%s`  \nRestored `%s`\n' "$REQUESTED" "${MATCHED:-none}"
         } >> "$GITHUB_STEP_SUMMARY"
     - name: Restore Rust dependency cache

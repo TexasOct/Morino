@@ -7,6 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use morino_agent_protocol::ModelCatalog;
 use morino_domain::workspace::TerminalAgentKind;
 use morino_protocol::{OperationRequest, Outcome};
 use morino_sync::PoisonExt;
@@ -15,10 +16,11 @@ use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
     host_agents::{
-        WireAgentEntryKind, WireAgentPreset, WireAgentProbe, WireHostAgentIdRequest,
-        WireHostAgentPresetUpsertRequest, WireHostAgentsServiceRequest, WireHostAgentsSnapshot,
-        WireHostSessionAgentUpsertRequest, WireHostTerminalAgentReorderRequest,
-        WireHostTerminalAgentUpsertRequest, WireSessionAgentConfig, WireSessionAgentKind,
+        WireAgentEntryKind, WireAgentPreset, WireAgentProbe, WireAgentProbeStatus,
+        WireHostAgentIdRequest, WireHostAgentPresetUpsertRequest, WireHostAgentsServiceRequest,
+        WireHostAgentsSnapshot, WireHostNamingUpdateRequest, WireHostSessionAgentUpsertRequest,
+        WireHostTerminalAgentReorderRequest, WireHostTerminalAgentUpsertRequest, WireNamingConfig,
+        WireNamingSource, WireNamingStatus, WireSessionAgentConfig, WireSessionAgentKind,
         WireTerminalAgentConfig,
     },
 };
@@ -136,6 +138,7 @@ fn default_snapshot() -> WireHostAgentsSnapshot {
         session_agents: default_session_agents(),
         presets: Vec::new(),
         terminal_agents: default_terminal_agents(),
+        naming: WireNamingConfig::default_enabled(),
     }
 }
 
@@ -225,12 +228,223 @@ fn clear_probes(snapshot: &mut WireHostAgentsSnapshot) {
     for agent in &mut snapshot.terminal_agents {
         agent.probe = WireAgentProbe::default();
     }
+    snapshot.naming.status = None;
+}
+
+pub(crate) type NamingCatalogValidator =
+    Arc<dyn Fn(&str, Option<&str>, Option<&str>) -> Result<(), WireBackendError> + Send + Sync>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NamingTarget {
+    Disabled,
+    Unavailable,
+    Ready {
+        agent: String,
+        model: Option<String>,
+        thinking: Option<String>,
+    },
+}
+
+fn non_empty_trimmed(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn prepare_naming_source(
+    snapshot: &WireHostAgentsSnapshot,
+    source: WireNamingSource,
+) -> Result<
+    (
+        WireNamingSource,
+        Option<(String, Option<String>, Option<String>)>,
+    ),
+    WireBackendError,
+> {
+    match source {
+        WireNamingSource::SessionAgent => Ok((WireNamingSource::SessionAgent, None)),
+        WireNamingSource::Agent {
+            agent,
+            model,
+            thinking,
+        } => {
+            let agent = required(&agent, "naming agent")?;
+            let model = model.and_then(|value| non_empty_trimmed(&value));
+            let thinking = thinking.and_then(|value| non_empty_trimmed(&value));
+            let target = validate_naming_agent(snapshot, &agent)?;
+            let check = (model.is_some() || thinking.is_some())
+                .then(|| (target, model.clone(), thinking.clone()));
+            Ok((
+                WireNamingSource::Agent {
+                    agent,
+                    model,
+                    thinking,
+                },
+                check,
+            ))
+        }
+        WireNamingSource::Preset { preset } => {
+            let preset_id = required(&preset, "naming preset")?;
+            let Some(entry) = snapshot.presets.iter().find(|entry| entry.id == preset_id) else {
+                return Err(rejected(format!("unknown agent preset: {preset_id}")));
+            };
+            let target = validate_naming_agent(snapshot, &entry.agent)?;
+            let model = non_empty_trimmed(&entry.model);
+            let thinking = non_empty_trimmed(&entry.thinking);
+            let check =
+                (model.is_some() || thinking.is_some()).then_some((target, model, thinking));
+            Ok((WireNamingSource::Preset { preset: preset_id }, check))
+        }
+    }
+}
+
+pub(crate) fn validate_model_and_thinking_in_catalog(
+    catalog: &ModelCatalog,
+    model: Option<&str>,
+    thinking: Option<&str>,
+) -> Result<(), WireBackendError> {
+    let matched_model = if let Some(requested_model) = model {
+        if catalog.models.is_empty() {
+            None
+        } else {
+            let found = catalog.models.iter().find(|entry| {
+                entry.id == requested_model
+                    || format!("{}/{}", entry.provider, entry.id) == requested_model
+            });
+            let Some(found) = found else {
+                return Err(rejected(format!(
+                    "model {requested_model} is not in the agent catalog"
+                )));
+            };
+            Some(found)
+        }
+    } else {
+        None
+    };
+    if let Some(requested_thinking) = thinking {
+        if let Some(found) = matched_model {
+            if let Some(caps) = catalog.capabilities_of(&found.identity())
+                && !caps.levels.is_empty()
+                && !caps
+                    .levels
+                    .iter()
+                    .any(|level| level.as_str() == requested_thinking)
+            {
+                return Err(rejected(format!(
+                    "thinking level {requested_thinking} is not supported by model {}",
+                    found.identity()
+                )));
+            }
+        } else if !catalog.capabilities.is_empty()
+            && !catalog.capabilities.iter().any(|caps| {
+                caps.levels
+                    .iter()
+                    .any(|level| level.as_str() == requested_thinking)
+            })
+        {
+            return Err(rejected(format!(
+                "thinking level {requested_thinking} is not supported by the agent catalog"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn compute_naming_agent_status(
+    snapshot: &WireHostAgentsSnapshot,
+    agent_id: &str,
+) -> WireNamingStatus {
+    let Some(agent) = snapshot
+        .session_agents
+        .iter()
+        .find(|agent| agent.id == agent_id)
+    else {
+        return WireNamingStatus {
+            available: false,
+            reason: Some(format!("session agent {agent_id} is not configured")),
+        };
+    };
+    if agent.kind != WireSessionAgentKind::Builtin {
+        return WireNamingStatus {
+            available: false,
+            reason: Some(format!(
+                "custom ACP session agent {agent_id} is not supported for naming"
+            )),
+        };
+    }
+    if !agent.enabled {
+        return WireNamingStatus {
+            available: false,
+            reason: Some(format!("session agent {agent_id} is disabled")),
+        };
+    }
+    if agent.probe.status != WireAgentProbeStatus::Ready {
+        return WireNamingStatus {
+            available: false,
+            reason: agent
+                .probe
+                .error
+                .clone()
+                .or_else(|| Some(format!("session agent {agent_id} is not ready"))),
+        };
+    }
+    WireNamingStatus {
+        available: true,
+        reason: None,
+    }
+}
+
+fn compute_naming_status(snapshot: &WireHostAgentsSnapshot) -> WireNamingStatus {
+    if !snapshot.naming.enabled {
+        return WireNamingStatus {
+            available: false,
+            reason: Some("naming is disabled".into()),
+        };
+    }
+    match &snapshot.naming.source {
+        WireNamingSource::SessionAgent => {
+            let builtins: Vec<_> = snapshot
+                .session_agents
+                .iter()
+                .filter(|agent| agent.kind == WireSessionAgentKind::Builtin && agent.enabled)
+                .collect();
+            if builtins.is_empty() {
+                WireNamingStatus {
+                    available: false,
+                    reason: Some("no built-in session agent is enabled".into()),
+                }
+            } else if builtins
+                .iter()
+                .any(|agent| agent.probe.status == WireAgentProbeStatus::Ready)
+            {
+                WireNamingStatus {
+                    available: true,
+                    reason: None,
+                }
+            } else {
+                WireNamingStatus {
+                    available: false,
+                    reason: Some("no enabled built-in session agent is ready".into()),
+                }
+            }
+        }
+        WireNamingSource::Agent { agent, .. } => compute_naming_agent_status(snapshot, agent),
+        WireNamingSource::Preset { preset } => {
+            match snapshot.presets.iter().find(|entry| entry.id == *preset) {
+                Some(entry) => compute_naming_agent_status(snapshot, &entry.agent),
+                None => WireNamingStatus {
+                    available: false,
+                    reason: Some(format!("agent preset {preset} is not configured")),
+                },
+            }
+        }
+    }
 }
 
 pub(crate) struct AgentsConfigStore {
     path: Option<PathBuf>,
     state: Mutex<WireHostAgentsSnapshot>,
     probes: Arc<AgentProbeCache>,
+    catalog_validator: Mutex<Option<NamingCatalogValidator>>,
     changed: tokio::sync::watch::Sender<u64>,
 }
 
@@ -254,8 +468,13 @@ impl AgentsConfigStore {
                     probe_changed.send_modify(|rev| *rev = rev.wrapping_add(1));
                 })),
             ),
+            catalog_validator: Mutex::new(None),
             changed,
         }
+    }
+
+    pub(crate) fn set_catalog_validator(&self, validator: NamingCatalogValidator) {
+        *self.catalog_validator.lock_or_recover() = Some(validator);
     }
 
     pub(crate) fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -288,6 +507,7 @@ impl AgentsConfigStore {
                 schedule_background,
             );
         }
+        snapshot.naming.status = Some(compute_naming_status(&snapshot));
         snapshot
     }
 
@@ -420,6 +640,14 @@ impl AgentsConfigStore {
         {
             return Err(rejected("built-in session agents cannot be removed"));
         }
+        if matches!(
+            &next.naming.source,
+            WireNamingSource::Agent { agent, .. } if agent == id
+        ) {
+            return Err(rejected(
+                "session agent is currently referenced by automatic naming",
+            ));
+        }
         next.session_agents.remove(index);
         self.finish(&mut guard, next, false)
     }
@@ -482,7 +710,104 @@ impl AgentsConfigStore {
         let Some(index) = next.presets.iter().position(|preset| preset.id == id) else {
             return Err(rejected("agent preset not found"));
         };
+        if matches!(
+            &next.naming.source,
+            WireNamingSource::Preset { preset } if preset == id
+        ) {
+            return Err(rejected(
+                "agent preset is currently referenced by automatic naming",
+            ));
+        }
         next.presets.remove(index);
+        self.finish(&mut guard, next, false)
+    }
+
+    pub(crate) fn resolve_naming_target(&self, session_agent: Option<&str>) -> NamingTarget {
+        let (enabled, agent_cfg, model, thinking) = {
+            let guard = self.state.lock_or_recover();
+            if !guard.naming.enabled {
+                return NamingTarget::Disabled;
+            }
+            let (agent_id, model, thinking) = match &guard.naming.source {
+                WireNamingSource::SessionAgent => {
+                    let Some(id) = session_agent.and_then(non_empty_trimmed) else {
+                        return NamingTarget::Unavailable;
+                    };
+                    (id, None, None)
+                }
+                WireNamingSource::Agent {
+                    agent,
+                    model,
+                    thinking,
+                } => (
+                    agent.clone(),
+                    model.as_deref().and_then(non_empty_trimmed),
+                    thinking.as_deref().and_then(non_empty_trimmed),
+                ),
+                WireNamingSource::Preset { preset } => {
+                    let Some(entry) = guard.presets.iter().find(|entry| entry.id == *preset) else {
+                        return NamingTarget::Unavailable;
+                    };
+                    (
+                        entry.agent.clone(),
+                        non_empty_trimmed(&entry.model),
+                        non_empty_trimmed(&entry.thinking),
+                    )
+                }
+            };
+            let Some(agent_cfg) = guard
+                .session_agents
+                .iter()
+                .find(|entry| entry.id == agent_id)
+                .cloned()
+            else {
+                return NamingTarget::Unavailable;
+            };
+            (true, agent_cfg, model, thinking)
+        };
+        if !enabled || agent_cfg.kind != WireSessionAgentKind::Builtin || !agent_cfg.enabled {
+            return NamingTarget::Unavailable;
+        }
+        let probe = self.probes.resolve_cached_or_schedule(
+            &agent_cfg.executable,
+            agent_cfg.env_var.as_deref(),
+            &agent_cfg.default_bin,
+            false,
+        );
+        if probe.status == WireAgentProbeStatus::Unavailable {
+            return NamingTarget::Unavailable;
+        }
+        NamingTarget::Ready {
+            agent: agent_cfg.id,
+            model,
+            thinking,
+        }
+    }
+
+    pub(crate) fn update_naming(
+        &self,
+        enabled: bool,
+        source: WireNamingSource,
+    ) -> Result<WireHostAgentsSnapshot, WireBackendError> {
+        let validator = self.catalog_validator.lock_or_recover().clone();
+        // Phase 1: validate against current snapshot and drop state lock before
+        // running any potentially blocking catalog lookup.
+        let (normalized_source, validation_target) = {
+            let guard = self.state.lock_or_recover();
+            prepare_naming_source(&guard, source)?
+        };
+        if let (Some(validator), Some((agent, model, thinking))) = (validator, validation_target) {
+            validator(&agent, model.as_deref(), thinking.as_deref())?;
+        }
+        // Phase 2: re-acquire lock and re-validate references in memory before saving.
+        let mut guard = self.state.lock_or_recover();
+        let (revalidated_source, _) = prepare_naming_source(&guard, normalized_source)?;
+        let mut next = guard.clone();
+        next.naming = WireNamingConfig {
+            enabled,
+            source: revalidated_source,
+            status: None,
+        };
         self.finish(&mut guard, next, false)
     }
 
@@ -670,6 +995,28 @@ impl AgentsConfigStore {
         };
         (!overrides.is_empty()).then_some(overrides)
     }
+}
+
+fn validate_naming_agent(
+    snapshot: &WireHostAgentsSnapshot,
+    agent_id: &str,
+) -> Result<String, WireBackendError> {
+    let Some(entry) = snapshot
+        .session_agents
+        .iter()
+        .find(|agent| agent.id == agent_id)
+    else {
+        return Err(rejected(format!("unknown session agent: {agent_id}")));
+    };
+    if entry.kind != WireSessionAgentKind::Builtin {
+        return Err(WireBackendError::unsupported(format!(
+            "custom ACP session agent {agent_id} is not supported for naming"
+        )));
+    }
+    if !entry.enabled {
+        return Err(rejected(format!("session agent {agent_id} is disabled")));
+    }
+    Ok(entry.id.clone())
 }
 
 fn is_builtin_session_id(id: &str) -> bool {
@@ -968,12 +1315,29 @@ pub(crate) fn terminal_agent_probe(state: &DaemonState, request: &OperationReque
     }
 }
 
+pub(crate) fn naming_update(state: &DaemonState, request: &OperationRequest) -> Outcome {
+    let req = match handle_service::<WireHostNamingUpdateRequest>(
+        request,
+        "invalid host naming update request",
+    ) {
+        Ok(req) => req,
+        Err(error) => return failed(error),
+    };
+    match state
+        .check_host_service(req.schema, &req.service)
+        .and_then(|()| state.agents_config.update_naming(req.enabled, req.source))
+    {
+        Ok(snapshot) => completed(&snapshot),
+        Err(error) => failed(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use morino_wire::host_agents::{WireAgentProbeStatus, WireEnvEntry};
+    use morino_wire::host_agents::WireEnvEntry;
 
     fn session_agent<'a>(
         snapshot: &'a WireHostAgentsSnapshot,
@@ -1038,6 +1402,9 @@ mod tests {
         let snapshot = store.snapshot();
         assert_eq!(snapshot.schema, WIRE_SCHEMA_VERSION);
         assert!(snapshot.presets.is_empty());
+        assert!(snapshot.naming.enabled);
+        assert_eq!(snapshot.naming.source, WireNamingSource::SessionAgent);
+        assert!(snapshot.naming.status.is_some());
         assert_eq!(
             snapshot
                 .session_agents
@@ -1488,5 +1855,184 @@ mod tests {
         assert!(rx.has_changed().unwrap());
         let after_remove = *rx.borrow_and_update();
         assert!(after_remove > after_preset);
+    }
+
+    #[test]
+    fn naming_legacy_missing_field_defaults_disabled_and_status_is_never_persisted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents-config.json");
+        let legacy = serde_json::json!({
+            "schema": WIRE_SCHEMA_VERSION,
+            "session_agents": default_session_agents(),
+            "presets": [],
+            "terminal_agents": default_terminal_agents()
+        });
+        fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+        let store = AgentsConfigStore::new(Some(path.clone()));
+        let snap = store.snapshot();
+        assert!(!snap.naming.enabled);
+        assert_eq!(snap.naming.source, WireNamingSource::SessionAgent);
+        assert_eq!(
+            snap.naming.status.as_ref().map(|status| status.available),
+            Some(false)
+        );
+
+        let updated = store
+            .update_naming(true, WireNamingSource::SessionAgent)
+            .unwrap();
+        assert!(updated.naming.enabled);
+        assert!(updated.naming.status.is_some());
+
+        let persisted: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(persisted["naming"].get("status").is_none());
+        assert_eq!(persisted["naming"]["enabled"], true);
+    }
+
+    #[test]
+    fn naming_validation_guards_presets_custom_acp_catalog_and_notifies_subscribers() {
+        use morino_agent_protocol::{
+            AvailableModel, ModelCapabilities, ModelDefaults, ModelIdentity,
+        };
+        use morino_domain::session::model::ThinkingLevel;
+
+        let store = AgentsConfigStore::in_memory();
+        let mut rx = store.subscribe();
+        let initial = *rx.borrow_and_update();
+
+        store
+            .upsert_session_agent(custom_session_agent("custom-acp"))
+            .unwrap();
+        let _ = *rx.borrow_and_update();
+
+        // Custom ACP is unsupported in Phase 1.
+        assert_eq!(
+            store
+                .update_naming(
+                    true,
+                    WireNamingSource::Agent {
+                        agent: "custom-acp".into(),
+                        model: None,
+                        thinking: None,
+                    },
+                )
+                .unwrap_err()
+                .code,
+            WireErrorCode::Unsupported
+        );
+
+        // Disabled built-in agent is rejected.
+        let mut codex = session_agent(&store.snapshot(), "codex").clone();
+        codex.enabled = false;
+        store.upsert_session_agent(codex).unwrap();
+        assert_eq!(
+            store
+                .update_naming(
+                    true,
+                    WireNamingSource::Agent {
+                        agent: "codex".into(),
+                        model: None,
+                        thinking: None,
+                    },
+                )
+                .unwrap_err()
+                .code,
+            WireErrorCode::Rejected
+        );
+
+        // Catalog validation checks model and thinking when supplied.
+        let catalog = ModelCatalog {
+            models: vec![AvailableModel {
+                provider: "anthropic".into(),
+                id: "sonnet".into(),
+                name: "Sonnet".into(),
+                reasoning: true,
+                metadata: serde_json::Map::new(),
+            }],
+            capabilities: vec![ModelCapabilities {
+                model: ModelIdentity::new("anthropic", "sonnet"),
+                levels: vec![ThinkingLevel::Low, ThinkingLevel::High],
+                default_thinking: ThinkingLevel::Low,
+                continuation_thinking: ThinkingLevel::Low,
+                virtual_model: false,
+            }],
+            default: ModelDefaults::default(),
+            session_options: Vec::new(),
+        };
+        store.set_catalog_validator(Arc::new(move |_agent, model, thinking| {
+            validate_model_and_thinking_in_catalog(&catalog, model, thinking)
+        }));
+        assert_eq!(
+            store
+                .update_naming(
+                    true,
+                    WireNamingSource::Agent {
+                        agent: "claude".into(),
+                        model: Some("missing".into()),
+                        thinking: None,
+                    },
+                )
+                .unwrap_err()
+                .code,
+            WireErrorCode::Rejected
+        );
+        assert_eq!(
+            store
+                .update_naming(
+                    true,
+                    WireNamingSource::Agent {
+                        agent: "claude".into(),
+                        model: Some("sonnet".into()),
+                        thinking: Some("max".into()),
+                    },
+                )
+                .unwrap_err()
+                .code,
+            WireErrorCode::Rejected
+        );
+
+        // Unavailable/unprobed built-in agent is still saveable with available=false overlay.
+        let mut claude = session_agent(&store.snapshot(), "claude").clone();
+        claude.executable = "/definitely/missing/naming-agent".into();
+        store.upsert_session_agent(claude).unwrap();
+        let saved = store
+            .update_naming(
+                true,
+                WireNamingSource::Agent {
+                    agent: "claude".into(),
+                    model: Some("anthropic/sonnet".into()),
+                    thinking: Some("high".into()),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            saved.naming.status.as_ref().map(|status| status.available),
+            Some(false)
+        );
+        assert!(rx.has_changed().unwrap());
+        let after_update = *rx.borrow_and_update();
+        assert!(after_update > initial);
+
+        // Referenced preset cannot be removed.
+        store
+            .upsert_preset(preset("p-naming", "claude", false))
+            .unwrap();
+        store
+            .update_naming(
+                true,
+                WireNamingSource::Preset {
+                    preset: "p-naming".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            store.remove_preset("p-naming").unwrap_err().code,
+            WireErrorCode::Rejected
+        );
+        store
+            .update_naming(true, WireNamingSource::SessionAgent)
+            .unwrap();
+        store.remove_preset("p-naming").unwrap();
     }
 }

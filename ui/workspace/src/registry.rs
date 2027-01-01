@@ -18,9 +18,9 @@ mod rows;
 
 pub use exchange::{
     RegistryCommand, archives, authority, project_branches, project_settings,
-    register_project_on_lane, register_workspace, remove_project, select_project_agent,
-    set_host_name, set_project_archived, set_workspace_archived, snapshot, snapshot_async,
-    validate_project,
+    register_project_on_lane, register_workspace, register_workspace_with_naming, remove_project,
+    select_project_agent, set_host_name, set_project_archived, set_workspace_archived, snapshot,
+    snapshot_async, validate_project,
 };
 pub use rows::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
 
@@ -76,6 +76,7 @@ pub trait RegistryTransport {
         service: &ServiceId,
         definition: &WorkspaceDefinition,
         worktree_base: Option<String>,
+        placeholder_name: bool,
     ) -> Result<WorkspaceKey, String>;
     fn draft_settings(
         &self,
@@ -120,6 +121,7 @@ pub struct DraftCreation<'a> {
     pub project: ProjectId,
     pub title: &'a str,
     pub worktree_base: Option<String>,
+    pub placeholder_name: bool,
 }
 
 impl DraftCreation<'_> {
@@ -145,6 +147,7 @@ impl DraftCreation<'_> {
             self.project.clone(),
             self.title,
             self.worktree_base,
+            self.placeholder_name,
         )
     }
 }
@@ -155,6 +158,7 @@ fn create_workspace(
     project: ProjectId,
     title: &str,
     worktree_base: Option<String>,
+    placeholder_name: bool,
 ) -> Result<(WorkspaceKey, ProjectId), String> {
     let definition = WorkspaceDefinition {
         id: WorkspaceId::new(),
@@ -164,26 +168,27 @@ fn create_workspace(
         session_ids: Vec::new(),
     };
     let isolated = worktree_base.is_some();
-    let key = match transport.register_workspace(service, &definition, worktree_base) {
-        Ok(key) => key,
-        Err(error) => {
-            // Reconcile the exact generated identity on the original lane.
-            let committed = transport.snapshot(service).ok().is_some_and(|registry| {
-                registry.workspaces.iter().any(|row| {
-                    row.id == definition.id
-                        && row.project_id == project
-                        && row.checkout.is_some() == isolated
-                })
-            });
-            if !committed {
-                return Err(error);
+    let key =
+        match transport.register_workspace(service, &definition, worktree_base, placeholder_name) {
+            Ok(key) => key,
+            Err(error) => {
+                // Reconcile the exact generated identity on the original lane.
+                let committed = transport.snapshot(service).ok().is_some_and(|registry| {
+                    registry.workspaces.iter().any(|row| {
+                        row.id == definition.id
+                            && row.project_id == project
+                            && row.checkout.is_some() == isolated
+                    })
+                });
+                if !committed {
+                    return Err(error);
+                }
+                WorkspaceKey {
+                    backend: service.backend.clone(),
+                    workspace: definition.id,
+                }
             }
-            WorkspaceKey {
-                backend: service.backend.clone(),
-                workspace: definition.id,
-            }
-        }
-    };
+        };
     Ok((key, project))
 }
 

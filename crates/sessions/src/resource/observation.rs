@@ -54,7 +54,7 @@ impl SessionResource {
             self.history_source = HistorySource::allocate();
         }
         self.summary = snapshot.summary;
-        if self.user_title.is_some() {
+        if self.user_title.is_some() || self.auto_name.is_some() {
             self.refresh_name();
         } else {
             self.observed_name = self.summary.name.clone();

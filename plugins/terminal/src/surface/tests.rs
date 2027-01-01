@@ -1456,6 +1456,7 @@ fn add_menu_entries_respect_host_agents_enabled_order_and_empty_list() {
                 probe: WireAgentProbe::default(),
             },
         ],
+        naming: Default::default(),
     };
     cache.set(
         backend_id.as_str(),
@@ -1475,6 +1476,7 @@ fn add_menu_entries_respect_host_agents_enabled_order_and_empty_list() {
         session_agents: Vec::new(),
         presets: Vec::new(),
         terminal_agents: Vec::new(),
+        naming: Default::default(),
     };
     cache.set(backend_id.as_str(), serde_json::to_value(empty).unwrap());
     let none: Vec<_> = provider

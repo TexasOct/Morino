@@ -556,3 +556,367 @@ fn prepend_space_tail_trimming_preserves_whole_source_grapheme_prefix() {
         assert_eq!(committed.workspaces[&workspace.id].name, name);
     }
 }
+
+#[test]
+fn settle_session_auto_name_inherits_earliest_and_respects_user_overrides() {
+    use morino_domain::session::{SessionAutoName, SessionAutoNameProvenance};
+
+    use crate::persistence::SessionAutoNameOutcome;
+
+    let dir = tempdir().unwrap();
+    let (adapter, paths) = open(dir.path(), "session-auto-name");
+    let workspace = placeholder(&adapter, dir.path().join("project"));
+    let ws_key = WorkspaceKey {
+        backend: backend_id(),
+        workspace: workspace.id.clone(),
+    };
+    let s1 = SessionId::new("first");
+    let s2 = SessionId::new("second");
+    let (_, e1) = adapter
+        .bind_session_launch(&workspace.id, s1.clone(), Some("pi"), "pi")
+        .unwrap();
+    let (_, e2) = adapter
+        .bind_session_launch(&workspace.id, s2.clone(), Some("pi"), "pi")
+        .unwrap();
+    let k1 = SessionKey {
+        workspace: ws_key.clone(),
+        session: s1.clone(),
+    };
+    let k2 = SessionKey {
+        workspace: ws_key.clone(),
+        session: s2.clone(),
+    };
+
+    // Stale membership / epoch writes nothing.
+    let before = shard_bytes(&paths, "session-auto-name");
+    assert_eq!(
+        adapter
+            .settle_session_auto_name(
+                &k1,
+                e1 + 1,
+                "Stale".into(),
+                SessionAutoNameProvenance::HostAgent,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::SkippedStaleMembership
+    );
+    assert_eq!(shard_bytes(&paths, "session-auto-name"), before);
+
+    // User-titled session skips auto name and does not trigger workspace inheritance.
+    adapter
+        .set_session_title(&s1, Some("User Session".into()))
+        .unwrap();
+    let before_user = shard_bytes(&paths, "session-auto-name");
+    assert_eq!(
+        adapter
+            .settle_session_auto_name(
+                &k1,
+                e1,
+                "Ignored Auto".into(),
+                SessionAutoNameProvenance::HostAgent,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::SkippedUserTitle
+    );
+    assert_eq!(adapter.session_auto_name(&s1).unwrap(), None);
+    assert_eq!(
+        adapter.workspace_naming(&workspace.id).unwrap().provenance,
+        WorkspaceNameProvenance::Placeholder
+    );
+    assert_eq!(shard_bytes(&paths, "session-auto-name"), before_user);
+
+    // Second session settles first and inherits into placeholder workspace atomically.
+    assert_eq!(
+        adapter
+            .settle_session_auto_name(
+                &k2,
+                e2,
+                "Second Winner".into(),
+                SessionAutoNameProvenance::HostAgent,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::Applied {
+            session_name: "Second Winner".into(),
+            workspace_inherited: true,
+        }
+    );
+    assert_eq!(
+        adapter.session_auto_name(&s2).unwrap(),
+        Some(SessionAutoName {
+            name: "Second Winner".into(),
+            provenance: SessionAutoNameProvenance::HostAgent,
+        })
+    );
+    let naming = adapter.workspace_naming(&workspace.id).unwrap();
+    assert_eq!(naming.provenance, WorkspaceNameProvenance::FirstSessionName);
+    assert!(naming.auto_name_settled);
+    assert_eq!(
+        adapter.registered(&workspace.id).unwrap().0.name,
+        "Second Winner"
+    );
+
+    // Re-settling the same session is a no-op.
+    let after_win = shard_bytes(&paths, "session-auto-name");
+    assert_eq!(
+        adapter
+            .settle_session_auto_name(
+                &k2,
+                e2,
+                "Duplicate".into(),
+                SessionAutoNameProvenance::FirstUserText,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::SkippedAlreadySettled
+    );
+    assert_eq!(shard_bytes(&paths, "session-auto-name"), after_win);
+
+    // A later session in an already settled workspace records its own auto name without overwriting workspace.
+    let s3 = SessionId::new("third");
+    let (_, e3) = adapter
+        .bind_session_launch(&workspace.id, s3.clone(), Some("pi"), "pi")
+        .unwrap();
+    let k3 = SessionKey {
+        workspace: ws_key,
+        session: s3.clone(),
+    };
+    assert_eq!(
+        adapter
+            .settle_session_auto_name(
+                &k3,
+                e3,
+                "Third Title".into(),
+                SessionAutoNameProvenance::FirstUserText,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::Applied {
+            session_name: "Third Title".into(),
+            workspace_inherited: false,
+        }
+    );
+    assert_eq!(
+        adapter.registered(&workspace.id).unwrap().0.name,
+        "Second Winner"
+    );
+    assert_eq!(
+        adapter.session_auto_name(&s3).unwrap(),
+        Some(SessionAutoName {
+            name: "Third Title".into(),
+            provenance: SessionAutoNameProvenance::FirstUserText,
+        })
+    );
+
+    // User-renamed workspace is never overwritten by a later session auto name.
+    let ws2 = placeholder(&adapter, dir.path().join("project-user-ws"));
+    let ws2_naming = adapter.workspace_naming(&ws2.id).unwrap();
+    adapter
+        .rename_workspace(&ws2.id, ws2_naming.revision, "Manual WS".into())
+        .unwrap();
+    let s4 = SessionId::new("fourth");
+    let (_, e4) = adapter
+        .bind_session_launch(&ws2.id, s4.clone(), Some("pi"), "pi")
+        .unwrap();
+    let k4 = SessionKey {
+        workspace: WorkspaceKey {
+            backend: backend_id(),
+            workspace: ws2.id.clone(),
+        },
+        session: s4,
+    };
+    assert_eq!(
+        adapter
+            .settle_session_auto_name(
+                &k4,
+                e4,
+                "Auto Later".into(),
+                SessionAutoNameProvenance::HostAgent,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::Applied {
+            session_name: "Auto Later".into(),
+            workspace_inherited: false,
+        }
+    );
+    assert_eq!(adapter.registered(&ws2.id).unwrap().0.name, "Manual WS");
+    assert_eq!(
+        adapter.workspace_naming(&ws2.id).unwrap().provenance,
+        WorkspaceNameProvenance::User
+    );
+
+    // Removing and re-adding a session changes its epoch and prunes its auto name.
+    let mut current = adapter.registered(&workspace.id).unwrap().0;
+    current.session_ids.retain(|id| id != &s3);
+    adapter.update_workspace(current).unwrap();
+    assert_eq!(adapter.session_auto_name(&s3).unwrap(), None);
+}
+
+#[test]
+fn try_settle_session_auto_name_returns_would_block_under_contention() {
+    use morino_domain::session::SessionAutoNameProvenance;
+
+    use crate::persistence::SessionAutoNameOutcome;
+
+    let dir = tempdir().unwrap();
+    let (adapter, _paths) = open(dir.path(), "try-settle-contended");
+    let workspace = placeholder(&adapter, dir.path().join("project"));
+    let session = SessionId::new("contended");
+    let (_, epoch) = adapter
+        .bind_session_launch(&workspace.id, session.clone(), Some("pi"), "pi")
+        .unwrap();
+    let key = SessionKey {
+        workspace: WorkspaceKey {
+            backend: backend_id(),
+            workspace: workspace.id.clone(),
+        },
+        session: session.clone(),
+    };
+
+    let holder_adapter = adapter.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        holder_adapter.hold_state_for_test(ready_tx, release_rx, std::time::Duration::from_secs(2));
+    });
+    ready_rx
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .unwrap();
+    let contended = adapter
+        .try_settle_session_auto_name(
+            &key,
+            epoch,
+            "Non-blocking".into(),
+            SessionAutoNameProvenance::HostAgent,
+        )
+        .unwrap();
+    assert!(matches!(contended, RegistryAccess::WouldBlock));
+    release_tx
+        .send(())
+        .expect("try_settle must return before lock holder watchdog expires");
+    holder.join().unwrap();
+
+    let settled = adapter
+        .try_settle_session_auto_name(
+            &key,
+            epoch,
+            "Non-blocking".into(),
+            SessionAutoNameProvenance::HostAgent,
+        )
+        .unwrap();
+    assert!(matches!(
+        settled,
+        RegistryAccess::Ready(SessionAutoNameOutcome::Applied {
+            workspace_inherited: true,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn register_workspace_with_naming_controls_placeholder_inheritance() {
+    use morino_domain::{session::SessionAutoNameProvenance, workspace::ProjectId};
+
+    use crate::persistence::SessionAutoNameOutcome;
+
+    let dir = tempdir().unwrap();
+    let (adapter, _paths) = open(dir.path(), "register-workspace-naming");
+    let project = dir.path().join("project-reg-naming");
+    std::fs::create_dir_all(&project).unwrap();
+    adapter
+        .register_project(project.clone(), "Project".into(), None)
+        .unwrap();
+    let project_id = ProjectId::from_persisted_path(&project).unwrap();
+
+    let placeholder_ws = WorkspaceDefinition {
+        id: WorkspaceId::new(),
+        project_id: project_id.clone(),
+        checkout: None,
+        name: "New workspace".into(),
+        session_ids: Vec::new(),
+    };
+    adapter
+        .register_workspace_with_naming(placeholder_ws.clone(), true)
+        .unwrap();
+    let ph_naming = adapter.workspace_naming(&placeholder_ws.id).unwrap();
+    assert_eq!(ph_naming.provenance, WorkspaceNameProvenance::Placeholder);
+    assert!(!ph_naming.auto_name_settled);
+
+    let s1 = SessionId::new("ph-first");
+    let (_, e1) = adapter
+        .bind_session_launch(&placeholder_ws.id, s1.clone(), Some("pi"), "pi")
+        .unwrap();
+    let k1 = SessionKey {
+        workspace: WorkspaceKey {
+            backend: backend_id(),
+            workspace: placeholder_ws.id.clone(),
+        },
+        session: s1,
+    };
+    assert_eq!(
+        adapter
+            .settle_session_auto_name(
+                &k1,
+                e1,
+                "Inherited Name".into(),
+                SessionAutoNameProvenance::HostAgent,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::Applied {
+            session_name: "Inherited Name".into(),
+            workspace_inherited: true,
+        }
+    );
+    assert_eq!(
+        adapter.registered(&placeholder_ws.id).unwrap().0.name,
+        "Inherited Name"
+    );
+    assert_eq!(
+        adapter
+            .workspace_naming(&placeholder_ws.id)
+            .unwrap()
+            .provenance,
+        WorkspaceNameProvenance::FirstSessionName
+    );
+
+    let user_ws = WorkspaceDefinition {
+        id: WorkspaceId::new(),
+        project_id,
+        checkout: None,
+        name: "Explicit Name".into(),
+        session_ids: Vec::new(),
+    };
+    adapter
+        .register_workspace_with_naming(user_ws.clone(), false)
+        .unwrap();
+    let u_naming = adapter.workspace_naming(&user_ws.id).unwrap();
+    assert_eq!(u_naming.provenance, WorkspaceNameProvenance::User);
+    assert!(u_naming.auto_name_settled);
+
+    let s2 = SessionId::new("user-first");
+    let (_, e2) = adapter
+        .bind_session_launch(&user_ws.id, s2.clone(), Some("pi"), "pi")
+        .unwrap();
+    let k2 = SessionKey {
+        workspace: WorkspaceKey {
+            backend: backend_id(),
+            workspace: user_ws.id.clone(),
+        },
+        session: s2,
+    };
+    assert_eq!(
+        adapter
+            .settle_session_auto_name(
+                &k2,
+                e2,
+                "Should Not Inherit".into(),
+                SessionAutoNameProvenance::HostAgent,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::Applied {
+            session_name: "Should Not Inherit".into(),
+            workspace_inherited: false,
+        }
+    );
+    assert_eq!(
+        adapter.registered(&user_ws.id).unwrap().0.name,
+        "Explicit Name"
+    );
+}

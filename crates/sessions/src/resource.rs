@@ -348,6 +348,7 @@ pub struct SessionResource {
     pub settings: settings::SessionSettings,
     summary: SessionSummary,
     user_title: Option<String>,
+    auto_name: Option<morino_domain::session::SessionAutoName>,
     observed_name: Option<String>,
     native_session_id: Option<SessionId>,
     runtime: RuntimeSlot,

@@ -6,6 +6,14 @@ use morino_domain::SessionId;
 
 use crate::{NativeSessionRef, RecordedSelection};
 
+/// Loopback MCP server injected by the host for built-in Morino tools.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltinMcpServer {
+    pub name: String,
+    pub url: String,
+    pub bearer_token: String,
+}
+
 /// One request to bring a session up.
 ///
 /// The implementation owns every detail this type does not carry: executable
@@ -27,6 +35,8 @@ pub struct AgentLaunchRequest {
     pub fresh_membership_epoch: Option<u64>,
     /// Model/thinking to apply to the first turn.
     pub selection: RecordedSelection,
+    /// Host-provided built-in MCP servers attached to this session runtime.
+    pub mcp_servers: Vec<BuiltinMcpServer>,
 }
 
 impl AgentLaunchRequest {
@@ -38,6 +48,7 @@ impl AgentLaunchRequest {
             resume: None,
             fresh_membership_epoch: None,
             selection: RecordedSelection::default(),
+            mcp_servers: Vec::new(),
         }
     }
 
@@ -48,6 +59,11 @@ impl AgentLaunchRequest {
 
     pub fn with_selection(mut self, selection: RecordedSelection) -> Self {
         self.selection = selection;
+        self
+    }
+
+    pub fn with_mcp_servers(mut self, mcp_servers: Vec<BuiltinMcpServer>) -> Self {
+        self.mcp_servers = mcp_servers;
         self
     }
 

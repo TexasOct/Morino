@@ -538,6 +538,8 @@ pub struct WireRegisterWorkspaceRequest {
     pub definition: WireWorkspaceDefinition,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_base: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub placeholder_name: bool,
 }
 
 impl WireRegisterWorkspaceRequest {
@@ -546,6 +548,7 @@ impl WireRegisterWorkspaceRequest {
             schema: WIRE_SCHEMA_VERSION,
             definition,
             worktree_base: None,
+            placeholder_name: false,
         }
     }
 }

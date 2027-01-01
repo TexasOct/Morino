@@ -27,6 +27,10 @@ pub(crate) fn translate_initialize_response(
             session_caps = session_caps.delete(v1::SessionDeleteCapabilities::new());
         }
         capabilities = capabilities.session_capabilities(session_caps);
+        if let Some(mcp) = session.mcp {
+            capabilities =
+                capabilities.mcp_capabilities(v1::McpCapabilities::new().http(mcp.http.is_some()));
+        }
         if let Some(prompt) = session.prompt {
             capabilities = capabilities.prompt_capabilities(
                 v1::PromptCapabilities::new()
@@ -956,5 +960,32 @@ mod tests {
         assert!(
             translate_stop_reason(Some(v2::StopReason::Error(v2::ErrorStopReason::new()))).is_err()
         );
+    }
+
+    #[test]
+    fn initialize_response_translates_http_mcp_capability() {
+        let mut session = v2::SessionCapabilities::new();
+        session.mcp = Some(v2::McpCapabilities::new().http(v2::McpHttpCapabilities::new()));
+        let mut caps = v2::AgentCapabilities::new();
+        caps.session = Some(session);
+        let response = v2::InitializeResponse::new(
+            ProtocolVersion::V2,
+            v2::Implementation::new("agent", "1.0"),
+        )
+        .capabilities(caps);
+        let translated = translate_initialize_response(response);
+        assert!(translated.agent_capabilities.mcp_capabilities.http);
+
+        let mut without_http = v2::SessionCapabilities::new();
+        without_http.mcp = Some(v2::McpCapabilities::new());
+        let mut caps2 = v2::AgentCapabilities::new();
+        caps2.session = Some(without_http);
+        let response2 = v2::InitializeResponse::new(
+            ProtocolVersion::V2,
+            v2::Implementation::new("agent", "1.0"),
+        )
+        .capabilities(caps2);
+        let translated2 = translate_initialize_response(response2);
+        assert!(!translated2.agent_capabilities.mcp_capabilities.http);
     }
 }

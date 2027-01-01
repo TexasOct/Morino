@@ -1,11 +1,14 @@
 //! One-shot naming consumes trusted service acceptance, never transcript/title inference.
 use morino_api::identity::{SessionKey, WorkspaceKey};
-use morino_domain::workspace::{
-    ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance, WorkspaceNaming,
+use morino_domain::{
+    session::{SessionAutoName, SessionAutoNameProvenance},
+    workspace::{
+        ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance, WorkspaceNaming,
+    },
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::{BackendState, BackendStateError, MAX_NAME_BYTES};
+use super::{BackendState, BackendStateError, MAX_NAME_BYTES, valid_session_title};
 
 /// Local service-to-store seam, deliberately not serializable or a client command.
 /// The caller must prove native-accepted user text (not transport Delivered) for
@@ -25,6 +28,60 @@ pub enum WorkspaceUserTextCandidate {
     Empty,
     Unrepresentable,
     Name(String),
+}
+
+/// Sanitize a HostAgent-generated session title: strip surrounding code fences
+/// and matching quote pairs, select the first non-empty non-fence line, and
+/// enforce `valid_session_title` plus the 32-grapheme limit.
+pub fn sanitize_host_agent_title(raw: &str) -> Option<String> {
+    let mut trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(after_open) = trimmed.strip_prefix("```") {
+        let mut lines = after_open.lines();
+        // Skip the opening fence line (which may carry a language tag).
+        let _ = lines.next();
+        let inner = lines
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with("```"))?;
+        trimmed = inner;
+    } else {
+        trimmed = trimmed
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with("```"))?;
+    }
+    let mut cleaned = trimmed;
+    loop {
+        let next = strip_matching_quotes(cleaned).trim();
+        if next == cleaned {
+            break;
+        }
+        cleaned = next;
+    }
+    if !valid_session_title(cleaned) || cleaned.graphemes(true).count() > 32 {
+        return None;
+    }
+    Some(cleaned.to_owned())
+}
+
+fn strip_matching_quotes(text: &str) -> &str {
+    const PAIRS: &[(char, char)] = &[
+        ('"', '"'),
+        ('\'', '\''),
+        ('`', '`'),
+        ('\u{201c}', '\u{201d}'),
+        ('\u{2018}', '\u{2019}'),
+        ('\u{300c}', '\u{300d}'),
+        ('\u{300a}', '\u{300b}'),
+    ];
+    for &(open, close) in PAIRS {
+        if let Some(inner) = text.strip_prefix(open).and_then(|s| s.strip_suffix(close)) {
+            return inner;
+        }
+    }
+    text
 }
 
 /// Shared reduction for service custody and the durable reducer. Whole trailing
@@ -53,6 +110,18 @@ pub enum WorkspaceAutoNameOutcome {
     SkippedSettled,
     DeferredEmpty,
     DeferredUnrepresentable,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SessionAutoNameOutcome {
+    Applied {
+        session_name: String,
+        workspace_inherited: bool,
+    },
+    SkippedStaleMembership,
+    SkippedUserTitle,
+    SkippedAlreadySettled,
+    InvalidName,
 }
 
 impl BackendState {
@@ -133,6 +202,68 @@ impl BackendState {
                 .workspace_naming
                 .insert(id.clone(), naming.clone());
             Ok(WorkspaceAutoNameOutcome::Applied { name, naming })
+        })
+    }
+
+    /// Persist a session's automatic name and, when its owning workspace is
+    /// still an unsettled placeholder, inherit it atomically in the same
+    /// naming shard mutation.
+    pub fn settle_session_auto_name(
+        &mut self,
+        session: &SessionKey,
+        membership_epoch: u64,
+        name: String,
+        provenance: SessionAutoNameProvenance,
+    ) -> Result<SessionAutoNameOutcome, BackendStateError> {
+        self.validate()?;
+        let workspace_id = &session.workspace.workspace;
+        if session.workspace.backend != self.backend_id
+            || membership_epoch == 0
+            || self.session_owner(&session.session) != Some(workspace_id)
+            || self.session_epochs.get(&session.session).copied() != Some(membership_epoch)
+        {
+            return Ok(SessionAutoNameOutcome::SkippedStaleMembership);
+        }
+        if self.session_titles.contains_key(&session.session) {
+            return Ok(SessionAutoNameOutcome::SkippedUserTitle);
+        }
+        if self.session_auto_names.contains_key(&session.session) {
+            return Ok(SessionAutoNameOutcome::SkippedAlreadySettled);
+        }
+        if !valid_session_title(&name) {
+            return Ok(SessionAutoNameOutcome::InvalidName);
+        }
+        let name = name.trim().to_owned();
+        self.mutate(|candidate| {
+            candidate.session_auto_names.insert(
+                session.session.clone(),
+                SessionAutoName {
+                    name: name.clone(),
+                    provenance,
+                },
+            );
+            let current_naming = &candidate.workspace_naming[workspace_id];
+            let workspace_inherited = current_naming.provenance
+                == WorkspaceNameProvenance::Placeholder
+                && !current_naming.auto_name_settled;
+            if workspace_inherited {
+                let naming = WorkspaceNaming {
+                    provenance: WorkspaceNameProvenance::FirstSessionName,
+                    revision: current_naming
+                        .revision
+                        .checked_add(1)
+                        .ok_or(BackendStateError::RevisionExhausted)?,
+                    auto_name_settled: true,
+                };
+                candidate.workspaces.get_mut(workspace_id).unwrap().name = name.clone();
+                candidate
+                    .workspace_naming
+                    .insert(workspace_id.clone(), naming);
+            }
+            Ok(SessionAutoNameOutcome::Applied {
+                session_name: name,
+                workspace_inherited,
+            })
         })
     }
 }
@@ -222,6 +353,39 @@ mod tests {
         assert_eq!(
             workspace_user_text_candidate(&format!("a{}", "\u{301}".repeat(300))),
             WorkspaceUserTextCandidate::Unrepresentable
+        );
+    }
+
+    #[test]
+    fn sanitize_host_agent_title_cleans_fences_quotes_and_enforces_limits() {
+        assert_eq!(
+            sanitize_host_agent_title("  Fix login redirect  "),
+            Some("Fix login redirect".into())
+        );
+        assert_eq!(
+            sanitize_host_agent_title("```text\n\"会话命名改造\"\n额外说明\n```"),
+            Some("会话命名改造".into())
+        );
+        assert_eq!(
+            sanitize_host_agent_title("「‘Refactor parser’」"),
+            Some("Refactor parser".into())
+        );
+        assert_eq!(
+            sanitize_host_agent_title("\n\nTitle Line\nSecond line"),
+            Some("Title Line".into())
+        );
+        assert_eq!(sanitize_host_agent_title("   \n\t  "), None);
+        assert_eq!(sanitize_host_agent_title("```\n```"), None);
+        assert_eq!(sanitize_host_agent_title("\"   \""), None);
+        assert_eq!(sanitize_host_agent_title("Bad\tControl"), None);
+        assert_eq!(sanitize_host_agent_title(&"a".repeat(33)), None);
+        assert_eq!(
+            sanitize_host_agent_title(&"a".repeat(32)),
+            Some("a".repeat(32))
+        );
+        assert_eq!(
+            sanitize_host_agent_title(&format!("a{}", "\u{301}".repeat(260))),
+            None
         );
     }
 }

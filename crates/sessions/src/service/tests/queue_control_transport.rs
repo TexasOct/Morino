@@ -141,6 +141,7 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
             storage_root: Some(h._root.path().to_path_buf()),
             resume: None,
             selection: RecordedSelection::default(),
+            mcp_servers: Vec::new(),
         })
         .unwrap()
         .generation;

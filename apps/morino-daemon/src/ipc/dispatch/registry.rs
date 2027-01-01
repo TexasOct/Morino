@@ -112,7 +112,11 @@ pub(super) fn register_workspace(state: &DaemonState, request: &OperationRequest
             format!("wire schema {} is not served", payload.schema),
         ));
     }
-    match state.register_workspace_with_checkout(&payload.definition, payload.worktree_base) {
+    match state.register_workspace_with_checkout(
+        &payload.definition,
+        payload.worktree_base,
+        payload.placeholder_name,
+    ) {
         Ok(registered) => completed(&registered),
         Err(error) => failed(error),
     }

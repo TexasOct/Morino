@@ -115,6 +115,7 @@ export function SidebarProjectGroup(props: { project: () => ProjectSummary; firs
       type: "CreateWorkspace",
       projectId: project().id,
       title: t("workspace-create-title"),
+      placeholderName: true,
     })
       .then((ok) => {
         if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });

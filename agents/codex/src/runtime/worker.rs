@@ -452,6 +452,41 @@ pub(super) struct Ready {
 }
 pub(super) type StartupReceiver = mpsc::Receiver<Result<Ready, AgentStartError>>;
 
+fn mcp_launch_overrides(
+    mcp_servers: &[morino_agent_protocol::BuiltinMcpServer],
+) -> (Vec<String>, Vec<(String, String)>) {
+    let mut args = Vec::new();
+    let mut env = Vec::new();
+    for (idx, server) in mcp_servers.iter().enumerate() {
+        let valid_name = !server.name.is_empty()
+            && server
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !valid_name {
+            continue;
+        }
+        let env_var = if server.name == "morino" {
+            "MORINO_MCP_TOKEN".to_owned()
+        } else {
+            format!("MORINO_MCP_TOKEN_{idx}")
+        };
+        let url_toml = serde_json::to_string(&server.url).unwrap_or_default();
+        let env_toml = serde_json::to_string(&env_var).unwrap_or_default();
+        args.push("-c".to_owned());
+        args.push(format!("mcp_servers.{}.url={url_toml}", server.name));
+        args.push("-c".to_owned());
+        args.push(format!(
+            "mcp_servers.{}.bearer_token_env_var={env_toml}",
+            server.name
+        ));
+        args.push("-c".to_owned());
+        args.push(format!("mcp_servers.{}.enabled=true", server.name));
+        env.push((env_var, server.bearer_token.clone()));
+    }
+    (args, env)
+}
+
 pub(super) fn spawn(
     config: &CodexConfig,
     request: AgentLaunchRequest,
@@ -460,6 +495,11 @@ pub(super) fn spawn(
     permission_consumer: Option<PermissionConsumer>,
 ) -> Result<(Handle, StartupReceiver), AgentStartError> {
     let catalog_only = config.catalog_only;
+    let (mcp_args, mcp_env) = if catalog_only {
+        (Vec::new(), Vec::new())
+    } else {
+        mcp_launch_overrides(&request.mcp_servers)
+    };
     let resume = request
         .resume
         .as_ref()
@@ -534,12 +574,13 @@ pub(super) fn spawn(
             } else {
                 static SEQ: AtomicU64 = AtomicU64::new(1);
                 let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-                let argv = vec![
+                let mut argv = vec![
                     config.executable.to_string_lossy().into_owned(),
                     "app-server".into(),
                     "--listen".into(),
                     "stdio://".into(),
                 ];
+                argv.extend(mcp_args.iter().cloned());
                 let mut env = Vec::new();
                 if let Some(home) = resume
                     .as_ref()
@@ -548,6 +589,7 @@ pub(super) fn spawn(
                 {
                     env.push(("CODEX_HOME".into(), home.to_string_lossy().into_owned()));
                 }
+                env.extend(mcp_env.iter().cloned());
                 let spec = PipesSpawnSpec {
                     id: format!("codex-{}-{seq}", std::process::id()),
                     label: format!("agent:codex:{}", request.session.0),
@@ -594,11 +636,15 @@ pub(super) fn spawn(
             let mut command = std::process::Command::new(&config.executable);
             command
                 .args(["app-server", "--listen", "stdio://"])
+                .args(&mcp_args)
                 .current_dir(&request.workspace)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .process_group(0);
+            for (key, value) in &mcp_env {
+                command.env(key, value);
+            }
             // Resume the captured native authority, not whichever home this later
             // Desktop process inherited. Initialization still verifies the response.
             if let Some(home) = resume
@@ -2613,5 +2659,37 @@ impl Worker {
         self.queue(json!({"id":id,"method":method,"params":params}))?;
         self.pending.insert(id, pending);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use morino_agent_protocol::BuiltinMcpServer;
+
+    use super::mcp_launch_overrides;
+
+    #[test]
+    fn mcp_launch_overrides_emit_toml_config_and_env() {
+        let (empty_args, empty_env) = mcp_launch_overrides(&[]);
+        assert!(empty_args.is_empty());
+        assert!(empty_env.is_empty());
+
+        let (args, env) = mcp_launch_overrides(&[BuiltinMcpServer {
+            name: "morino".into(),
+            url: "http://127.0.0.1:43210/mcp".into(),
+            bearer_token: "tok-xyz".into(),
+        }]);
+        assert_eq!(
+            args,
+            vec![
+                "-c",
+                r#"mcp_servers.morino.url="http://127.0.0.1:43210/mcp""#,
+                "-c",
+                r#"mcp_servers.morino.bearer_token_env_var="MORINO_MCP_TOKEN""#,
+                "-c",
+                "mcp_servers.morino.enabled=true",
+            ]
+        );
+        assert_eq!(env, vec![("MORINO_MCP_TOKEN".into(), "tok-xyz".into())]);
     }
 }

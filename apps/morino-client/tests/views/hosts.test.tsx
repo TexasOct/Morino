@@ -5,6 +5,8 @@ import {
   agentPresetToWire,
   compactProbeVersion,
   computePreviewDedupKey,
+  eligibleNamingAgents,
+  eligibleNamingPresets,
   formatArgsLine,
   formatArgsText,
   formatLatencyMs,
@@ -15,9 +17,12 @@ import {
   hostPhaseTone,
   hostStatusPill,
   installModeLabel,
+  isAgentReferencedByNaming,
   isLocalDesktopAppDaemon,
+  isPresetReferencedByNaming,
   latencyTone,
   latencyToneTextClass,
+  namingUpdateToWire,
   newAgentPresetDraft,
   newSessionAgentDraft,
   newTerminalAgentDraft,
@@ -28,6 +33,7 @@ import {
   parseHostAgentsEnvelope,
   parseHostAgentsSnapshot,
   parseHostUpdateEnvelope,
+  parseNamingConfig,
   parsePairingEnvelope,
   parsePairingLinkPreview,
   parseTransportsEnvelope,
@@ -390,6 +396,71 @@ test("host agents snapshot parser accepts wire payloads and serializers emit sna
   check(parseArgsLine("   ").length === 0, "inline args empty");
   check(compactProbeVersion("  2.1.358 (Claude Code)  ") === "2.1.358 (Claude Code)", "compact version");
   check(compactProbeVersion("") === null, "compact empty version");
+  check(snap.naming === null, "missing naming stays null for legacy daemons");
+});
+
+test("host naming config parser, serializer, and eligibility helpers enforce Phase 1 rules", () => {
+  check(parseNamingConfig(null) === null, "null naming rejected");
+  check(parseNamingConfig({ enabled: true, source: { kind: "session_agent" } }) === null, "naming without status treated as legacy");
+
+  const withAgent = parseHostAgentsSnapshot({
+    schema: 1,
+    session_agents: [
+      { id: "claude", label: "Claude", kind: "builtin", protocol: "custom", enabled: true, probe: { status: "ready" } },
+      { id: "custom-a", label: "Custom ACP", kind: "custom_acp", protocol: "acp", enabled: true, probe: { status: "ready" } },
+    ],
+    presets: [
+      { id: "ap_builtin", name: "Fast", agent: "claude" },
+      { id: "ap_custom", name: "ACP Preset", agent: "custom-a" },
+    ],
+    terminal_agents: [],
+    naming: {
+      enabled: true,
+      source: { kind: "agent", agent: "claude", model: "sonnet", thinking: "low" },
+      status: { available: false, reason: "agent unavailable" },
+    },
+  });
+  check(withAgent !== null && withAgent.naming !== null, "naming snapshot parsed");
+  check(
+    withAgent.naming.enabled === true &&
+      withAgent.naming.source.kind === "agent" &&
+      withAgent.naming.source.agent === "claude" &&
+      withAgent.naming.source.model === "sonnet" &&
+      withAgent.naming.source.thinking === "low" &&
+      withAgent.naming.status.available === false &&
+      withAgent.naming.status.reason === "agent unavailable",
+    "agent naming fields parsed",
+  );
+  check(isAgentReferencedByNaming(withAgent, "claude"), "agent referenced");
+  check(!isAgentReferencedByNaming(withAgent, "custom-a"), "other agent not referenced");
+  check(!isPresetReferencedByNaming(withAgent, "ap_builtin"), "preset not referenced");
+  check(eligibleNamingAgents(withAgent).map((a) => a.id).join(",") === "claude", "only builtin agents eligible");
+  check(eligibleNamingPresets(withAgent).map((p) => p.id).join(",") === "ap_builtin", "only presets on builtin agents eligible");
+
+  const withPreset = parseNamingConfig({
+    enabled: true,
+    source: { kind: "preset", preset: "ap_builtin" },
+    status: { available: true },
+  });
+  check(withPreset !== null && withPreset.source.kind === "preset" && withPreset.source.preset === "ap_builtin", "preset naming parsed");
+  check(isPresetReferencedByNaming({ ...withAgent, naming: withPreset }, "ap_builtin"), "preset referenced");
+
+  const withSession = parseNamingConfig({
+    enabled: false,
+    source: { kind: "session_agent" },
+    status: { available: false, reason: "naming is disabled" },
+  });
+  check(withSession !== null && !withSession.enabled && withSession.source.kind === "session_agent", "session_agent naming parsed");
+
+  const wireSession = namingUpdateToWire(true, { kind: "session_agent" });
+  check(JSON.stringify(wireSession) === JSON.stringify({ enabled: true, source: { kind: "session_agent" } }), "session_agent wire");
+  const wireAgentTrimmed = namingUpdateToWire(true, { kind: "agent", agent: " claude ", model: " ", thinking: " high " });
+  check(
+    JSON.stringify(wireAgentTrimmed) === JSON.stringify({ enabled: true, source: { kind: "agent", agent: "claude", thinking: "high" } }),
+    "agent wire omits empty model",
+  );
+  const wirePreset = namingUpdateToWire(false, { kind: "preset", preset: " ap_builtin " });
+  check(JSON.stringify(wirePreset) === JSON.stringify({ enabled: false, source: { kind: "preset", preset: "ap_builtin" } }), "preset wire");
 });
 
 test("host manager opens from the host selector menu and closes cleanly", async () => {
@@ -681,4 +752,181 @@ test("desktop remote host rail aligns latency with local host and overlays menu 
 
   await app.hover("id:host-profile-details");
   await app.press("id:host-row-menu-prof-fedora");
+});
+
+test("host agents subpage shows naming card, saves updates, and locks referenced preset", async () => {
+  const emptyPairingState = JSON.stringify({
+    discovering: false,
+    permission_state: "granted",
+    hosts: [],
+    waiting_host: null,
+    completed_host: null,
+    error: null,
+  });
+  const savedPayloads: string[] = [];
+  let presetRemoved = false;
+  let currentAgentsPayload = {
+    schema: 1,
+    session_agents: [
+      {
+        id: "claude",
+        label: "Claude Code",
+        kind: "builtin",
+        protocol: "custom",
+        enabled: true,
+        executable: "/usr/local/bin/claude",
+        args: [],
+        env: [],
+        supports_system_prompt: true,
+        default_bin: "claude",
+        probe: { status: "ready", version: "1.0.0" },
+      },
+      {
+        id: "custom-acp",
+        label: "Custom ACP",
+        kind: "custom_acp",
+        protocol: "acp",
+        enabled: true,
+        executable: "/usr/local/bin/custom-acp",
+        args: [],
+        env: [],
+        supports_system_prompt: false,
+        default_bin: "",
+        probe: { status: "ready" },
+      },
+    ],
+    presets: [
+      {
+        id: "ap_1",
+        name: "Naming Preset",
+        agent: "claude",
+        model: "sonnet",
+        thinking: "low",
+        mode: "",
+        system_prompt: "",
+        when_to_use: "",
+        is_default: false,
+      },
+    ],
+    terminal_agents: [],
+    naming: {
+      enabled: true,
+      source: { kind: "preset", preset: "ap_1" },
+      status: { available: true },
+    },
+  };
+  const app = await open("./fixtures/MobileHostManagerHarness.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoHosts.loadProfiles": () =>
+          JSON.stringify({ ok: true, revision: 1, local_color: "preset:green", profiles: [] }),
+        "MorinoHosts.transportsGet": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.pairingStatus": () =>
+          JSON.stringify({ ok: true, status: { devices: [], pending: null, active: null } }),
+        "MorinoHosts.pairingBegin": () => JSON.stringify({ ok: false, error: "offline" }),
+        "MorinoHosts.pairingCancel": () => true,
+        "MorinoHosts.hostAgentsGet": () =>
+          JSON.stringify({ ok: true, agents: currentAgentsPayload }),
+        "MorinoHosts.hostNamingUpdate": (_hostKey: string, namingJson: string) => {
+          savedPayloads.push(namingJson);
+          const parsed = JSON.parse(namingJson) as { enabled: boolean; source: Record<string, unknown> };
+          currentAgentsPayload = {
+            ...currentAgentsPayload,
+            naming: {
+              enabled: parsed.enabled,
+              source: parsed.source as typeof currentAgentsPayload.naming.source,
+              status: parsed.enabled
+                ? { available: true }
+                : ({ available: false, reason: "naming is disabled" } as unknown as { available: boolean }),
+            },
+          };
+          return JSON.stringify({ ok: true, agents: currentAgentsPayload });
+        },
+        "MorinoHosts.hostAgentPresetRemove": () => {
+          presetRemoved = true;
+          return JSON.stringify({ ok: true, agents: currentAgentsPayload });
+        },
+        "MorinoHosts.hostUpdateStatus": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.defaultDeviceName": "Test Mac",
+        "MorinoHosts.clientPairingReset": true,
+        "MorinoHosts.clientPairingDiscover": emptyPairingState,
+        "MorinoHosts.clientPairingPoll": emptyPairingState,
+      },
+    },
+  });
+  await app.waitFor("id:host-detail-agents");
+  await app.press("id:host-detail-agents");
+  await app.waitFor("id:host-naming-card");
+
+  await app.press("id:host-agents-tab-presets");
+  await app.waitFor("id:host-agent-preset-naming-badge-ap_1");
+  await app.press("id:host-agent-preset-row-ap_1");
+  await app.waitFor("id:host-preset-naming-lock-hint");
+  let deleteRejectedAsDisabled = false;
+  try {
+    await app.press("id:host-agent-delete");
+  } catch (err) {
+    deleteRejectedAsDisabled = String(err).includes("disabled");
+  }
+  check(deleteRejectedAsDisabled && !presetRemoved, "referenced preset delete button must remain disabled");
+
+  await app.press("id:host-subpage-back");
+  await app.waitFor("id:host-agents-tab-session");
+  await app.press("id:host-agents-tab-session");
+  await app.waitFor("id:host-naming-card");
+  await app.press("id:host-naming-enabled");
+  await app.press("id:host-naming-save");
+  await app.waitFor("id:host-naming-save");
+  check(savedPayloads.length === 1, `expected one naming save, got ${savedPayloads.length}`);
+  const sent = JSON.parse(savedPayloads[0]!) as { enabled: boolean; source: { kind: string; preset?: string } };
+  check(!sent.enabled && sent.source.kind === "preset" && sent.source.preset === "ap_1", `unexpected payload: ${savedPayloads[0]}`);
+});
+
+test("host agents subpage hides naming card for legacy daemons without naming status", async () => {
+  const emptyPairingState = JSON.stringify({
+    discovering: false,
+    permission_state: "granted",
+    hosts: [],
+    waiting_host: null,
+    completed_host: null,
+    error: null,
+  });
+  const app = await open("./fixtures/MobileHostManagerHarness.tsx", {
+    width: 1180,
+    height: 780,
+    platform: "macos",
+    modules: {
+      "morino-client/native": {
+        "MorinoHosts.loadProfiles": () =>
+          JSON.stringify({ ok: true, revision: 1, local_color: "preset:green", profiles: [] }),
+        "MorinoHosts.transportsGet": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.pairingStatus": () =>
+          JSON.stringify({ ok: true, status: { devices: [], pending: null, active: null } }),
+        "MorinoHosts.pairingBegin": () => JSON.stringify({ ok: false, error: "offline" }),
+        "MorinoHosts.pairingCancel": () => true,
+        "MorinoHosts.hostAgentsGet": () =>
+          JSON.stringify({
+            ok: true,
+            agents: {
+              schema: 1,
+              session_agents: [],
+              presets: [],
+              terminal_agents: [],
+            },
+          }),
+        "MorinoHosts.hostUpdateStatus": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.defaultDeviceName": "Test Mac",
+        "MorinoHosts.clientPairingReset": true,
+        "MorinoHosts.clientPairingDiscover": emptyPairingState,
+        "MorinoHosts.clientPairingPoll": emptyPairingState,
+      },
+    },
+  });
+  await app.waitFor("id:host-detail-agents");
+  await app.press("id:host-detail-agents");
+  await app.waitFor("id:host-agents-subpage");
+  await app.waitFor("id:host-naming-card", { state: "gone" });
 });

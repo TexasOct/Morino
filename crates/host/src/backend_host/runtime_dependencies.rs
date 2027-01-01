@@ -10,13 +10,15 @@ use std::{
 use morino_agent_protocol::{
     AccountedPoll, AgentCatalog, AgentCatalogError, AgentKey, AgentLaunchRequest, AgentProfile,
     AgentRegistration, AgentRegistry, AgentRuntimeHost, AgentStartError, AgentStartResult,
-    BoundedPoll, ExtensionReply, ModelCatalogReader, NativeSessionRef, PreparedStart, QueueCustody,
-    Receipt, RecordedSelection, RegistryError, SessionIntent, StartPreparation, SubagentObserver,
+    BoundedPoll, BuiltinMcpServer, ExtensionReply, ModelCatalogReader, NativeSessionRef,
+    PreparedStart, QueueCustody, Receipt, RecordedSelection, RegistryError, SessionIntent,
+    StartPreparation, SubagentObserver,
 };
 use morino_agents::AgentDirectory;
 use morino_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use morino_domain::{SessionId, session::permission::PermissionConsumer};
 use morino_logging::{LogContext, Logger};
+use morino_service::{SessionNamingService, SessionTitleObserver};
 use morino_sessions::{WorkerSpawner, service::HistoryPreviewPolicy};
 
 use super::execution::{self, ReservedRuntime};
@@ -25,6 +27,10 @@ use crate::{
     runtime::{AgentCommandError, AgentEnvelope, AgentStatus, AgentStopOutcome, AgentWake},
     workspaces::WorkspaceRegistryAdapter,
 };
+
+/// Supplies host-hosted loopback MCP servers for one session launch.
+pub type SessionMcpProvider =
+    Arc<dyn Fn(&WorkspaceKey, &SessionId) -> Vec<BuiltinMcpServer> + Send + Sync>;
 
 /// Lazy runtime construction policy retained across Host lifetimes.
 #[derive(Clone)]
@@ -39,7 +45,11 @@ pub struct RuntimeDependencies {
     opening_executor: Option<WorkerSpawner>,
     discovery_executor: Option<WorkerSpawner>,
     history_preview_policy: HistoryPreviewPolicy,
+    naming_service: Option<Arc<dyn SessionNamingService>>,
+    session_title_observer: Option<SessionTitleObserver>,
     notification_sink: Option<Arc<dyn morino_api::notifications::NotificationSink>>,
+    scoped_workspace: Option<WorkspaceKey>,
+    session_mcp_provider: Option<SessionMcpProvider>,
 }
 
 impl RuntimeDependencies {
@@ -76,6 +86,7 @@ impl RuntimeDependencies {
         workspace: WorkspaceKey,
         storage_override: Option<PathBuf>,
     ) -> Self {
+        self.scoped_workspace = Some(workspace.clone());
         if let Some(directory) = &self.agents {
             let directory = directory
                 .scoped(registry, workspace)
@@ -120,8 +131,45 @@ impl RuntimeDependencies {
             opening_executor: None,
             discovery_executor: None,
             history_preview_policy: Default::default(),
+            naming_service: None,
+            session_title_observer: None,
             notification_sink: None,
+            scoped_workspace: None,
+            session_mcp_provider: None,
         }
+    }
+
+    pub fn with_session_mcp_provider(mut self, provider: SessionMcpProvider) -> Self {
+        self.session_mcp_provider = Some(provider);
+        self
+    }
+
+    fn attach_mcp(&self, mut request: AgentLaunchRequest) -> AgentLaunchRequest {
+        if request.mcp_servers.is_empty()
+            && let (Some(workspace), Some(provider)) =
+                (&self.scoped_workspace, &self.session_mcp_provider)
+        {
+            request.mcp_servers = provider(workspace, &request.session);
+        }
+        request
+    }
+
+    pub fn with_naming_service(mut self, service: Arc<dyn SessionNamingService>) -> Self {
+        self.naming_service = Some(service);
+        self
+    }
+
+    pub(super) fn naming_service(&self) -> Option<Arc<dyn SessionNamingService>> {
+        self.naming_service.clone()
+    }
+
+    pub fn with_session_title_observer(mut self, observer: SessionTitleObserver) -> Self {
+        self.session_title_observer = Some(observer);
+        self
+    }
+
+    pub(super) fn session_title_observer(&self) -> Option<SessionTitleObserver> {
+        self.session_title_observer.clone()
     }
 
     pub fn with_notification_sink(
@@ -230,14 +278,15 @@ impl RuntimeDependencies {
                     }
                     let mut runtime = self.make_runtime();
                     let generation = runtime
-                        .start(AgentLaunchRequest {
+                        .start(self.attach_mcp(AgentLaunchRequest {
                             fresh_membership_epoch: None,
                             session: owner.session().clone(),
                             workspace: project.to_path_buf(),
                             storage_root: Some(root.to_path_buf()),
                             resume: file.map(NativeSessionRef::file),
                             selection: selection.clone(),
-                        })
+                            mcp_servers: Vec::new(),
+                        }))
                         .map_err(|error| {
                             BackendError::new(ErrorCode::WorkerFailed, error.to_string())
                         })?;
@@ -277,21 +326,26 @@ impl RuntimeDependencies {
                     ));
                 }
                 runtime
-                    .start(AgentLaunchRequest {
+                    .start(self.attach_mcp(AgentLaunchRequest {
                         fresh_membership_epoch: None,
                         session: owner.session().clone(),
                         workspace: project.to_path_buf(),
                         storage_root: Some(root.to_path_buf()),
                         resume: file.map(|file| NativeSessionRef::file(file.to_path_buf())),
                         selection: selection.clone(),
-                    })
+                        mcp_servers: Vec::new(),
+                    }))
                     .map(|started| started.generation)
                     .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.to_string()))
             })
     }
 
     pub(super) fn runtime(&self) -> BoxedAgentRuntimeHost {
-        BoxedAgentRuntimeHost(self.make_runtime())
+        BoxedAgentRuntimeHost::new(
+            self.make_runtime(),
+            self.scoped_workspace.clone(),
+            self.session_mcp_provider.clone(),
+        )
     }
 
     pub(super) fn with_reservations(
@@ -304,11 +358,15 @@ impl RuntimeDependencies {
 
     pub(super) fn scoped_runtime(&self, service: ServiceId) -> BoxedAgentRuntimeHost {
         match &self.reservations {
-            Some(reservations) => BoxedAgentRuntimeHost(Box::new(ReservedRuntime::new(
-                self.make_runtime(),
-                reservations.clone(),
-                service,
-            ))),
+            Some(reservations) => BoxedAgentRuntimeHost::new(
+                Box::new(ReservedRuntime::new(
+                    self.make_runtime(),
+                    reservations.clone(),
+                    service,
+                )),
+                self.scoped_workspace.clone(),
+                self.session_mcp_provider.clone(),
+            ),
             None => self.runtime(),
         }
     }
@@ -323,47 +381,75 @@ impl RuntimeDependencies {
     }
 }
 
-pub(super) struct BoxedAgentRuntimeHost(Box<dyn AgentRuntimeHost>);
+pub(super) struct BoxedAgentRuntimeHost {
+    inner: Box<dyn AgentRuntimeHost>,
+    workspace: Option<WorkspaceKey>,
+    mcp_provider: Option<SessionMcpProvider>,
+}
+
+impl BoxedAgentRuntimeHost {
+    fn new(
+        inner: Box<dyn AgentRuntimeHost>,
+        workspace: Option<WorkspaceKey>,
+        mcp_provider: Option<SessionMcpProvider>,
+    ) -> Self {
+        Self {
+            inner,
+            workspace,
+            mcp_provider,
+        }
+    }
+
+    fn attach_mcp(&self, mut request: AgentLaunchRequest) -> AgentLaunchRequest {
+        if request.mcp_servers.is_empty()
+            && let (Some(workspace), Some(provider)) = (&self.workspace, &self.mcp_provider)
+        {
+            request.mcp_servers = provider(workspace, &request.session);
+        }
+        request
+    }
+}
 
 impl AgentRuntimeHost for BoxedAgentRuntimeHost {
     fn has_pending_cleanup(&self) -> bool {
-        self.0.has_pending_cleanup()
+        self.inner.has_pending_cleanup()
     }
     fn has_pending_exit(&self, session_id: &SessionId, generation: u64) -> bool {
-        self.0.has_pending_exit(session_id, generation)
+        self.inner.has_pending_exit(session_id, generation)
     }
     fn set_permission_consumer(&mut self, consumer: PermissionConsumer) {
-        self.0.set_permission_consumer(consumer);
+        self.inner.set_permission_consumer(consumer);
     }
     fn set_logger(&mut self, logger: Option<Logger>) {
-        self.0.set_logger(logger);
+        self.inner.set_logger(logger);
     }
     fn bind_session_identity(&mut self, id: &SessionId, context: LogContext) {
-        self.0.bind_session_identity(id, context);
+        self.inner.bind_session_identity(id, context);
     }
     fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
-        self.0.subagents()
+        self.inner.subagents()
     }
     fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
-        self.0.queue_custody()
+        self.inner.queue_custody()
     }
     fn bounded_poll(&mut self) -> Option<&mut dyn BoundedPoll> {
-        self.0.bounded_poll()
+        self.inner.bounded_poll()
     }
     fn accounted_poll(&mut self) -> Option<&mut dyn AccountedPoll> {
-        self.0.accounted_poll()
+        self.inner.accounted_poll()
     }
 
     fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
-        self.0.set_event_ready_wake(wake);
+        self.inner.set_event_ready_wake(wake);
     }
 
     fn status(&self, session_id: &SessionId) -> AgentStatus {
-        self.0.status(session_id)
+        self.inner.status(session_id)
     }
 
     fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
-        self.0.start(request)
+        let request = self.attach_mcp(request);
+        self.inner.start(request)
     }
 
     fn prepare_start(
@@ -371,7 +457,8 @@ impl AgentRuntimeHost for BoxedAgentRuntimeHost {
         request: &AgentLaunchRequest,
         preparation: StartPreparation,
     ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
-        self.0.prepare_start(request, preparation)
+        let request = self.attach_mcp(request.clone());
+        self.inner.prepare_start(&request, preparation)
     }
 
     fn install_start(
@@ -379,7 +466,8 @@ impl AgentRuntimeHost for BoxedAgentRuntimeHost {
         request: AgentLaunchRequest,
         prepared: PreparedStart,
     ) -> Result<AgentStartResult, AgentStartError> {
-        self.0.install_start(request, prepared)
+        let request = self.attach_mcp(request);
+        self.inner.install_start(request, prepared)
     }
 
     fn send(
@@ -387,7 +475,7 @@ impl AgentRuntimeHost for BoxedAgentRuntimeHost {
         session_id: &SessionId,
         command: SessionIntent,
     ) -> Result<Receipt, AgentCommandError> {
-        self.0.send(session_id, command)
+        self.inner.send(session_id, command)
     }
 
     fn extension_response_typed(
@@ -395,11 +483,11 @@ impl AgentRuntimeHost for BoxedAgentRuntimeHost {
         session_id: &SessionId,
         response: ExtensionReply,
     ) -> Result<(), AgentCommandError> {
-        self.0.extension_response_typed(session_id, response)
+        self.inner.extension_response_typed(session_id, response)
     }
 
     fn stop(&mut self, session_id: &SessionId, timeout: Duration) -> AgentStopOutcome {
-        self.0.stop(session_id, timeout)
+        self.inner.stop(session_id, timeout)
     }
 
     fn take_history_response(
@@ -408,11 +496,12 @@ impl AgentRuntimeHost for BoxedAgentRuntimeHost {
         generation: u64,
         request: &str,
     ) -> Option<AgentEnvelope> {
-        self.0.take_history_response(session, generation, request)
+        self.inner
+            .take_history_response(session, generation, request)
     }
 
     fn poll(&mut self) -> Vec<AgentEnvelope> {
-        self.0.poll()
+        self.inner.poll()
     }
 }
 
@@ -1483,6 +1572,7 @@ for _ in sys.stdin: pass
                 storage_root: Some(workspace.to_path_buf()),
                 resume: None,
                 selection: RecordedSelection::default(),
+                mcp_servers: Vec::new(),
             }
         }
 
@@ -2193,6 +2283,7 @@ for _ in sys.stdin: pass
                     storage_root: Some(directory.path().to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation;
@@ -2279,6 +2370,7 @@ for _ in sys.stdin: pass
                     storage_root: Some(directory.path().to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation;
@@ -2425,6 +2517,7 @@ for _ in sys.stdin: pass
                     storage_root: Some(directory.path().to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation;
@@ -2777,5 +2870,156 @@ for _ in sys.stdin: pass
                 "active children never become parent intents"
             );
         }
+    }
+
+    #[test]
+    fn session_mcp_provider_injects_servers_across_start_prepare_and_install() {
+        #[derive(Default)]
+        struct RecordedMcp {
+            starts: Vec<Vec<BuiltinMcpServer>>,
+            prepares: Vec<Vec<BuiltinMcpServer>>,
+            installs: Vec<Vec<BuiltinMcpServer>>,
+        }
+        struct McpHost(Arc<Mutex<RecordedMcp>>);
+        impl AgentRuntimeHost for McpHost {
+            fn status(&self, _: &SessionId) -> AgentStatus {
+                AgentStatus::NotRunning
+            }
+            fn start(
+                &mut self,
+                request: AgentLaunchRequest,
+            ) -> Result<AgentStartResult, AgentStartError> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .starts
+                    .push(request.mcp_servers.clone());
+                Ok(AgentStartResult::new(
+                    1,
+                    crate::test_support::native_identity(&request),
+                ))
+            }
+            fn prepare_start(
+                &self,
+                request: &AgentLaunchRequest,
+                _: StartPreparation,
+            ) -> Option<Result<Box<dyn Any + Send>, AgentStartError>> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .prepares
+                    .push(request.mcp_servers.clone());
+                Some(Ok(Box::new(())))
+            }
+            fn install_start(
+                &mut self,
+                request: AgentLaunchRequest,
+                _: PreparedStart,
+            ) -> Result<AgentStartResult, AgentStartError> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .installs
+                    .push(request.mcp_servers.clone());
+                Ok(AgentStartResult::new(
+                    2,
+                    crate::test_support::native_identity(&request),
+                ))
+            }
+            fn send(
+                &mut self,
+                _: &SessionId,
+                _: SessionIntent,
+            ) -> Result<Receipt, AgentCommandError> {
+                unreachable!()
+            }
+            fn extension_response_typed(
+                &mut self,
+                _: &SessionId,
+                _: ExtensionReply,
+            ) -> Result<(), AgentCommandError> {
+                unreachable!()
+            }
+            fn stop(&mut self, session: &SessionId, _: Duration) -> AgentStopOutcome {
+                AgentStopOutcome::NotRunning {
+                    session_id: session.clone(),
+                }
+            }
+            fn poll(&mut self) -> Vec<AgentEnvelope> {
+                Vec::new()
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("mcp-test").unwrap(),
+            workspace: morino_domain::workspace::WorkspaceId::parse("ws-1").unwrap(),
+        };
+        let session = SessionId::new("sess-1");
+        let expected_server = BuiltinMcpServer {
+            name: "morino".into(),
+            url: "http://127.0.0.1:43210/mcp".into(),
+            bearer_token: "tok-123".into(),
+        };
+        let service = morino_service::try_allocate_service_id(workspace.backend.clone()).unwrap();
+
+        // Without a provider, mcp_servers stays empty.
+        let unconfigured_trace = Arc::new(Mutex::new(RecordedMcp::default()));
+        let unconfigured_captured = Arc::clone(&unconfigured_trace);
+        let unconfigured = RuntimeDependencies::new(
+            move || Box::new(McpHost(Arc::clone(&unconfigured_captured))),
+            Arc::new(|_| Err("unused".into())),
+        );
+        let mut unconfigured_host = unconfigured.scoped_runtime(service.clone());
+        let base_request = AgentLaunchRequest::new(session.clone(), directory.path());
+        unconfigured_host.start(base_request.clone()).unwrap();
+        let prepared = unconfigured_host
+            .prepare_start(&base_request, StartPreparation::default())
+            .unwrap()
+            .unwrap();
+        unconfigured_host
+            .install_start(
+                base_request.clone(),
+                PreparedStart::new(AgentKey::new("mcp"), session.clone(), prepared),
+            )
+            .unwrap();
+        {
+            let recorded = unconfigured_trace.lock().unwrap();
+            assert_eq!(recorded.starts, vec![Vec::<BuiltinMcpServer>::new()]);
+            assert_eq!(recorded.prepares, vec![Vec::<BuiltinMcpServer>::new()]);
+            assert_eq!(recorded.installs, vec![Vec::<BuiltinMcpServer>::new()]);
+        }
+
+        // With a provider after scope_agents, start/prepare_start/install_start receive it.
+        let trace = Arc::new(Mutex::new(RecordedMcp::default()));
+        let captured = Arc::clone(&trace);
+        let expected_ws = workspace.clone();
+        let expected_sess = session.clone();
+        let server_clone = expected_server.clone();
+        let mut deps = RuntimeDependencies::new(
+            move || Box::new(McpHost(Arc::clone(&captured))),
+            Arc::new(|_| Err("unused".into())),
+        )
+        .with_session_mcp_provider(Arc::new(move |ws, sess| {
+            assert_eq!(ws, &expected_ws);
+            assert_eq!(sess, &expected_sess);
+            vec![server_clone.clone()]
+        }));
+        deps.scoped_workspace = Some(workspace);
+        let mut host = deps.scoped_runtime(service);
+        host.start(base_request.clone()).unwrap();
+        let prepared = host
+            .prepare_start(&base_request, StartPreparation::default())
+            .unwrap()
+            .unwrap();
+        host.install_start(
+            base_request,
+            PreparedStart::new(AgentKey::new("mcp"), session, prepared),
+        )
+        .unwrap();
+        let recorded = trace.lock().unwrap();
+        assert_eq!(recorded.starts, vec![vec![expected_server.clone()]]);
+        assert_eq!(recorded.prepares, vec![vec![expected_server.clone()]]);
+        assert_eq!(recorded.installs, vec![vec![expected_server]]);
     }
 }

@@ -69,6 +69,9 @@ mod worker;
 pub use handle::{LocalBackend, allocate_service_id, try_allocate_service_id};
 pub use provisioning::{ReservedPromptAcceptance, ReservedPromptAccepted};
 pub use session::settings::project_settings_controls;
+pub use session::{
+    SessionNamingReply, SessionNamingRequest, SessionNamingService, SessionTitleObserver,
+};
 pub use snapshot::session_snapshot;
 pub use worker::LocalBackendWorker;
 

@@ -20,4 +20,5 @@ pub mod subagents;
 pub mod tool;
 pub mod usage;
 
+pub use catalog::{SessionAutoName, SessionAutoNameProvenance};
 pub use prompt::{DraftMode, PromptFile, PromptImage};

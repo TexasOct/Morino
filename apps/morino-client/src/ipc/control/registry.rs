@@ -417,8 +417,9 @@ impl RegistryTransport for ClientControl {
         service: &ServiceId,
         definition: &WorkspaceDefinition,
         worktree_base: Option<String>,
+        placeholder_name: bool,
     ) -> Result<WorkspaceKey, String> {
-        self.register_workspace_at(service, definition, worktree_base)
+        self.register_workspace_at(service, definition, worktree_base, placeholder_name)
             .map_err(|error| error.to_string())
     }
 

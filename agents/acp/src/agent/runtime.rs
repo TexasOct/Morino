@@ -1358,6 +1358,9 @@ impl SessionHost {
         );
         let mut options = SessionOptions::new(workspace.clone())
             .with_permission_consumer(self.permission_consumer.clone());
+        if !request.mcp_servers.is_empty() {
+            options = options.with_mcp_servers(request.mcp_servers.clone());
+        }
         options.history_scope = Some(self.catalog.history_scope());
         if let Some(host) = &self.process_host {
             options = options.with_process_host(

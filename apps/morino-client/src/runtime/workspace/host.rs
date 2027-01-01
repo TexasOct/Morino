@@ -140,7 +140,10 @@ impl Worker {
         version: RegistryVersion,
         workers: &mut WorkspaceWorkers,
     ) -> Result<(), String> {
-        let control = self.daemons.control_for_service(&self.backend, service)?;
+        let control = self
+            .daemons
+            .control_for_service(&self.backend, service)?
+            .clone();
         let registry = control.registry_snapshot_at(service).map_err(detail)?;
         let lane = control.registry_client_at(service).map_err(detail)?;
         let removal = ProjectRemoval::prepare(
@@ -152,8 +155,6 @@ impl Worker {
         )?;
         let mut guards = Vec::new();
         for key in removal.keys() {
-            // Borrow the turn's fields directly: `control` keeps a shared
-            // borrow of `self.daemons` for this scope.
             let scope_healthy = self.scope_healthy();
             let mut turn = WorkerTurn {
                 stop: &self.stop,
@@ -165,6 +166,7 @@ impl Worker {
             };
             guards.extend(workers.prepare_archive(key, &mut turn)?);
         }
+        let _ = self.release_prewarm_for_workspaces(removal.keys(), workers);
         if let Some(store) = self.presentation.get() {
             archive::flush_before_project_removal(store)?;
         }
@@ -209,16 +211,51 @@ impl Worker {
         archive::ArchiveLane::archives(lane.requests().as_ref())
     }
 
+    fn refresh_archive_version(
+        &self,
+        service: &ServiceId,
+        key: &WorkspaceKey,
+        expected_generation: &str,
+        archived: bool,
+    ) -> Result<RegistryVersion, String> {
+        if archived {
+            let control = self.daemons.control_for_service(&self.backend, service)?;
+            let registry = control.registry_snapshot_at(service).map_err(detail)?;
+            let version = registry
+                .version
+                .ok_or_else(|| "The workspace registry version is unavailable".to_owned())?;
+            if version.generation != expected_generation {
+                return Err("The workspace registry changed; refresh and try again".to_owned());
+            }
+            if !registry
+                .workspaces
+                .iter()
+                .any(|row| row.id == key.workspace)
+            {
+                return Err("The workspace archive state has already changed".to_owned());
+            }
+            Ok(version)
+        } else {
+            let (version, rows) = self.read_workspace_archives(service)?;
+            if version.generation != expected_generation {
+                return Err("The workspace registry changed; refresh and try again".to_owned());
+            }
+            if !rows.iter().any(|row| row.id == key.workspace) {
+                return Err("The workspace archive state has already changed".to_owned());
+            }
+            Ok(version)
+        }
+    }
+
     fn change_workspace_archive(
         &mut self,
         service: &ServiceId,
         key: &WorkspaceKey,
         version: RegistryVersion,
         archived: bool,
+        allow_stale_refresh: bool,
         workers: &mut WorkspaceWorkers,
     ) -> Result<(), String> {
-        let control = self.daemons.control_for_service(&self.backend, service)?;
-        let lane = control.registry_client_at(service).map_err(detail)?;
         let archive_guards = if archived {
             let scope_healthy = self.scope_healthy();
             let mut turn = WorkerTurn {
@@ -233,14 +270,54 @@ impl Worker {
         } else {
             Vec::new()
         };
-        archive::change_archive(
-            &self.workspace_lanes,
-            lane.requests().as_ref(),
-            service,
-            key,
-            version,
-            archived,
-        )?;
+        let released_in_flight_prewarm = if archived {
+            self.release_prewarm_for_workspaces(std::slice::from_ref(key), workers)
+        } else {
+            false
+        };
+        let mut current_version = version;
+        if allow_stale_refresh {
+            current_version =
+                self.refresh_archive_version(service, key, &current_version.generation, archived)?;
+        }
+        let control = self.daemons.control_for_service(&self.backend, service)?;
+        let lane = control.registry_client_at(service).map_err(detail)?;
+        let mut stale_retries_left: u8 = if allow_stale_refresh { 2 } else { 0 };
+        let mut prewarm_busy_retries_left: u8 = if released_in_flight_prewarm { 6 } else { 0 };
+        loop {
+            match archive::change_archive_on_requests(
+                &self.workspace_lanes,
+                lane.requests().as_ref(),
+                service,
+                key,
+                current_version.clone(),
+                archived,
+            ) {
+                Ok(()) => break,
+                Err(archive::ChangeArchiveError::StaleRevision(msg)) => {
+                    if stale_retries_left > 0 && !self.stop.load(Ordering::Acquire) {
+                        stale_retries_left -= 1;
+                        current_version = self.refresh_archive_version(
+                            service,
+                            key,
+                            &current_version.generation,
+                            archived,
+                        )?;
+                        continue;
+                    }
+                    return Err(msg);
+                }
+                Err(archive::ChangeArchiveError::Busy(msg)) => {
+                    if prewarm_busy_retries_left > 0 && !self.stop.load(Ordering::Acquire) {
+                        prewarm_busy_retries_left -= 1;
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
+                    return Err(msg);
+                }
+                Err(archive::ChangeArchiveError::Other(msg)) => return Err(msg),
+            }
+        }
         for guard in archive_guards {
             guard();
         }
@@ -291,6 +368,7 @@ impl Worker {
                     | HostAgentsRequest::SessionAgentProbe { reply, .. }
                     | HostAgentsRequest::AgentPresetUpsert { reply, .. }
                     | HostAgentsRequest::AgentPresetRemove { reply, .. }
+                    | HostAgentsRequest::NamingUpdate { reply, .. }
                     | HostAgentsRequest::TerminalAgentUpsert { reply, .. }
                     | HostAgentsRequest::TerminalAgentRemove { reply, .. }
                     | HostAgentsRequest::TerminalAgentReorder { reply, .. }
@@ -338,6 +416,13 @@ impl Worker {
                 let _ = reply.try_send(
                     control
                         .host_agent_preset_remove(&service, id)
+                        .map_err(detail),
+                );
+            }
+            HostAgentsRequest::NamingUpdate { request, reply } => {
+                let _ = reply.try_send(
+                    control
+                        .host_naming_update(&service, request)
                         .map_err(detail),
                 );
             }
@@ -441,6 +526,8 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                     request,
                     service,
                     change: None,
+                    allow_stale_refresh: false,
+                    reply: None,
                 },
                 workers,
             );
@@ -736,25 +823,41 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             request,
             service,
             change,
+            allow_stale_refresh,
+            reply,
         } = action;
-        if !self.current_registry(request, &service) {
+        let service_live = self.current_registry(request, &service)
+            || (!self.stop.load(Ordering::Acquire) && self.daemons.has_connected_service(&service));
+        if !service_live {
+            if let Some(reply) = reply {
+                let _ = reply.try_send(Err("Host connection changed; try again".to_owned()));
+            }
             return;
         }
         self.model.archive.scope = Some((request, service.clone()));
         self.model.archive.error = None;
+        let mut change_result: Result<(), String> = Ok(());
         if let Some((key, version, archived)) = change
-            && let Err(error) =
-                self.change_workspace_archive(&service, &key, version, archived, workers)
+            && let Err(error) = self.change_workspace_archive(
+                &service,
+                &key,
+                version,
+                archived,
+                allow_stale_refresh,
+                workers,
+            )
         {
             self.model.error = Some(error.clone());
-            self.model.archive.error = Some(error);
+            self.model.archive.error = Some(error.clone());
+            change_result = Err(error);
         }
         let registry = match self.daemons.control_for_service(&self.backend, &service) {
             Ok(control) => {
                 let mut result = control.registry_snapshot_at(&service);
                 for _ in 0..4 {
                     if !matches!(&result, Err(crate::ipc::RemoteError::Operation(error)) if error.code == ErrorCode::Busy)
-                        || !self.current_registry(request, &service)
+                        || !(self.current_registry(request, &service)
+                            || self.daemons.has_connected_service(&service))
                         || self.stop.load(Ordering::Acquire)
                     {
                         break;
@@ -766,7 +869,14 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             }
             Err(error) => Err(error.into()),
         };
-        if !self.current_registry(request, &service) || self.stop.load(Ordering::Acquire) {
+        if !(self.current_registry(request, &service)
+            || self.daemons.has_connected_service(&service))
+            || self.stop.load(Ordering::Acquire)
+        {
+            if let Some(reply) = reply {
+                self.publish();
+                let _ = reply.try_send(change_result);
+            }
             return;
         }
         match registry {
@@ -841,6 +951,10 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                 });
             }
         }
+        if let Some(reply) = reply {
+            self.publish();
+            let _ = reply.try_send(change_result);
+        }
     }
 
     fn create_workspace(
@@ -861,6 +975,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
             project: action.project.clone(),
             title: &action.title,
             worktree_base: action.worktree_base.clone(),
+            placeholder_name: action.placeholder_name,
         }
         .execute(
             admitted,

@@ -49,6 +49,22 @@ impl RuntimeState {
     }
 }
 
+/// Origin of a durable automatic session name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionAutoNameProvenance {
+    HostAgent,
+    FirstUserText,
+}
+
+/// Persisted automatic session name, separate from user-owned title overrides.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionAutoName {
+    pub name: String,
+    pub provenance: SessionAutoNameProvenance,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionSummary {
     pub id: SessionId,

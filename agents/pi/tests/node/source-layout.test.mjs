@@ -32,11 +32,13 @@ test('embedded bridge has one mjs entry and explicit sibling imports', async () 
   const entry = new URL('../../assets/app-bridge.mjs', import.meta.url);
   const source = readFileSync(entry, 'utf8');
   assert.match(source, /import liveness from ['"]\.\/liveness\.mjs['"]/);
+  assert.match(source, /import morinoTools from ['"]\.\/morino-tools\.mjs['"]/);
   assert.match(source, /import subagents from ['"]\.\/subagents_bridge\.mjs['"]/);
   const { default: extension } = await import(entry);
   assert.equal(typeof extension, 'function');
   const inventory = readFileSync(join(crate, 'src/assets.rs'), 'utf8');
   assert.match(inventory, /BRIDGE_ENTRY: &str = "app-bridge\.mjs"/);
+  assert.match(inventory, /morino-tools\.mjs/);
   assert.doesNotMatch(inventory, /\.ts\b|scripts\//);
   assert.match(inventory, /observer-parent\.mjs/);
   assert.match(inventory, /observer-child\.mjs/);

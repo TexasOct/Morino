@@ -45,6 +45,19 @@ pub(crate) enum Command {
     ApprovePendingPermissions,
 }
 
+fn v1_http_mcp_servers(servers: &[morino_agent_protocol::BuiltinMcpServer]) -> Vec<McpServer> {
+    servers
+        .iter()
+        .map(|server| {
+            McpServer::Http(
+                McpServerHttp::new(server.name.clone(), server.url.clone()).headers(vec![
+                    HttpHeader::new("Authorization", format!("Bearer {}", server.bearer_token)),
+                ]),
+            )
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 pub(crate) struct Shared {
     pub events: async_channel::Sender<Queued>,
@@ -829,6 +842,11 @@ pub(crate) async fn run(
             .await?;
             // Register before publication: block_task continuations are not a
             // receive-order barrier against notifications following the reply.
+            let mcp_servers = if initialized.agent_capabilities.mcp_capabilities.http {
+                v1_http_mcp_servers(&options.mcp_servers)
+            } else {
+                Vec::new()
+            };
             let (response, history, resumed_without_replay) =
                 if let Some(session) = options.resume {
                     let load_supported = initialized.agent_capabilities.load_session;
@@ -852,10 +870,14 @@ pub(crate) async fn run(
                         let load_session_id = session.clone();
                         let load_replay = replay_complete.clone();
                         let load_kind = startup_kind_load.clone();
-                        cx.prepare_request(LoadSessionRequest::new(
+                        let mut load_request = LoadSessionRequest::new(
                             session.clone(),
                             options.workspace.clone(),
-                        ))
+                        );
+                        if !mcp_servers.is_empty() {
+                            load_request = load_request.mcp_servers(mcp_servers.clone());
+                        }
+                        cx.prepare_request(load_request)
                         .on_receiving_result(move |result| async move {
                             let result = result.and_then(|loaded| {
                                 let response = NewSessionResponse::new(load_session_id)
@@ -915,10 +937,14 @@ pub(crate) async fn run(
                         let resume_kind = startup_kind_resume.clone();
                         let resume_replay = replay_complete.clone();
                         *resume_replay.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                        cx.prepare_request(ResumeSessionRequest::new(
+                        let mut resume_request = ResumeSessionRequest::new(
                             session.clone(),
                             options.workspace.clone(),
-                        ))
+                        );
+                        if !mcp_servers.is_empty() {
+                            resume_request = resume_request.mcp_servers(mcp_servers.clone());
+                        }
+                        cx.prepare_request(resume_request)
                         .on_receiving_result(move |result| async move {
                             let result = result.and_then(|resumed| {
                                 let response = NewSessionResponse::new(resume_session_id)
@@ -961,7 +987,11 @@ pub(crate) async fn run(
                     let (session_tx, session_rx) = async_channel::bounded(1);
                     let started = shared.clone();
                     let new_kind = startup_kind_new.clone();
-                    cx.prepare_request(NewSessionRequest::new(options.workspace))
+                    let mut new_request = NewSessionRequest::new(options.workspace);
+                    if !mcp_servers.is_empty() {
+                        new_request = new_request.mcp_servers(mcp_servers.clone());
+                    }
+                    cx.prepare_request(new_request)
                         .on_receiving_result(move |result| async move {
                             let result = result.and_then(|response| {
                                 *expected.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1412,5 +1442,32 @@ mod tests {
             "an already published turn cancels without waiting for a response"
         );
         assert!(!state.request(0, 0));
+    }
+
+    #[test]
+    fn v1_http_mcp_servers_and_session_options_debug_redaction() {
+        use super::{McpServer, SessionOptions, v1_http_mcp_servers};
+        let server = morino_agent_protocol::BuiltinMcpServer {
+            name: "morino".into(),
+            url: "http://127.0.0.1:43210/mcp".into(),
+            bearer_token: "super-secret-token".into(),
+        };
+        let encoded = v1_http_mcp_servers(&[server.clone()]);
+        assert_eq!(encoded.len(), 1);
+        match &encoded[0] {
+            McpServer::Http(http) => {
+                assert_eq!(http.name, "morino");
+                assert_eq!(http.url, "http://127.0.0.1:43210/mcp");
+                assert_eq!(http.headers.len(), 1);
+                assert_eq!(http.headers[0].name, "Authorization");
+                assert_eq!(http.headers[0].value, "Bearer super-secret-token");
+            }
+            other => panic!("expected Http MCP server, got {other:?}"),
+        }
+
+        let options = SessionOptions::new("/tmp").with_mcp_servers(vec![server]);
+        let debug = format!("{options:?}");
+        assert!(debug.contains("mcp_servers: 1"));
+        assert!(!debug.contains("super-secret-token"));
     }
 }

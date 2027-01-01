@@ -43,7 +43,7 @@ async function runFixture(runner, options, deadline, timedOut) {
     });
   });
 }
-const assetNames = ["app-bridge.mjs", "liveness.mjs", "subagents_bridge.mjs", "subagents-registration.mjs", "observer-parent.mjs", "observer-child.mjs"];
+const assetNames = ["app-bridge.mjs", "liveness.mjs", "morino-tools.mjs", "subagents_bridge.mjs", "subagents-registration.mjs", "observer-parent.mjs", "observer-child.mjs"];
 
 for (const scenario of ["foreground", "detached", "nested"]) {
   test(`public observer accepts real stock ${scenario} sessions without inferred execution authority`, { skip: reason, timeout: 45000 }, async () => {

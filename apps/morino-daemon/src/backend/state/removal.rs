@@ -179,7 +179,7 @@ impl DaemonState {
                 return Err(expired());
             }
             self.drain_workspace_for_archive(
-                origin,
+                Some(origin),
                 &WorkspaceKey {
                     backend: self.service.backend.clone(),
                     workspace: id.clone(),

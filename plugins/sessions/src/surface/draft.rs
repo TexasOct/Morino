@@ -134,8 +134,8 @@ impl Drafts {
         &self,
         key: &WorkspaceKey,
         text: String,
-        mut initial: SessionInitialState,
-    ) -> Result<Option<(String, FirstSession)>, String> {
+        initial: SessionInitialState,
+    ) -> Result<Option<FirstSession>, String> {
         let attachments = self
             .documents
             .borrow()
@@ -151,18 +151,13 @@ impl Drafts {
         if payload.is_empty() {
             return Ok(None);
         }
-        let title = draft::initial_title(&payload.text);
-        initial.name = Some(title.clone());
         let (text, images) = payload.into_first_prompt().map_err(|e| e.to_string())?;
-        Ok(Some((
-            title,
-            FirstSession {
-                initial,
-                text,
-                images,
-                receipt: FirstPromptReceipt::default(),
-            },
-        )))
+        Ok(Some(FirstSession {
+            initial,
+            text,
+            images,
+            receipt: FirstPromptReceipt::default(),
+        }))
     }
 
     fn submit(
@@ -184,7 +179,7 @@ impl Drafts {
         {
             return Ok(());
         }
-        let Some((_, first)) = self.prepare_first_session(key, text, initial)? else {
+        let Some(first) = self.prepare_first_session(key, text, initial)? else {
             return Ok(());
         };
         self.submit_first(scope, leaf, mailbox, first)

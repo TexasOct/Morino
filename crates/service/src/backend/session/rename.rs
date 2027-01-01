@@ -160,14 +160,27 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             .remove(id)
             .expect("matched rename");
         let result = if response.success && matches!(response.payload, ResponsePayload::Ack) {
-            self.state
-                .sessions
-                .get_mut(id)
-                .expect("matched owner")
-                .set_observed_name(Some(pending.name));
+            self.cancel_session_naming(id);
+            let _ = self
+                .state
+                .services
+                .registry
+                .set_session_title(id, Some(pending.name.clone()));
+            let summary = {
+                let resource = self.state.sessions.get_mut(id).expect("matched owner");
+                resource.set_user_title(Some(pending.name.clone()));
+                resource.set_observed_name(Some(pending.name.clone()));
+                resource.summary().clone()
+            };
+            if let Some(existing) = self.state.services.catalog.sessions.get_mut(id) {
+                *existing = summary;
+            }
             // Publication cannot undo an acknowledged native effect or cause resubmission.
             if self.publish_session(id).is_err() {
                 let _ = self.inner.hub.close();
+            }
+            if let Some(observer) = &self.state.services.session_title_observer {
+                observer(&pending.lease.session, &pending.name);
             }
             Ok(CommandResult::Applied { revision: 0 })
         } else {

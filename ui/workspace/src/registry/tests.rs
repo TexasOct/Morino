@@ -3,7 +3,7 @@ use std::{cell::RefCell, path::Path};
 use super::*;
 
 struct RecordingTransport {
-    registered: RefCell<Vec<WorkspaceDefinition>>,
+    registered: RefCell<Vec<(WorkspaceDefinition, bool)>>,
 }
 
 impl RegistryTransport for RecordingTransport {
@@ -30,8 +30,11 @@ impl RegistryTransport for RecordingTransport {
         service: &ServiceId,
         definition: &WorkspaceDefinition,
         _worktree_base: Option<String>,
+        placeholder_name: bool,
     ) -> Result<WorkspaceKey, String> {
-        self.registered.borrow_mut().push(definition.clone());
+        self.registered
+            .borrow_mut()
+            .push((definition.clone(), placeholder_name));
         Ok(WorkspaceKey {
             backend: service.backend.clone(),
             workspace: definition.id.clone(),
@@ -70,6 +73,7 @@ fn draft_creation_keeps_default_title_and_assigns_unique_ids() {
         project: project.clone(),
         title: "New workspace",
         worktree_base: None,
+        placeholder_name: true,
     }
     .execute(
         true,
@@ -84,6 +88,7 @@ fn draft_creation_keeps_default_title_and_assigns_unique_ids() {
         project: project.clone(),
         title: "New workspace",
         worktree_base: None,
+        placeholder_name: false,
     }
     .execute(
         true,
@@ -96,7 +101,9 @@ fn draft_creation_keeps_default_title_and_assigns_unique_ids() {
     assert_ne!(first_key, second_key);
     let registered = transport.registered.borrow();
     assert_eq!(registered.len(), 2);
-    assert_eq!(registered[0].name, "New workspace");
-    assert_eq!(registered[1].name, "New workspace");
-    assert_ne!(registered[0].id, registered[1].id);
+    assert_eq!(registered[0].0.name, "New workspace");
+    assert!(registered[0].1);
+    assert_eq!(registered[1].0.name, "New workspace");
+    assert!(!registered[1].1);
+    assert_ne!(registered[0].0.id, registered[1].0.id);
 }

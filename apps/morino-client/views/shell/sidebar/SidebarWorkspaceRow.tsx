@@ -97,7 +97,16 @@ function WorkspaceContextMetaRow(props: { icon: IconName; label: string; value: 
   );
 }
 
-function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
+function archiveFailureMessage(): string {
+  const reason = MorinoRuntime.lastArchiveError?.()?.trim() || workspace().archiveError?.trim();
+  return reason && reason.length > 0 ? reason : t("navigator-status-error");
+}
+
+function WorkspaceRowMenuItems(props: {
+  ws: () => WorkspaceSummary;
+  archiving: () => boolean;
+  onArchive: () => void;
+}) {
   const ws = () => props.ws();
   const hostOnline = () => isHostConnected(workspace(), ws().hostKey);
   const localHost = () => isLocalHost(workspace(), ws().hostKey);
@@ -148,12 +157,8 @@ function WorkspaceRowMenuItems(props: { ws: () => WorkspaceSummary }) {
       </MenuItem>
       <MenuItem
         testID="sidebar-workspace-archive"
-        disabled={isSurfaceBlocked() || !hostOnline()}
-        onSelect={() => {
-          void dispatch({ type: "ArchiveWorkspace", workspaceKey: ws().key }).then((ok) => {
-            if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });
-          });
-        }}
+        disabled={isSurfaceBlocked() || !hostOnline() || props.archiving()}
+        onSelect={props.onArchive}
         class="flex-row items-center gap-2 rounded-[8px] px-2.5 py-[6.5px] hover:bg-foreground/8 focus:bg-foreground/8"
       >
         <Icon name="inbox" size={14} tintColor={token("icon")} />
@@ -189,7 +194,17 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
   const hovered = signal(false);
   const optionsMenu = createGuardedMenuOpen();
   const optionsSheet = createSheetTransition(optionsMenu.open);
+  const archiving = signal(false);
   const selected = () => selectedWorkspaceKey() === ws().key;
+  const triggerArchive = () => {
+    if (isSurfaceBlocked() || !hostOnline() || archiving()) return;
+    archiving.set(true);
+    void dispatch({ type: "ArchiveWorkspace", workspaceKey: ws().key })
+      .then((ok) => {
+        if (!ok) void dispatch({ type: "ShowToast", message: archiveFailureMessage(), level: "error" });
+      })
+      .finally(() => archiving.set(false));
+  };
   const status = () => rollupWorkspaceStatus(ws());
   const meta = () => workspaceMetadata(ws());
   const hostDisplayName = () => workspaceHostLabel(workspace(), ws());
@@ -326,7 +341,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
-              <WorkspaceRowMenuItems ws={ws} />
+              <WorkspaceRowMenuItems ws={ws} archiving={archiving} onArchive={triggerArchive} />
             </ContextMenu>
           </If>
         </View>
@@ -374,7 +389,7 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
               popupStartingClass={MOTION_CLASS.menuStartingDown}
               popupEndingClass={MOTION_CLASS.menuEndingDown}
             >
-              <WorkspaceRowMenuItems ws={ws} />
+              <WorkspaceRowMenuItems ws={ws} archiving={archiving} onArchive={triggerArchive} />
             </Menu>
           </If>
         </View>
@@ -424,12 +439,10 @@ export function SidebarWorkspaceRow(props: { ws: () => WorkspaceSummary; mode: (
             testID="sidebar-workspace-archive"
             title={t("navigator-archive-workspace")}
             leading={<Icon name="inbox" size={ICON_SIZE.md()} tintColor={token("icon")} />}
-            disabled={isSurfaceBlocked() || !hostOnline()}
+            disabled={isSurfaceBlocked() || !hostOnline() || archiving()}
             onPress={() => {
               optionsSheet.close();
-              void dispatch({ type: "ArchiveWorkspace", workspaceKey: ws().key }).then((ok) => {
-                if (!ok) void dispatch({ type: "ShowToast", message: t("navigator-status-error"), level: "error" });
-              });
+              triggerArchive();
             }}
           />
           <View class="my-1 mx-2 h-px bg-border/55" />

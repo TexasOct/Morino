@@ -44,6 +44,9 @@ use crate::{
 pub struct LocalBackendWorker<A: AgentRuntimeHost + 'static> {
     pub(super) terminal_rx: terminal::Inbox,
     pub(super) reserved_rx: provisioning::Inbox,
+    pub(super) naming_tx: super::session::NamingSender,
+    pub(super) naming_rx: super::session::NamingInbox,
+    pub(super) worker_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(super) inner: Arc<Inner>,
     pub(super) sequence: RequestSequence,
     pub(super) state: BackendState<A>,
@@ -58,8 +61,25 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// for a poll interval; the owner still waits on [`Self::next_wake`] so
     /// short internal deadlines keep their cadence.
     pub fn set_worker_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.worker_wake = Some(Arc::clone(&wake));
         self.sequence.set_wake(Some(Arc::clone(&wake)));
         self.state.services.runtime.set_worker_wake(wake);
+    }
+
+    /// Install the asynchronous backend-owned session naming service.
+    pub fn set_naming_service(
+        &mut self,
+        service: Option<Arc<dyn super::session::SessionNamingService>>,
+    ) {
+        self.state.services.naming_service = service;
+    }
+
+    /// Install an observer notified when a session's authoritative title updates.
+    pub fn set_session_title_observer(
+        &mut self,
+        observer: Option<super::session::SessionTitleObserver>,
+    ) {
+        self.state.services.session_title_observer = observer;
     }
 
     pub fn set_notification_sink(
@@ -82,7 +102,10 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             .map(|last| last + READ_REFRESH_INTERVAL);
         let recovery = self.state.services.runtime.next_recovery_deadline();
         let coalesce = self.state.history.live_coalescer.next_flush_deadline();
-        [probe, refresh, recovery, coalesce]
+        let naming_retry = self
+            .has_ready_session_naming()
+            .then(|| Instant::now() + Duration::from_millis(25));
+        [probe, refresh, recovery, coalesce, naming_retry]
             .into_iter()
             .flatten()
             .min()
@@ -244,6 +267,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// its completed outcomes. It never blocks on the runtime mutex.
     pub fn pump(&mut self) -> usize {
         self.drain_terminal_agents();
+        self.drain_session_naming();
         let budget = Duration::from_millis(4);
         self.advance_queue_controls(Instant::now());
         self.state.services.runtime.pause_prompt_delivery(true);

@@ -108,6 +108,7 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
             storage_root: Some(h.worker.state.services.runtime.session_root().to_path_buf()),
             resume: None,
             selection: RecordedSelection::default(),
+            mcp_servers: Vec::new(),
         })
         .unwrap()
         .generation;
@@ -579,6 +580,7 @@ fn queue_control_actual_replacement_is_untouched_and_late_clear_cannot_abort() {
                 storage_root: Some(h.worker.state.services.runtime.session_root().to_path_buf()),
                 resume: None,
                 selection: RecordedSelection::default(),
+                mcp_servers: Vec::new(),
             })
             .unwrap()
             .generation;

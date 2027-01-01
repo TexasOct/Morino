@@ -10,6 +10,7 @@ use crate::error::WireBackendError;
 pub enum WireWorkspaceNameProvenance {
     Placeholder,
     FirstUserText,
+    FirstSessionName,
     User,
 }
 
@@ -29,6 +30,9 @@ impl From<&WorkspaceNaming> for WireWorkspaceNaming {
                 WorkspaceNameProvenance::FirstUserText => {
                     WireWorkspaceNameProvenance::FirstUserText
                 }
+                WorkspaceNameProvenance::FirstSessionName => {
+                    WireWorkspaceNameProvenance::FirstSessionName
+                }
                 WorkspaceNameProvenance::User => WireWorkspaceNameProvenance::User,
             },
             revision: value.revision,
@@ -42,6 +46,9 @@ impl WireWorkspaceNaming {
         let provenance = match self.provenance {
             WireWorkspaceNameProvenance::Placeholder => WorkspaceNameProvenance::Placeholder,
             WireWorkspaceNameProvenance::FirstUserText => WorkspaceNameProvenance::FirstUserText,
+            WireWorkspaceNameProvenance::FirstSessionName => {
+                WorkspaceNameProvenance::FirstSessionName
+            }
             WireWorkspaceNameProvenance::User => WorkspaceNameProvenance::User,
         };
         if self.auto_name_settled == (provenance == WorkspaceNameProvenance::Placeholder) {

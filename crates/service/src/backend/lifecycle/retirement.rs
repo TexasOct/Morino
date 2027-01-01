@@ -103,6 +103,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     pub fn begin_retirement(&mut self) {
         self.state.services.runtime.begin_retirement();
         self.retire_reserved_intake();
+        self.cancel_all_session_naming();
         self.retire_inspections();
         self.retire_runtime_intents();
         self.retire_native_commands();

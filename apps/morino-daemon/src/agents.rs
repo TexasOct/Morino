@@ -21,6 +21,13 @@ pub fn registry() -> AgentRegistry {
     registry_with_runtime(None, None)
 }
 
+/// Builds a dedicated registry for isolated HostAgent naming without attaching
+/// the supervisor process host, keeping naming children off supervisor IPC and
+/// handoff inventory.
+pub(crate) fn registry_for_naming(runtime: Handle) -> AgentRegistry {
+    registry_with_runtime(Some(runtime), None)
+}
+
 fn registry_with_runtime(
     runtime: Option<Handle>,
     process_host: Option<Arc<dyn ProcessHost>>,

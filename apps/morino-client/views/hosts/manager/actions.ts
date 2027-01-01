@@ -5,6 +5,7 @@ import {
   agentPresetToWire,
   findHostForTarget,
   isSubdialogPage,
+  namingUpdateToWire,
   parseClientPairingSnapshot,
   parseHostAgentsEnvelope,
   parseHostUpdateEnvelope,
@@ -19,6 +20,7 @@ import {
   type HostTarget,
   type HostTransportEntryStatus,
   type HostTransportsSnapshot,
+  type NamingSource,
   type PairReturn,
   type ProfileEntry,
   type SessionAgentConfig,
@@ -768,6 +770,16 @@ export async function handleSavePreset(target: HostTarget, preset: AgentPreset) 
 export async function handleDeletePreset(target: HostTarget, id: string) {
   const ok = await mutateHostAgents(target, (key) => MorinoHosts.hostAgentPresetRemove(key, id));
   if (ok) page.set({ kind: "agents", target });
+}
+
+export async function handleUpdateNaming(
+  target: HostTarget,
+  enabled: boolean,
+  source: NamingSource,
+) {
+  await mutateHostAgents(target, (key) =>
+    MorinoHosts.hostNamingUpdate(key, JSON.stringify(namingUpdateToWire(enabled, source))),
+  );
 }
 
 export async function handleSaveTerminalAgent(target: HostTarget, agent: TerminalAgentConfig) {

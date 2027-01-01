@@ -1094,6 +1094,35 @@ fn registry_naming_fences_are_required_exact_and_not_inferred_from_titles() {
 }
 
 #[test]
+fn first_session_name_provenance_roundtrips_and_enforces_settlement() {
+    let settled = WireWorkspaceNaming {
+        provenance: crate::workspace::naming::WireWorkspaceNameProvenance::FirstSessionName,
+        revision: 2,
+        auto_name_settled: true,
+    };
+    let encoded = serde_json::to_value(&settled).unwrap();
+    assert_eq!(encoded["provenance"], "first_session_name");
+    let decoded: WireWorkspaceNaming = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded, settled);
+    let api_naming = decoded.to_api().unwrap();
+    assert_eq!(
+        api_naming.provenance,
+        morino_domain::workspace::WorkspaceNameProvenance::FirstSessionName
+    );
+    assert!(api_naming.auto_name_settled);
+    assert_eq!(WireWorkspaceNaming::from(&api_naming), settled);
+
+    let unsettled = WireWorkspaceNaming {
+        auto_name_settled: false,
+        ..settled
+    };
+    assert_eq!(
+        unsettled.to_api().unwrap_err().detail,
+        "inconsistent workspace naming settlement"
+    );
+}
+
+#[test]
 fn workspace_rename_roundtrips_its_exact_target_and_independent_revisions() {
     let command = WireCommand::RenameWorkspace {
         workspace: wire_workspace(),
@@ -1443,4 +1472,21 @@ fn prompt_with_images_deserializes_with_and_without_client_message_id() {
         } => assert_eq!(client_message_id, None),
         other => panic!("unexpected command: {other:?}"),
     }
+}
+
+#[test]
+fn register_workspace_request_roundtrips_placeholder_name_and_defaults_false() {
+    let mut request = WireRegisterWorkspaceRequest::new(wire_definition());
+    assert!(!request.placeholder_name);
+    let default_json = serde_json::to_value(&request).unwrap();
+    assert!(default_json.get("placeholder_name").is_none());
+    let decoded_default: WireRegisterWorkspaceRequest =
+        serde_json::from_value(default_json).unwrap();
+    assert!(!decoded_default.placeholder_name);
+
+    request.placeholder_name = true;
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["placeholder_name"], true);
+    let decoded: WireRegisterWorkspaceRequest = serde_json::from_value(json).unwrap();
+    assert!(decoded.placeholder_name);
 }

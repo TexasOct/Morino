@@ -1,10 +1,13 @@
 //! Archive and removal use the original registry version and daemon lane.
 use morino_api::{
-    ServiceId, WorkspaceKey,
+    ErrorCode, ServiceId, WorkspaceKey,
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use morino_domain::workspace::{ProjectId, WorkspaceDefinition};
-use morino_ui_core::{ipc::request::Requests, store::ClientStore};
+use morino_ui_core::{
+    ipc::request::{RequestError, Requests},
+    store::ClientStore,
+};
 
 use crate::{WorkspaceLease, WorkspaceOwner, registry};
 
@@ -32,6 +35,29 @@ pub trait ArchiveLease: WorkspaceLease {
     fn mark_archived(&self);
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangeArchiveError {
+    StaleRevision(String),
+    Busy(String),
+    Other(String),
+}
+
+impl ChangeArchiveError {
+    pub fn into_message(self) -> String {
+        match self {
+            Self::StaleRevision(msg) | Self::Busy(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
+
+impl std::fmt::Display for ChangeArchiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StaleRevision(msg) | Self::Busy(msg) | Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
 pub fn change_archive<W: ArchiveLease>(
     owner: &WorkspaceOwner<W>,
     control: &W::Lane,
@@ -48,6 +74,34 @@ pub fn change_archive<W: ArchiveLease>(
         Ok(())
     } else {
         control.change_archive(service, key, version, archived)
+    }
+}
+
+pub fn change_archive_on_requests<W: ArchiveLease<Lane = Requests>>(
+    owner: &WorkspaceOwner<W>,
+    control: &Requests,
+    service: &ServiceId,
+    key: &WorkspaceKey,
+    version: RegistryVersion,
+    archived: bool,
+) -> Result<(), ChangeArchiveError> {
+    let map_error = |error: RequestError| match error {
+        RequestError::Operation(err) if err.code == ErrorCode::StaleRevision => {
+            ChangeArchiveError::StaleRevision(err.to_string())
+        }
+        RequestError::Operation(err) if err.code == ErrorCode::Busy => {
+            ChangeArchiveError::Busy(err.to_string())
+        }
+        other => ChangeArchiveError::Other(other.to_string()),
+    };
+    if archived && let Some(workspace) = owner.live_for_daemon(key, service) {
+        registry::set_workspace_archived(workspace.archive_lane(), service, key, version, true)
+            .map_err(map_error)?;
+        workspace.mark_archived();
+        Ok(())
+    } else {
+        registry::set_workspace_archived(control, service, key, version, archived)
+            .map_err(map_error)
     }
 }
 

@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use morino_api::{
     commands::CommandResult,
     error::{BackendError, ErrorCode},
-    identity::WorkspaceKey,
+    identity::{SessionKey, WorkspaceKey},
 };
 use morino_domain::{
     SessionId,
+    session::SessionAutoNameProvenance,
     workspace::{
         BrowserTabId, BrowserUrl, ProjectId, ProjectMetadata, SharedBrowserLink,
         WorkspaceDefinition, WorkspaceId, WorkspaceNaming,
@@ -16,10 +17,10 @@ use morino_domain::{
 };
 use morino_sync::PoisonExt;
 
-use super::WorkspaceRegistryAdapter;
+use super::{RegistryAccess, RegistryMutation, WorkspaceRegistryAdapter};
 use crate::persistence::{
     AcceptedWorkspaceUserText, BackendState, BackendStateError, SPLIT_STORE_WRITE_LOCK,
-    WorkspaceAutoNameOutcome,
+    SessionAutoNameOutcome, WorkspaceAutoNameOutcome,
 };
 
 fn active_browser_workspace(
@@ -182,9 +183,17 @@ impl WorkspaceRegistryAdapter {
         &self,
         definition: WorkspaceDefinition,
     ) -> Result<CommandResult, BackendError> {
+        self.register_workspace_with_naming(definition, false)
+    }
+
+    pub fn register_workspace_with_naming(
+        &self,
+        definition: WorkspaceDefinition,
+        placeholder_name: bool,
+    ) -> Result<CommandResult, BackendError> {
         self.mutate(|state| {
             let id = definition.id.clone();
-            state.register_workspace(definition)?;
+            state.register_workspace_with_naming(definition, placeholder_name)?;
             Ok(CommandResult::WorkspaceRegistered(WorkspaceKey {
                 backend: state.backend_id.clone(),
                 workspace: id,
@@ -206,6 +215,50 @@ impl WorkspaceRegistryAdapter {
         accepted: &AcceptedWorkspaceUserText,
     ) -> Result<WorkspaceAutoNameOutcome, BackendError> {
         self.mutate(|state| state.apply_accepted_workspace_user_text(accepted))
+    }
+
+    /// Atomically settle a session's automatic name and optionally inherit it
+    /// into its owning placeholder workspace.
+    pub fn settle_session_auto_name(
+        &self,
+        session: &SessionKey,
+        membership_epoch: u64,
+        name: String,
+        provenance: SessionAutoNameProvenance,
+    ) -> Result<SessionAutoNameOutcome, BackendError> {
+        self.mutate_inner(|state| {
+            let outcome =
+                state.settle_session_auto_name(session, membership_epoch, name, provenance)?;
+            Ok(match &outcome {
+                SessionAutoNameOutcome::Applied { .. } => RegistryMutation::Written(outcome),
+                SessionAutoNameOutcome::SkippedStaleMembership
+                | SessionAutoNameOutcome::SkippedUserTitle
+                | SessionAutoNameOutcome::SkippedAlreadySettled
+                | SessionAutoNameOutcome::InvalidName => RegistryMutation::Unchanged(outcome),
+            })
+        })
+    }
+
+    /// Non-blocking variant of [`Self::settle_session_auto_name`] for worker
+    /// pumps; returns `WouldBlock` when registry locks are contended.
+    pub fn try_settle_session_auto_name(
+        &self,
+        session: &SessionKey,
+        membership_epoch: u64,
+        name: String,
+        provenance: SessionAutoNameProvenance,
+    ) -> Result<RegistryAccess<SessionAutoNameOutcome>, BackendError> {
+        self.try_mutate_inner(|state| {
+            let outcome =
+                state.settle_session_auto_name(session, membership_epoch, name, provenance)?;
+            Ok(match &outcome {
+                SessionAutoNameOutcome::Applied { .. } => RegistryMutation::Written(outcome),
+                SessionAutoNameOutcome::SkippedStaleMembership
+                | SessionAutoNameOutcome::SkippedUserTitle
+                | SessionAutoNameOutcome::SkippedAlreadySettled
+                | SessionAutoNameOutcome::InvalidName => RegistryMutation::Unchanged(outcome),
+            })
+        })
     }
 
     pub fn update_workspace(

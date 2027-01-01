@@ -95,8 +95,19 @@ pub fn register_workspace(
     definition: WireWorkspaceDefinition,
     worktree_base: Option<String>,
 ) -> Result<WireWorkspaceRegistered, RequestError> {
+    register_workspace_with_naming(requests, definition, worktree_base, false)
+}
+
+/// Send on the lane selected by the caller with explicit placeholder naming provenance.
+pub fn register_workspace_with_naming(
+    requests: &Requests,
+    definition: WireWorkspaceDefinition,
+    worktree_base: Option<String>,
+    placeholder_name: bool,
+) -> Result<WireWorkspaceRegistered, RequestError> {
     let mut request = WireRegisterWorkspaceRequest::new(definition);
     request.worktree_base = worktree_base;
+    request.placeholder_name = placeholder_name;
     requests.call(
         OPERATION_REGISTRY_REGISTER_WORKSPACE,
         serde_json::to_value(request)?,

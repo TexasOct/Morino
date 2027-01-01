@@ -14,7 +14,7 @@ use morino_wire::{
     catalog::{FEATURE_SHARED_WORKSPACE_OBSERVATION, WireCapabilities},
     conversation::FEATURE_HISTORY_PAGE_STRICT_ANCHOR,
     files::{FEATURE_FILES_TREE_DELTA, FEATURE_FILES_TREE_STREAM},
-    host_agents::FEATURE_HOST_AGENTS_SYNC,
+    host_agents::{FEATURE_HOST_AGENTS_SYNC, FEATURE_HOST_NAMING},
     ids::WireBackendId,
     notifications::FEATURE_NOTIFICATIONS,
     pty::FEATURE_PTY_BINARY_OUTPUT,
@@ -106,6 +106,7 @@ impl Host {
         capabilities
             .features
             .push(FEATURE_HOST_AGENTS_SYNC.to_owned());
+        capabilities.features.push(FEATURE_HOST_NAMING.to_owned());
         capabilities
             .features
             .push(FEATURE_NOTIFICATIONS.to_owned());

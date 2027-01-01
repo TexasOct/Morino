@@ -7,7 +7,10 @@ use std::{
 use morino_api::{ServiceId, WorkspaceKey};
 use morino_sync::PoisonExt;
 use morino_ui_core::runtime::{scope::PrewarmTarget, tasks};
-use morino_ui_workspace::prewarm::{Completion, PrewarmResources};
+use morino_ui_workspace::{
+    prewarm::{Completion, PrewarmResources},
+    workers::WorkspaceWorkers,
+};
 
 use super::super::lifecycle::WorkerTurn;
 use crate::{
@@ -21,6 +24,59 @@ pub(in crate::runtime) struct Ready {
 }
 
 impl Worker {
+    pub(in crate::runtime) fn release_prewarm_for_workspaces(
+        &mut self,
+        keys: &[WorkspaceKey],
+        workers: &mut WorkspaceWorkers,
+    ) -> bool {
+        let mut released_in_flight = false;
+        let mut evicted_ready = Vec::new();
+        for key in keys {
+            let (had_acquiring, evicted) = self.prewarm.evict_workspace(key);
+            released_in_flight |= had_acquiring;
+            if let Some(ready) = evicted {
+                evicted_ready.push(ready);
+            }
+        }
+        for mut ready in evicted_ready {
+            if let Some(mut resources) = ready.resources.take() {
+                let mut turn = self.worker_turn();
+                resources.cancel(
+                    ready.observation.workspace.key(),
+                    &ready.observation.service,
+                    workers,
+                    &mut turn,
+                );
+            }
+            ready.observation.observer.withdraw();
+            drop(ready);
+        }
+        let mut outcomes = self.task_outcomes.lock_or_recover();
+        outcomes.retain(|outcome| {
+            !matches!(
+                outcome,
+                TaskOutcome::WorkspacePrewarmed { key, .. } if keys.contains(key)
+            )
+        });
+        if released_in_flight {
+            self.tasks
+                .cancel_groups(|group| matches!(group, tasks::TaskGroup::Prewarm));
+            self.prewarm.cancel_pending(|key, ticket| {
+                outcomes.iter().any(|outcome| {
+                    matches!(
+                        outcome,
+                        TaskOutcome::WorkspacePrewarmed {
+                            key: completed,
+                            ticket: completed_ticket,
+                            ..
+                        } if key == completed && ticket == *completed_ticket
+                    )
+                })
+            });
+        }
+        released_in_flight
+    }
+
     pub(in crate::runtime) fn poll_workspace_prewarm(&mut self) {
         if !self.policy.allow_background_prewarm || self.activity.is_background_or_suspended() {
             return;

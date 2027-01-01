@@ -11,6 +11,7 @@ use morino_api::{
 };
 use morino_domain::{
     SessionId,
+    session::SessionAutoName,
     workspace::{ProjectId, WorkspaceId},
 };
 
@@ -558,6 +559,13 @@ impl WorkspaceRegistryAdapter {
         Ok(state.session_epochs.get(id).copied())
     }
 
+    /// Lock-free read of a session's committed agent binding from the latest
+    /// durable snapshot (never contends with concurrent disk mutations).
+    pub fn committed_session_agent(&self, id: &SessionId) -> Result<Option<String>, BackendError> {
+        let state = self.committed_state()?;
+        Ok(state.session_agents.get(id).cloned())
+    }
+
     pub fn session_binding(&self, id: &SessionId) -> Option<SessionBinding> {
         self.committed_state()
             .ok()?
@@ -684,6 +692,13 @@ impl WorkspaceRegistryAdapter {
 
     pub fn session_title(&self, id: &SessionId) -> Result<Option<String>, BackendError> {
         self.with_current_state(|state| state.session_titles.get(id).cloned())
+    }
+
+    pub fn session_auto_name(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<SessionAutoName>, BackendError> {
+        self.with_current_state(|state| state.session_auto_names.get(id).cloned())
     }
 
     pub fn set_session_title(

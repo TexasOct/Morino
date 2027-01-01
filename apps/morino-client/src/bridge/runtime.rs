@@ -188,8 +188,13 @@ impl MorinoRuntime {
 
     /// Archives or restores one workspace across any connected host using the
     /// owning daemon's captured registry version.
-    pub fn archive_workspace(workspace_key: String, archived: bool) -> bool {
-        actions::archive_workspace(workspace_key, archived)
+    pub async fn archive_workspace(workspace_key: String, archived: bool) -> bool {
+        actions::archive_workspace(workspace_key, archived).await
+    }
+
+    /// Returns the error detail from the most recent archive or restore failure.
+    pub fn last_archive_error() -> Option<String> {
+        actions::last_archive_error()
     }
 
     /// Requests a multi-host archive registry refresh using `snapshot.archive_scope()`.
@@ -202,8 +207,9 @@ impl MorinoRuntime {
         project_id: String,
         title: String,
         worktree_base: Option<String>,
+        placeholder_name: Option<bool>,
     ) -> bool {
-        actions::create_workspace(project_id, title, worktree_base).await
+        actions::create_workspace(project_id, title, worktree_base, placeholder_name).await
     }
 
     /// Queues project removal after the UI confirmation dialog.

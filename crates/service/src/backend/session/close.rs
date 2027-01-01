@@ -110,6 +110,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             ErrorCode::Rejected,
             "session close is prepared",
         );
+        self.cancel_session_naming(&session.session);
         let capture = self.refresh_preparation_capture(capture)?;
         let token = self.allocate_preparation();
         self.state.lifecycle.session_closes.insert(
@@ -302,6 +303,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 .mark_session_closed(&self.state.services.workspace.workspace, id)?;
         }
         self.reject_prompt(id, ErrorCode::NotOpen, "session closed");
+        self.cancel_session_naming(id);
         self.schedule_durable_history_save_including_pending(id);
         self.state.history.durable_fingerprints.remove(id);
         self.state.history.live_coalescer.remove(id);

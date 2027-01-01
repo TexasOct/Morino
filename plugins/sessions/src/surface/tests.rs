@@ -802,6 +802,7 @@ fn add_menu_entries_react_to_host_agents_cache_presets_and_disable_when_offline(
             },
         ],
         terminal_agents: Vec::new(),
+        naming: Default::default(),
     };
     assert!(super::session_agent_usable(&agents_snapshot, "claude"));
     assert!(!super::session_agent_usable(&agents_snapshot, "codex"));

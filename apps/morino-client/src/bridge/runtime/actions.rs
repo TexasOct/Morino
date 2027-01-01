@@ -1,8 +1,13 @@
 //! Project, workspace, archive, and host-directory actions for `MorinoRuntime`.
 
-use std::{rc::Rc, sync::TryLockError, time::Duration};
+use std::{
+    rc::Rc,
+    sync::{Mutex, TryLockError},
+    time::Duration,
+};
 
 use morino_api::WorkspaceKey;
+use morino_sync::PoisonExt;
 use morino_ui_workspace::{
     archive::ArchiveProjection,
     runtime::rename::{
@@ -397,55 +402,98 @@ pub(super) async fn rename_workspace(workspace_key: String, name: String) -> boo
     await_rename_ticket(connection, ticket).await
 }
 
-pub(super) fn archive_workspace(workspace_key: String, archived: bool) -> bool {
+static LAST_ARCHIVE_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+fn set_last_archive_error(error: Option<String>) {
+    *LAST_ARCHIVE_ERROR.lock_or_recover() = error;
+}
+
+pub(super) fn last_archive_error() -> Option<String> {
+    LAST_ARCHIVE_ERROR.lock_or_recover().clone()
+}
+
+pub(super) async fn archive_workspace(workspace_key: String, archived: bool) -> bool {
+    set_last_archive_error(None);
     let Ok(key) = serde_json::from_str::<WorkspaceKey>(&workspace_key) else {
         return false;
     };
     let Some(connection) = ClientCore::active_connection() else {
+        set_last_archive_error(Some("Daemon connection not active".to_owned()));
         return false;
     };
     let Some(snapshot) = ClientCore::latest_snapshot() else {
+        set_last_archive_error(Some("Workspace snapshot unavailable".to_owned()));
         return false;
     };
-    let Some(handle) = connection.feature::<WorkspaceHandle>() else {
+    let Some(handle) = connection.feature::<WorkspaceHandle>().cloned() else {
+        set_last_archive_error(Some("Workspace runtime unavailable".to_owned()));
         return false;
     };
-    if !archived {
+    let target = if !archived {
         let projection = ArchiveProjection::from_snapshot(&snapshot, "");
-        if let Some(entry) = projection
+        projection
             .entries
             .into_iter()
             .find(|entry| entry.key == key)
-        {
-            return handle
-                .workspace_archive(
-                    entry.request,
-                    entry.service,
-                    Some((entry.key, entry.version, false)),
-                )
-                .is_ok();
+            .map(|entry| (entry.request, entry.service, entry.key, entry.version))
+    } else {
+        None
+    }
+    .or_else(|| {
+        snapshot
+            .daemons
+            .iter()
+            .find(|d| {
+                d.connected
+                    && (d.service.as_ref().is_some_and(|s| s.backend == key.backend)
+                        || d.verified_backend.as_ref() == Some(&key.backend))
+            })
+            .and_then(|daemon| {
+                Some((
+                    snapshot.request,
+                    daemon.service.clone()?,
+                    key.clone(),
+                    daemon.registry_version.clone()?,
+                ))
+            })
+    })
+    .or_else(|| {
+        let (_conn, _handle, active_snapshot, service, request) = active_registry_scope()?;
+        let version = active_snapshot.registry_version?;
+        Some((request, service, key, version))
+    });
+    let Some((request, service, key, version)) = target else {
+        set_last_archive_error(Some("Host connection unavailable".to_owned()));
+        return false;
+    };
+    let receiver =
+        match handle.workspace_archive_with_reply(request, service, key, version, archived) {
+            Ok(receiver) => receiver,
+            Err(error) => {
+                set_last_archive_error(Some(error));
+                return false;
+            }
+        };
+    connection.wake_worker();
+    let outcome =
+        nsh_core::element::blocking(move || receiver.recv_timeout(Duration::from_secs(20)).ok())
+            .await
+            .ok()
+            .flatten();
+    match outcome {
+        Some(Ok(())) => {
+            set_last_archive_error(None);
+            true
+        }
+        Some(Err(error)) => {
+            set_last_archive_error(Some(error));
+            false
+        }
+        None => {
+            set_last_archive_error(Some("Archive request timed out".to_owned()));
+            false
         }
     }
-    if let Some(daemon) = snapshot.daemons.iter().find(|d| {
-        d.connected
-            && (d.service.as_ref().is_some_and(|s| s.backend == key.backend)
-                || d.verified_backend.as_ref() == Some(&key.backend))
-    }) && let (Some(service), Some(version)) =
-        (daemon.service.clone(), daemon.registry_version.clone())
-    {
-        return handle
-            .workspace_archive(snapshot.request, service, Some((key, version, archived)))
-            .is_ok();
-    }
-    let Some((_connection, handle, snapshot, service, request)) = active_registry_scope() else {
-        return false;
-    };
-    let Some(version) = snapshot.registry_version.clone() else {
-        return false;
-    };
-    handle
-        .workspace_archive(request, service, Some((key, version, archived)))
-        .is_ok()
 }
 
 pub(super) fn refresh_archives() -> bool {
@@ -458,19 +506,26 @@ pub(super) fn refresh_archives() -> bool {
     let Some(handle) = connection.feature::<WorkspaceHandle>() else {
         return false;
     };
-    if let Some((request, service)) = snapshot.archive_scope() {
-        return handle.workspace_archive(request, service, None).is_ok();
-    }
-    let Some((_connection, handle, _snapshot, service, request)) = active_registry_scope() else {
-        return false;
+    let ok = if let Some((request, service)) = snapshot.archive_scope() {
+        handle.workspace_archive(request, service, None).is_ok()
+    } else {
+        let Some((_connection, handle, _snapshot, service, request)) = active_registry_scope()
+        else {
+            return false;
+        };
+        handle.workspace_archive(request, service, None).is_ok()
     };
-    handle.workspace_archive(request, service, None).is_ok()
+    if ok {
+        connection.wake_worker();
+    }
+    ok
 }
 
 pub(super) async fn create_workspace(
     project_id: String,
     title: String,
     worktree_base: Option<String>,
+    placeholder_name: Option<bool>,
 ) -> bool {
     let Some((host_key, project)) = project_host_and_id(&project_id) else {
         return false;
@@ -484,12 +539,13 @@ pub(super) async fn create_workspace(
     if title.is_empty() {
         return false;
     }
-    let Ok(receipt) = handle.create_workspace(
+    let Ok(receipt) = handle.create_workspace_with_naming(
         request,
         service.clone(),
         project.clone(),
         title,
         worktree_base,
+        placeholder_name.unwrap_or(false),
     ) else {
         return false;
     };
@@ -546,19 +602,23 @@ pub(super) fn remove_project(project_id: String) -> bool {
     let Some((host_key, project)) = project_host_and_id(&project_id) else {
         return false;
     };
-    let Some((_connection, handle, _snapshot, service, request, Some(version))) =
+    let Some((connection, handle, _snapshot, service, request, Some(version))) =
         registry_scope_for_host(host_key)
     else {
         return false;
     };
-    handle
+    let ok = handle
         .remove_project(RemoveProject {
             request,
             service,
             project,
             version,
         })
-        .is_ok()
+        .is_ok();
+    if ok {
+        connection.wake_worker();
+    }
+    ok
 }
 
 pub(super) fn refresh_workspaces() -> bool {

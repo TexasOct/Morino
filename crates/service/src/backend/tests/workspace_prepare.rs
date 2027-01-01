@@ -443,6 +443,7 @@ fn extension_expired_dialog_refuses_lifecycle_runtime_and_mutex_guards() {
                         ),
                         resume: None,
                         selection: RecordedSelection::default(),
+                        mcp_servers: Vec::new(),
                     })
                     .unwrap()
                     .generation;

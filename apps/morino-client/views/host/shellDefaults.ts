@@ -90,7 +90,12 @@ export async function executeShellAction(action: ShellAction, source?: string): 
       const title = action.title.trim();
       if (!title) return false;
       if (!projectAll(app.workspace()).some((project) => project.id === action.projectId)) return false;
-      return await MorinoRuntime.createWorkspace(action.projectId, title, action.worktreeBase ?? null);
+      return await MorinoRuntime.createWorkspace(
+        action.projectId,
+        title,
+        action.worktreeBase ?? null,
+        action.placeholderName === true,
+      );
     }
     case "RenameProject":
       if (!action.title.trim()) return false;
@@ -99,9 +104,9 @@ export async function executeShellAction(action: ShellAction, source?: string): 
       if (!action.title.trim()) return false;
       return await MorinoRuntime.renameWorkspace(action.workspaceKey, action.title.trim());
     case "ArchiveWorkspace":
-      return MorinoRuntime.archiveWorkspace(action.workspaceKey, true);
+      return await MorinoRuntime.archiveWorkspace(action.workspaceKey, true);
     case "RestoreWorkspace": {
-      const ok = MorinoRuntime.archiveWorkspace(action.workspaceKey, false);
+      const ok = await MorinoRuntime.archiveWorkspace(action.workspaceKey, false);
       if (ok) MorinoRuntime.refreshArchives();
       return ok;
     }

@@ -2,6 +2,7 @@ use morino_agent_protocol::{AgentKey, ModelIdentity, NativeSessionIdentity, Nati
 use morino_api::BackendId;
 use morino_domain::{
     SessionId,
+    session::SessionAutoNameProvenance,
     workspace::{
         ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance,
     },
@@ -401,4 +402,120 @@ fn open_sessions_round_trip_validation_and_pruning() {
 
     state.remove_workspace(&id).unwrap();
     assert!(state.open_sessions.is_empty());
+}
+
+#[test]
+fn naming_shard_v1_upgrades_to_v2_and_rejects_v0_and_v3() {
+    let (_dir, mut state, _id) = fixture();
+    let session = SessionId::new("retained");
+    state.session_auto_names.insert(
+        session.clone(),
+        SessionAutoName {
+            name: "Auto title".into(),
+            provenance: SessionAutoNameProvenance::HostAgent,
+        },
+    );
+    let mut shards = shards_from_backend_state(&state);
+    assert_eq!(shards.naming.version, BACKEND_NAMING_SHARD_VERSION);
+    assert_eq!(BACKEND_NAMING_SHARD_VERSION, 2);
+    let encoded_v2 = serde_json::to_vec(&shards.naming).unwrap();
+    let decoded_v2 = decode_naming_shard(&encoded_v2).unwrap();
+    assert_eq!(decoded_v2.session_auto_names, state.session_auto_names);
+    assert_eq!(
+        backend_state_from_shards(shards.clone())
+            .unwrap()
+            .session_auto_names,
+        state.session_auto_names
+    );
+
+    let mut legacy_v1 = serde_json::to_value(&shards.naming).unwrap();
+    legacy_v1["version"] = 1.into();
+    legacy_v1
+        .as_object_mut()
+        .unwrap()
+        .remove("sessionAutoNames");
+    let decoded_v1 = decode_naming_shard(&serde_json::to_vec(&legacy_v1).unwrap()).unwrap();
+    assert_eq!(decoded_v1.version, 1);
+    assert!(decoded_v1.session_auto_names.is_empty());
+    let mut v1_shards = shards.clone();
+    v1_shards.naming = decoded_v1;
+    assert!(
+        backend_state_from_shards(v1_shards)
+            .unwrap()
+            .session_auto_names
+            .is_empty()
+    );
+
+    for version in [0, 3] {
+        let mut invalid = serde_json::to_value(&shards.naming).unwrap();
+        invalid["version"] = version.into();
+        assert!(decode_naming_shard(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        shards.naming.version = version;
+        assert!(backend_state_from_shards(shards.clone()).is_err());
+    }
+}
+
+#[test]
+fn session_auto_name_validates_and_prunes_on_epoch_change_or_removal() {
+    let (_dir, mut state, workspace) = fixture();
+    let session = SessionId::new("retained");
+    let key = morino_api::identity::SessionKey {
+        workspace: morino_api::identity::WorkspaceKey {
+            backend: state.backend_id.clone(),
+            workspace: workspace.clone(),
+        },
+        session: session.clone(),
+    };
+    let epoch = state.session_epochs[&session];
+    assert_eq!(
+        state
+            .settle_session_auto_name(
+                &key,
+                epoch,
+                "Bad\nTitle".into(),
+                SessionAutoNameProvenance::HostAgent,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::InvalidName
+    );
+    assert!(state.session_auto_names.is_empty());
+    assert_eq!(
+        state
+            .settle_session_auto_name(
+                &key,
+                epoch,
+                "  Auto Title  ".into(),
+                SessionAutoNameProvenance::HostAgent,
+            )
+            .unwrap(),
+        SessionAutoNameOutcome::Applied {
+            session_name: "Auto Title".into(),
+            workspace_inherited: false,
+        }
+    );
+    assert_eq!(
+        state.session_auto_names[&session],
+        SessionAutoName {
+            name: "Auto Title".into(),
+            provenance: SessionAutoNameProvenance::HostAgent,
+        }
+    );
+    assert_eq!(
+        decode_backend_state(&serde_json::to_vec(&state).unwrap()).unwrap(),
+        state
+    );
+    let mut invalid = state.clone();
+    invalid.session_auto_names.insert(
+        SessionId::new("ghost"),
+        SessionAutoName {
+            name: "Ghost".into(),
+            provenance: SessionAutoNameProvenance::FirstUserText,
+        },
+    );
+    assert_eq!(
+        invalid.validate(),
+        Err(BackendStateError::InvalidSessionTitle)
+    );
+    state.remove_workspace(&workspace).unwrap();
+    assert!(state.session_auto_names.is_empty());
 }

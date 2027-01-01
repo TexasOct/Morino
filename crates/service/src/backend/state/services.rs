@@ -6,7 +6,8 @@ use morino_domain::session::catalog::SessionCatalog;
 use morino_sessions::service::RuntimeService;
 
 use crate::{
-    backend::session::reading::ReadingState, files::FileServiceAdapter,
+    backend::session::{SessionNamingService, SessionTitleObserver, reading::ReadingState},
+    files::FileServiceAdapter,
     workspaces::WorkspaceRegistryAdapter,
 };
 
@@ -21,6 +22,8 @@ pub(in crate::backend) struct ServicesState<A: AgentRuntimeHost + 'static> {
     pub(in crate::backend) published_registry_revision: Option<u64>,
     pub(in crate::backend) catalog: SessionCatalog,
     pub(in crate::backend) offline_reader: ModelCatalogReader,
+    pub(in crate::backend) naming_service: Option<Arc<dyn SessionNamingService>>,
+    pub(in crate::backend) session_title_observer: Option<SessionTitleObserver>,
     pub(in crate::backend) notification_sink: Option<Arc<dyn morino_api::notifications::NotificationSink>>,
     pub(in crate::backend) reading: ReadingState,
 }

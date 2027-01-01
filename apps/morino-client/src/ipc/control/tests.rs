@@ -43,7 +43,7 @@ fn typed_control_decodes_registry_identity_and_registration() {
     };
     let error = peer
         .control
-        .register_workspace_at(&stale, &definition, None)
+        .register_workspace_at(&stale, &definition, None, false)
         .unwrap_err();
     assert!(matches!(
         error,

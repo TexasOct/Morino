@@ -83,7 +83,13 @@ export type ShellAction =
   | { type: "RequestAddProject" }
   | { type: "RequestArchives" }
   | { type: "RequestManageHosts" }
-  | { type: "CreateWorkspace"; projectId: string; title: string; worktreeBase?: string | null }
+  | {
+      type: "CreateWorkspace";
+      projectId: string;
+      title: string;
+      worktreeBase?: string | null;
+      placeholderName?: boolean;
+    }
   | { type: "RenameProject"; projectId: string; title: string }
   | { type: "RenameWorkspace"; workspaceKey: string; title: string }
   | { type: "ArchiveWorkspace"; workspaceKey: string }

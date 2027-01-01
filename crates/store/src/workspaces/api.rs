@@ -458,10 +458,50 @@ impl WorkspaceRegistryAdapter {
         change: impl FnOnce(&mut BackendState) -> Result<RegistryMutation<T>, BackendStateError>,
     ) -> Result<T, BackendError> {
         let mut guard = self.state.lock_or_recover();
-        let AdapterState { generation, state } = &mut *guard;
         let _write_guard = SPLIT_STORE_WRITE_LOCK.write().map_err(|_| {
             BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
         })?;
+        let AdapterState { generation, state } = &mut *guard;
+        self.mutate_locked(generation, state, change)
+    }
+
+    /// Non-blocking variant for background/pump callers that must never wait on
+    /// registry or split-store lock contention.
+    fn try_mutate_inner<T>(
+        &self,
+        change: impl FnOnce(&mut BackendState) -> Result<RegistryMutation<T>, BackendStateError>,
+    ) -> Result<RegistryAccess<T>, BackendError> {
+        let mut guard = match self.state.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "registry ownership is poisoned",
+                ));
+            }
+        };
+        let _write_guard = match SPLIT_STORE_WRITE_LOCK.try_write() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(BackendError::new(
+                    ErrorCode::WriteFailed,
+                    "split-state write lock is poisoned",
+                ));
+            }
+        };
+        let AdapterState { generation, state } = &mut *guard;
+        self.mutate_locked(generation, state, change)
+            .map(RegistryAccess::Ready)
+    }
+
+    fn mutate_locked<T>(
+        &self,
+        generation: &str,
+        state: &mut Arc<BackendState>,
+        change: impl FnOnce(&mut BackendState) -> Result<RegistryMutation<T>, BackendStateError>,
+    ) -> Result<T, BackendError> {
         // The client snapshot writer may have admitted dormant membership
         // since this adapter was opened. Start from the current durable owner.
         let mut candidate = self.read_current(generation)?;

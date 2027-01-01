@@ -58,7 +58,7 @@ pub use identity::{
     AgentIdentity, AgentKey, AgentVersion, Generation, NativeSessionIdentity, NativeSessionRef,
 };
 pub use intent::{ExtensionReply, HistoryAnchor, PromptDelivery, Receipt, SessionIntent};
-pub use launch::AgentLaunchRequest;
+pub use launch::{AgentLaunchRequest, BuiltinMcpServer};
 pub use model::{
     AvailableModel, ModelCapabilities, ModelCatalog, ModelCatalogReader, ModelDefaults,
     ModelIdentity, RecordedSelection, Selection, SessionSelection, SessionSettingsFacts,

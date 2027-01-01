@@ -25,11 +25,12 @@ pub mod execution_reservations;
 mod test_support;
 pub use backend_host::{
     AdoptedSplit, HostBinding, HostError, LocalBackendHost, LocalBackendOwner, OwnerAdmissionToken,
-    OwnerShutdownPoll, RuntimeDependencies, RuntimePollJob, WorkspaceAcquirePoll,
-    WorkspaceAcquireToken, activate, install_runtime_poll_spawner,
+    OwnerShutdownPoll, RuntimeDependencies, RuntimePollJob, SessionMcpProvider,
+    WorkspaceAcquirePoll, WorkspaceAcquireToken, activate, install_runtime_poll_spawner,
 };
 pub use config::StartupConfig;
 pub use morino_service::{
-    NotificationService, SUBSCRIPTION_CAPACITY, TerminalAgentAdmission, TerminalAgentReporter,
+    NotificationService, SUBSCRIPTION_CAPACITY, SessionNamingReply, SessionNamingRequest,
+    SessionNamingService, SessionTitleObserver, TerminalAgentAdmission, TerminalAgentReporter,
     capabilities::desktop,
 };

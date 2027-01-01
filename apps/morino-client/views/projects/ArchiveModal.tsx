@@ -37,7 +37,12 @@ export function ArchiveModal() {
     archiveActionError.set("");
     try {
       const ok = await dispatch({ type: "RestoreWorkspace", workspaceKey: key });
-      if (!ok) archiveActionError.set(t("navigator-host-observation-unavailable"));
+      if (!ok) {
+        const reason = MorinoRuntime.lastArchiveError?.()?.trim() || workspace().archiveError?.trim();
+        archiveActionError.set(
+          reason && reason.length > 0 ? reason : t("navigator-host-observation-unavailable"),
+        );
+      }
     } finally {
       archiveRestoringKey.set(null);
     }

@@ -388,6 +388,233 @@ fn revisiting_and_archiving_a_workspace_does_not_block_its_same_root_neighbor() 
 }
 
 #[test]
+fn archiving_a_prewarmed_non_selected_workspace_evicts_prewarm_and_succeeds() {
+    use morino_ui_core::runtime::worker::{WorkerEvent, WorkerHost, WorkerPlugin};
+
+    struct PrewarmProbe {
+        target: WorkspaceKey,
+        started: Arc<AtomicBool>,
+        cancelled: Arc<AtomicBool>,
+    }
+
+    impl WorkerPlugin for PrewarmProbe {
+        fn id(&self) -> &'static str {
+            "prewarm-probe"
+        }
+
+        fn event(&mut self, event: WorkerEvent<'_>, _host: &mut dyn WorkerHost) {
+            match event {
+                WorkerEvent::PrewarmStart { target } if target.workspace == &self.target => {
+                    self.started.store(true, Ordering::Release);
+                }
+                WorkerEvent::PrewarmCancel { workspace, .. } if workspace == &self.target => {
+                    self.cancelled.store(true, Ordering::Release);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let (connection, daemon, ws_a, directory) = registered_workspace_fixture(|_| {});
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let ws_b = daemon
+        .control()
+        .register_workspace(WireWorkspaceDefinition {
+            id: "prewarm-target".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
+            name: "Prewarm target".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    connection.stop();
+
+    let prewarm_started = Arc::new(AtomicBool::new(false));
+    let prewarm_cancelled = Arc::new(AtomicBool::new(false));
+    let started_flag = prewarm_started.clone();
+    let cancelled_flag = prewarm_cancelled.clone();
+    let target_key = ws_b.clone();
+    let installer: ClientInstaller = Box::new(move |env, owner, workers| {
+        let (handle, feature) = morino_ui_git::plugin::install(env)?;
+        owner.git = Some(handle);
+        workers.register(feature);
+        let (term_handle, term_feature) =
+            morino_ui_terminal::binding::build::<RemoteWorkspace>(env);
+        owner.terminal = Some(term_handle);
+        workers.register(Box::new(term_feature));
+        let (files, files_feature) =
+            morino_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
+        owner.files = Some(files);
+        workers.register(Box::new(files_feature));
+        let (sessions, sessions_feature) = morino_ui_sessions::plugin::build::<RemoteWorkspace>(
+            env,
+            async_runtime::runtime().clone(),
+            None,
+        );
+        owner.sessions = Some(sessions);
+        workers.register(Box::new(sessions_feature));
+        workers.register(Box::new(PrewarmProbe {
+            target: target_key,
+            started: started_flag,
+            cancelled: cancelled_flag,
+        }));
+        Ok(())
+    });
+
+    let store_dir = directory.path().join("client-store");
+    std::fs::create_dir(&store_dir).unwrap();
+    let store =
+        morino_ui_core::store::ClientStore::open_on(&store_dir, async_runtime::runtime()).unwrap();
+    let connection = Connection::start_isolated_with(
+        directory.path().join("d.sock"),
+        directory.path().join("client-2"),
+        installer,
+    )
+    .unwrap();
+    connection.install_presentation_store(store);
+    wait_model(&connection, |model| {
+        model.connected && model.workspaces.iter().any(|row| row.key == ws_b)
+    });
+    connection.select(ws_a.clone()).unwrap();
+    let observed = wait_model(&connection, |model| {
+        model.selected.as_ref() == Some(&ws_a) && model.service.is_some()
+    });
+    connection.prewarm_after_window_layout();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !prewarm_started.load(Ordering::Acquire) {
+        assert!(
+            Instant::now() < deadline,
+            "background prewarm did not acquire non-selected workspace"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    let reply = connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
+        .workspace_archive_with_reply(
+            observed.request,
+            observed.registry_service.unwrap(),
+            ws_b.clone(),
+            observed.registry_version.unwrap(),
+            true,
+        )
+        .unwrap();
+    connection.wake_worker();
+    let outcome = reply
+        .recv_timeout(Duration::from_secs(10))
+        .expect("archive reply timed out");
+    assert_eq!(outcome, Ok(()));
+    assert!(
+        prewarm_cancelled.load(Ordering::Acquire),
+        "prewarm probe should be cancelled when archiving prewarmed workspace"
+    );
+    let archives = daemon.control().registry_snapshot().unwrap();
+    assert!(
+        !archives
+            .workspaces
+            .iter()
+            .any(|row| row.id == ws_b.workspace)
+    );
+    connection.stop();
+}
+
+#[test]
+fn interactive_workspace_archive_refreshes_stale_revision_and_survives_request_advance() {
+    let (connection, daemon, ws_a, directory) = observed_workspace_fixture();
+    let first = wait_model(&connection, |model| {
+        model.selected.as_ref() == Some(&ws_a) && model.service.is_some()
+    });
+    let stale_request = first.request;
+    let stale_version = first.registry_version.clone().unwrap();
+    let service = first.registry_service.clone().unwrap();
+    let root = directory.path().join("project").canonicalize().unwrap();
+
+    // Register a second workspace to bump BackendState.revision, then advance
+    // `connection.request` by selecting it.
+    let ws_b = daemon
+        .control()
+        .register_workspace(WireWorkspaceDefinition {
+            id: "neighbor-ws".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
+            name: "Neighbor".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let next_request = connection.select(ws_b.clone()).unwrap();
+    assert_ne!(next_request, stale_request);
+    wait_model(&connection, |model| {
+        model.request == next_request && model.service.is_some()
+    });
+
+    // Archive ws_a using the stale request counter and stale RegistryVersion.
+    let reply = connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
+        .workspace_archive_with_reply(
+            stale_request,
+            service.clone(),
+            ws_a.clone(),
+            stale_version,
+            true,
+        )
+        .unwrap();
+    connection.wake_worker();
+    let outcome = reply
+        .recv_timeout(Duration::from_secs(10))
+        .expect("archive reply timed out");
+    assert_eq!(outcome, Ok(()));
+    assert!(
+        !daemon
+            .control()
+            .registry_snapshot()
+            .unwrap()
+            .workspaces
+            .iter()
+            .any(|row| row.id == ws_a.workspace)
+    );
+
+    // When another independent daemon client holds ws_b, interactive archive
+    // must report the real Busy error instead of succeeding silently.
+    let _external_holder = daemon
+        .control()
+        .open_workspace_key(ws_b.clone())
+        .expect("external observer opens ws_b");
+    let current_version = daemon
+        .control()
+        .registry_snapshot()
+        .unwrap()
+        .version
+        .unwrap();
+    let current_version = morino_api::snapshots::RegistryVersion {
+        generation: current_version.generation,
+        revision: current_version.revision,
+    };
+    let busy_reply = connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
+        .workspace_archive_with_reply(next_request, service, ws_b, current_version, true)
+        .unwrap();
+    connection.wake_worker();
+    let busy_outcome = busy_reply
+        .recv_timeout(Duration::from_secs(10))
+        .expect("busy archive reply timed out");
+    let err = busy_outcome.expect_err("external observer must block archive");
+    assert!(
+        err.to_lowercase().contains("observer") || err.to_lowercase().contains("busy"),
+        "expected observer/busy detail, got: {err}"
+    );
+    connection.stop();
+}
+
+#[test]
 fn link_loss_retains_model_and_selection_for_link_recovery() {
     let (connection, daemon, key, _directory) = observed_workspace_fixture();
     let observed = wait_model(&connection, |model| model.service.is_some());

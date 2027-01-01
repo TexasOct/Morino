@@ -293,6 +293,7 @@ impl<A: AgentRuntimeHost + 'static> RuntimeService<A> {
                         storage_root: Some(session_root.clone()),
                         resume: native.clone(),
                         selection: selection.clone(),
+                        mcp_servers: Vec::new(),
                     };
                     // A slow handshake runs before the runtime writer lock, so
                     // other sessions keep sending and stopping meanwhile.

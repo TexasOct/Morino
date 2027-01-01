@@ -565,7 +565,7 @@ fn exact_receipt_updates_only_the_captured_row_without_selection_or_older_rollba
 
 #[test]
 fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
-    for kind in 0..8 {
+    for kind in 0..9 {
         let (mut worker, ticket, capture, delivery) = pending();
         let mut result = receipt(&capture);
         let CommandResult::WorkspaceRenamed {
@@ -584,11 +584,12 @@ fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
             3 => naming.provenance = WorkspaceNameProvenance::FirstUserText,
             4 => naming.auto_name_settled = false,
             5 => *revision = 3,
+            6 => naming.provenance = WorkspaceNameProvenance::FirstSessionName,
             _ => {}
         }
         let outcome = match kind {
-            6 => rename::Outcome::Pending,
-            7 => rename::Outcome::Unknown("lost reply".into()),
+            7 => rename::Outcome::Pending,
+            8 => rename::Outcome::Unknown("lost reply".into()),
             _ => rename::Outcome::Completed(Box::new(result)),
         };
         complete(delivery, outcome);

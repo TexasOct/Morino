@@ -21,7 +21,7 @@ use morino_api::{
 use morino_client_store::{RegistryProjection, state::RegistryView};
 use morino_domain::{
     SessionId,
-    session::settings::SessionOptionChange,
+    session::{SessionAutoName, settings::SessionOptionChange},
     workspace::{
         MAX_SHARED_BROWSER_LINKS, MAX_SHARED_BROWSER_LINKS_TOTAL, ProjectId, ProjectMetadata,
         SharedBrowserLink, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance,
@@ -40,8 +40,8 @@ mod naming;
 mod provisioning;
 mod shards;
 pub use naming::{
-    AcceptedWorkspaceUserText, WorkspaceAutoNameOutcome, WorkspaceUserTextCandidate,
-    workspace_user_text_candidate,
+    AcceptedWorkspaceUserText, SessionAutoNameOutcome, WorkspaceAutoNameOutcome,
+    WorkspaceUserTextCandidate, sanitize_host_agent_title, workspace_user_text_candidate,
 };
 pub use shards::{
     BACKEND_BINDINGS_SHARD_VERSION, BACKEND_NAMING_SHARD_VERSION, BACKEND_REGISTRY_SHARD_VERSION,
@@ -134,6 +134,9 @@ pub struct BackendState {
     /// User-owned display titles, independent of the native adapter.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_titles: HashMap<SessionId, String>,
+    /// Automatic session names persisted separately from user overrides.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_auto_names: HashMap<SessionId, SessionAutoName>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_composer: HashMap<SessionId, SessionComposerSettings>,
     /// Authoritative set of currently open sessions owned by workspaces in
@@ -169,6 +172,7 @@ impl BackendState {
             session_bindings: HashMap::new(),
             session_read_cursors: HashMap::new(),
             session_titles: HashMap::new(),
+            session_auto_names: HashMap::new(),
             session_composer: HashMap::new(),
             open_sessions: HashSet::new(),
             provisioning: Vec::new(),
@@ -305,6 +309,11 @@ impl BackendState {
         validate_session_read_cursors(self)?;
         for (id, title) in &self.session_titles {
             if !self.session_epochs.contains_key(id) || !valid_session_title(title) {
+                return Err(BackendStateError::InvalidSessionTitle);
+            }
+        }
+        for (id, auto_name) in &self.session_auto_names {
+            if !self.session_epochs.contains_key(id) || !valid_session_title(&auto_name.name) {
                 return Err(BackendStateError::InvalidSessionTitle);
             }
         }
@@ -493,6 +502,13 @@ impl BackendState {
         candidate
             .session_titles
             .retain(|id, _| candidate.session_epochs.contains_key(id));
+        candidate.session_auto_names.retain(|id, _| {
+            candidate.session_epochs.contains_key(id)
+                && self
+                    .session_epochs
+                    .get(id)
+                    .is_none_or(|old| candidate.session_epochs.get(id) == Some(old))
+        });
         candidate.session_composer.retain(|id, _| {
             candidate.session_epochs.contains_key(id)
                 && candidate.session_epochs.get(id) == self.session_epochs.get(id)
@@ -661,12 +677,30 @@ impl BackendState {
         &mut self,
         definition: WorkspaceDefinition,
     ) -> Result<(), BackendStateError> {
+        self.register_workspace_with_naming(definition, false)
+    }
+
+    pub fn register_workspace_with_naming(
+        &mut self,
+        definition: WorkspaceDefinition,
+        placeholder_name: bool,
+    ) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
             if candidate.workspaces.contains_key(&definition.id) {
                 return Err(BackendStateError::DuplicateWorkspace);
             }
             candidate.require_active_project(&definition.project_id)?;
             candidate.validate_definition(&definition)?;
+            if placeholder_name {
+                candidate.workspace_naming.insert(
+                    definition.id.clone(),
+                    WorkspaceNaming {
+                        provenance: WorkspaceNameProvenance::Placeholder,
+                        revision: 0,
+                        auto_name_settled: false,
+                    },
+                );
+            }
             candidate
                 .workspaces
                 .insert(definition.id.clone(), definition);

@@ -138,6 +138,15 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             resource.set_user_title(Some(title));
             summary = resource.summary().clone();
         }
+        if let Some(auto_name) = self
+            .state
+            .services
+            .registry
+            .session_auto_name(&key.session)?
+        {
+            resource.set_auto_name(Some(auto_name));
+            summary = resource.summary().clone();
+        }
         if let Some(logger) = self.state.services.runtime.logger() {
             resource = resource.with_session_identity(&morino_telemetry::service_context(
                 logger,

@@ -11,6 +11,94 @@ use morino_git::GitController;
 
 use super::{super::state::DaemonState, WireBackendError};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ManagedWorktreeSpec {
+    /// Existing UI flow: full 40/64-char base commit OID, auto `morino/<words>` branch.
+    AutoBranch { base_oid: String },
+    /// Checkout an existing local branch in a newly allocated managed worktree directory.
+    ExistingBranch { branch: String },
+    /// Create a new branch (named `branch`, or `morino/<words>` when `None`) from `start_point`
+    /// (branch/commit/HEAD) in a newly allocated managed worktree directory.
+    NewBranch {
+        branch: Option<String>,
+        start_point: Option<String>,
+    },
+}
+
+pub(in crate::backend) fn resolve_spec(
+    daemon: &DaemonState,
+    controller: &GitController,
+    spec: ManagedWorktreeSpec,
+) -> Result<(GitMutation, PathBuf, String), WireBackendError> {
+    resolve_spec_at(
+        daemon.worktrees_root(),
+        &controller.repository().worktree_root,
+        spec,
+    )
+}
+
+fn resolve_spec_at(
+    worktrees_root: &Path,
+    source_root: &Path,
+    spec: ManagedWorktreeSpec,
+) -> Result<(GitMutation, PathBuf, String), WireBackendError> {
+    let checkout_kind = match spec {
+        ManagedWorktreeSpec::AutoBranch { base_oid } => {
+            if !matches!(base_oid.len(), 40 | 64)
+                || !base_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(WireBackendError::invalid("A full base commit is required"));
+            }
+            (None, Some(base_oid), false)
+        }
+        ManagedWorktreeSpec::ExistingBranch { branch } => {
+            let trimmed = branch.trim().to_owned();
+            if trimmed.is_empty() {
+                return Err(WireBackendError::invalid("Branch name cannot be empty"));
+            }
+            (Some(trimmed), None, true)
+        }
+        ManagedWorktreeSpec::NewBranch {
+            branch,
+            start_point,
+        } => {
+            let explicit_branch = branch
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            let start_point = start_point
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            (explicit_branch, start_point, false)
+        }
+    };
+    let path = allocate(worktrees_root, source_root)
+        .map_err(|error| WireBackendError::invalid(format!("Cannot allocate worktree: {error}")))?;
+    let name = path
+        .file_name()
+        .expect("generated worktree name")
+        .to_string_lossy();
+    let (explicit_branch, start_point, existing) = checkout_kind;
+    let branch_name = explicit_branch.unwrap_or_else(|| format!("morino/{name}"));
+    let checkout = if existing {
+        GitWorktreeCheckout::ExistingBranch {
+            name: branch_name.clone(),
+        }
+    } else {
+        GitWorktreeCheckout::NewBranch {
+            name: branch_name.clone(),
+            start_point,
+        }
+    };
+    Ok((
+        GitMutation::AddWorktree {
+            path: path.clone(),
+            checkout,
+        },
+        path,
+        branch_name,
+    ))
+}
+
 pub(in crate::backend) fn resolve(
     daemon: &DaemonState,
     controller: &GitController,
@@ -19,28 +107,12 @@ pub(in crate::backend) fn resolve(
     let GitMutation::AddManagedWorktree { base } = mutation else {
         return Ok((mutation, None));
     };
-    if !matches!(base.len(), 40 | 64) || !base.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(WireBackendError::invalid("A full base commit is required"));
-    }
-    let path = allocate(
-        daemon.worktrees_root(),
-        &controller.repository().worktree_root,
-    )
-    .map_err(|error| WireBackendError::invalid(format!("Cannot allocate worktree: {error}")))?;
-    let name = path
-        .file_name()
-        .expect("generated worktree name")
-        .to_string_lossy();
-    Ok((
-        GitMutation::AddWorktree {
-            path: path.clone(),
-            checkout: GitWorktreeCheckout::NewBranch {
-                name: format!("morino/{name}"),
-                start_point: Some(base),
-            },
-        },
-        Some(path),
-    ))
+    let (mutation, path, _) = resolve_spec(
+        daemon,
+        controller,
+        ManagedWorktreeSpec::AutoBranch { base_oid: base },
+    )?;
+    Ok((mutation, Some(path)))
 }
 
 fn allocate(worktrees: &Path, source: &Path) -> io::Result<PathBuf> {
@@ -146,5 +218,102 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, data.join("worktrees")).unwrap();
 
         assert!(allocate(&data.join("worktrees"), &source).is_err());
+    }
+
+    #[test]
+    fn resolve_spec_supports_explicit_auto_and_existing_branches() {
+        let temp = tempfile::tempdir().unwrap();
+        let worktrees = temp.path().join("data").join("worktrees");
+        let source = temp.path().join("source");
+        fs::create_dir_all(worktrees.parent().unwrap()).unwrap();
+        fs::create_dir(&source).unwrap();
+        fs::set_permissions(
+            worktrees.parent().unwrap(),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+
+        let (mutation, path, branch) = resolve_spec_at(
+            &worktrees,
+            &source,
+            ManagedWorktreeSpec::NewBranch {
+                branch: Some("  feat/agent-test  ".into()),
+                start_point: Some("main".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(branch, "feat/agent-test");
+        assert_eq!(
+            mutation,
+            GitMutation::AddWorktree {
+                path,
+                checkout: GitWorktreeCheckout::NewBranch {
+                    name: "feat/agent-test".into(),
+                    start_point: Some("main".into()),
+                },
+            }
+        );
+
+        let (mutation, path, branch) = resolve_spec_at(
+            &worktrees,
+            &source,
+            ManagedWorktreeSpec::NewBranch {
+                branch: None,
+                start_point: Some("   ".into()),
+            },
+        )
+        .unwrap();
+        let expected_name = format!("morino/{}", path.file_name().unwrap().to_string_lossy());
+        assert_eq!(branch, expected_name);
+        assert_eq!(
+            mutation,
+            GitMutation::AddWorktree {
+                path,
+                checkout: GitWorktreeCheckout::NewBranch {
+                    name: expected_name,
+                    start_point: None,
+                },
+            }
+        );
+
+        let (mutation, path, branch) = resolve_spec_at(
+            &worktrees,
+            &source,
+            ManagedWorktreeSpec::ExistingBranch {
+                branch: "existing".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(branch, "existing");
+        assert_eq!(
+            mutation,
+            GitMutation::AddWorktree {
+                path,
+                checkout: GitWorktreeCheckout::ExistingBranch {
+                    name: "existing".into(),
+                },
+            }
+        );
+
+        assert!(
+            resolve_spec_at(
+                &worktrees,
+                &source,
+                ManagedWorktreeSpec::ExistingBranch {
+                    branch: "   ".into(),
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_spec_at(
+                &worktrees,
+                &source,
+                ManagedWorktreeSpec::AutoBranch {
+                    base_oid: "short".into(),
+                },
+            )
+            .is_err()
+        );
     }
 }

@@ -26,7 +26,13 @@ use crate::backend::{
 };
 
 mod naming;
-pub(in crate::backend) use naming::{NativePromptNaming, PromptNamingCandidate};
+pub(in crate::backend) use naming::{
+    NamingInbox, NamingSender, PendingSessionNaming, PromptNamingCandidate,
+    channel as naming_channel,
+};
+pub use naming::{
+    SessionNamingReply, SessionNamingRequest, SessionNamingService, SessionTitleObserver,
+};
 mod runtime_intent;
 pub(in crate::backend) use runtime_intent::PendingRuntimeIntent;
 
@@ -305,14 +311,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             self.finish_prompt_observer(completion, Err(error));
             return;
         }
-        let mut naming = match self.capture_prompt_naming(&key, &text) {
-            Ok(candidate) => candidate,
-            Err(error) => {
-                completion.mark_no_effect();
-                self.finish_prompt_observer(completion, Err(error));
-                return;
-            }
-        };
+        let mut naming = self.capture_prompt_naming(&key, &text);
         self.lock_draft_agent(&key);
         // The display label belongs to this exact unsent slot; a superseded
         // predecessor withdraws its own label before the replacement is noted.
@@ -769,11 +768,11 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     }
 
     pub(in crate::backend) fn collect_prompt_delivery(&mut self) {
-        self.clean_prompt_naming();
+        self.drain_session_naming();
         let ids: Vec<_> = self.state.sessions.prompts.keys().cloned().collect();
         for id in ids {
             let slot = &self.state.sessions.prompts[&id];
-            if let Some((version, lease, native_receipt)) =
+            if let Some((version, lease, _native_receipt)) =
                 self.state.services.runtime.delivered_prompt_receipt(&id)
                 && version == slot.version
             {
@@ -783,7 +782,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                     .prompts
                     .remove(&id)
                     .expect("accepted prompt");
-                self.retain_prompt_naming(slot.naming, &lease, native_receipt);
+                self.retain_prompt_naming(slot.naming, &lease);
                 for observer in slot.observers {
                     let request = observer.id().clone();
                     if observer.downstream_accepted().is_ok() {
@@ -846,6 +845,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 }
             }
         }
+        self.drain_session_naming();
     }
 
     pub(in crate::backend) fn reject_prompt(

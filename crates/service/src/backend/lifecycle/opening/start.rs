@@ -100,12 +100,21 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                 ));
             }
             staged.insert(saved.summary.id.clone(), saved.clone());
-            if let Some(title) = self
+            let preferred_title = match self
                 .state
                 .services
                 .registry
                 .session_title(&saved.summary.id)?
             {
+                Some(title) => Some(title),
+                None => self
+                    .state
+                    .services
+                    .registry
+                    .session_auto_name(&saved.summary.id)?
+                    .map(|auto| auto.name),
+            };
+            if let Some(title) = preferred_title {
                 saved.summary.name_display = Some(Arc::from(
                     morino_domain::session::catalog::display_title(&title),
                 ));

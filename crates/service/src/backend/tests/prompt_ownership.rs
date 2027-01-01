@@ -151,6 +151,7 @@ fn attached_prompt_terminal_owner_guards_preserve_original_refusals_without_repl
                         storage_root: Some(h._dir.path().join("sessions").to_path_buf()),
                         resume: None,
                         selection: RecordedSelection::default(),
+                        mcp_servers: Vec::new(),
                     })
                     .unwrap();
             }

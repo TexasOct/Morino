@@ -69,12 +69,13 @@ pub(crate) fn install_connection_services(
                     let link = creator_link.clone();
                     Box::pin(async move {
                         let origin = req.origin;
-                        let receipt = worker.create_workspace(
+                        let receipt = worker.create_workspace_with_naming(
                             origin.request,
                             origin.registry.clone(),
                             origin.project.clone(),
                             req.title,
                             Some(req.worktree_base),
+                            true,
                         )?;
                         if let Some(connection) = link.upgrade() {
                             connection.wake_worker();

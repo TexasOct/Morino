@@ -256,6 +256,7 @@ fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_r
             storage_root: Some(harness._root.path().to_path_buf()),
             resume: Some(native),
             selection,
+            mcp_servers: Vec::new(),
         }]
     );
     assert!(

@@ -474,15 +474,23 @@ impl ConnectTo<Agent> for V2SessionClient {
                 )
                 .await?;
                 let initialized = translate_initialize_response(initialized_v2);
+                let mcp_servers = if initialized.agent_capabilities.mcp_capabilities.http {
+                    v2_http_mcp_servers(&options.mcp_servers)
+                } else {
+                    Vec::new()
+                };
                 let (response, history, resumed_without_replay) =
                     if let Some(session) = options.resume {
                         *expected_session.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(session.clone());
-                        let resume_req = v2::ResumeSessionRequest::new(
+                        let mut resume_req = v2::ResumeSessionRequest::new(
                             session.0.to_string(),
                             options.workspace.clone(),
                         )
                         .replay_from(v2::ReplayFrom::Start(v2::ReplayFromStart::new()));
+                        if !mcp_servers.is_empty() {
+                            resume_req = resume_req.mcp_servers(mcp_servers.clone());
+                        }
                         let first_attempt = futures_lite::future::race(
                             async { cx.send_request(resume_req).block_task().await },
                             async {
@@ -498,10 +506,13 @@ impl ConnectTo<Agent> for V2SessionClient {
                                 if error.code == agent_client_protocol::ErrorCode::INVALID_PARAMS =>
                             {
                                 *replay.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                                let fallback = v2::ResumeSessionRequest::new(
+                                let mut fallback = v2::ResumeSessionRequest::new(
                                     session.0.to_string(),
                                     options.workspace.clone(),
                                 );
+                                if !mcp_servers.is_empty() {
+                                    fallback = fallback.mcp_servers(mcp_servers.clone());
+                                }
                                 let resumed = futures_lite::future::race(
                                     async { cx.send_request(fallback).block_task().await },
                                     async {
@@ -546,14 +557,12 @@ impl ConnectTo<Agent> for V2SessionClient {
                         }
                         (response, history, without_replay)
                     } else {
+                        let mut new_req = v2::NewSessionRequest::new(options.workspace.clone());
+                        if !mcp_servers.is_empty() {
+                            new_req = new_req.mcp_servers(mcp_servers.clone());
+                        }
                         let created = futures_lite::future::race(
-                            async {
-                                cx.send_request(v2::NewSessionRequest::new(
-                                    options.workspace.clone(),
-                                ))
-                                .block_task()
-                                .await
-                            },
+                            async { cx.send_request(new_req).block_task().await },
                             async {
                                 let _ = graceful_rx.recv().await;
                                 Err(agent_client_protocol::Error::internal_error()
@@ -832,5 +841,43 @@ impl ConnectTo<Agent> for V2SessionClient {
                 Ok(())
             })
             .await
+    }
+}
+
+fn v2_http_mcp_servers(servers: &[morino_agent_protocol::BuiltinMcpServer]) -> Vec<v2::McpServer> {
+    servers
+        .iter()
+        .map(|server| {
+            v2::McpServer::Http(
+                v2::McpServerHttp::new(server.name.clone(), server.url.clone()).headers(vec![
+                    v2::HttpHeader::new("Authorization", format!("Bearer {}", server.bearer_token)),
+                ]),
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use super::{v2, v2_http_mcp_servers};
+
+    #[test]
+    fn v2_http_mcp_servers_include_bearer_header() {
+        let encoded = v2_http_mcp_servers(&[morino_agent_protocol::BuiltinMcpServer {
+            name: "morino".into(),
+            url: "http://127.0.0.1:43210/mcp".into(),
+            bearer_token: "tok-v2".into(),
+        }]);
+        assert_eq!(encoded.len(), 1);
+        match &encoded[0] {
+            v2::McpServer::Http(http) => {
+                assert_eq!(http.name, "morino");
+                assert_eq!(http.url, "http://127.0.0.1:43210/mcp");
+                assert_eq!(http.headers.len(), 1);
+                assert_eq!(http.headers[0].name, "Authorization");
+                assert_eq!(http.headers[0].value, "Bearer tok-v2");
+            }
+            other => panic!("expected v2 Http MCP server, got {other:?}"),
+        }
     }
 }

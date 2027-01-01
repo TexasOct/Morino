@@ -32,6 +32,7 @@ impl SessionResource {
             observed_name: summary.name.clone(),
             summary,
             user_title: None,
+            auto_name: None,
             native_session_id: None,
             runtime: RuntimeSlot::default(),
             permissions: Vec::new(),
@@ -161,10 +162,25 @@ impl SessionResource {
         self.refresh_name();
     }
 
-    /// Records a native/history name without overriding a user title.
+    pub fn has_user_title(&self) -> bool {
+        self.user_title.is_some()
+    }
+
+    pub fn auto_name(&self) -> Option<&domain::session::SessionAutoName> {
+        self.auto_name.as_ref()
+    }
+
+    /// Sets or clears the durable automatic session name without overriding a
+    /// user-owned title.
+    pub fn set_auto_name(&mut self, auto_name: Option<domain::session::SessionAutoName>) {
+        self.auto_name = auto_name;
+        self.refresh_name();
+    }
+
+    /// Records a native/history name without overriding a user or automatic title.
     pub fn set_observed_name(&mut self, name: Option<String>) {
         self.observed_name = domain::session::catalog::explicit_name(name.as_deref());
-        if self.user_title.is_none() {
+        if self.user_title.is_none() && self.auto_name.is_none() {
             self.refresh_name();
         }
     }
@@ -172,9 +188,10 @@ impl SessionResource {
     pub(super) fn refresh_name(&mut self) {
         self.summary.name = self
             .user_title
-            .as_ref()
-            .or(self.observed_name.as_ref())
-            .cloned();
+            .as_deref()
+            .or_else(|| self.auto_name.as_ref().map(|auto| auto.name.as_str()))
+            .or(self.observed_name.as_deref())
+            .map(str::to_owned);
         self.summary.name_display = self
             .summary
             .name

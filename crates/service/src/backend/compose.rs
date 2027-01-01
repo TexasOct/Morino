@@ -77,6 +77,7 @@ impl LocalBackend {
         );
         let (terminal_ingress, terminal_rx) = terminal::channel();
         let (reserved_ingress, reserved_rx) = provisioning::channel();
+        let (naming_tx, naming_rx) = session::naming_channel();
         let inner = Arc::new(Inner {
             permission_consumer: runtime.permission_consumer(),
             terminal_ingress,
@@ -109,6 +110,8 @@ impl LocalBackend {
                 published_registry_revision: None,
                 catalog: SessionCatalog::default(),
                 offline_reader: config.offline_reader,
+                naming_service: None,
+                session_title_observer: None,
                 notification_sink: None,
                 reading: Default::default(),
             },
@@ -116,7 +119,8 @@ impl LocalBackend {
                 sessions: HashMap::new(),
                 opening: lifecycle::OpeningState::new(),
                 prompts: HashMap::new(),
-                native_prompt_naming: Vec::new(),
+                session_naming: HashMap::new(),
+                next_naming_job: 1,
                 reserved_prompts: Vec::new(),
                 reserved_starts: Vec::new(),
                 runtime_intents: HashMap::new(),
@@ -171,6 +175,9 @@ impl LocalBackend {
         let worker = LocalBackendWorker {
             terminal_rx,
             reserved_rx,
+            naming_tx,
+            naming_rx,
+            worker_wake: None,
             inner: Arc::clone(&inner),
             sequence: sequence.clone(),
             state,

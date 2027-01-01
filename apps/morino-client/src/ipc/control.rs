@@ -322,6 +322,7 @@ impl ClientControl {
         expected: &ServiceId,
         definition: &WorkspaceDefinition,
         worktree_base: Option<String>,
+        placeholder_name: bool,
     ) -> Result<WorkspaceKey, RemoteError> {
         if &self.daemon_service_id()? != expected {
             return Err(RemoteError::Operation(BackendError::new(
@@ -329,10 +330,11 @@ impl ClientControl {
                 "workspace registry belongs to a different daemon service",
             )));
         }
-        let registered = morino_ui_workspace::registry::register_workspace(
+        let registered = morino_ui_workspace::registry::register_workspace_with_naming(
             &self.client.requests,
             definition.into(),
             worktree_base,
+            placeholder_name,
         )?;
         Ok(registered.workspace.to_api()?)
     }

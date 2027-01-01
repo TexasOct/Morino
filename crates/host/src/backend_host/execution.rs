@@ -988,6 +988,7 @@ mod tests {
                 storage_root: Some(workspace.to_path_buf()),
                 resume: None,
                 selection: RecordedSelection::default(),
+                mcp_servers: Vec::new(),
             }
         }
 
@@ -1449,6 +1450,7 @@ mod tests {
                     storage_root: Some(raw.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation,
@@ -1463,6 +1465,7 @@ mod tests {
                     storage_root: Some(root.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .is_err()
         );
@@ -1481,6 +1484,7 @@ mod tests {
                     storage_root: Some(root.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation,
@@ -1500,6 +1504,7 @@ mod tests {
                     storage_root: Some(root.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .is_err()
         );
@@ -1514,6 +1519,7 @@ mod tests {
                     storage_root: Some(root.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation,
@@ -1551,6 +1557,7 @@ mod tests {
                 storage_root: Some(root.to_path_buf()),
                 resume: Some(agent_protocol::NativeSessionRef::file(&file)),
                 selection: RecordedSelection::default(),
+                mcp_servers: Vec::new(),
             })
             .unwrap();
         for (directory, source) in [
@@ -1566,6 +1573,7 @@ mod tests {
                         storage_root: Some(directory.to_path_buf()),
                         resume: Some(agent_protocol::NativeSessionRef::file(&source)),
                         selection: RecordedSelection::default(),
+                        mcp_servers: Vec::new(),
                     })
                     .is_err()
             );
@@ -1580,6 +1588,7 @@ mod tests {
                     storage_root: Some(other_root.to_path_buf()),
                     resume: Some(agent_protocol::NativeSessionRef::file(&hardlink)),
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .is_err()
         );
@@ -1595,6 +1604,7 @@ mod tests {
                     storage_root: Some(other_root.to_path_buf()),
                     resume: Some(agent_protocol::NativeSessionRef::file(&hardlink)),
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation,
@@ -1630,6 +1640,7 @@ mod tests {
                         storage_root: Some(root.to_path_buf()),
                         resume: Some(agent_protocol::NativeSessionRef::file(&file)),
                         selection: RecordedSelection::default(),
+                        mcp_servers: Vec::new(),
                     })
                     .is_err()
             );
@@ -1654,6 +1665,7 @@ mod tests {
                     storage_root: Some(root.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .is_err()
         );
@@ -1687,6 +1699,7 @@ mod tests {
                     storage_root: Some(root.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation,
@@ -1729,6 +1742,7 @@ mod tests {
                         storage_root: Some(root.to_path_buf()),
                         resume: None,
                         selection: RecordedSelection::default(),
+                        mcp_servers: Vec::new(),
                     })
                     .is_err()
             );
@@ -1754,6 +1768,7 @@ mod tests {
                     storage_root: Some(raw.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation,
@@ -1768,6 +1783,7 @@ mod tests {
                     storage_root: Some(project.join("relative-sessions").to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .is_err()
         );
@@ -1797,6 +1813,7 @@ mod tests {
                     storage_root: Some(creation.to_path_buf()),
                     resume: Some(agent_protocol::NativeSessionRef::file(&file)),
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap()
                 .generation,
@@ -1811,6 +1828,7 @@ mod tests {
                     storage_root: Some(old.to_path_buf()),
                     resume: Some(agent_protocol::NativeSessionRef::file(&file)),
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .is_err()
         );
@@ -1823,6 +1841,7 @@ mod tests {
                     storage_root: Some(old.to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .is_err()
         );

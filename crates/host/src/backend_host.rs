@@ -505,6 +505,8 @@ impl LocalBackendHost {
             offline_reader,
         };
         let (backend, mut worker) = LocalBackend::new(config, runtime, files, registry);
+        worker.set_naming_service(runtime_dependencies.naming_service());
+        worker.set_session_title_observer(runtime_dependencies.session_title_observer());
         worker.set_notification_sink(runtime_dependencies.notification_sink());
         if shared_registry.is_some() {
             worker.hydrate_persisted_open_sessions();
@@ -773,7 +775,7 @@ mod binding;
 pub use binding::HostBinding;
 
 mod runtime_dependencies;
-pub use runtime_dependencies::RuntimeDependencies;
+pub use runtime_dependencies::{RuntimeDependencies, SessionMcpProvider};
 
 mod owner;
 pub use owner::{

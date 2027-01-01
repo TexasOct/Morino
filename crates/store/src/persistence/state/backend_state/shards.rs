@@ -15,6 +15,7 @@ use morino_api::{
 };
 use morino_domain::{
     SessionId,
+    session::SessionAutoName,
     workspace::{
         ProjectId, ProjectMetadata, SharedBrowserLink, WorkspaceDefinition, WorkspaceId,
         WorkspaceNaming,
@@ -30,7 +31,7 @@ use crate::persistence::MigrationError;
 
 pub const BACKEND_REGISTRY_SHARD_VERSION: u32 = 2;
 pub const BACKEND_BINDINGS_SHARD_VERSION: u32 = 1;
-pub const BACKEND_NAMING_SHARD_VERSION: u32 = 1;
+pub const BACKEND_NAMING_SHARD_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +95,8 @@ pub struct WorkspaceNamingShardV1 {
     pub backend_id: BackendId,
     pub revision: u64,
     pub workspace_naming: HashMap<WorkspaceId, WorkspaceNaming>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_auto_names: HashMap<SessionId, SessionAutoName>,
     #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -144,6 +147,7 @@ pub fn shards_from_backend_state(state: &BackendState) -> BackendStateShards {
             backend_id: state.backend_id.clone(),
             revision: state.revision,
             workspace_naming: state.workspace_naming.clone(),
+            session_auto_names: state.session_auto_names.clone(),
             extra: serde_json::Map::new(),
         },
     }
@@ -167,7 +171,7 @@ pub fn backend_state_from_shards(
             BackendStateError::UnsupportedVersion(bindings.version),
         ));
     }
-    if naming.version != BACKEND_NAMING_SHARD_VERSION {
+    if !(1..=BACKEND_NAMING_SHARD_VERSION).contains(&naming.version) {
         return Err(MigrationError::BackendValidation(
             BackendStateError::UnsupportedVersion(naming.version),
         ));
@@ -204,6 +208,7 @@ pub fn backend_state_from_shards(
         session_bindings: bindings.session_bindings,
         session_read_cursors: bindings.session_read_cursors,
         session_titles: bindings.session_titles,
+        session_auto_names: naming.session_auto_names,
         session_composer: bindings.session_composer,
         open_sessions: bindings.open_sessions,
         provisioning: bindings.provisioning,
@@ -225,7 +230,9 @@ pub fn decode_bindings_shard(bytes: &[u8]) -> Result<SessionBindingsShardV1, Mig
 }
 
 pub fn decode_naming_shard(bytes: &[u8]) -> Result<WorkspaceNamingShardV1, MigrationError> {
-    decode_versioned_shard(bytes, |version| version == BACKEND_NAMING_SHARD_VERSION)
+    decode_versioned_shard(bytes, |version| {
+        (1..=BACKEND_NAMING_SHARD_VERSION).contains(&version)
+    })
 }
 
 fn decode_versioned_shard<T: serde::de::DeserializeOwned>(

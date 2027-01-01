@@ -103,6 +103,7 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
                 storage_root: Some(h.worker.state.services.runtime.session_root().to_path_buf()),
                 resume: None,
                 selection: RecordedSelection::default(),
+                mcp_servers: Vec::new(),
             })
             .unwrap()
             .generation;

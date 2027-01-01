@@ -22,7 +22,7 @@ use morino_ui_core::runtime::{
 };
 use morino_wire::{
     host_agents::{
-        WireHostAgentPresetUpsertRequest, WireHostAgentsSnapshot,
+        WireHostAgentPresetUpsertRequest, WireHostAgentsSnapshot, WireHostNamingUpdateRequest,
         WireHostSessionAgentUpsertRequest, WireHostTerminalAgentReorderRequest,
         WireHostTerminalAgentUpsertRequest,
     },
@@ -65,6 +65,8 @@ pub struct ArchiveAction {
     pub request: u64,
     pub service: ServiceId,
     pub change: Option<(WorkspaceKey, RegistryVersion, bool)>,
+    pub allow_stale_refresh: bool,
+    pub reply: Option<SyncSender<Result<(), String>>>,
 }
 
 pub struct HostAction {
@@ -165,6 +167,10 @@ pub enum HostAgentsRequest {
         id: String,
         reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
     },
+    NamingUpdate {
+        request: WireHostNamingUpdateRequest,
+        reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
+    },
     TerminalAgentUpsert {
         request: WireHostTerminalAgentUpsertRequest,
         reply: SyncSender<Result<WireHostAgentsSnapshot, String>>,
@@ -222,6 +228,7 @@ pub struct CreateWorkspaceAction {
     pub project: ProjectId,
     pub title: String,
     pub worktree_base: Option<String>,
+    pub placeholder_name: bool,
     pub result: CreateWorkspaceResult,
 }
 
@@ -607,6 +614,22 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
         Ok(receiver)
     }
 
+    pub fn host_naming_update(
+        &self,
+        service: ServiceId,
+        request: WireHostNamingUpdateRequest,
+    ) -> Result<HostAgentsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::HostAgents(HostAgentsAction {
+                service,
+                request: HostAgentsRequest::NamingUpdate { request, reply },
+            }),
+            "Unable to queue session naming update",
+        )?;
+        Ok(receiver)
+    }
+
     pub fn host_terminal_agent_upsert(
         &self,
         service: ServiceId,
@@ -747,9 +770,33 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
                 request,
                 service,
                 change,
+                allow_stale_refresh: false,
+                reply: None,
             }),
             "Unable to queue workspace archive operation",
         )
+    }
+
+    pub fn workspace_archive_with_reply(
+        &self,
+        request: u64,
+        service: ServiceId,
+        key: WorkspaceKey,
+        version: RegistryVersion,
+        archived: bool,
+    ) -> Result<Receiver<Result<(), String>>, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::Archive(ArchiveAction {
+                request,
+                service,
+                change: Some((key, version, archived)),
+                allow_stale_refresh: true,
+                reply: Some(reply),
+            }),
+            "Unable to queue workspace archive operation",
+        )?;
+        Ok(receiver)
     }
 
     pub fn rename_workspace(
@@ -794,6 +841,18 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
         title: String,
         worktree_base: Option<String>,
     ) -> Result<CreateWorkspaceResult, String> {
+        self.create_workspace_with_naming(request, service, project, title, worktree_base, false)
+    }
+
+    pub fn create_workspace_with_naming(
+        &self,
+        request: u64,
+        service: ServiceId,
+        project: ProjectId,
+        title: String,
+        worktree_base: Option<String>,
+        placeholder_name: bool,
+    ) -> Result<CreateWorkspaceResult, String> {
         let result = Arc::new(Mutex::new(None));
         self.send(
             WorkspaceCommand::CreateWorkspace(CreateWorkspaceAction {
@@ -802,6 +861,7 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
                 project,
                 title,
                 worktree_base,
+                placeholder_name,
                 result: result.clone(),
             }),
             "Workspace creation mailbox busy or unavailable",

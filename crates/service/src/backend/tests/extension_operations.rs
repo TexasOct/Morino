@@ -669,6 +669,7 @@ fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
             storage_root: Some(h.worker.state.services.runtime.session_root().to_path_buf()),
             resume: None,
             selection: RecordedSelection::default(),
+            mcp_servers: Vec::new(),
         })
         .unwrap();
     let actual_replaced =

@@ -1,11 +1,15 @@
 import { AgentIcon, Button, Icon, MOTION_CLASS, SegmentedControl, Select, Spinner, Switch, TYPE } from "@morino/kit";
-import { effect, signal, Text, token, View } from "nsh";
+import { computed, effect, linkedSignal, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import type { HostSummary } from "morino-client/native";
 import { isCompactLayout, t } from "@/state";
 import {
   compactProbeVersion,
+  eligibleNamingAgents,
+  eligibleNamingPresets,
   formatArgsLine,
+  isAgentReferencedByNaming,
+  isPresetReferencedByNaming,
   newAgentPresetDraft,
   newSessionAgentDraft,
   newTerminalAgentDraft,
@@ -15,6 +19,8 @@ import {
   type AgentProbe,
   type AgentsTab,
   type HostAgentsSnapshot,
+  type NamingConfig,
+  type NamingSource,
   type SessionAgentConfig,
   type TerminalAgentConfig,
 } from "@/hosts/model";
@@ -194,7 +200,7 @@ function DeleteButton(props: { disabled: () => boolean; onConfirm: () => void })
         confirming.set(false);
         props.onConfirm();
       }}
-      class={`flex-none flex-row items-center gap-1 rounded-full border ${isCompactLayout() ? "h-9 px-3.5" : "h-7 px-3"} ${MOTION_CLASS.button} ${
+      class={`flex-none flex-row items-center gap-1 rounded-full border disabled:opacity-40 ${isCompactLayout() ? "h-9 px-3.5" : "h-7 px-3"} ${MOTION_CLASS.button} ${
         confirming()
           ? "border-destructive bg-destructive"
           : "border-destructive/35 bg-destructive/10 hover:bg-destructive/18"
@@ -309,12 +315,335 @@ function DetailError(props: { error: () => string | null }) {
   );
 }
 
+function namingSignature(enabled: boolean, source: NamingSource): string {
+  if (source.kind === "agent") {
+    return JSON.stringify({
+      enabled,
+      kind: "agent",
+      agent: source.agent.trim(),
+      model: source.model.trim(),
+      thinking: source.thinking.trim(),
+    });
+  }
+  if (source.kind === "preset") {
+    return JSON.stringify({
+      enabled,
+      kind: "preset",
+      preset: source.preset.trim(),
+    });
+  }
+  return JSON.stringify({ enabled, kind: "session_agent" });
+}
+
+function SessionNamingCard(props: {
+  snapshot: () => HostAgentsSnapshot | null;
+  naming: () => NamingConfig;
+  connected: () => boolean;
+  blocked: () => boolean;
+  saving: () => boolean;
+  onSave: (enabled: boolean, source: NamingSource) => void;
+}) {
+  const serverSig = computed(() =>
+    namingSignature(props.naming().enabled, props.naming().source),
+  );
+  const draft = linkedSignal<{
+    enabled: boolean;
+    kind: NamingSource["kind"];
+    agent: string;
+    model: string;
+    thinking: string;
+    preset: string;
+  }>(() => {
+    const parsed = JSON.parse(serverSig()) as {
+      enabled: boolean;
+      kind: NamingSource["kind"];
+      agent?: string;
+      model?: string;
+      thinking?: string;
+      preset?: string;
+    };
+    return {
+      enabled: parsed.enabled,
+      kind: parsed.kind,
+      agent: parsed.agent ?? "",
+      model: parsed.model ?? "",
+      thinking: parsed.thinking ?? "",
+      preset: parsed.preset ?? "",
+    };
+  });
+  const patchDraft = (
+    patch: Partial<{
+      enabled: boolean;
+      kind: NamingSource["kind"];
+      agent: string;
+      model: string;
+      thinking: string;
+      preset: string;
+    }>,
+  ) => draft.set({ ...draft(), ...patch });
+  const draftEnabled = () => draft().enabled;
+  const draftKind = () => draft().kind;
+  const draftAgent = () => draft().agent;
+  const draftModel = () => draft().model;
+  const draftThinking = () => draft().thinking;
+  const draftPreset = () => draft().preset;
+
+  const eligibleAgents = () => eligibleNamingAgents(props.snapshot());
+  const eligiblePresets = () => eligibleNamingPresets(props.snapshot());
+  const agentLabel = (id: string) =>
+    props.snapshot()?.sessionAgents.find((agent) => agent.id === id)?.label ?? id;
+
+  const sourceOptions = () => [
+    { value: "session_agent", title: t("navigator-agents-naming-source-session-agent") },
+    { value: "agent", title: t("navigator-agents-naming-source-agent") },
+    { value: "preset", title: t("navigator-agents-naming-source-preset") },
+  ];
+  const agentOptions = () =>
+    eligibleAgents().map((agent) => ({
+      value: agent.id,
+      title: `${agent.label} · ${agentRowSubtitle(agent.probe)}${
+        agent.enabled ? "" : ` (${t("navigator-agents-disabled")})`
+      }`,
+    }));
+  const presetOptions = () =>
+    eligiblePresets().map((preset) => ({
+      value: preset.id,
+      title: `${preset.name} · ${agentLabel(preset.agent)}`,
+    }));
+
+  const selectedAgent = () =>
+    eligibleAgents().find((agent) => agent.id === draftAgent().trim()) ?? null;
+  const selectedPreset = () =>
+    eligiblePresets().find((preset) => preset.id === draftPreset().trim()) ?? null;
+
+  const draftSource = (): NamingSource => {
+    const kind = draftKind();
+    if (kind === "agent") {
+      return {
+        kind: "agent",
+        agent: draftAgent().trim(),
+        model: draftModel().trim(),
+        thinking: draftThinking().trim(),
+      };
+    }
+    if (kind === "preset") {
+      return {
+        kind: "preset",
+        preset: draftPreset().trim(),
+      };
+    }
+    return { kind: "session_agent" };
+  };
+
+  const isDirty = () => {
+    const saved = props.naming();
+    return namingSignature(draftEnabled(), draftSource()) !== namingSignature(saved.enabled, saved.source);
+  };
+
+  const canSave = () => {
+    if (!draftEnabled()) return true;
+    const kind = draftKind();
+    if (kind === "session_agent") return true;
+    if (kind === "agent") {
+      const target = selectedAgent();
+      return target !== null && target.enabled;
+    }
+    return selectedPreset() !== null;
+  };
+
+  const handleSourceChange = (next: string) => {
+    const kind: NamingSource["kind"] =
+      next === "agent" || next === "preset" ? next : "session_agent";
+    if (kind === "agent") {
+      const agents = eligibleAgents();
+      const agent = agents.some((item) => item.id === draftAgent().trim())
+        ? draftAgent()
+        : ((agents.find((item) => item.enabled) ?? agents[0])?.id ?? "");
+      patchDraft({ kind, agent });
+    } else if (kind === "preset") {
+      const presets = eligiblePresets();
+      const preset = presets.some((item) => item.id === draftPreset().trim())
+        ? draftPreset()
+        : (presets[0]?.id ?? "");
+      patchDraft({ kind, preset });
+    } else {
+      patchDraft({ kind });
+    }
+  };
+
+  const disabled = () => props.blocked() || !props.connected();
+
+  return (
+    <View testID="host-naming-card" class="flex-col w-full gap-1.5 pt-1">
+      <View class="flex-row items-center justify-between gap-2 px-1">
+        <Text class={`${TYPE.secondary} font-semibold text-muted-foreground`}>
+          {t("navigator-agents-naming-title")}
+        </Text>
+        <If when={props.naming().enabled}>
+          <View class="flex-row items-center gap-1.5">
+            <View
+              class="flex-none rounded-full"
+              style={{
+                width: 6,
+                height: 6,
+                backgroundColor: token(props.naming().status.available ? "status-done" : "status-warning"),
+              }}
+            />
+            <Text
+              class={`${TYPE.caption} font-medium ${
+                props.naming().status.available ? "text-muted-foreground" : "text-status-warning"
+              }`}
+            >
+              {props.naming().status.available
+                ? t("navigator-agents-naming-status-ready")
+                : t("navigator-agents-naming-status-fallback")}
+            </Text>
+          </View>
+        </If>
+      </View>
+
+      <View class="flex-col w-full rounded-[13px] bg-card border border-border/50 overflow-hidden">
+        <View class="flex-col w-full px-4 py-3 gap-3">
+          <SwitchRow
+            label={t("navigator-agents-naming-enabled")}
+            hint={t("navigator-agents-naming-enabled-hint")}
+            checked={draftEnabled()}
+            disabled={disabled()}
+            testID="host-naming-enabled"
+            onChange={(next) => patchDraft({ enabled: next })}
+          />
+
+          <If when={draftEnabled()}>
+            <View class="h-px w-full bg-border/35" />
+            <View class="flex-col gap-1">
+              <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                {t("navigator-agents-naming-source")}
+              </Text>
+              <Select
+                testID="host-naming-source"
+                items={sourceOptions()}
+                value={draftKind()}
+                disabled={disabled()}
+                placeholder={t("navigator-agents-naming-source")}
+                onChange={handleSourceChange}
+              />
+            </View>
+
+            <If when={draftKind() === "agent"}>
+              <View class="flex-col gap-1">
+                <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                  {t("navigator-agents-field-agent")}
+                </Text>
+                <Select
+                  testID="host-naming-agent"
+                  items={agentOptions()}
+                  value={draftAgent()}
+                  disabled={disabled() || eligibleAgents().length === 0}
+                  placeholder={t("navigator-agents-field-agent")}
+                  onChange={(value) => patchDraft({ agent: value })}
+                />
+                <If when={selectedAgent() !== null && selectedAgent()?.enabled === false}>
+                  <Text class={`${TYPE.caption} text-status-warning`}>
+                    {t("navigator-agents-naming-agent-disabled")}
+                  </Text>
+                </If>
+              </View>
+              <LabeledInput
+                label={t("navigator-agents-field-model")}
+                value={draftModel()}
+                onChange={(value) => patchDraft({ model: value })}
+                disabled={disabled()}
+                mono
+                placeholder={t("navigator-agents-naming-optional-placeholder")}
+                testID="host-naming-model"
+              />
+              <LabeledInput
+                label={t("navigator-agents-field-thinking")}
+                value={draftThinking()}
+                onChange={(value) => patchDraft({ thinking: value })}
+                disabled={disabled()}
+                mono
+                placeholder={t("navigator-agents-naming-optional-placeholder")}
+                testID="host-naming-thinking"
+              />
+            </If>
+
+            <If when={draftKind() === "preset"}>
+              <If
+                when={eligiblePresets().length > 0}
+                else={
+                  <Text class={`${TYPE.caption} text-muted-foreground`}>
+                    {t("navigator-agents-naming-presets-empty")}
+                  </Text>
+                }
+              >
+                <View class="flex-col gap-1">
+                  <Text class={`${TYPE.secondary} font-medium text-foreground`}>
+                    {t("navigator-agents-naming-source-preset")}
+                  </Text>
+                  <Select
+                    testID="host-naming-preset"
+                    items={presetOptions()}
+                    value={draftPreset()}
+                    disabled={disabled()}
+                    placeholder={t("navigator-agents-naming-source-preset")}
+                    onChange={(value) => patchDraft({ preset: value })}
+                  />
+                  <Text class={`${TYPE.caption} text-muted-foreground`}>
+                    {t("navigator-agents-naming-preset-hint")}
+                  </Text>
+                </View>
+              </If>
+            </If>
+          </If>
+        </View>
+
+        <View class="h-px w-full bg-border/35" />
+        <View class="flex-col w-full px-4 py-2.5 gap-2">
+          <If
+            when={
+              props.naming().enabled &&
+              !props.naming().status.available &&
+              Boolean(props.naming().status.reason)
+            }
+          >
+            <View class="flex-row items-center gap-2">
+              <View
+                class="flex-none rounded-full"
+                style={{ width: 6, height: 6, backgroundColor: token("status-warning") }}
+              />
+              <Text class={`${TYPE.caption} text-status-warning flex-1`}>
+                {`${t("navigator-agents-naming-unavailable-prefix")}: ${props.naming().status.reason ?? ""}`}
+              </Text>
+            </View>
+          </If>
+          <Text class={`${TYPE.caption} text-muted-foreground`}>
+            {t("navigator-agents-naming-fallback-hint")}
+          </Text>
+          <View class="flex-row items-center justify-end gap-2">
+            <Button
+              testID="host-naming-save"
+              variant="primary"
+              size="sm"
+              loading={props.saving()}
+              disabled={disabled() || !isDirty() || !canSave()}
+              label={t("navigator-agents-save")}
+              onPress={() => props.onSave(draftEnabled(), draftSource())}
+            />
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export function AgentsHubSubpage(props: {
   snapshot: () => HostAgentsSnapshot | null;
   host: () => HostSummary | null;
   tab: () => AgentsTab;
   setTab: (tab: AgentsTab) => void;
   blocked: () => boolean;
+  saving: () => boolean;
   error: () => string | null;
   onAddSessionAgent: () => void;
   onOpenSessionAgent: (id: string) => void;
@@ -324,6 +653,7 @@ export function AgentsHubSubpage(props: {
   onOpenTerminalAgent: (id: string) => void;
   onToggleTerminalAgent: (agent: TerminalAgentConfig, enabled: boolean) => void;
   onReorderTerminalAgent: (agent: TerminalAgentConfig, direction: -1 | 1) => void;
+  onUpdateNaming: (enabled: boolean, source: NamingSource) => void;
 }) {
   const sessionAgents = () => props.snapshot()?.sessionAgents ?? [];
   const presets = () => props.snapshot()?.presets ?? [];
@@ -449,6 +779,16 @@ export function AgentsHubSubpage(props: {
             </Each>
           </View>
         </If>
+        <If when={props.snapshot()?.naming != null}>
+          <SessionNamingCard
+            snapshot={props.snapshot}
+            naming={() => props.snapshot()!.naming!}
+            connected={() => props.host()?.connected === true}
+            blocked={props.blocked}
+            saving={props.saving}
+            onSave={props.onUpdateNaming}
+          />
+        </If>
       </If>
 
       <If when={props.tab() === "presets"}>
@@ -483,6 +823,16 @@ export function AgentsHubSubpage(props: {
                         >
                           {preset().name}
                         </Text>
+                        <If when={isPresetReferencedByNaming(props.snapshot(), preset().id)}>
+                          <View
+                            testID={`host-agent-preset-naming-badge-${preset().id}`}
+                            class="flex-none rounded-full border border-border/60 bg-inset px-2 py-0.5"
+                          >
+                            <Text class={`${TYPE.caption} text-muted-foreground`}>
+                              {t("navigator-agents-naming-in-use")}
+                            </Text>
+                          </View>
+                        </If>
                       </View>
                       <Text
                         class={`${TYPE.caption} text-muted-foreground`}
@@ -613,6 +963,7 @@ export function SessionAgentDetailSubpage(props: {
   };
   const isNew = () => props.agentId() === null;
   const isBuiltin = () => existing()?.kind === "builtin";
+  const usedForNaming = () => isAgentReferencedByNaming(props.snapshot(), existing()?.id);
 
   effect(() => {
     const id = props.agentId();
@@ -769,7 +1120,7 @@ export function SessionAgentDetailSubpage(props: {
             else={<View class="flex-1" />}
           >
             <DeleteButton
-              disabled={props.saving}
+              disabled={() => props.saving() || usedForNaming()}
               onConfirm={() => {
                 const current = existing();
                 if (current) props.onDelete(current.id);
@@ -824,6 +1175,7 @@ export function AgentPresetDetailSubpage(props: {
   const selectedAgent = () =>
     sessionAgents().find((agent) => agent.id === draftAgent()) ?? null;
   const promptUnsupported = () => selectedAgent()?.supportsSystemPrompt === false;
+  const usedForNaming = () => isPresetReferencedByNaming(props.snapshot(), existing()?.id);
 
   effect(() => {
     const id = props.presetId();
@@ -960,33 +1312,43 @@ export function AgentPresetDetailSubpage(props: {
           />
         </View>
 
-        <View class="flex-row items-center justify-between gap-2">
-          <If
-            when={existing() !== null}
-            else={<View class="flex-1" />}
-          >
-            <DeleteButton
-              disabled={props.saving}
-              onConfirm={() => {
-                const current = existing();
-                if (current) props.onDelete(current.id);
-              }}
-            />
+        <View class="flex-col gap-2">
+          <If when={usedForNaming()}>
+            <Text
+              testID="host-preset-naming-lock-hint"
+              class={`${TYPE.caption} text-muted-foreground`}
+            >
+              {t("navigator-agents-preset-in-use-hint")}
+            </Text>
           </If>
-          <Button
-            testID="host-preset-save"
-            variant="primary"
-            size="sm"
-            loading={props.saving()}
-            disabled={
-              props.saving() ||
-              draftName().trim().length === 0 ||
-              draftAgent().trim().length === 0 ||
-              (promptUnsupported() && draftSystemPrompt().trim().length > 0)
-            }
-            label={t("navigator-agents-save")}
-            onPress={save}
-          />
+          <View class="flex-row items-center justify-between gap-2">
+            <If
+              when={existing() !== null}
+              else={<View class="flex-1" />}
+            >
+              <DeleteButton
+                disabled={() => props.saving() || usedForNaming()}
+                onConfirm={() => {
+                  const current = existing();
+                  if (current) props.onDelete(current.id);
+                }}
+              />
+            </If>
+            <Button
+              testID="host-preset-save"
+              variant="primary"
+              size="sm"
+              loading={props.saving()}
+              disabled={
+                props.saving() ||
+                draftName().trim().length === 0 ||
+                draftAgent().trim().length === 0 ||
+                (promptUnsupported() && draftSystemPrompt().trim().length > 0)
+              }
+              label={t("navigator-agents-save")}
+              onPress={save}
+            />
+          </View>
         </View>
       </If>
     </View>

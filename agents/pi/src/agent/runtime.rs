@@ -375,7 +375,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
             return Err(error);
         }
         let id = request.session;
-        let generation = RuntimeSupervisor::start_selected(
+        let generation = RuntimeSupervisor::start_selected_with_mcp(
             self,
             id.clone(),
             &request.workspace,
@@ -385,6 +385,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
                 .expect("validated storage authority"),
             file.as_deref(),
             &request.selection.into(),
+            &request.mcp_servers,
         )
         .map_err(|error| {
             if let Some(typed) = error.downcast_ref::<RuntimeStartError>() {

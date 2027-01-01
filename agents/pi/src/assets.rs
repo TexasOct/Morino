@@ -10,6 +10,10 @@ pub(crate) const BRIDGE_ENTRY: &str = "app-bridge.mjs";
 pub(crate) const BRIDGE: &[(&str, &[u8])] = &[
     ("liveness.mjs", include_bytes!("../assets/liveness.mjs")),
     (
+        "morino-tools.mjs",
+        include_bytes!("../assets/morino-tools.mjs"),
+    ),
+    (
         "subagents_bridge.mjs",
         include_bytes!("../assets/subagents_bridge.mjs"),
     ),

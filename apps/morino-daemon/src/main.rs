@@ -191,6 +191,42 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     dependencies = dependencies.with_agent_enabled_filter(Arc::new(move |key| {
         filter_agents.is_session_agent_enabled(key)
     }));
+    let naming_data_dir = config.data_dir.clone();
+    if let Some(directory) = dependencies.agent_directory() {
+        agents_config.set_catalog_validator(Arc::new(move |agent_id, model, thinking| {
+            let Ok(registration) = directory.registration(agent_id) else {
+                return Ok(());
+            };
+            let Some(catalog_provider) = registration.catalog else {
+                return Ok(());
+            };
+            let catalog = catalog_provider
+                .cached_model_catalog(&naming_data_dir)
+                .or_else(|| {
+                    registration
+                        .profile
+                        .capabilities()
+                        .supports(morino_agent_protocol::Capability::OfflineModelCatalog)
+                        .then(|| catalog_provider.model_catalog(&naming_data_dir).ok())
+                        .flatten()
+                });
+            let Some(catalog) = catalog else {
+                return Ok(());
+            };
+            backend::agents_config::validate_model_and_thinking_in_catalog(
+                &catalog, model, thinking,
+            )
+        }));
+    }
+    let surface_slot: Arc<std::sync::OnceLock<backend::surface::SurfaceService>> =
+        Arc::new(std::sync::OnceLock::new());
+    let surface_slot_reader = Arc::clone(&surface_slot);
+    let naming_service = Arc::new(backend::naming::NamingService::new(
+        runtime.handle().clone(),
+        Arc::new(agents::registry_for_naming(runtime.handle().clone())),
+        Arc::clone(&agents_config),
+        config.data_dir.join("naming-tmp"),
+    ));
     let notification_sink_slot: Arc<
         std::sync::OnceLock<Arc<dyn morino_api::notifications::NotificationSink>>,
     > = Arc::new(std::sync::OnceLock::new());
@@ -220,9 +256,24 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
             }
         }
     }
-    dependencies = dependencies.with_notification_sink(Arc::new(DeferredNotificationSink(
-        Arc::clone(&notification_sink_slot),
-    )));
+    dependencies = dependencies
+        .with_naming_service(naming_service)
+        .with_notification_sink(Arc::new(DeferredNotificationSink(Arc::clone(
+            &notification_sink_slot,
+        ))))
+        .with_session_title_observer(Arc::new(move |key, title| {
+            if let Some(surface) = surface_slot_reader.get() {
+                surface.on_session_renamed(key, title.to_owned());
+            }
+        }));
+    let agent_tools = Arc::new(
+        backend::agent_tools::AgentToolService::start(runtime.handle().clone())
+            .context("starting daemon agent tool MCP server")?,
+    );
+    dependencies = dependencies.with_session_mcp_provider({
+        let tools = Arc::clone(&agent_tools);
+        Arc::new(move |workspace, session| tools.mcp_servers_for_session(workspace, session))
+    });
     if let Some(logger) = logging::logger() {
         dependencies = dependencies.with_logger(logger.clone());
     }
@@ -242,6 +293,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
             .with_process_host(host_trait)
             .with_worktrees_root(worktrees_dir);
     let data_dir = state.data_root();
+    let _ = surface_slot.set(state.surface.clone());
     let _ = notification_sink_slot.set(state.notifications.clone());
     state.agents_config = agents_config;
     state.updater = Some(updater::HostUpdater::new(
@@ -297,6 +349,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
         None
     };
     let state = Arc::new(state);
+    agent_tools.attach_state(Arc::clone(&state));
     state.files.start_cleanup();
     // Install signal receivers before publishing the endpoint. The main
     // thread stays outside the runtime for synchronous backend shutdown.
@@ -386,6 +439,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     logging::shutdown_started();
     let shutdown_started = Instant::now();
     stop.send_replace(true);
+    agent_tools.shutdown();
     let shutdown_result = state.shutdown();
     // Running frame routing and origin cleanup retain the state/store lock.
     // Don't wait forever for native I/O or a failed backend to unwind.

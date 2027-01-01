@@ -342,6 +342,58 @@ impl DaemonState {
         &self.info
     }
 
+    pub(crate) fn backend_id(&self) -> morino_api::BackendId {
+        self.service.backend.clone()
+    }
+
+    pub(crate) fn acquire_internal_handle(
+        &self,
+        workspace: &WorkspaceKey,
+        timeout: Duration,
+    ) -> Result<BackendHandle, WireBackendError> {
+        let deadline = Instant::now() + timeout;
+        let mut poll = self.acquire_interest(None, workspace);
+        loop {
+            match poll {
+                WireWorkspacePoll::Ready { .. } => {
+                    if self.stopping.load(Ordering::Acquire) {
+                        return Err(WireBackendError::new(
+                            WireErrorCode::Closed,
+                            "daemon is stopping",
+                        ));
+                    }
+                    let slots = self.workspaces.lock_or_recover();
+                    return slots
+                        .get(workspace)
+                        .map(|slot| slot.handle.clone())
+                        .ok_or_else(|| {
+                            WireBackendError::new(
+                                WireErrorCode::NotOpen,
+                                "workspace disappeared after acquisition",
+                            )
+                        });
+                }
+                WireWorkspacePoll::Pending { ticket } if Instant::now() < deadline => {
+                    if self.stopping.load(Ordering::Acquire) {
+                        return Err(WireBackendError::new(
+                            WireErrorCode::Closed,
+                            "daemon is stopping",
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                    poll = self.poll_admitted(None, ticket);
+                }
+                WireWorkspacePoll::Pending { .. } => {
+                    return Err(WireBackendError::new(
+                        WireErrorCode::DeadlineExceeded,
+                        "workspace acquisition timed out",
+                    ));
+                }
+                WireWorkspacePoll::Failed { error, .. } => return Err(error),
+            }
+        }
+    }
+
     pub fn bootstrap(&self) -> WireBootstrap {
         WireBootstrap {
             schema: WIRE_SCHEMA_VERSION,
@@ -681,15 +733,16 @@ impl DaemonState {
     }
 
     /// Register the first workspace of an already registered project.
-    pub fn register_workspace(
+    pub fn register_workspace_with_naming(
         &self,
         definition: &WireWorkspaceDefinition,
+        placeholder_name: bool,
     ) -> Result<WireWorkspaceRegistered, WireBackendError> {
         let _admission = self.workspace_operation()?;
         let owner = self.owner.lock_or_recover();
         let result = owner
             .registry()
-            .register_workspace(definition.to_api()?)
+            .register_workspace_with_naming(definition.to_api()?, placeholder_name)
             .map_err(|error| WireBackendError::from(&error))?;
         match result {
             morino_api::CommandResult::WorkspaceRegistered(key) => Ok(WireWorkspaceRegistered {

@@ -55,7 +55,7 @@ fn submitted() -> (
     assert_eq!(creation.workspace, key.workspace);
     let first = creation.first.unwrap();
     assert_eq!(first.text, "hello");
-    assert_eq!(first.initial.name.as_deref(), Some("hello"));
+    assert_eq!(first.initial.name, None);
     let receipt = first.receipt;
     let row = SessionRow::from_snapshot(
         &crate::controller::test_snapshot(&key),

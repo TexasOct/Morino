@@ -367,6 +367,7 @@ impl Routing {
                         | wire::host_agents::OPERATION_HOST_TERMINAL_AGENT_REMOVE
                         | wire::host_agents::OPERATION_HOST_TERMINAL_AGENT_REORDER
                         | wire::host_agents::OPERATION_HOST_TERMINAL_AGENT_PROBE
+                        | wire::host_agents::OPERATION_HOST_NAMING_UPDATE
                 )
             {
                 immediate.send_failed(

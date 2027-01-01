@@ -51,6 +51,36 @@ impl RuntimeSupervisor {
         session_file: Option<&Path>,
         selection: &RecordedSelection,
     ) -> Result<u64> {
+        self.start_selected_with_mcp(
+            session_id,
+            workspace,
+            session_root,
+            session_file,
+            selection,
+            &[],
+        )
+    }
+
+    pub fn start_selected_with_mcp(
+        &mut self,
+        session_id: SessionId,
+        workspace: &Path,
+        session_root: &Path,
+        session_file: Option<&Path>,
+        selection: &RecordedSelection,
+        mcp_servers: &[morino_agent_protocol::BuiltinMcpServer],
+    ) -> Result<u64> {
+        let mcp_env: Vec<(String, String)> = mcp_servers
+            .iter()
+            .find(|server| server.name == "morino")
+            .or_else(|| mcp_servers.first())
+            .map(|server| {
+                vec![
+                    ("MORINO_MCP_URL".to_owned(), server.url.clone()),
+                    ("MORINO_MCP_TOKEN".to_owned(), server.bearer_token.clone()),
+                ]
+            })
+            .unwrap_or_default();
         let identity = self
             .next_session_identity
             .take()
@@ -229,7 +259,7 @@ impl RuntimeSupervisor {
                     label: format!("agent:pi:{}", session_id.0),
                     argv: full_argv,
                     cwd: workspace.to_path_buf(),
-                    env: Vec::new(),
+                    env: mcp_env.clone(),
                     meta: morino_agent_protocol::process_host::AgentHandoffMeta {
                         schema: morino_agent_protocol::process_host::AGENT_HANDOFF_SCHEMA,
                         agent_key: crate::agent::KEY.to_owned(),
@@ -278,6 +308,9 @@ impl RuntimeSupervisor {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
+                for (key, value) in &mcp_env {
+                    command.env(key, value);
+                }
                 let mut child = command
                     .spawn()
                     .with_context(|| {
@@ -401,6 +434,9 @@ impl RuntimeSupervisor {
             }
             if let Some(thinking) = &selection.thinking {
                 command.arg("--thinking").arg(thinking.as_str());
+            }
+            for (key, value) in &mcp_env {
+                command.env(key, value);
             }
             let mut child = command
                 .spawn()

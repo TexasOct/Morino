@@ -311,6 +311,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             self.finish_runtime_intent_observer(completion, Err(error));
             return;
         }
+        self.cancel_session_naming(&key.session);
         self.admit_runtime_continuation(
             key,
             completion,

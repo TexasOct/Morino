@@ -20,6 +20,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 改多端标签同步、聚焦恢复与按端型隔离的布局/排序 | [工作区与文件](business/workspaces.md#dock-与布局) · [持久化与身份](architecture/persistence.md) | `crates/domain`、`crates/store`、`crates/wire`、`apps/morino-daemon`、`ui/surface`、`plugins/*`、`apps/morino-client` | `L3/service/surface_sync` |
 | 改磁盘布局、身份、迁移、持久化 | [持久化与身份](architecture/persistence.md) | `crates/store`、`crates/paths`、`crates/bootstrap` | `L1/store/lib` |
 | 改会话、prompt、队列、历史、权限 | [会话](business/sessions.md) | `crates/sessions`、`crates/service`、`plugins/sessions` | `L1/sessions/lib` |
+| 设计或实现 Session 自命名与 Workspace 继承首次命名 | [Session 自命名与 Workspace 继承方案](session-naming-plan.md) | `crates/service`、`crates/store`、`crates/wire`、`apps/morino-daemon`、`plugins/sessions` | 方案内验证矩阵 |
 | 改项目、工作区、Dock、文件与编辑器 | [工作区与文件](business/workspaces.md) | `crates/store/workspaces`、`plugins/files`、`ui/surface` | `L1/store/lib` · `L1/ui-surface/lib` |
 | 接入或扩展会话 Agent、Terminal Agent | [适配指南](agent-adapters.md) | `agents/*`、`crates/agents`、`crates/terminal-agents`、daemon 注册表 | `agent-adapters` · [适配结果维度报表](agent-adapters.md#适配结果维度报表) |
 | 改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `L1/agent-protocol/lib` · `L2/agent-protocol/contracts` |

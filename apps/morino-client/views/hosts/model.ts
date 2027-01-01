@@ -322,11 +322,28 @@ export interface TerminalAgentConfig {
   probe: AgentProbe;
 }
 
+export type NamingSource =
+  | { kind: "session_agent" }
+  | { kind: "agent"; agent: string; model: string; thinking: string }
+  | { kind: "preset"; preset: string };
+
+export interface NamingStatus {
+  available: boolean;
+  reason: string | null;
+}
+
+export interface NamingConfig {
+  enabled: boolean;
+  source: NamingSource;
+  status: NamingStatus;
+}
+
 export interface HostAgentsSnapshot {
   schema: number;
   sessionAgents: SessionAgentConfig[];
   presets: AgentPreset[];
   terminalAgents: TerminalAgentConfig[];
+  naming: NamingConfig | null;
 }
 
 export interface HostAgentsEnvelope {
@@ -865,6 +882,44 @@ function parseTerminalAgentConfig(raw: unknown): TerminalAgentConfig | null {
   };
 }
 
+export function parseNamingConfig(raw: unknown): NamingConfig | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  if (typeof data.status !== "object" || data.status === null) return null;
+  const statusData = data.status as Record<string, unknown>;
+  if (typeof statusData.available !== "boolean") return null;
+
+  const rawSource =
+    typeof data.source === "object" && data.source !== null
+      ? (data.source as Record<string, unknown>)
+      : {};
+  let source: NamingSource;
+  if (rawSource.kind === "agent") {
+    source = {
+      kind: "agent",
+      agent: asString(rawSource.agent) ?? "",
+      model: asString(rawSource.model) ?? "",
+      thinking: asString(rawSource.thinking) ?? "",
+    };
+  } else if (rawSource.kind === "preset") {
+    source = {
+      kind: "preset",
+      preset: asString(rawSource.preset) ?? "",
+    };
+  } else {
+    source = { kind: "session_agent" };
+  }
+
+  return {
+    enabled: data.enabled === true,
+    source,
+    status: {
+      available: statusData.available,
+      reason: asString(statusData.reason),
+    },
+  };
+}
+
 export function parseHostAgentsSnapshot(raw: unknown): HostAgentsSnapshot | null {
   if (typeof raw !== "object" || raw === null) return null;
   const data = raw as Record<string, unknown>;
@@ -891,6 +946,7 @@ export function parseHostAgentsSnapshot(raw: unknown): HostAgentsSnapshot | null
     sessionAgents,
     presets,
     terminalAgents,
+    naming: parseNamingConfig(data.naming),
   };
 }
 
@@ -962,6 +1018,71 @@ export function terminalAgentToWire(agent: TerminalAgentConfig): Record<string, 
     order: agent.order,
     probe: { status: agent.probe.status },
   };
+}
+
+export function namingUpdateToWire(
+  enabled: boolean,
+  source: NamingSource,
+): Record<string, unknown> {
+  if (source.kind === "agent") {
+    const payload: Record<string, unknown> = {
+      kind: "agent",
+      agent: source.agent.trim(),
+    };
+    const model = source.model.trim();
+    const thinking = source.thinking.trim();
+    if (model.length > 0) payload.model = model;
+    if (thinking.length > 0) payload.thinking = thinking;
+    return { enabled, source: payload };
+  }
+  if (source.kind === "preset") {
+    return {
+      enabled,
+      source: {
+        kind: "preset",
+        preset: source.preset.trim(),
+      },
+    };
+  }
+  return {
+    enabled,
+    source: { kind: "session_agent" },
+  };
+}
+
+export function isPresetReferencedByNaming(
+  snapshot: HostAgentsSnapshot | null | undefined,
+  presetId: string | null | undefined,
+): boolean {
+  return Boolean(
+    presetId &&
+      snapshot?.naming?.source.kind === "preset" &&
+      snapshot.naming.source.preset === presetId,
+  );
+}
+
+export function isAgentReferencedByNaming(
+  snapshot: HostAgentsSnapshot | null | undefined,
+  agentId: string | null | undefined,
+): boolean {
+  return Boolean(
+    agentId &&
+      snapshot?.naming?.source.kind === "agent" &&
+      snapshot.naming.source.agent === agentId,
+  );
+}
+
+export function eligibleNamingAgents(
+  snapshot: HostAgentsSnapshot | null | undefined,
+): SessionAgentConfig[] {
+  return (snapshot?.sessionAgents ?? []).filter((agent) => agent.kind === "builtin");
+}
+
+export function eligibleNamingPresets(
+  snapshot: HostAgentsSnapshot | null | undefined,
+): AgentPreset[] {
+  const builtinIds = new Set(eligibleNamingAgents(snapshot).map((agent) => agent.id));
+  return (snapshot?.presets ?? []).filter((preset) => builtinIds.has(preset.agent));
 }
 
 export function newSessionAgentDraft(): SessionAgentConfig {

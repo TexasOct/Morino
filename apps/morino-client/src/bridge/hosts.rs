@@ -390,6 +390,11 @@ impl MorinoHosts {
         agents::host_agent_preset_remove(host_key, id).await
     }
 
+    /// Updates the host's automatic session naming configuration.
+    pub async fn host_naming_update(host_key: String, naming_json: String) -> String {
+        agents::host_naming_update(host_key, naming_json).await
+    }
+
     /// Creates or updates a terminal Agent on the host.
     pub async fn host_terminal_agent_upsert(host_key: String, agent_json: String) -> String {
         agents::host_terminal_agent_upsert(host_key, agent_json).await

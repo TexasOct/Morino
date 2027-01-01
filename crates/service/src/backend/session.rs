@@ -53,7 +53,13 @@ mod workspace_release;
 pub(in crate::backend) use interaction::{EditorTextState, ExtensionState, PendingCompact};
 pub(in crate::backend) use notifications::PublishedSessionNotifications;
 pub(in crate::backend) use permissions::{PendingDecision, withdrawn};
-pub(in crate::backend) use prompt::{NativePromptNaming, PendingPrompt, PendingRuntimeIntent};
+pub(in crate::backend) use prompt::{
+    NamingInbox, NamingSender, PendingPrompt, PendingRuntimeIntent, PendingSessionNaming,
+    naming_channel,
+};
+pub use prompt::{
+    SessionNamingReply, SessionNamingRequest, SessionNamingService, SessionTitleObserver,
+};
 pub(in crate::backend) use rename::PendingRename;
 
 #[derive(Clone, Copy)]
@@ -149,6 +155,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         if !self.state.sessions.sessions.contains_key(&session.session) {
             return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
         }
+        self.cancel_session_naming(&session.session);
         let title = name.as_deref().map(|title| title.trim().to_owned());
         let result = self
             .state
@@ -161,7 +168,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             .sessions
             .get_mut(&session.session)
             .expect("validated retained session");
-        resource.set_user_title(title);
+        resource.set_user_title(title.clone());
         let summary = resource.summary().clone();
         if let Some(existing) = self
             .state
@@ -173,6 +180,9 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             *existing = summary;
         }
         self.publish_session(&session.session)?;
+        if let Some(observer) = &self.state.services.session_title_observer {
+            observer(&session, title.as_deref().unwrap_or(""));
+        }
         Ok(result)
     }
 
@@ -242,6 +252,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         } else {
             archived_at
         };
+        self.cancel_session_naming(&session.session);
         self.state
             .services
             .catalog

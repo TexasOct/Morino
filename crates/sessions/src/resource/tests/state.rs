@@ -357,3 +357,46 @@ fn observation_rotates_history_source_only_for_a_changed_file() {
     assert!(resource.adopt_observation(stale).is_err());
     assert!(resource.history_source().same_source(&cleared));
 }
+
+#[test]
+fn title_priority_prefers_user_over_auto_over_observed_over_first_message() {
+    use morino_domain::session::{SessionAutoName, SessionAutoNameProvenance};
+
+    let mut resource = resource("session-priority");
+    resource.cache_first_message_title(Some("First message".into()));
+    assert_eq!(
+        resource.summary().display_name_or("Untitled"),
+        "First message"
+    );
+
+    resource.set_observed_name(Some("Observed".into()));
+    assert_eq!(resource.summary().display_name_or("Untitled"), "Observed");
+
+    let auto = SessionAutoName {
+        name: "Auto title".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    };
+    resource.set_auto_name(Some(auto.clone()));
+    assert_eq!(resource.summary().display_name_or("Untitled"), "Auto title");
+    assert_eq!(resource.auto_name(), Some(&auto));
+
+    // Native observed name updates must never override an automatic title.
+    resource.set_observed_name(Some("Later observed".into()));
+    assert_eq!(resource.summary().display_name_or("Untitled"), "Auto title");
+
+    // User title overrides auto name, and clearing restores auto name.
+    resource.set_user_title(Some("User title".into()));
+    assert!(resource.has_user_title());
+    assert_eq!(resource.summary().display_name_or("Untitled"), "User title");
+
+    resource.set_user_title(None);
+    assert!(!resource.has_user_title());
+    assert_eq!(resource.summary().display_name_or("Untitled"), "Auto title");
+
+    // Clearing auto name falls back to the latest observed name.
+    resource.set_auto_name(None);
+    assert_eq!(
+        resource.summary().display_name_or("Untitled"),
+        "Later observed"
+    );
+}

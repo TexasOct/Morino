@@ -3,10 +3,17 @@
 use std::time::Duration;
 
 use morino_wire::host_agents::{
-    WireAgentPreset, WireHostAgentPresetUpsertRequest, WireHostSessionAgentUpsertRequest,
-    WireHostTerminalAgentReorderRequest, WireHostTerminalAgentUpsertRequest,
-    WireSessionAgentConfig, WireTerminalAgentConfig,
+    WireAgentPreset, WireHostAgentPresetUpsertRequest, WireHostNamingUpdateRequest,
+    WireHostSessionAgentUpsertRequest, WireHostTerminalAgentReorderRequest,
+    WireHostTerminalAgentUpsertRequest, WireNamingSource, WireSessionAgentConfig,
+    WireTerminalAgentConfig,
 };
+
+#[derive(serde::Deserialize)]
+struct NamingUpdatePayload {
+    enabled: bool,
+    source: WireNamingSource,
+}
 
 use super::{empty_service, err_json, lookup_service};
 use crate::{
@@ -132,6 +139,27 @@ pub(super) async fn host_agent_preset_remove(host_key: String, id: String) -> St
         "Removing agent preset timed out",
         "Removing agent preset interrupted",
         move |handle, service| handle.host_agent_preset_remove(service, id),
+    )
+    .await
+}
+
+pub(super) async fn host_naming_update(host_key: String, naming_json: String) -> String {
+    let payload: NamingUpdatePayload = match serde_json::from_str(&naming_json) {
+        Ok(payload) => payload,
+        Err(_) => return err_json("Invalid session naming payload"),
+    };
+    let request = WireHostNamingUpdateRequest {
+        schema: morino_wire::WIRE_SCHEMA_VERSION,
+        service: empty_service(),
+        enabled: payload.enabled,
+        source: payload.source,
+    };
+    call_host_agents(
+        &host_key,
+        Duration::from_secs(8),
+        "Saving session naming configuration timed out",
+        "Saving session naming configuration interrupted",
+        move |handle, service| handle.host_naming_update(service, request),
     )
     .await
 }

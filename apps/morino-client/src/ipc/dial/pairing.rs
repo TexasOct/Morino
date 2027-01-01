@@ -15,12 +15,13 @@ use morino_ui_core::ipc::request::{RequestError, Requests};
 use morino_wire::{
     host_agents::{
         OPERATION_HOST_AGENT_PRESET_REMOVE, OPERATION_HOST_AGENT_PRESET_UPSERT,
-        OPERATION_HOST_AGENTS_GET, OPERATION_HOST_SESSION_AGENT_PROBE,
-        OPERATION_HOST_SESSION_AGENT_REMOVE, OPERATION_HOST_SESSION_AGENT_UPSERT,
-        OPERATION_HOST_TERMINAL_AGENT_PROBE, OPERATION_HOST_TERMINAL_AGENT_REMOVE,
-        OPERATION_HOST_TERMINAL_AGENT_REORDER, OPERATION_HOST_TERMINAL_AGENT_UPSERT,
-        WireHostAgentIdRequest, WireHostAgentPresetUpsertRequest, WireHostAgentsServiceRequest,
-        WireHostAgentsSnapshot, WireHostSessionAgentUpsertRequest,
+        OPERATION_HOST_AGENTS_GET, OPERATION_HOST_NAMING_UPDATE,
+        OPERATION_HOST_SESSION_AGENT_PROBE, OPERATION_HOST_SESSION_AGENT_REMOVE,
+        OPERATION_HOST_SESSION_AGENT_UPSERT, OPERATION_HOST_TERMINAL_AGENT_PROBE,
+        OPERATION_HOST_TERMINAL_AGENT_REMOVE, OPERATION_HOST_TERMINAL_AGENT_REORDER,
+        OPERATION_HOST_TERMINAL_AGENT_UPSERT, WireHostAgentIdRequest,
+        WireHostAgentPresetUpsertRequest, WireHostAgentsServiceRequest, WireHostAgentsSnapshot,
+        WireHostNamingUpdateRequest, WireHostSessionAgentUpsertRequest,
         WireHostTerminalAgentReorderRequest, WireHostTerminalAgentUpsertRequest,
     },
     host_update::{
@@ -406,6 +407,21 @@ impl ClientControl {
         id: String,
     ) -> Result<WireHostAgentsSnapshot, RemoteError> {
         self.agents_id_request(service, OPERATION_HOST_AGENT_PRESET_REMOVE, id)
+    }
+
+    pub fn host_naming_update(
+        &self,
+        service: &ServiceId,
+        mut req: WireHostNamingUpdateRequest,
+    ) -> Result<WireHostAgentsSnapshot, RemoteError> {
+        let lane = self.registry_client_at(service)?;
+        req.schema = lane.schema();
+        req.service = service.into();
+        let raw = lane.requests.call(
+            OPERATION_HOST_NAMING_UPDATE,
+            serde_json::to_value(req).map_err(|e| RemoteError::from(RequestError::from(e)))?,
+        )?;
+        parse_agents_snapshot(raw)
     }
 
     pub fn host_terminal_agent_upsert(

@@ -422,6 +422,7 @@ fn first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_out
                     storage_root: Some(h._dir.path().join("sessions").to_path_buf()),
                     resume: None,
                     selection: RecordedSelection::default(),
+                    mcp_servers: Vec::new(),
                 })
                 .unwrap();
         }

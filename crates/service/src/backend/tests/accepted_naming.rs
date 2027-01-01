@@ -1,13 +1,53 @@
-//! Ordinary prompt transport and native acceptance are different authorities.
-use std::time::Instant;
+//! Asynchronous session naming custody, fallback, cancellation, and workspace inheritance.
+use std::sync::{Mutex, atomic::Ordering};
 
-use morino_agent_protocol::{AgentLaunchRequest, AgentResponse, ResponsePayload, SessionOperation};
-use morino_api::{CommandResult, SessionKey, commands::PromptMode, identity::RuntimeLease};
+use morino_agent_protocol::{AgentProfile, AgentResponse, ResponsePayload, SessionOperation};
+use morino_api::{Command, CommandResult, SessionKey, commands::PromptMode};
+use morino_domain::{
+    session::{SessionAutoName, SessionAutoNameProvenance},
+    workspace::WorkspaceNameProvenance,
+};
 use morino_pi::test_support::FixtureProfile;
 use morino_sessions::resource::SessionResource;
 
 use super::*;
-use crate::persistence::SplitStorePaths;
+use crate::backend::session::{SessionNamingReply, SessionNamingRequest, SessionNamingService};
+
+struct NonAuthoritativeProfile;
+impl AgentProfile for NonAuthoritativeProfile {
+    fn identity(&self) -> morino_agent_protocol::AgentIdentity {
+        FixtureProfile.identity()
+    }
+
+    fn capabilities(&self) -> morino_agent_protocol::AgentCapabilities {
+        FixtureProfile.capabilities()
+    }
+
+    fn prompt_acceptance_is_authoritative(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Default)]
+struct MockNamingService {
+    requests: Mutex<Vec<SessionNamingRequest>>,
+}
+
+impl SessionNamingService for MockNamingService {
+    fn request(&self, request: SessionNamingRequest) {
+        self.requests.lock().unwrap().push(request);
+    }
+}
+
+impl MockNamingService {
+    fn take_all(&self) -> Vec<SessionNamingRequest> {
+        std::mem::take(&mut *self.requests.lock().unwrap())
+    }
+
+    fn len(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+}
 
 fn placeholder() -> Harness {
     harness_with_agent_and_placeholder_policy(
@@ -20,9 +60,18 @@ fn placeholder() -> Harness {
     )
 }
 
+fn placeholder_acp() -> Harness {
+    harness_with_agent_and_placeholder_policy(
+        None,
+        None,
+        None,
+        None,
+        Arc::new(NonAuthoritativeProfile),
+        true,
+    )
+}
+
 fn open_and_attach(h: &mut Harness, id: &str) -> SessionKey {
-    // Production's agent directory admits membership before prompt admission;
-    // this lightweight runtime fixture has no directory.
     h.worker
         .state
         .services
@@ -32,7 +81,7 @@ fn open_and_attach(h: &mut Harness, id: &str) -> SessionKey {
     super::open_and_attach(h, id)
 }
 
-fn name(h: &Harness) -> String {
+fn workspace_name(h: &Harness) -> String {
     h.worker
         .state
         .services
@@ -46,28 +95,14 @@ fn name(h: &Harness) -> String {
         .clone()
 }
 
-fn response(
-    h: &mut Harness,
-    key: &SessionKey,
-    receipt: &str,
-    generation: u64,
-    verb: Option<SessionOperation>,
-    success: bool,
-    queued: bool,
-) -> bool {
-    h.worker.project_session_response(
-        &key.session,
-        generation,
-        AgentResponse {
-            id: Some(receipt.into()),
-            command: verb,
-            success,
-            error: (!success).then(|| "prompt denied".into()),
-            payload: ResponsePayload::Prompt { queued },
-            selection_metadata: None,
-            output: None,
-        },
-    )
+fn workspace_provenance(h: &Harness) -> WorkspaceNameProvenance {
+    h.worker
+        .state
+        .services
+        .registry
+        .workspace_naming(&h.workspace.workspace)
+        .unwrap()
+        .provenance
 }
 
 fn prompt(h: &mut Harness, key: &SessionKey, text: &str) -> String {
@@ -80,402 +115,334 @@ fn prompt(h: &mut Harness, key: &SessionKey, text: &str) -> String {
 }
 
 #[test]
-fn ordinary_naming_requires_exact_positive_native_ack_not_transport_or_completion() {
-    let mut h = placeholder();
-    let before = name(&h);
-    let key = open_and_attach(&mut h, "accepted-workspace-name");
-    let receipt = h.issued("prompt");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    assert_eq!(name(&h), before, "Delivered alone cannot rename");
-    for (id, verb, observed_generation) in [
-        ("wrong", Some(SessionOperation::Prompt), generation),
-        (receipt.as_str(), None, generation),
-        (
-            receipt.as_str(),
-            Some(SessionOperation::ReadSelection),
-            generation,
-        ),
-        (
-            receipt.as_str(),
-            Some(SessionOperation::Prompt),
-            generation + 1,
-        ),
-    ] {
-        response(&mut h, &key, id, observed_generation, verb, true, false);
-        assert_eq!(name(&h), before);
-    }
-    assert!(response(
-        &mut h,
-        &key,
-        &receipt,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        true
-    ));
+fn fallback_settles_on_delivery_even_for_non_authoritative_acp_without_service() {
+    let mut h = placeholder_acp();
+    let key = open_and_attach(&mut h, "acp-fallback");
+    // Delivery already occurred inside open_and_attach without any prompt ACK.
     assert_eq!(
-        name(&h),
-        "first prompt",
-        "queued ACK is acceptance, not turn completion"
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key.session)
+            .unwrap(),
+        Some(SessionAutoName {
+            name: "first prompt".into(),
+            provenance: SessionAutoNameProvenance::FirstUserText,
+        })
     );
-    let snapshot = h.worker.state.services.registry.snapshot();
-    assert!(snapshot.workspace_naming[&h.workspace.workspace].auto_name_settled);
     assert_eq!(
-        snapshot.workspace_naming[&h.workspace.workspace].provenance,
-        morino_domain::workspace::WorkspaceNameProvenance::FirstUserText
+        h.worker.state.sessions.sessions[&key.session]
+            .summary()
+            .display_name_or("Untitled"),
+        "first prompt"
+    );
+    assert_eq!(workspace_name(&h), "first prompt");
+    assert_eq!(
+        workspace_provenance(&h),
+        WorkspaceNameProvenance::FirstSessionName
+    );
+    assert!(
+        h.worker
+            .state
+            .services
+            .registry
+            .workspace_naming(&h.workspace.workspace)
+            .unwrap()
+            .auto_name_settled
     );
 }
 
 #[test]
-fn rejection_then_multiple_inflight_use_exact_text_first_native_admitted_wins() {
-    let mut h = placeholder();
-    let key = open_and_attach(&mut h, "multiple-native-prompts");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    let first = h.issued("prompt");
-    let before = name(&h);
-    response(
-        &mut h,
-        &key,
-        &first,
-        generation,
-        Some(SessionOperation::Prompt),
-        false,
-        false,
-    );
-    assert_eq!(name(&h), before);
-    let second = prompt(&mut h, &key, "second original");
-    let third = prompt(&mut h, &key, "third original");
-    assert_ne!(second, third);
-    response(
-        &mut h,
-        &key,
-        &second,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        true,
-    );
-    assert_eq!(
-        name(&h),
-        "second original",
-        "must not borrow latest prompt text"
-    );
-    response(
-        &mut h,
-        &key,
-        &third,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false,
-    );
-    assert_eq!(name(&h), "second original");
-}
-
-#[test]
-fn reverse_ack_order_wins_and_user_rename_closes_auto_path() {
-    for user in [false, true] {
-        let mut h = placeholder();
-        let key = open_and_attach(&mut h, "competing-native-prompts");
-        let generation = h.worker.attached_generation(&key).unwrap();
-        let first = h.issued("prompt");
-        let later = prompt(&mut h, &key, "accepted earlier");
-        if user {
-            let naming = h
-                .worker
-                .state
-                .services
-                .registry
-                .workspace_naming(&h.workspace.workspace)
-                .unwrap();
-            h.worker
-                .state
-                .services
-                .registry
-                .rename_workspace(
-                    &h.workspace.workspace,
-                    naming.revision,
-                    "User choice".into(),
-                )
-                .unwrap();
-        }
-        response(
-            &mut h,
-            &key,
-            &later,
-            generation,
-            Some(SessionOperation::Prompt),
-            true,
-            false,
-        );
-        response(
-            &mut h,
-            &key,
-            &first,
-            generation,
-            Some(SessionOperation::Prompt),
-            true,
-            false,
-        );
-        assert_eq!(
-            name(&h),
-            if user {
-                "User choice"
-            } else {
-                "accepted earlier"
-            }
-        );
-    }
-}
-
-#[test]
-fn owner_replacement_cannot_authorize_old_native_acceptance() {
-    let mut h = placeholder();
-    let key = open_and_attach(&mut h, "replaced-native-owner");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    let receipt = h.issued("prompt");
-    let before = name(&h);
-    let summary = h.worker.state.sessions.sessions[&key.session]
-        .summary()
-        .clone();
+fn host_agent_reply_settles_session_notifies_observer_and_inherits_workspace() {
+    let mut h = placeholder_acp();
+    let naming = Arc::new(MockNamingService::default());
+    let observed = Arc::new(Mutex::new(Vec::<(SessionKey, String)>::new()));
+    let observed_writer = Arc::clone(&observed);
+    h.worker.set_naming_service(Some(naming.clone()));
     h.worker
+        .set_session_title_observer(Some(Arc::new(move |key, title| {
+            observed_writer
+                .lock()
+                .unwrap()
+                .push((key.clone(), title.to_owned()));
+        })));
+
+    let key = open_and_attach(&mut h, "async-host-agent");
+    let requests = naming.take_all();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].fallback_name, "first prompt");
+    assert_eq!(
+        workspace_provenance(&h),
+        WorkspaceNameProvenance::Placeholder
+    );
+    assert_eq!(
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key.session)
+            .unwrap(),
+        None
+    );
+
+    // Deliver the async HostAgent result and pump the worker.
+    let req = requests.into_iter().next().unwrap();
+    (req.respond)(SessionNamingReply {
+        name: "Parser Cleanup".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    });
+    h.worker.drain_session_naming();
+
+    assert_eq!(
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key.session)
+            .unwrap(),
+        Some(SessionAutoName {
+            name: "Parser Cleanup".into(),
+            provenance: SessionAutoNameProvenance::HostAgent,
+        })
+    );
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .summary()
+            .display_name_or("Untitled"),
+        "Parser Cleanup"
+    );
+    assert_eq!(workspace_name(&h), "Parser Cleanup");
+    assert_eq!(
+        workspace_provenance(&h),
+        WorkspaceNameProvenance::FirstSessionName
+    );
+    assert_eq!(
+        *observed.lock().unwrap(),
+        vec![(key.clone(), "Parser Cleanup".into())]
+    );
+}
+
+#[test]
+fn earliest_settled_session_wins_workspace_inheritance() {
+    let mut h = placeholder();
+    let naming = Arc::new(MockNamingService::default());
+    h.worker.set_naming_service(Some(naming.clone()));
+
+    let first = open_and_attach(&mut h, "first-created");
+    let second = open_and_attach(&mut h, "second-created");
+    let mut reqs = naming.take_all();
+    assert_eq!(reqs.len(), 2);
+    let r2 = reqs.remove(1);
+    let r1 = reqs.remove(0);
+
+    // Second session completes first -> wins workspace name.
+    (r2.respond)(SessionNamingReply {
+        name: "Second Wins".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    });
+    h.worker.drain_session_naming();
+    assert_eq!(workspace_name(&h), "Second Wins");
+    assert_eq!(
+        workspace_provenance(&h),
+        WorkspaceNameProvenance::FirstSessionName
+    );
+
+    // First session completes later -> keeps its own auto name, workspace unchanged.
+    (r1.respond)(SessionNamingReply {
+        name: "First Later".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    });
+    h.worker.drain_session_naming();
+    assert_eq!(workspace_name(&h), "Second Wins");
+    assert_eq!(
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&first.session)
+            .unwrap()
+            .map(|a| a.name),
+        Some("First Later".into())
+    );
+    assert_eq!(
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&second.session)
+            .unwrap()
+            .map(|a| a.name),
+        Some("Second Wins".into())
+    );
+}
+
+#[test]
+fn user_title_and_native_rename_cancel_in_flight_naming_and_skip_inheritance() {
+    // Path A: SetSessionTitle
+    let mut h = placeholder();
+    let naming = Arc::new(MockNamingService::default());
+    h.worker.set_naming_service(Some(naming.clone()));
+    let key = open_and_attach(&mut h, "user-title-cancel");
+    let req = naming.take_all().into_iter().next().unwrap();
+    let cancel = Arc::clone(&req.cancel);
+    let before_ws = workspace_name(&h);
+
+    let set_title = h
+        .backend
+        .command(Command::SetSessionTitle {
+            session: key.clone(),
+            name: Some("Manual Title".into()),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        set_title.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    assert!(cancel.load(Ordering::Acquire));
+
+    (req.respond)(SessionNamingReply {
+        name: "Late Auto".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    });
+    h.worker.drain_session_naming();
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .summary()
+            .display_name_or("Untitled"),
+        "Manual Title"
+    );
+    assert_eq!(
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key.session)
+            .unwrap(),
+        None
+    );
+    assert_eq!(workspace_name(&h), before_ws);
+    assert_eq!(
+        workspace_provenance(&h),
+        WorkspaceNameProvenance::Placeholder
+    );
+
+    // Path B: RenameSession
+    let mut h2 = placeholder();
+    let naming2 = Arc::new(MockNamingService::default());
+    h2.worker.set_naming_service(Some(naming2.clone()));
+    let key2 = open_and_attach(&mut h2, "native-rename-cancel");
+    let req2 = naming2.take_all().into_iter().next().unwrap();
+    let cancel2 = Arc::clone(&req2.cancel);
+    let generation2 = h2.worker.attached_generation(&key2).unwrap();
+    let incarnation2 = h2
+        .worker
         .state
         .sessions
-        .insert(key.session.clone(), SessionResource::new(summary));
-    assert!(!response(
-        &mut h,
-        &key,
-        &receipt,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false
-    ));
-    assert_eq!(name(&h), before);
-}
-
-#[test]
-fn publication_failure_does_not_undo_native_naming_or_original_delivery() {
-    let mut h = placeholder();
-    let key = open_and_attach(&mut h, "accepted-name-publication");
-    let receipt = h.issued("prompt");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    h.worker.inner.inner.hub.close().unwrap();
-    assert!(response(
-        &mut h,
-        &key,
-        &receipt,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false
-    ));
-    assert_eq!(name(&h), "first prompt");
-    assert!(h.worker.state.sessions.native_prompt_naming.is_empty());
-    assert_eq!(h.command_count("prompt"), 1);
-}
-
-#[test]
-fn persistence_uncertainty_retains_exact_first_evidence_and_never_replays() {
-    let mut h = placeholder();
-    let key = open_and_attach(&mut h, "uncertain-accepted-naming");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    let first = h.issued("prompt");
-    let later = prompt(&mut h, &key, "later cannot overtake");
-    let paths = SplitStorePaths::new(h._dir.path());
-    let path = paths.backend_registry_path("gen-one");
-    let bytes = fs::read(&path).unwrap();
-    fs::remove_file(&path).unwrap();
-    fs::create_dir(&path).unwrap();
-    let before = name(&h);
-    assert!(response(
-        &mut h,
-        &key,
-        &first,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false
-    ));
-    assert_eq!(name(&h), before);
-    assert!(!h.worker.state.sessions.native_prompt_naming.is_empty());
-    fs::remove_dir(&path).unwrap();
-    fs::write(&path, bytes).unwrap();
-    response(
-        &mut h,
-        &key,
-        &later,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false,
-    );
-    h.worker.inner.pump();
-    assert_eq!(
-        name(&h),
-        before,
-        "restoring persistence must not let later ACK overtake"
-    );
-    assert_eq!(h.worker.state.sessions.native_prompt_naming.len(), 1);
-    assert_eq!(h.command_count("prompt"), 2);
-}
-
-#[test]
-fn naming_cleanup_never_waits_for_registry_or_drops_a_blocked_original_on_contention() {
-    let mut h = placeholder();
-    let key = open_and_attach(&mut h, "contended-naming-cleanup");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    let receipt = h.issued("prompt");
-    let paths = SplitStorePaths::new(h._dir.path());
-    let path = paths.backend_registry_path("gen-one");
-    let bytes = fs::read(&path).unwrap();
-    fs::remove_file(&path).unwrap();
-    fs::create_dir(&path).unwrap();
-    assert!(response(
-        &mut h,
-        &key,
-        &receipt,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false
-    ));
-    fs::remove_dir(&path).unwrap();
-    fs::write(&path, bytes).unwrap();
-    assert_eq!(h.worker.state.sessions.native_prompt_naming.len(), 1);
-
-    let registry = h.worker.state.services.registry.clone();
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    let holder = std::thread::spawn(move || {
-        registry.hold_state_for_test(ready_tx, release_rx, Duration::from_secs(2));
-    });
-    ready_rx.recv_timeout(Duration::from_secs(1)).unwrap();
-    h.worker.clean_prompt_naming();
-    // A successful send proves cleanup returned BEFORE the holder's watchdog
-    // released the genuine lock, without relying on a fast-machine threshold.
-    release_tx
-        .send(())
-        .expect("cleanup must not wait for the registry watchdog");
-    holder.join().unwrap();
-    assert_eq!(h.worker.state.sessions.native_prompt_naming.len(), 1);
-    assert_eq!(h.command_count("prompt"), 1);
-
-    h.worker
-        .state
-        .services
-        .registry
-        .remove_workspace(&h.workspace.workspace)
+        .opening
+        .snapshot(&key2.session)
+        .unwrap()
+        .incarnation;
+    let rename = h2
+        .backend
+        .command(Command::RenameSession {
+            session: key2.clone(),
+            name: "Renamed Native".into(),
+            expected_service: h2.backend.identity(),
+            expected_opening_incarnation: incarnation2,
+        })
         .unwrap();
-    h.worker.clean_prompt_naming();
-    assert!(
-        h.worker.state.sessions.native_prompt_naming.is_empty(),
-        "only an actual readable removal clears the blocker"
+    h2.worker.run_once();
+    assert!(cancel2.load(Ordering::Acquire));
+    let receipt = h2.issued("set_session_name");
+    h2.worker.project_session_response(
+        &key2.session,
+        generation2,
+        AgentResponse {
+            id: Some(receipt),
+            command: Some(SessionOperation::RenameSession),
+            success: true,
+            error: None,
+            payload: ResponsePayload::Ack,
+            selection_metadata: None,
+            output: None,
+        },
+    );
+    assert!(matches!(
+        rename.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    (req2.respond)(SessionNamingReply {
+        name: "Late Auto 2".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    });
+    h2.worker.drain_session_naming();
+    assert_eq!(
+        h2.worker
+            .state
+            .services
+            .registry
+            .session_title(&key2.session)
+            .unwrap(),
+        Some("Renamed Native".into())
+    );
+    assert_eq!(
+        h2.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key2.session)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        workspace_provenance(&h2),
+        WorkspaceNameProvenance::Placeholder
     );
 }
 
 #[test]
-fn membership_remove_readd_aba_rejects_captured_epoch() {
+fn user_renamed_workspace_is_never_overwritten_by_session_auto_name() {
     let mut h = placeholder();
-    let key = open_and_attach(&mut h, "accepted-naming-aba");
-    let first = h.issued("prompt");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    let before = name(&h);
-    let mut definition = h
+    let naming_fence = h
         .worker
         .state
         .services
         .registry
-        .snapshot()
-        .workspaces
-        .into_iter()
-        .find(|w| w.id == h.workspace.workspace)
-        .unwrap();
-    definition.session_ids.clear();
-    h.worker
-        .state
-        .services
-        .registry
-        .update_workspace(definition)
+        .workspace_naming(&h.workspace.workspace)
         .unwrap();
     h.worker
         .state
         .services
         .registry
-        .assign_session(&h.workspace.workspace, key.session.clone())
+        .rename_workspace(
+            &h.workspace.workspace,
+            naming_fence.revision,
+            "Custom Workspace".into(),
+        )
         .unwrap();
-    response(
-        &mut h,
-        &key,
-        &first,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false,
+    let key = open_and_attach(&mut h, "session-in-named-ws");
+    assert_eq!(
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key.session)
+            .unwrap()
+            .map(|a| a.name),
+        Some("first prompt".into())
     );
-    assert_eq!(name(&h), before);
+    assert_eq!(workspace_name(&h), "Custom Workspace");
+    assert_eq!(workspace_provenance(&h), WorkspaceNameProvenance::User);
 }
 
 #[test]
-fn image_only_acceptance_leaves_placeholder_eligible_for_later_original_text() {
+fn image_only_prompt_leaves_session_eligible_for_next_text_prompt() {
     let mut h = placeholder();
-    let key = open_and_attach(&mut h, "image-only-naming");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    let first = h.issued("prompt");
-    response(
-        &mut h,
-        &key,
-        &first,
-        generation,
-        Some(SessionOperation::Prompt),
-        false,
-        false,
-    );
-    let before = name(&h);
-    let request = h
-        .backend
-        .command(Command::PromptWithImages {
-            session: key.clone(),
-            text: String::new(),
-            images: vec![image_a_payload("YWJj")],
-            mode: PromptMode::Steer,
-            client_message_id: None,
-        })
-        .unwrap();
-    h.worker.inner.run_once();
-    assert!(matches!(
-        request.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
-    ));
-    let image = h.issued("prompt");
-    response(
-        &mut h,
-        &key,
-        &image,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        true,
-    );
-    assert_eq!(name(&h), before);
-    assert!(h.worker.state.sessions.native_prompt_naming.is_empty());
-    let later = prompt(&mut h, &key, "text after image");
-    response(
-        &mut h,
-        &key,
-        &later,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false,
-    );
-    assert_eq!(name(&h), "text after image");
-}
-
-#[test]
-fn unsent_replacement_transfers_only_replacement_candidate() {
-    let mut h = placeholder();
-    let key = h.session_key("replacement-naming");
+    let naming = Arc::new(MockNamingService::default());
+    h.worker.set_naming_service(Some(naming.clone()));
+    let key = h.session_key("image-then-text");
     h.worker
         .state
         .services
@@ -493,244 +460,41 @@ fn unsent_replacement_transfers_only_replacement_candidate() {
         opened.try_poll().unwrap(),
         RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
     ));
-    let first = admit_test_prompt(&mut h, &key, "superseded source");
-    let replacement = admit_test_prompt(&mut h, &key, "replacement source");
-    assert!(matches!(
-        first.try_poll().unwrap(),
-        RequestPoll::Ready(Err(_))
-    ));
+
+    let img_req = h
+        .backend
+        .command(Command::PromptWithImages {
+            session: key.clone(),
+            text: String::new(),
+            images: vec![image_a_payload("YWJj")],
+            mode: PromptMode::Prompt,
+            client_message_id: None,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
     h.settle_start(&key.session);
     assert!(matches!(
-        replacement.try_poll().unwrap(),
+        img_req.try_poll().unwrap(),
         RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
     ));
-    let receipt = h.issued("prompt");
-    let generation = h.worker.attached_generation(&key).unwrap();
-    response(
-        &mut h,
-        &key,
-        &receipt,
-        generation,
-        Some(SessionOperation::Prompt),
-        true,
-        false,
-    );
-    assert_eq!(name(&h), "replacement source");
-    assert_eq!(h.command_count("prompt"), 1);
-}
+    assert_eq!(naming.len(), 0);
+    assert!(h.worker.state.sessions.session_naming.is_empty());
 
-fn reserve_automatic_retirement(h: &mut Harness, key: &SessionKey) -> RuntimeLease {
-    let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
-    // Drain physical poll ownership without a backend maintenance turn that
-    // would submit another poll before the exact idle reservation.
-    h.run_jobs();
-    h.worker.state.services.runtime.receive_poll_batch();
-    assert!(h.worker.state.services.runtime.take_events().is_empty());
-    let runtime = &mut h.worker.state.services.runtime;
-    runtime.set_active_work(&key.session, false);
-    let now = Instant::now();
-    runtime.note_settled(&lease, now).unwrap();
-    assert!(
-        runtime
-            .try_release_settled(&lease, now + Duration::from_secs(5), Duration::from_secs(5))
-            .unwrap()
-            .is_some()
-    );
-    assert!(runtime.test_idle_stop_pending(&key.session, lease.generation));
-    lease
+    let _ = prompt(&mut h, &key, "text after image");
+    let reqs = naming.take_all();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].fallback_name, "text after image");
 }
 
 #[test]
-fn automatic_retirement_startup_preserves_first_text_and_exact_ack_authority() {
-    for replace_owner in [false, true] {
-        let mut h = placeholder();
-        let key = open_and_attach(&mut h, "retirement-naming");
-        let old_receipt = h.issued("prompt");
-        let old_generation = h.worker.attached_generation(&key).unwrap();
-        response(
-            &mut h,
-            &key,
-            &old_receipt,
-            old_generation,
-            Some(SessionOperation::Prompt),
-            false,
-            false,
-        );
-        let before = name(&h);
-        let owner = h.worker.state.sessions.sessions[&key.session].retained_owner();
-        let old_lease = reserve_automatic_retirement(&mut h, &key);
-        let pending = admit_test_prompt(&mut h, &key, "first valid while retiring");
-        let version = h.worker.deferred_prompt_version(&key).unwrap();
-        assert!(matches!(pending.try_poll().unwrap(), RequestPoll::Pending));
-        assert_eq!(
-            h.worker.state.services.runtime.lease(&key.session),
-            Some(old_lease.clone())
-        );
-        assert_eq!(h.command_count("prompt"), 1);
-        assert_eq!(
-            h.worker
-                .state
-                .services
-                .runtime
-                .test_runtime()
-                .lock()
-                .unwrap()
-                .start_calls,
-            1
-        );
-        h.drain_runtime();
-        h.settle_attached_settings(&key);
-        let RequestPoll::Ready(Ok(CommandResult::Delivered(delivered))) =
-            pending.try_poll().unwrap()
-        else {
-            panic!("continuation must deliver")
-        };
-        let lease = h.worker.state.services.runtime.lease(&key.session).unwrap();
-        assert_ne!(lease.generation, old_generation);
-        assert_eq!(lease.service, old_lease.service);
-        assert_eq!(lease.session, old_lease.session);
-        assert_eq!(delivered.lease, lease);
-        assert_eq!(delivered.prompt_version, Some(version));
-        assert!(owner.same_owner(&h.worker.state.sessions.sessions[&key.session].retained_owner()));
-        assert!(matches!(
-            h.worker
-                .state
-                .services
-                .runtime
-                .release_result(&key.session, old_generation),
-            Some(Ok(()))
-        ));
-        let receipt = h.issued("prompt");
-        assert_ne!(receipt, old_receipt);
-        assert_eq!(name(&h), before, "transport cannot name");
-        if replace_owner {
-            assert!(!response(
-                &mut h,
-                &key,
-                &receipt,
-                old_generation,
-                Some(SessionOperation::Prompt),
-                true,
-                false
-            ));
-            assert_eq!(name(&h), before, "old generation cannot accept new receipt");
-            let summary = h.worker.state.sessions.sessions[&key.session]
-                .summary()
-                .clone();
-            h.worker
-                .state
-                .sessions
-                .insert(key.session.clone(), SessionResource::new(summary));
-            assert!(!response(
-                &mut h,
-                &key,
-                &receipt,
-                lease.generation,
-                Some(SessionOperation::Prompt),
-                true,
-                false
-            ));
-            assert_eq!(name(&h), before);
-        } else {
-            // A later inflight candidate must not win merely because the first
-            // candidate crossed the authorized g1 retirement/startup boundary.
-            let later = prompt(&mut h, &key, "later valid text");
-            assert!(response(
-                &mut h,
-                &key,
-                &receipt,
-                lease.generation,
-                Some(SessionOperation::Prompt),
-                true,
-                true
-            ));
-            assert_eq!(name(&h), "first valid while retiring");
-            response(
-                &mut h,
-                &key,
-                &later,
-                lease.generation,
-                Some(SessionOperation::Prompt),
-                true,
-                false,
-            );
-            assert_eq!(name(&h), "first valid while retiring");
-            assert_eq!(h.command_count("prompt"), 3);
-        }
-        let runtime = h.worker.state.services.runtime.test_runtime();
-        let runtime = runtime.lock().unwrap();
-        assert_eq!(runtime.start_calls, 2);
-        assert_eq!(
-            runtime.stop_calls,
-            vec![(key.session.clone(), old_generation)]
-        );
-    }
-}
-
-#[test]
-fn bound_run_naming_rejects_unrelated_generation_replacement_before_delivery() {
+fn stale_owner_and_membership_aba_discard_late_reply() {
+    // Replaced owner cancels in-flight naming.
     let mut h = placeholder();
-    let key = open_and_attach(&mut h, "bound-run-naming");
-    let old_generation = h.worker.attached_generation(&key).unwrap();
-    let before = name(&h);
-    let runtime = h.worker.state.services.runtime.test_runtime();
-    let held = runtime.lock().unwrap();
-    let pending = admit_test_prompt(&mut h, &key, "must not migrate");
-    assert!(matches!(pending.try_poll().unwrap(), RequestPoll::Pending));
-    drop(held);
-    let replacement = runtime
-        .lock()
-        .unwrap()
-        .start(AgentLaunchRequest {
-            fresh_membership_epoch: None,
-            session: key.session.clone(),
-            workspace: h.project_root.to_path_buf(),
-            storage_root: Some(h._dir.path().join("sessions")),
-            resume: None,
-            selection: RecordedSelection::default(),
-        })
-        .unwrap()
-        .generation;
-    assert_ne!(replacement, old_generation);
-    h.drain_runtime();
-    assert!(matches!(
-        pending.try_poll().unwrap(),
-        RequestPoll::Ready(Err(_))
-    ));
-    let receipt = h.issued("prompt");
-    response(
-        &mut h,
-        &key,
-        &receipt,
-        replacement,
-        Some(SessionOperation::Prompt),
-        true,
-        false,
-    );
-    assert_eq!(name(&h), before);
-    assert_eq!(
-        h.command_count("prompt"),
-        1,
-        "replacement cannot dispatch captured text"
-    );
-}
-
-#[test]
-fn live_native_custody_is_bounded_and_owner_retirement_reclaims_it() {
-    let mut h = placeholder();
-    let key = open_and_attach(&mut h, "bounded-naming");
-    for _ in 1..REQUEST_CAPACITY {
-        prompt(&mut h, &key, "bounded candidate");
-    }
-    assert_eq!(
-        h.worker.state.sessions.native_prompt_naming.len(),
-        REQUEST_CAPACITY
-    );
-    let refused = admit_test_prompt(&mut h, &key, "not dispatched");
-    assert!(
-        matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::QueueFull)
-    );
-    assert_eq!(h.command_count("prompt"), REQUEST_CAPACITY);
+    let naming = Arc::new(MockNamingService::default());
+    h.worker.set_naming_service(Some(naming.clone()));
+    let key = open_and_attach(&mut h, "replaced-owner");
+    let req = naming.take_all().into_iter().next().unwrap();
+    let cancel = Arc::clone(&req.cancel);
     let summary = h.worker.state.sessions.sessions[&key.session]
         .summary()
         .clone();
@@ -738,6 +502,145 @@ fn live_native_custody_is_bounded_and_owner_retirement_reclaims_it() {
         .state
         .sessions
         .insert(key.session.clone(), SessionResource::new(summary));
-    h.worker.clean_prompt_naming();
-    assert!(h.worker.state.sessions.native_prompt_naming.is_empty());
+    h.worker.drain_session_naming();
+    assert!(cancel.load(Ordering::Acquire));
+    (req.respond)(SessionNamingReply {
+        name: "Should Discard".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    });
+    h.worker.drain_session_naming();
+    assert_eq!(
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key.session)
+            .unwrap(),
+        None
+    );
+
+    // Membership remove/re-add ABA rejects stale epoch.
+    let mut h2 = placeholder();
+    let naming2 = Arc::new(MockNamingService::default());
+    h2.worker.set_naming_service(Some(naming2.clone()));
+    let key2 = open_and_attach(&mut h2, "membership-aba");
+    let req2 = naming2.take_all().into_iter().next().unwrap();
+    let mut definition = h2
+        .worker
+        .state
+        .services
+        .registry
+        .snapshot()
+        .workspaces
+        .into_iter()
+        .find(|w| w.id == h2.workspace.workspace)
+        .unwrap();
+    definition.session_ids.clear();
+    h2.worker
+        .state
+        .services
+        .registry
+        .update_workspace(definition)
+        .unwrap();
+    h2.worker
+        .state
+        .services
+        .registry
+        .assign_session(&h2.workspace.workspace, key2.session.clone())
+        .unwrap();
+    (req2.respond)(SessionNamingReply {
+        name: "Stale Epoch".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    });
+    h2.worker.drain_session_naming();
+    assert_eq!(
+        h2.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key2.session)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn registry_contention_does_not_block_pump_and_retains_reply_for_retry() {
+    let mut h = placeholder();
+    let naming = Arc::new(MockNamingService::default());
+    h.worker.set_naming_service(Some(naming.clone()));
+    let key = open_and_attach(&mut h, "contended-settle");
+    let req = naming.take_all().into_iter().next().unwrap();
+    (req.respond)(SessionNamingReply {
+        name: "Deferred Title".into(),
+        provenance: SessionAutoNameProvenance::HostAgent,
+    });
+
+    let registry = h.worker.state.services.registry.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        registry.hold_state_for_test(ready_tx, release_rx, Duration::from_secs(2));
+    });
+    ready_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+
+    // drain_session_naming must return before the lock holder watchdog fires.
+    h.worker.drain_session_naming();
+    assert!(h.worker.has_ready_session_naming());
+    release_tx
+        .send(())
+        .expect("drain_session_naming must not block on registry contention");
+    holder.join().unwrap();
+
+    // Next pump settles the retained reply cleanly.
+    h.worker.drain_session_naming();
+    assert!(!h.worker.has_ready_session_naming());
+    assert_eq!(
+        h.worker
+            .state
+            .services
+            .registry
+            .session_auto_name(&key.session)
+            .unwrap()
+            .map(|a| a.name),
+        Some("Deferred Title".into())
+    );
+}
+
+#[test]
+fn archive_and_close_cancel_in_flight_naming_immediately() {
+    let mut h = placeholder();
+    let naming = Arc::new(MockNamingService::default());
+    h.worker.set_naming_service(Some(naming.clone()));
+    let key = open_and_attach(&mut h, "cancel-on-archive");
+    let req = naming.take_all().into_iter().next().unwrap();
+    let cancel = Arc::clone(&req.cancel);
+    let _ = h.worker.prepare_session_close(key);
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(h.worker.state.sessions.session_naming.is_empty());
+
+    let mut h2 = placeholder();
+    let naming2 = Arc::new(MockNamingService::default());
+    h2.worker.set_naming_service(Some(naming2.clone()));
+    let key2 = open_and_attach(&mut h2, "cancel-on-retire");
+    let req2 = naming2.take_all().into_iter().next().unwrap();
+    let cancel2 = Arc::clone(&req2.cancel);
+    h2.worker.begin_retirement();
+    assert!(cancel2.load(Ordering::Acquire));
+    assert!(h2.worker.state.sessions.session_naming.is_empty());
+    let _ = key2;
+}
+
+#[test]
+fn admit_prompt_is_never_blocked_by_in_flight_naming() {
+    let mut h = placeholder();
+    let naming = Arc::new(MockNamingService::default());
+    h.worker.set_naming_service(Some(naming.clone()));
+    let key = open_and_attach(&mut h, "prompt-unblocked");
+    let reqs = naming.take_all();
+    assert_eq!(reqs.len(), 1);
+    // Subsequent prompts continue delivering without waiting for naming reply.
+    let _ = prompt(&mut h, &key, "second prompt");
+    let _ = prompt(&mut h, &key, "third prompt");
+    assert_eq!(naming.len(), 0);
 }

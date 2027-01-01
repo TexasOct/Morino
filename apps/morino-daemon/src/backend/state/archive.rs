@@ -163,7 +163,7 @@ impl DaemonState {
                 ));
             }
             self.drain_workspace_for_archive(
-                origin,
+                Some(origin),
                 &workspace,
                 Instant::now() + RETIREMENT_TIMEOUT,
             )?;
@@ -178,9 +178,59 @@ impl DaemonState {
             .map_err(|e| WireBackendError::from(&e))
     }
 
+    pub(crate) fn set_workspace_archived_internal(
+        &self,
+        workspace: &WorkspaceKey,
+        archived: bool,
+    ) -> Result<(), WireBackendError> {
+        if workspace.backend != self.service.backend {
+            return Err(WireBackendError::new(
+                WireErrorCode::WrongBackend,
+                "workspace belongs to a different daemon",
+            ));
+        }
+        let admission_deadline = Instant::now() + Duration::from_millis(250);
+        let _admission = loop {
+            match self.workspace_admission.try_write() {
+                Ok(guard) => break guard,
+                Err(_) if Instant::now() < admission_deadline => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => {
+                    return Err(busy(
+                        "Workspace operations are still in progress; try again",
+                    ));
+                }
+            }
+        };
+        let registry = self.owner.lock_or_recover().registry();
+        let (generation, revision, archived_rows) = registry.archived_workspaces();
+        let was_archived = archived_rows
+            .iter()
+            .any(|row| row.id == workspace.workspace);
+        if archived == was_archived {
+            return Err(WireBackendError::new(
+                WireErrorCode::Rejected,
+                "The workspace archive state has already changed",
+            ));
+        }
+        if archived {
+            if registry.registered(&workspace.workspace).is_none() {
+                return Err(WireBackendError::new(
+                    WireErrorCode::NotFound,
+                    "Workspace not found",
+                ));
+            }
+            self.drain_workspace_for_archive(None, workspace, Instant::now() + RETIREMENT_TIMEOUT)?;
+        }
+        registry
+            .set_workspace_archived(&workspace.workspace, &generation, revision, archived)
+            .map_err(|e| WireBackendError::from(&e))
+    }
+
     pub(super) fn drain_workspace_for_archive(
         &self,
-        origin: u64,
+        origin: Option<u64>,
         workspace: &WorkspaceKey,
         deadline: Instant,
     ) -> Result<(), WireBackendError> {
@@ -202,7 +252,11 @@ impl DaemonState {
         let slot = {
             let slots = self.workspaces.lock_or_recover();
             if let Some(slot) = slots.get(workspace) {
-                if slot.active_file_creates != 0 || slot.owners.keys().any(|owner| *owner != origin)
+                if slot.active_file_creates != 0
+                    || slot
+                        .owners
+                        .keys()
+                        .any(|owner| origin.is_none_or(|allowed| *owner != allowed))
                 {
                     return Err(busy(
                         "Workspace still has another observer or a pending file operation",

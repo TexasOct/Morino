@@ -10,8 +10,8 @@ mod surface;
 mod terminal;
 
 pub use browser::{
-    BrowserTabId, BrowserUrl, MAX_SHARED_BROWSER_LINKS, MAX_SHARED_BROWSER_LINKS_TOTAL,
-    SharedBrowserLink,
+    BROWSER_SCHEMES, BrowserTabId, BrowserUrl, MAX_SHARED_BROWSER_LINKS,
+    MAX_SHARED_BROWSER_LINKS_TOTAL, SharedBrowserLink, is_browser_scheme,
 };
 pub use desktop_layout::{
     DesktopLayout, FocusTarget, LayoutAxis, LayoutFocus, LayoutNode, SessionTabLabel,

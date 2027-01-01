@@ -235,6 +235,21 @@ impl Connection {
         self.0.take()
     }
 
+    /// Wake the runtime worker loop immediately.
+    pub fn wake_worker(&self) {
+        self.0.wake_worker();
+    }
+
+    /// Install the client presentation store so prewarm and layout sync can run.
+    pub fn install_presentation_store(&self, store: morino_ui_core::store::ClientStore) {
+        self.0.install_presentation_store(store);
+    }
+
+    /// Signal that initial window layout is ready so background prewarm begins.
+    pub fn prewarm_after_window_layout(&self) {
+        self.0.prewarm_after_window_layout();
+    }
+
     /// Stop the worker and its feature gates.
     pub fn stop(&self) {
         self.0.stop();

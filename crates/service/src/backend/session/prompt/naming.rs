@@ -1,21 +1,79 @@
-//! Process-local native acceptance custody. No restart-durable ACK journal.
-use morino_agent_protocol::{AgentResponse, AgentRuntimeHost, ResponsePayload, SessionOperation};
-use morino_api::{
-    BackendError, ErrorCode,
-    identity::{RuntimeLease, SessionKey},
+//! Non-blocking process-local session naming custody.
+//!
+//! Prompt admission captures a candidate without failing or waiting on locks.
+//! Delivery receipt dispatches an asynchronous HostAgent request (or immediate
+//! `FirstUserText` fallback), and worker pumps settle completed replies via
+//! non-blocking registry writes so naming never blocks or deadlocks operations.
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
 };
-use morino_domain::{SessionId, workspace::WorkspaceNameProvenance};
+
+use morino_agent_protocol::AgentRuntimeHost;
+use morino_api::identity::{RuntimeLease, SessionKey};
+use morino_domain::{
+    SessionId,
+    session::{SessionAutoName, SessionAutoNameProvenance},
+};
 use morino_sessions::resource::RetainedOwner;
 use morino_store::persistence::{
-    AcceptedWorkspaceUserText, WorkspaceAutoNameOutcome, WorkspaceUserTextCandidate,
-    workspace_user_text_candidate,
+    SessionAutoNameOutcome, WorkspaceUserTextCandidate, workspace_user_text_candidate,
 };
 
-use crate::{REQUEST_CAPACITY, backend::LocalBackendWorker, workspaces::RegistryAccess};
+use crate::{backend::LocalBackendWorker, workspaces::RegistryAccess};
+
+const NAMING_INBOX_CAPACITY: usize = 256;
+const MAX_NAMING_PROMPT_BYTES: usize = 2000;
+
+/// Reply returned asynchronously by a [`SessionNamingService`].
+pub struct SessionNamingReply {
+    pub name: String,
+    pub provenance: SessionAutoNameProvenance,
+}
+
+/// Request handed to a [`SessionNamingService`] after prompt delivery.
+pub struct SessionNamingRequest {
+    pub session: SessionKey,
+    pub session_agent: Option<String>,
+    pub workspace_root: PathBuf,
+    pub prompt_text: String,
+    pub fallback_name: String,
+    pub cancel: Arc<AtomicBool>,
+    pub respond: Box<dyn FnOnce(SessionNamingReply) + Send + 'static>,
+}
+
+/// Asynchronous, non-blocking backend-owned session naming provider.
+pub trait SessionNamingService: Send + Sync {
+    fn request(&self, request: SessionNamingRequest);
+}
+
+/// Optional observer notified when a session's authoritative title changes.
+pub type SessionTitleObserver = Arc<dyn Fn(&SessionKey, &str) + Send + Sync>;
+
+pub(in crate::backend) struct CompletedSessionNaming {
+    session: SessionId,
+    job_id: u64,
+    reply: SessionNamingReply,
+}
+
+pub(in crate::backend) type NamingSender = SyncSender<CompletedSessionNaming>;
+pub(in crate::backend) type NamingInbox = Receiver<CompletedSessionNaming>;
+
+pub(in crate::backend) fn channel() -> (NamingSender, NamingInbox) {
+    mpsc::sync_channel(NAMING_INBOX_CAPACITY)
+}
 
 pub(in crate::backend) struct PromptNamingCandidate {
-    accepted: AcceptedWorkspaceUserText,
+    key: SessionKey,
+    membership_epoch: u64,
     owner: RetainedOwner,
+    workspace_root: PathBuf,
+    prompt_text: String,
+    fallback_name: String,
     run: PromptNamingRun,
 }
 
@@ -41,7 +99,7 @@ impl PromptNamingCandidate {
     fn accepts_delivery(&self, lease: &RuntimeLease) -> bool {
         match &self.run {
             PromptNamingRun::Bound(admitted) => admitted == lease,
-            PromptNamingRun::Startup => self.accepted.session == lease.session,
+            PromptNamingRun::Startup => self.key == lease.session,
             PromptNamingRun::AutomaticRetirement(_) => false,
             PromptNamingRun::RetiredStartup(retired) => {
                 retired.service == lease.service
@@ -52,237 +110,309 @@ impl PromptNamingCandidate {
     }
 }
 
-pub(in crate::backend) struct NativePromptNaming {
-    candidate: PromptNamingCandidate,
-    lease: RuntimeLease,
-    receipt: String,
-    // Persistence uncertainty keeps this exact first evidence and blocks later
-    // candidates. Never retry a prompt or infer success from a live title.
-    blocked: bool,
+pub(in crate::backend) struct PendingSessionNaming {
+    job_id: u64,
+    key: SessionKey,
+    membership_epoch: u64,
+    owner: RetainedOwner,
+    generation: u64,
+    opening_incarnation: Option<u64>,
+    cancel: Arc<AtomicBool>,
+    ready_reply: Option<SessionNamingReply>,
+}
+
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
 }
 
 impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
+    /// Capture the first eligible user prompt text without blocking or failing
+    /// prompt admission. Works uniformly for native and ACP agents.
     pub(super) fn capture_prompt_naming(
         &mut self,
         key: &SessionKey,
         text: &str,
-    ) -> Result<Option<PromptNamingCandidate>, BackendError> {
-        self.clean_prompt_naming();
-        let native = self
-            .state
-            .services
-            .runtime
-            .session_profile(&key.session)
-            .is_some_and(|p| p.prompt_acceptance_is_authoritative());
-        if !native {
-            return Ok(None);
-        } // ACP Prompt responses are synthetic.
-        let naming = self
-            .state
-            .services
-            .registry
-            .workspace_naming(&key.workspace.workspace)?;
-        if naming.auto_name_settled || naming.provenance != WorkspaceNameProvenance::Placeholder {
-            return Ok(None);
-        }
+    ) -> Option<PromptNamingCandidate> {
+        self.clean_session_naming();
         if self
             .state
             .sessions
-            .native_prompt_naming
-            .iter()
-            .any(|p| p.blocked && p.candidate.accepted.workspace == key.workspace)
+            .session_naming
+            .contains_key(&key.session)
         {
-            return Ok(None);
+            return None;
         }
-        let WorkspaceUserTextCandidate::Name(text) = workspace_user_text_candidate(text) else {
-            return Ok(None);
+        let resource = self.state.sessions.get(&key.session)?;
+        if resource.has_user_title() || resource.auto_name().is_some() {
+            return None;
+        }
+        let WorkspaceUserTextCandidate::Name(fallback_name) = workspace_user_text_candidate(text)
+        else {
+            return None;
         };
-        let reserved = self
-            .state
-            .sessions
-            .prompts
-            .values()
-            .filter(|slot| slot.naming.is_some())
-            .count();
-        let replacing = usize::from(
-            self.state
-                .sessions
-                .prompts
-                .get(&key.session)
-                .is_some_and(|slot| slot.naming.is_some()),
-        );
-        if self.state.sessions.native_prompt_naming.len() + reserved - replacing >= REQUEST_CAPACITY
-        {
-            return Err(BackendError::new(
-                ErrorCode::QueueFull,
-                "native prompt naming custody is full",
-            ));
-        }
-        let Some(epoch) = self
+        let membership_epoch = self
             .state
             .services
             .registry
-            .committed_session_epoch(&key.session)?
-        else {
-            return Ok(None);
+            .committed_session_epoch(&key.session)
+            .ok()
+            .flatten()?;
+        if membership_epoch == 0 {
+            return None;
+        }
+        let run = match self.state.services.runtime.lease(&key.session) {
+            Some(lease)
+                if self
+                    .state
+                    .services
+                    .runtime
+                    .pending_automatic_retirement(&key.session)
+                    == Some(lease.generation) =>
+            {
+                PromptNamingRun::AutomaticRetirement(lease)
+            }
+            Some(lease) => PromptNamingRun::Bound(lease),
+            None => PromptNamingRun::Startup,
         };
-        let Some(resource) = self.state.sessions.get(&key.session) else {
-            return Ok(None);
-        };
-        Ok(Some(PromptNamingCandidate {
-            accepted: AcceptedWorkspaceUserText {
-                workspace: key.workspace.clone(),
-                session: key.clone(),
-                membership_epoch: epoch,
-                text,
-            },
+        Some(PromptNamingCandidate {
+            key: key.clone(),
+            membership_epoch,
             owner: resource.retained_owner(),
-            run: match self.state.services.runtime.lease(&key.session) {
-                Some(lease)
-                    if self
-                        .state
-                        .services
-                        .runtime
-                        .pending_automatic_retirement(&key.session)
-                        == Some(lease.generation) =>
-                {
-                    PromptNamingRun::AutomaticRetirement(lease)
-                }
-                Some(lease) => PromptNamingRun::Bound(lease),
-                None => PromptNamingRun::Startup,
-            },
-        }))
+            workspace_root: resource.summary().workspace_root.clone(),
+            prompt_text: truncate_utf8_bytes(text.trim(), MAX_NAMING_PROMPT_BYTES),
+            fallback_name,
+            run,
+        })
     }
 
+    /// Hand a delivered prompt's naming candidate to the configured async
+    /// naming service, or queue immediate `FirstUserText` fallback.
     pub(super) fn retain_prompt_naming(
         &mut self,
         candidate: Option<PromptNamingCandidate>,
         lease: &RuntimeLease,
-        receipt: String,
     ) {
-        if let Some(candidate) = candidate
-            && candidate.accepts_delivery(lease)
-            && self.validate_lease(lease).is_ok()
-            && self
-                .state
-                .sessions
-                .get(&lease.session.session)
-                .is_some_and(|resource| candidate.owner.same_owner(&resource.retained_owner()))
-        {
-            self.state
-                .sessions
-                .native_prompt_naming
-                .push(NativePromptNaming {
-                    candidate,
-                    lease: lease.clone(),
-                    receipt,
-                    blocked: false,
-                });
-        }
-    }
-
-    pub(in crate::backend) fn clean_prompt_naming(&mut self) {
-        if self.state.sessions.native_prompt_naming.is_empty() {
+        let Some(candidate) = candidate else {
+            return;
+        };
+        if !candidate.accepts_delivery(lease) || self.validate_lease(lease).is_err() {
             return;
         }
-        // Only a persistence blocker needs registry inventory. Cleanup runs on
-        // the service pump: contention or read failure must retain its original
-        // evidence, never block unrelated admission or infer workspace removal.
-        let snapshot = if self
+        let session_id = &lease.session.session;
+        if self.state.sessions.session_naming.contains_key(session_id) {
+            return;
+        }
+        let opening_incarnation = self
             .state
             .sessions
-            .native_prompt_naming
-            .iter()
-            .any(|p| p.blocked)
-        {
-            match self.state.services.registry.try_snapshot() {
-                Ok(RegistryAccess::Ready(snapshot)) => Some(snapshot),
-                Ok(RegistryAccess::WouldBlock) | Err(_) => None,
-            }
-        } else {
-            None
+            .opening
+            .open_epochs
+            .get(session_id)
+            .copied();
+        let Some(resource) = self.state.sessions.get(session_id) else {
+            return;
         };
-        let mut pending = std::mem::take(&mut self.state.sessions.native_prompt_naming);
-        pending.retain(|p| {
-            if p.blocked {
-                snapshot.as_ref().is_none_or(|snapshot| {
-                    snapshot
-                        .workspaces
-                        .iter()
-                        .any(|w| w.id == p.candidate.accepted.workspace.workspace)
-                })
-            } else {
-                self.validate_lease(&p.lease).is_ok()
-                    && self
-                        .state
-                        .sessions
-                        .get(&p.lease.session.session)
-                        .is_some_and(|r| {
-                            r.runtime_generation() == Some(p.lease.generation)
-                                && p.candidate.owner.same_owner(&r.retained_owner())
-                        })
-            }
+        if !candidate.owner.same_owner(&resource.retained_owner())
+            || resource.has_user_title()
+            || resource.auto_name().is_some()
+        {
+            return;
+        }
+        let job_id = self.state.sessions.next_naming_job;
+        self.state.sessions.next_naming_job = self.state.sessions.next_naming_job.wrapping_add(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let naming_service = self.state.services.naming_service.clone();
+        let ready_reply = naming_service.is_none().then(|| SessionNamingReply {
+            name: candidate.fallback_name.clone(),
+            provenance: SessionAutoNameProvenance::FirstUserText,
         });
-        self.state.sessions.native_prompt_naming = pending;
+        self.state.sessions.session_naming.insert(
+            session_id.clone(),
+            PendingSessionNaming {
+                job_id,
+                key: lease.session.clone(),
+                membership_epoch: candidate.membership_epoch,
+                owner: candidate.owner,
+                generation: lease.generation,
+                opening_incarnation,
+                cancel: Arc::clone(&cancel),
+                ready_reply,
+            },
+        );
+        if let Some(service) = naming_service {
+            let session_agent = self
+                .state
+                .services
+                .registry
+                .committed_session_agent(session_id)
+                .ok()
+                .flatten()
+                .or_else(|| {
+                    self.state
+                        .services
+                        .runtime
+                        .session_profile(session_id)
+                        .map(|profile| profile.identity().key.as_str().to_owned())
+                });
+            let tx = self.naming_tx.clone();
+            let wake = self.worker_wake.clone();
+            let reply_session = session_id.clone();
+            service.request(SessionNamingRequest {
+                session: lease.session.clone(),
+                session_agent,
+                workspace_root: candidate.workspace_root,
+                prompt_text: candidate.prompt_text,
+                fallback_name: candidate.fallback_name,
+                cancel,
+                respond: Box::new(move |reply| {
+                    let _ = tx.try_send(CompletedSessionNaming {
+                        session: reply_session,
+                        job_id,
+                        reply,
+                    });
+                    if let Some(wake) = wake {
+                        wake();
+                    }
+                }),
+            });
+        }
     }
 
-    /// Run before generic receipt consumption; wrong evidence cannot consume custody.
-    pub(in crate::backend) fn observe_prompt_naming(
-        &mut self,
-        id: &SessionId,
-        generation: u64,
-        request: &str,
-        response: &AgentResponse,
-    ) -> bool {
-        let Some(index) = self
+    pub(in crate::backend) fn has_ready_session_naming(&self) -> bool {
+        self.state
+            .sessions
+            .session_naming
+            .values()
+            .any(|pending| pending.ready_reply.is_some())
+    }
+
+    pub(in crate::backend) fn cancel_session_naming(&mut self, id: &SessionId) {
+        if let Some(pending) = self.state.sessions.session_naming.remove(id) {
+            pending.cancel.store(true, Ordering::Release);
+        }
+    }
+
+    pub(in crate::backend) fn cancel_all_session_naming(&mut self) {
+        for (_, pending) in self.state.sessions.session_naming.drain() {
+            pending.cancel.store(true, Ordering::Release);
+        }
+    }
+
+    /// Pure in-memory fence check; cancelled/stale entries are dropped and
+    /// signalled in O(1) without waiting on any background task or lock.
+    pub(in crate::backend) fn clean_session_naming(&mut self) {
+        if self.state.sessions.session_naming.is_empty() {
+            return;
+        }
+        let sessions = &self.state.sessions.sessions;
+        let open_epochs = &self.state.sessions.opening.open_epochs;
+        let runtime = &self.state.services.runtime;
+        self.state.sessions.session_naming.retain(|id, pending| {
+            let valid = sessions.get(id).is_some_and(|resource| {
+                pending.owner.same_owner(&resource.retained_owner())
+                    && runtime.generation(id) == Some(pending.generation)
+                    && open_epochs.get(id).copied() == pending.opening_incarnation
+                    && !resource.has_user_title()
+                    && resource.auto_name().is_none()
+            });
+            if !valid {
+                pending.cancel.store(true, Ordering::Release);
+            }
+            valid
+        });
+    }
+
+    /// Drain completed async replies and settle them using non-blocking store
+    /// writes. Lock contention defers settlement to a later pump tick.
+    pub(in crate::backend) fn drain_session_naming(&mut self) {
+        while let Ok(completed) = self.naming_rx.try_recv() {
+            if let Some(pending) = self
+                .state
+                .sessions
+                .session_naming
+                .get_mut(&completed.session)
+                && pending.job_id == completed.job_id
+                && !pending.cancel.load(Ordering::Acquire)
+                && pending.ready_reply.is_none()
+            {
+                pending.ready_reply = Some(completed.reply);
+            }
+        }
+        self.clean_session_naming();
+        let ready_ids: Vec<SessionId> = self
             .state
             .sessions
-            .native_prompt_naming
+            .session_naming
             .iter()
-            .position(|p| !p.blocked && p.lease.session.session == *id && p.receipt == request)
-        else {
-            return true;
-        };
-        let pending = &self.state.sessions.native_prompt_naming[index];
-        if pending.lease.generation != generation
-            || response.command != Some(SessionOperation::Prompt)
-            || self.validate_lease(&pending.lease).is_err()
-            || self.state.sessions.get(id).is_none_or(|r| {
-                r.runtime_generation() != Some(generation)
-                    || !pending.candidate.owner.same_owner(&r.retained_owner())
-            })
-        {
-            return false;
-        }
-        if response.success && !matches!(response.payload, ResponsePayload::Prompt { .. }) {
-            return false;
-        }
-        let mut pending = self.state.sessions.native_prompt_naming.remove(index);
-        if !response.success {
-            return true;
-        }
-        if self.state.sessions.native_prompt_naming.iter().any(|p| {
-            p.blocked && p.candidate.accepted.workspace == pending.candidate.accepted.workspace
-        }) {
-            return true;
-        }
-        match self
-            .state
-            .services
-            .registry
-            .apply_accepted_workspace_user_text(&pending.candidate.accepted)
-        {
-            Ok(WorkspaceAutoNameOutcome::Applied { .. }) => {
-                if self.publish_registry().is_err() {
-                    let _ = self.inner.hub.close();
+            .filter_map(|(id, pending)| pending.ready_reply.is_some().then(|| id.clone()))
+            .collect();
+        for id in ready_ids {
+            let Some((key, epoch, name, provenance)) =
+                self.state.sessions.session_naming.get(&id).and_then(|p| {
+                    p.ready_reply.as_ref().map(|reply| {
+                        (
+                            p.key.clone(),
+                            p.membership_epoch,
+                            reply.name.clone(),
+                            reply.provenance,
+                        )
+                    })
+                })
+            else {
+                continue;
+            };
+            match self
+                .state
+                .services
+                .registry
+                .try_settle_session_auto_name(&key, epoch, name, provenance)
+            {
+                Ok(RegistryAccess::WouldBlock) => {}
+                Ok(RegistryAccess::Ready(SessionAutoNameOutcome::Applied {
+                    session_name,
+                    workspace_inherited,
+                })) => {
+                    self.state.sessions.session_naming.remove(&id);
+                    let mut summary = None;
+                    if let Some(resource) = self.state.sessions.sessions.get_mut(&id) {
+                        resource.set_auto_name(Some(SessionAutoName {
+                            name: session_name.clone(),
+                            provenance,
+                        }));
+                        summary = Some(resource.summary().clone());
+                    }
+                    if let Some(summary) = summary
+                        && let Some(existing) = self.state.services.catalog.sessions.get_mut(&id)
+                    {
+                        *existing = summary;
+                    }
+                    if self.publish_session(&id).is_err() {
+                        let _ = self.inner.hub.close();
+                    }
+                    if let Some(observer) = &self.state.services.session_title_observer {
+                        observer(&key, &session_name);
+                    }
+                    if workspace_inherited && self.publish_registry().is_err() {
+                        let _ = self.inner.hub.close();
+                    }
+                }
+                Ok(RegistryAccess::Ready(
+                    SessionAutoNameOutcome::SkippedStaleMembership
+                    | SessionAutoNameOutcome::SkippedUserTitle
+                    | SessionAutoNameOutcome::SkippedAlreadySettled
+                    | SessionAutoNameOutcome::InvalidName,
+                ))
+                | Err(_) => {
+                    self.state.sessions.session_naming.remove(&id);
                 }
             }
-            Ok(_) => {}
-            Err(_) => {
-                pending.blocked = true;
-                self.state.sessions.native_prompt_naming.push(pending);
-            }
         }
-        true
     }
 }

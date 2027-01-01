@@ -247,6 +247,18 @@ impl<O> Prewarm<O> {
         });
     }
 
+    pub fn evict_workspace(&mut self, key: &WorkspaceKey) -> (bool, Option<O>) {
+        self.attempted.remove(key);
+        let had_acquiring = self.acquiring.remove(key).is_some();
+        let evicted = self
+            .ready
+            .iter()
+            .position(|entry| &entry.key == key)
+            .and_then(|index| self.ready.remove(index))
+            .map(|entry| entry.observation);
+        (had_acquiring, evicted)
+    }
+
     /// Poll the host's feature warmups with their original observation. Stale,
     /// closed (`None`), and overflow settled observations are all returned in
     /// `evicted` so the caller can broadcast `WorkerEvent::PrewarmCancel`.
@@ -582,5 +594,50 @@ mod tests {
             |_| false,
         );
         assert_eq!(evicted, vec!["invalid", "closed", "s1"]);
+    }
+
+    #[test]
+    fn evict_workspace_removes_ready_acquiring_and_attempted_entries() {
+        let (ready_key, daemon) = source(1);
+        let mut acquiring_key = ready_key.clone();
+        acquiring_key.workspace = WorkspaceId::parse("acquiring").unwrap();
+        let mut prewarm = Prewarm::<&'static str>::default();
+
+        // Retain a ready workspace and record it in `attempted`.
+        let ready_ticket = prewarm.admit(&ready_key, &daemon, None).unwrap();
+        assert!(matches!(
+            prewarm.complete(
+                &ready_key,
+                &daemon,
+                ready_ticket,
+                opening(&ready_key, 1),
+                Some(&daemon)
+            ),
+            Completion::Background
+        ));
+        prewarm.retain(ready_key.clone(), daemon.clone(), "ready-obs");
+        let (had_acquiring, evicted) = prewarm.evict_workspace(&ready_key);
+        assert!(!had_acquiring);
+        assert_eq!(evicted, Some("ready-obs"));
+        assert!(!prewarm.attempted.contains_key(&ready_key));
+        assert!(prewarm.ready.is_empty());
+
+        // Admit an in-flight acquiring workspace and evict it before completion.
+        let acquiring_ticket = prewarm.admit(&acquiring_key, &daemon, None).unwrap();
+        let (had_acquiring, evicted) = prewarm.evict_workspace(&acquiring_key);
+        assert!(had_acquiring);
+        assert_eq!(evicted, None);
+        assert!(!prewarm.attempted.contains_key(&acquiring_key));
+        assert!(!prewarm.acquiring.contains_key(&acquiring_key));
+        assert!(matches!(
+            prewarm.complete(
+                &acquiring_key,
+                &daemon,
+                acquiring_ticket,
+                opening(&acquiring_key, 2),
+                Some(&daemon)
+            ),
+            Completion::Discard
+        ));
     }
 }

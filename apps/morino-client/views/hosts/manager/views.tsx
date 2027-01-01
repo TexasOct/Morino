@@ -56,6 +56,7 @@ import {
   handleTransportRemove,
   handleTransportUpdate,
   handleTransportUpsert,
+  handleUpdateNaming,
   refreshAgents,
   refreshPairingStatus,
   refreshTransports,
@@ -120,6 +121,7 @@ export function renderMainContent() {
         tab={agentsTab}
         setTab={(next) => agentsTab.set(next)}
         blocked={() => busy() || agentSaving()}
+        saving={agentSaving}
         error={agentsError}
         onAddSessionAgent={() => {
           agentsError.set(null);
@@ -157,6 +159,7 @@ export function renderMainContent() {
         onReorderTerminalAgent={(agent, direction) =>
           void handleReorderTerminalAgent(p.target, agent, direction)
         }
+        onUpdateNaming={(enabled, source) => void handleUpdateNaming(p.target, enabled, source)}
       />
     );
   }

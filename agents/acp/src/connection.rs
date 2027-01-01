@@ -49,6 +49,7 @@ pub struct SessionOptions {
     pub resume: Option<SessionId>,
     pub startup_timeout: Duration,
     pub permission_consumer: PermissionConsumer,
+    pub mcp_servers: Vec<morino_agent_protocol::BuiltinMcpServer>,
     pub(crate) history_scope: Option<String>,
     pub(crate) process_host: Option<Arc<dyn ProcessHost>>,
     pub(crate) agent_key: Option<String>,
@@ -63,6 +64,7 @@ impl Debug for SessionOptions {
             .field("resume", &self.resume)
             .field("startup_timeout", &self.startup_timeout)
             .field("permission_consumer", &self.permission_consumer)
+            .field("mcp_servers", &self.mcp_servers.len())
             .field("history_scope", &self.history_scope)
             .field("supervised", &self.process_host.is_some())
             .field("agent_key", &self.agent_key)
@@ -77,6 +79,7 @@ impl SessionOptions {
             resume: None,
             startup_timeout: Duration::from_secs(45),
             permission_consumer: Default::default(),
+            mcp_servers: Vec::new(),
             history_scope: None,
             process_host: None,
             agent_key: None,
@@ -98,6 +101,14 @@ impl SessionOptions {
 
     pub fn with_permission_consumer(mut self, consumer: PermissionConsumer) -> Self {
         self.permission_consumer = consumer;
+        self
+    }
+
+    pub fn with_mcp_servers(
+        mut self,
+        mcp_servers: Vec<morino_agent_protocol::BuiltinMcpServer>,
+    ) -> Self {
+        self.mcp_servers = mcp_servers;
         self
     }
 

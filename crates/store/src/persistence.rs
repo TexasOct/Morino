@@ -39,11 +39,11 @@ pub use split_store::migration::{
 pub use state::backend_state::{
     AcceptedWorkspaceUserText, BACKEND_BINDINGS_SHARD_VERSION, BACKEND_NAMING_SHARD_VERSION,
     BACKEND_REGISTRY_SHARD_VERSION, BACKEND_STATE_VERSION, BackendRegistryShardV1, BackendState,
-    BackendStateError, BackendStateShards, SessionBinding, SessionBindingsShardV1,
-    SessionComposerSettings, WorkspaceAutoNameOutcome, WorkspaceNamingShardV1,
-    WorkspaceUserTextCandidate, backend_state_from_shards, decode_backend_state,
-    decode_bindings_shard, decode_naming_shard, decode_registry_shard, shards_from_backend_state,
-    workspace_user_text_candidate,
+    BackendStateError, BackendStateShards, SessionAutoNameOutcome, SessionBinding,
+    SessionBindingsShardV1, SessionComposerSettings, WorkspaceAutoNameOutcome,
+    WorkspaceNamingShardV1, WorkspaceUserTextCandidate, backend_state_from_shards,
+    decode_backend_state, decode_bindings_shard, decode_naming_shard, decode_registry_shard,
+    sanitize_host_agent_title, shards_from_backend_state, workspace_user_text_candidate,
 };
 pub use surface_state::{
     SURFACE_DIR_NAME, SURFACE_STATE_FILE_NAME, SurfaceStoreError, load_surface_state,

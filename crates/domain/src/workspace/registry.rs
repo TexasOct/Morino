@@ -31,6 +31,7 @@ pub struct WorkspaceDefinition {
 pub enum WorkspaceNameProvenance {
     Placeholder,
     FirstUserText,
+    FirstSessionName,
     User,
 }
 

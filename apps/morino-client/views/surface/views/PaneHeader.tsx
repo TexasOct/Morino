@@ -31,6 +31,10 @@ export function PaneHeader(props: {
 }) {
   const spec = () => getPanelSpec(props.panel.kind);
   const panelKind = props.panel.kind;
+  const identityHidden = () =>
+    getPanelContribution(panelKind)?.hideHeaderIdentity === true;
+  const leadingExpands = () =>
+    getPanelContribution(panelKind)?.headerLeadingExpands === true;
   const pluginHeaderLeading = renderPluginHeaderLeading(panelKind, props.ctx);
   const pluginHeaderBadge = renderPluginHeaderBadge(panelKind, props.ctx);
   const tabHovered = signal(false);
@@ -112,7 +116,7 @@ export function PaneHeader(props: {
           }`}
           style={{ opacity: paneCount() > 1 && !props.ctx.active() ? 0.68 : 1 }}
         >
-        <View class={compact() ? "flex-1 flex-row items-center gap-1 min-w-0" : "flex-row items-center gap-1 min-w-0 shrink"}>
+        <View class={compact() || leadingExpands() ? "flex-1 flex-row items-center gap-1 min-w-0" : "flex-row items-center gap-1 min-w-0 shrink"}>
           <If
             when={inlineEditorActive()}
             else={
@@ -126,9 +130,13 @@ export function PaneHeader(props: {
                 accessibilityState={{ selected: props.ctx.active() }}
                 class={`flex-row items-center overflow-hidden rounded-full ${MOTION_CLASS.row} ${
                   compact()
-                    ? "h-[34px] flex-1 min-w-0 max-w-full px-0 gap-1.5"
-                    : "h-[30px] min-w-[80px] shrink max-w-[290px] px-2.5 gap-1"
-                } ${!props.ctx.active() && tabHovered() ? "bg-foreground/5" : ""}`}
+                    ? identityHidden()
+                      ? "h-[34px] flex-none px-0"
+                      : "h-[34px] flex-1 min-w-0 max-w-full px-0 gap-1.5"
+                    : identityHidden()
+                      ? "h-[30px] shrink px-1.5"
+                      : "h-[30px] min-w-[80px] shrink max-w-[290px] px-2.5 gap-1"
+                } ${!props.ctx.active() && tabHovered() && !identityHidden() ? "bg-foreground/5" : ""}`}
                 onMouseEnter={() => tabHovered.set(true)}
                 onMouseLeave={() => tabHovered.set(false)}
                 onPress={() => {
@@ -141,38 +149,40 @@ export function PaneHeader(props: {
                 >
                   <Icon name={asIconName("grip-vertical")} size={12} tintColor={token("icon")} />
                 </View>
-                <If
-                  when={props.panel.nativeChrome}
-                  else={
-                    <>
-                      <Icon
-                        name={icon()}
-                        size={compact() ? 16 : 14}
-                        tintColor={token(props.ctx.active() || tabHovered() ? "icon-active" : "icon")}
-                      />
-                      <If when={props.panel.status !== "idle"}>
-                        <StatusDot tone={statusTone()} size={6} />
-                      </If>
-                    </>
-                  }
-                >
-                  <View
-                    class={`flex-row items-center ${props.ctx.active() || tabHovered() ? "text-icon-active" : "text-icon"}`}
+                <If when={!identityHidden()}>
+                  <If
+                    when={props.panel.nativeChrome}
+                    else={
+                      <>
+                        <Icon
+                          name={icon()}
+                          size={compact() ? 16 : 14}
+                          tintColor={token(props.ctx.active() || tabHovered() ? "icon-active" : "icon")}
+                        />
+                        <If when={props.panel.status !== "idle"}>
+                          <StatusDot tone={statusTone()} size={6} />
+                        </If>
+                      </>
+                    }
                   >
-                    <CorePanelLeading panelId={props.panel.id} />
-                  </View>
+                    <View
+                      class={`flex-row items-center ${props.ctx.active() || tabHovered() ? "text-icon-active" : "text-icon"}`}
+                    >
+                      <CorePanelLeading panelId={props.panel.id} />
+                    </View>
+                  </If>
+                  <Text
+                    class={`min-w-0 flex-1 truncate ${compact() ? "text-[15px] leading-[20px] font-semibold" : TYPE.secondary} ${props.ctx.active() || tabHovered() ? "text-foreground" : "text-muted-foreground"}`}
+                    style={{
+                      numberOfLines: 1,
+                      lineHeight: compact() ? 20 : 16,
+                      fontWeight: compact() ? 600 : props.ctx.active() ? 500 : 400,
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {props.panel.title}
+                  </Text>
                 </If>
-                <Text
-                  class={`min-w-0 flex-1 truncate ${compact() ? "text-[15px] leading-[20px] font-semibold" : TYPE.secondary} ${props.ctx.active() || tabHovered() ? "text-foreground" : "text-muted-foreground"}`}
-                  style={{
-                    numberOfLines: 1,
-                    lineHeight: compact() ? 20 : 16,
-                    fontWeight: compact() ? 600 : props.ctx.active() ? 500 : 400,
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {props.panel.title}
-                </Text>
               </View>
             }
             popupClass={menuPopupClass("min-w-[176px]")}
@@ -290,7 +300,7 @@ export function PaneHeader(props: {
           <View
             {...headerDrag}
             testID="pane-header-drag-zone"
-            class="flex-1 min-w-[16px] h-full"
+            class={leadingExpands() ? "flex-none w-4 h-full" : "flex-1 min-w-[16px] h-full"}
           />
         </If>
 

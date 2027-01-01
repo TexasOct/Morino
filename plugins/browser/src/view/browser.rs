@@ -29,18 +29,7 @@ use crate::{tab::TabCopy, window::BrowserApi};
 
 const ADDRESS_PREFERRED_WIDTH: f32 = 176.0;
 const INLINE_HEADER_BREAKPOINT: f32 = 480.0;
-#[allow(dead_code)]
-const HEADER_RESERVE_BASE: f32 = 300.0;
-#[allow(dead_code)]
-const HEADER_LINKS_RESERVE: f32 = 26.0;
-#[allow(dead_code)]
-const HEADER_DEVTOOLS_RESERVE: f32 = 26.0;
-#[allow(dead_code)]
-const HEADER_URL_DEFAULT: f32 = 260.0;
-#[allow(dead_code)]
 const HEADER_URL_MIN: f32 = 140.0;
-#[allow(dead_code)]
-const HEADER_URL_MAX: f32 = 620.0;
 
 fn tool_button(icon: &str) -> ButtonElement {
     button(ButtonTone::Ghost, ButtonSize::Compact)
@@ -126,22 +115,6 @@ impl BrowserChrome {
         }
         let width = self.pane_width.get();
         width == 0.0 || width >= INLINE_HEADER_BREAKPOINT
-    }
-
-    #[allow(dead_code)]
-    fn url_width(&self, has_links: bool) -> f32 {
-        let width = self.pane_width.get();
-        if width <= 0.0 {
-            return HEADER_URL_DEFAULT;
-        }
-        let mut reserve = HEADER_RESERVE_BASE;
-        if has_links {
-            reserve += HEADER_LINKS_RESERVE;
-        }
-        if self.has_dev_tools.get() {
-            reserve += HEADER_DEVTOOLS_RESERVE;
-        }
-        (width - reserve).clamp(HEADER_URL_MIN, HEADER_URL_MAX)
     }
 
     fn notify(&self, id: impl Into<morino_plugin_sdk::i18n::message::MessageRef>) {
@@ -383,25 +356,22 @@ impl BrowserChrome {
     pub(crate) fn header_leading(&self) -> AnyElement {
         let this = self.clone();
         let show = self.clone();
-        let links = use_context::<links::Links>();
-        let has_links = links.is_some();
         when(
             move || show.inline_header(),
             move || {
                 let state = this.clone();
-                let url_state = this.clone();
                 view()
                     .test_id("browser-header-leading")
                     .flex_row()
-                    .flex_none()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .items_center()
                     .gap(px(space::XS))
                     .h(px(dimension::PANE_HEADER))
                     .child(state.nav_buttons(true))
                     .child(
                         view()
-                            .flex_none()
-                            .w(move || px(url_state.url_width(has_links)))
+                            .flex_1()
                             .min_w(px(HEADER_URL_MIN))
                             .child(state.address_field(true)),
                     )

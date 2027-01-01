@@ -1,11 +1,11 @@
 shell-open-browser = Browser
 browser-tab = 浏览器
-browser-address = 输入 HTTP 或 HTTPS 地址
+browser-address = 输入网页、本地文件或协议地址
 browser-back = 后退
 browser-forward = 前进
 browser-reload = 重新加载网页
 browser-stop = 停止加载
-browser-invalid-address = 请输入有效且不含登录凭据的 HTTP 或 HTTPS 地址。
+browser-invalid-address = 请输入有效地址（支持网页、file:// 本地文件及常见协议），且不要包含登录凭据。
 browser-load-failed = 浏览器无法加载此页面。
 browser-unavailable = 此客户端不支持内置浏览器。
 browser-links = 工作区链接

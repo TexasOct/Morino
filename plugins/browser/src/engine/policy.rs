@@ -170,16 +170,139 @@ pub fn is_loopback_dev_host(host: &str) -> bool {
         .is_some_and(|prefix| !prefix.is_empty() && !prefix.ends_with('.'))
 }
 
-/// Returns whether a top-level navigation URL uses an allowed web scheme.
+/// Returns whether a top-level navigation URL uses an accepted browser scheme.
+///
+/// Web, local `file:` and common external schemes are allowed; executable
+/// schemes such as `javascript:` are rejected.
 pub fn is_allowed_navigation_scheme(url: &str) -> bool {
     let trimmed = url.trim();
-    let Some((scheme, _)) = trimmed.split_once(':') else {
+    let Some((scheme, rest)) = trimmed.split_once(':') else {
         return false;
     };
-    matches!(
-        scheme.to_ascii_lowercase().as_str(),
-        "http" | "https" | "about" | "blob" | "data"
-    )
+    morino_domain::workspace::is_browser_scheme(scheme) && !rest.is_empty()
+}
+
+/// Maximum accepted length of a `data:image/` favicon URI.
+pub const MAX_DATA_FAVICON_BYTES: usize = 65_536;
+
+/// Maximum accepted length of an `http(s)://` favicon URL.
+pub const MAX_HTTP_FAVICON_BYTES: usize = 2048;
+
+/// Validates a webpage favicon source URL (`http(s)://` or bounded `data:image/`).
+pub fn is_valid_favicon_src(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    if trimmed
+        .get(..11)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:image/"))
+    {
+        return trimmed.len() <= MAX_DATA_FAVICON_BYTES;
+    }
+    if trimmed.len() > MAX_HTTP_FAVICON_BYTES {
+        return false;
+    }
+    let is_http = trimmed
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+        || trimmed
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"));
+    is_http && morino_domain::workspace::BrowserUrl::parse(trimmed).is_some()
+}
+
+/// Returns a normalized origin/document key used to detect cross-origin navigation.
+///
+/// For `http://` and `https://`, returns lowercase `scheme://authority`.
+/// For `file://`, returns the path before query or fragment.
+pub fn url_origin_key(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower_scheme = trimmed.split_once(':')?.0.to_ascii_lowercase();
+    match lower_scheme.as_str() {
+        "http" | "https" => {
+            let rest = trimmed.split_once("://")?.1;
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            if authority.is_empty() {
+                return None;
+            }
+            Some(format!("{lower_scheme}://{}", authority.to_ascii_lowercase()))
+        }
+        "file" => {
+            let rest = trimmed.split_once("://")?.1;
+            let path = rest.split(['?', '#']).next().unwrap_or_default();
+            if path.is_empty() {
+                return None;
+            }
+            Some(format!("file://{path}"))
+        }
+        _ => None,
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(value) = u8::from_str_radix(hex, 16)
+        {
+            out.push(value);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+/// Derives a concise tab fallback title from a URL before the page title arrives.
+pub fn fallback_title_for_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank") {
+        return None;
+    }
+    let scheme = trimmed.split_once(':')?.0.to_ascii_lowercase();
+    match scheme.as_str() {
+        "http" | "https" => {
+            let rest = trimmed.split_once("://")?.1;
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            let host_port = authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, hp)| hp)
+                .trim();
+            if host_port.is_empty() {
+                return None;
+            }
+            let stripped = host_port
+                .get(..4)
+                .filter(|prefix| prefix.eq_ignore_ascii_case("www."))
+                .and_then(|_| {
+                    let tail = &host_port[4..];
+                    tail.contains('.').then_some(tail)
+                })
+                .unwrap_or(host_port);
+            Some(stripped.to_owned())
+        }
+        "file" => {
+            let rest = trimmed.split_once("://")?.1;
+            let path = rest.split(['?', '#']).next().unwrap_or_default();
+            let segment = path
+                .rsplit('/')
+                .find(|part| !part.is_empty())
+                .map(percent_decode)?;
+            let trimmed_seg = segment.trim();
+            (!trimmed_seg.is_empty()).then(|| trimmed_seg.to_owned())
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -248,28 +371,92 @@ mod tests {
     }
 
     #[test]
-    fn allowed_navigation_schemes_block_local_files_and_javascript() {
+    fn allowed_navigation_schemes_accept_web_local_and_common_schemes_but_block_javascript() {
         for url in [
             "http://localhost:5173/",
             "https://morino.app",
             "HTTPS://example.com",
+            "file:///tmp/page.html",
+            "FILE:///Users/me/index.html",
             "about:blank",
             "blob:https://example.com/123",
             "data:text/html,<h1>Hi</h1>",
+            "mailto:dev@example.com",
+            "tel:+15551234567",
+            "ftp://example.com/file",
+            "ssh://git@example.com/repo.git",
         ] {
             assert!(is_allowed_navigation_scheme(url), "expected allowed: {url}");
         }
         for url in [
             "",
-            "file:///etc/passwd",
             "javascript:alert(1)",
-            "ftp://example.com/file",
+            "vbscript:msgbox(1)",
             "not-a-url",
+            "http:",
         ] {
             assert!(
                 !is_allowed_navigation_scheme(url),
                 "expected blocked: {url}"
             );
         }
+    }
+
+    #[test]
+    fn favicon_validation_allows_http_and_bounded_data_images() {
+        assert!(is_valid_favicon_src("https://example.com/favicon.png"));
+        assert!(is_valid_favicon_src("http://localhost:3000/icon.svg"));
+        assert!(is_valid_favicon_src("data:image/png;base64,AA=="));
+        assert!(is_valid_favicon_src("DATA:IMAGE/svg+xml,<svg/>"));
+
+        assert!(!is_valid_favicon_src(""));
+        assert!(!is_valid_favicon_src("javascript:alert(1)"));
+        assert!(!is_valid_favicon_src("file:///tmp/icon.png"));
+        assert!(!is_valid_favicon_src("data:text/html,<script></script>"));
+        assert!(!is_valid_favicon_src("https://user:pass@example.com/icon.png"));
+        assert!(!is_valid_favicon_src(&format!(
+            "https://example.com/{}.png",
+            "a".repeat(MAX_HTTP_FAVICON_BYTES)
+        )));
+        assert!(!is_valid_favicon_src(&format!(
+            "data:image/png;base64,{}",
+            "A".repeat(MAX_DATA_FAVICON_BYTES)
+        )));
+    }
+
+    #[test]
+    fn origin_key_and_fallback_title_extract_expected_values() {
+        assert_eq!(
+            url_origin_key("HTTPS://Example.COM:8443/docs?a=1#top").as_deref(),
+            Some("https://example.com:8443")
+        );
+        assert_eq!(
+            url_origin_key("http://localhost:5173/page").as_deref(),
+            Some("http://localhost:5173")
+        );
+        assert_eq!(
+            url_origin_key("file:///tmp/my%20doc.html?v=1#s").as_deref(),
+            Some("file:///tmp/my%20doc.html")
+        );
+        assert_eq!(url_origin_key("about:blank"), None);
+
+        assert_eq!(
+            fallback_title_for_url("https://www.example.com/docs").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            fallback_title_for_url("https://www.com/").as_deref(),
+            Some("www.com")
+        );
+        assert_eq!(
+            fallback_title_for_url("http://localhost:5173/app").as_deref(),
+            Some("localhost:5173")
+        );
+        assert_eq!(
+            fallback_title_for_url("file:///Users/me/My%20Report.html").as_deref(),
+            Some("My Report.html")
+        );
+        assert_eq!(fallback_title_for_url("about:blank"), None);
+        assert_eq!(fallback_title_for_url(""), None);
     }
 }

@@ -2,7 +2,7 @@ import type { PanelInstance } from "@morino/sdk";
 import { asIconName, Icon, LAYOUT, MOTION, StatusDot, TYPE, type StatusTone } from "@morino/kit";
 import type { Accessor } from "nsh";
 import { computed, createAnimatedValue, effect, reduceMotion, Text, token, View } from "nsh";
-import { getPanelSpec } from "@/plugins/registry";
+import { getPanelContribution, getPanelSpec } from "@/plugins/registry";
 import { isSinglePaneLayout } from "@/state";
 import { getMainPageId, getPanelById, retainedPanels } from "@/surface/store";
 import {
@@ -35,6 +35,8 @@ export function LiftedCardHeader(props: { panel: PanelInstance }) {
   const spec = () => getPanelSpec(props.panel.kind);
   const icon = () => asIconName(props.panel.icon || spec()?.icon || "stack");
   const isQuiet = () => spec()?.headerDivider === "none";
+  const identityHidden = () =>
+    getPanelContribution(props.panel.kind)?.hideHeaderIdentity === true;
 
   return (
     <View
@@ -48,16 +50,18 @@ export function LiftedCardHeader(props: { panel: PanelInstance }) {
         <View class="flex-none" style={{ opacity: 0.45 }}>
           <Icon name={asIconName("grip-vertical")} size={12} tintColor={token("icon")} />
         </View>
-        <Icon name={icon()} size={14} tintColor={token("icon-active")} />
-        <If when={props.panel.status !== "idle"}>
-          <StatusDot tone={panelStatusTone(props.panel.status)} size={6} />
+        <If when={!identityHidden()}>
+          <Icon name={icon()} size={14} tintColor={token("icon-active")} />
+          <If when={props.panel.status !== "idle"}>
+            <StatusDot tone={panelStatusTone(props.panel.status)} size={6} />
+          </If>
+          <Text
+            class={`${TYPE.secondary} min-w-0 flex-1 truncate font-medium text-foreground`}
+            style={{ numberOfLines: 1, lineHeight: 16 }}
+          >
+            {props.panel.title}
+          </Text>
         </If>
-        <Text
-          class={`${TYPE.secondary} min-w-0 flex-1 truncate font-medium text-foreground`}
-          style={{ numberOfLines: 1, lineHeight: 16 }}
-        >
-          {props.panel.title}
-        </Text>
       </View>
       <View class="flex-row items-center gap-1 flex-none" style={{ opacity: 0.5 }}>
         <View class="h-[28px] w-[28px] items-center justify-center">

@@ -115,6 +115,10 @@ export interface PanelContribution {
   requiresBackend?: boolean;
   occludesNative?: boolean;
   headerDivider?: PaneHeaderDividerMode;
+  /** Hide the pane-header icon and title chip (for custom full-width headers). */
+  hideHeaderIdentity?: boolean;
+  /** Let `renderHeaderLeading` expand into the remaining pane-header width. */
+  headerLeadingExpands?: boolean;
   dragPolicy?: PanelDragPolicy;
   minSize?: PanelMinSize;
   persisted?: boolean;

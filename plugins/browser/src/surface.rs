@@ -11,26 +11,152 @@ use std::{
 };
 
 use morino_api::{WorkspaceKey, workspace::BrowserLinksAction};
-use morino_domain::workspace::{BrowserTabId, SyncedTabKey, SyncedTabRecord};
+use morino_domain::workspace::{
+    BrowserTabId, BrowserUrl, SyncedTabKey, SyncedTabPayload, SyncedTabRecord,
+};
 use morino_plugin_sdk::i18n::message::UiText;
 use morino_ui_core::ipc::request::WorkspaceRequestLane;
 use morino_ui_kit::design::FeedbackLevel;
 use morino_ui_surface::{
-    frame::close::{CloseJob, CloseKind},
+    frame::{
+        MAX_PERSISTED_LABEL_BYTES,
+        close::{CloseJob, CloseKind},
+    },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, HostBridge, HostCommand, MorinoPlugin,
         MountMode, PanelDescriptor, PanelInstance, PanelProvider, PendingRpc, PlacementHint,
         PluginRegistry, ResourceKey, RpcError, RpcRouter, SurfaceSlot, TabPresentation,
     },
 };
-use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, provide_context, use_context};
-use serde_json::Value;
+use nsh_core::prelude::{
+    AnyElement, IntoElement, Memo, Signal, computed, provide_context, signal, use_context,
+};
+use serde_json::{Value, json};
 
 use crate::{
+    engine::policy,
     tab::{self, TabCopy},
     view::{BrowserFeedback, browser::BrowserChrome, links},
     window::{BrowserApi, BrowserScope, BrowserWindowState},
 };
+
+const MAX_SAVED_TITLE_BYTES: usize = 160;
+const MAX_SAVED_ICON_BYTES: usize = 512;
+const MAX_FAVICON_CANDIDATES: usize = 4;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SavedBrowserTab {
+    url: BrowserUrl,
+    title: Option<String>,
+    icon: Option<String>,
+}
+
+fn truncate_utf8(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_owned();
+    }
+    let mut end = max_bytes;
+    while !input.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    input[..end].to_owned()
+}
+
+fn sanitize_title(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| truncate_utf8(s, MAX_SAVED_TITLE_BYTES))
+}
+
+fn sanitize_saved_icon(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| s.len() <= MAX_SAVED_ICON_BYTES && policy::is_valid_favicon_src(s))
+        .map(str::to_owned)
+}
+
+fn sanitize_favicon_list(values: &[Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in values {
+        let Some(src) = value.as_str().map(str::trim) else {
+            continue;
+        };
+        if policy::is_valid_favicon_src(src) && !out.iter().any(|existing| existing == src) {
+            out.push(src.to_owned());
+            if out.len() >= MAX_FAVICON_CANDIDATES {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn encode_saved_browser_tab(
+    url: &BrowserUrl,
+    title: Option<&str>,
+    icon: Option<&str>,
+) -> Option<String> {
+    let url_str = url.as_str();
+    if url_str.is_empty() || url_str.eq_ignore_ascii_case("about:blank") {
+        return None;
+    }
+    let clean_title = sanitize_title(title);
+    let clean_icon = sanitize_saved_icon(icon);
+    let build = |t: Option<&str>, i: Option<&str>| {
+        let mut obj = serde_json::Map::new();
+        obj.insert("url".to_owned(), json!(url_str));
+        if let Some(t) = t {
+            obj.insert("title".to_owned(), json!(t));
+        }
+        if let Some(i) = i {
+            obj.insert("icon".to_owned(), json!(i));
+        }
+        serde_json::to_string(&Value::Object(obj)).ok()
+    };
+    if let Some(encoded) = build(clean_title.as_deref(), clean_icon.as_deref())
+        && encoded.len() <= MAX_PERSISTED_LABEL_BYTES
+    {
+        return Some(encoded);
+    }
+    if let Some(encoded) = build(clean_title.as_deref(), None)
+        && encoded.len() <= MAX_PERSISTED_LABEL_BYTES
+    {
+        return Some(encoded);
+    }
+    build(None, None).filter(|encoded| encoded.len() <= MAX_PERSISTED_LABEL_BYTES)
+}
+
+fn decode_saved_browser_tab(raw: &str) -> Option<SavedBrowserTab> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_PERSISTED_LABEL_BYTES * 2 {
+        return None;
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(trimmed)
+        && let Some(obj) = value.as_object()
+    {
+        let raw_url = obj.get("url")?.as_str()?.trim();
+        if raw_url.eq_ignore_ascii_case("about:blank") {
+            return None;
+        }
+        let url = BrowserUrl::parse(raw_url)?;
+        let title = sanitize_title(obj.get("title").and_then(Value::as_str));
+        let icon = obj
+            .get("icon")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| policy::is_valid_favicon_src(s))
+            .map(str::to_owned);
+        return Some(SavedBrowserTab { url, title, icon });
+    }
+    if trimmed.eq_ignore_ascii_case("about:blank") {
+        return None;
+    }
+    let url = BrowserUrl::parse(trimmed)?;
+    Some(SavedBrowserTab {
+        url,
+        title: None,
+        icon: None,
+    })
+}
 
 /// The panel kind.
 pub const BROWSER_KIND: &str = tab::KIND;
@@ -248,10 +374,21 @@ impl PanelProvider for BrowserProvider {
     fn synced_tab_persisted_label(
         &self,
         _workspace: &WorkspaceKey,
-        _record: &SyncedTabRecord,
-        _existing: Option<&str>,
+        record: &SyncedTabRecord,
+        existing: Option<&str>,
     ) -> Option<String> {
-        // Never persist legacy browser labels that may contain private URLs.
+        if let Some(saved) = existing.and_then(decode_saved_browser_tab) {
+            return encode_saved_browser_tab(
+                &saved.url,
+                saved.title.as_deref(),
+                saved.icon.as_deref(),
+            );
+        }
+        if let SyncedTabPayload::Browser { url, page_title } = &record.payload
+            && let Some(parsed) = BrowserUrl::parse(url.trim())
+        {
+            return encode_saved_browser_tab(&parsed, page_title.as_deref(), None);
+        }
         None
     }
 
@@ -282,9 +419,54 @@ impl PanelProvider for BrowserProvider {
     }
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+        let resource_key = resource.to_string();
         let id = tab::tab_id(&resource).unwrap_or_default();
         let state = shared_state(&self.state);
         let workspace = live_workspace(&host);
+        let existing_url = workspace
+            .as_ref()
+            .and_then(|ws| state.url(ws, &id));
+        let existing_title = workspace.as_ref().and_then(|ws| {
+            state
+                .titles
+                .with_untracked(|titles| titles.get(&(ws.clone(), id.clone())).cloned())
+        });
+        let existing_favicons = workspace
+            .as_ref()
+            .map(|ws| state.favicons(ws, &id))
+            .unwrap_or_default();
+
+        let (initial_url, initial_title, initial_favicons) = if existing_url.is_some()
+            || existing_title.is_some()
+            || !existing_favicons.is_empty()
+        {
+            (existing_url, existing_title, existing_favicons)
+        } else if let Some(saved) = host.saved_label().and_then(decode_saved_browser_tab) {
+            let icons = saved.icon.into_iter().collect::<Vec<_>>();
+            if let Some(ws) = &workspace {
+                state.set_url(ws.clone(), id.clone(), saved.url.clone());
+                if let Some(page_title) = &saved.title {
+                    state.set_title(ws.clone(), id.clone(), page_title.clone());
+                }
+                if !icons.is_empty() {
+                    state.set_favicons(ws.clone(), id.clone(), icons.clone());
+                }
+            }
+            (Some(saved.url), saved.title, icons)
+        } else {
+            (None, None, Vec::new())
+        };
+
+        if let Some(url) = &initial_url {
+            crate::hybrid::seed_tab_state(&resource_key, url.as_str(), initial_title.as_deref());
+        }
+
+        let url_signal = signal(initial_url);
+        let page_title_signal = signal(initial_title);
+        let favicons_signal = signal(initial_favicons);
+        let failed_favicons_signal = signal(Vec::<String>::new());
+        let loaded_favicon_signal = signal(None::<String>);
+
         let feedback_host = host.clone();
         let feedback: Rc<dyn Fn(UiText, FeedbackLevel)> = Rc::new(move |message, level| {
             feedback_host.dispatch(HostCommand::ShowToast { message, level });
@@ -295,7 +477,14 @@ impl PanelProvider for BrowserProvider {
         let title_state = state.clone();
         let title_workspace = workspace.clone();
         let title_id = id.clone();
+        let title_page_sig = page_title_signal;
+        let title_url_sig = url_signal;
         let title: Memo<String> = computed(move || {
+            if let Some(page_title) = title_page_sig.get()
+                && !page_title.trim().is_empty()
+            {
+                return page_title;
+            }
             if let Some(ws) = &title_workspace
                 && let Some(page_title) = title_state
                     .titles
@@ -304,14 +493,33 @@ impl PanelProvider for BrowserProvider {
             {
                 return page_title;
             }
+            if let Some(url) = title_url_sig.get()
+                && let Some(fallback) = policy::fallback_title_for_url(url.as_str())
+            {
+                return fallback;
+            }
+            if let Some(ws) = &title_workspace
+                && let Some(url) = title_state
+                    .urls
+                    .with(|urls| urls.get(&(ws.clone(), title_id.clone())).cloned())
+                && let Some(fallback) = policy::fallback_title_for_url(url.as_str())
+            {
+                return fallback;
+            }
             tab::title(copy)
         });
         let chrome = BrowserChrome::new(api, id.clone(), copy, host.snapshot.focused, feedback);
         Box::new(BrowserInstance {
+            resource_key,
             id,
             chrome,
             workspace,
             state,
+            url: url_signal,
+            page_title: page_title_signal,
+            favicons: favicons_signal,
+            failed_favicons: failed_favicons_signal,
+            loaded_favicon: loaded_favicon_signal,
             title,
             dirty: computed(|| false),
         })
@@ -319,12 +527,50 @@ impl PanelProvider for BrowserProvider {
 }
 
 struct BrowserInstance {
+    resource_key: String,
     id: BrowserTabId,
     chrome: BrowserChrome,
     workspace: Option<WorkspaceKey>,
     state: BrowserWindowState,
+    url: Signal<Option<BrowserUrl>>,
+    page_title: Signal<Option<String>>,
+    favicons: Signal<Vec<String>>,
+    failed_favicons: Signal<Vec<String>>,
+    loaded_favicon: Signal<Option<String>>,
     title: Memo<String>,
     dirty: Memo<bool>,
+}
+
+impl BrowserInstance {
+    fn current_url(&self) -> Option<BrowserUrl> {
+        self.url
+            .get_untracked()
+            .or_else(|| self.workspace.as_ref().and_then(|ws| self.state.url(ws, &self.id)))
+    }
+
+    fn current_title(&self) -> Option<String> {
+        self.page_title.get_untracked().or_else(|| {
+            self.workspace.as_ref().and_then(|ws| {
+                self.state
+                    .titles
+                    .with_untracked(|titles| titles.get(&(ws.clone(), self.id.clone())).cloned())
+            })
+        })
+    }
+
+    fn best_saved_icon(&self) -> Option<String> {
+        if let Some(loaded) = self.loaded_favicon.get_untracked() {
+            return Some(loaded);
+        }
+        self.favicons.with_untracked(|items| {
+            self.failed_favicons.with_untracked(|bad| {
+                items
+                    .iter()
+                    .find(|item| !bad.iter().any(|failed| failed == *item))
+                    .cloned()
+            })
+        })
+    }
 }
 
 impl PanelInstance for BrowserInstance {
@@ -345,13 +591,112 @@ impl PanelInstance for BrowserInstance {
         None
     }
 
+    fn handle_action(&self, action: &str, payload: &Value) {
+        if action != "syncState" {
+            return;
+        }
+        let Some(obj) = payload.as_object() else {
+            return;
+        };
+        let explicit_title = obj
+            .get("title")
+            .and_then(Value::as_str)
+            .and_then(|raw| sanitize_title(Some(raw)));
+        let clear_title = obj
+            .get("clearTitle")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let explicit_icons = obj
+            .get("icons")
+            .and_then(Value::as_array)
+            .map(|items| sanitize_favicon_list(items));
+        let clear_icons = obj
+            .get("clearIcons")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let mut origin_changed = false;
+        if let Some(raw_url) = obj.get("url").and_then(Value::as_str).map(str::trim)
+            && !raw_url.is_empty()
+            && !raw_url.eq_ignore_ascii_case("about:blank")
+            && let Some(parsed) = BrowserUrl::parse(raw_url)
+        {
+            let prev = self.current_url();
+            if let Some(prev_url) = &prev {
+                origin_changed =
+                    policy::url_origin_key(prev_url.as_str()) != policy::url_origin_key(parsed.as_str());
+            }
+            if prev.as_ref() != Some(&parsed) {
+                self.url.set(Some(parsed.clone()));
+                if let Some(ws) = &self.workspace {
+                    self.state.set_url(ws.clone(), self.id.clone(), parsed);
+                }
+            }
+        }
+
+        if let Some(title) = explicit_title {
+            if self.page_title.get_untracked().as_deref() != Some(title.as_str()) {
+                self.page_title.set(Some(title.clone()));
+            }
+            if let Some(ws) = &self.workspace {
+                self.state.set_title(ws.clone(), self.id.clone(), title);
+            }
+        } else if clear_title || origin_changed {
+            self.page_title.set(None);
+            if let Some(ws) = &self.workspace {
+                self.state.remove_title(ws, &self.id);
+            }
+        }
+
+        if let Some(next_icons) = explicit_icons {
+            let prev_icons = self.favicons.get_untracked();
+            if prev_icons != next_icons {
+                self.favicons.set(next_icons.clone());
+                self.failed_favicons
+                    .update(|bad| bad.retain(|item| next_icons.contains(item) && prev_icons.contains(item)));
+                if self
+                    .loaded_favicon
+                    .with_untracked(|cur| cur.as_ref().is_some_and(|icon| !next_icons.contains(icon)))
+                {
+                    self.loaded_favicon.set(None);
+                }
+                if let Some(ws) = &self.workspace {
+                    self.state
+                        .set_favicons(ws.clone(), self.id.clone(), next_icons);
+                }
+            }
+        } else if clear_icons || origin_changed {
+            self.favicons.set(Vec::new());
+            self.failed_favicons.set(Vec::new());
+            self.loaded_favicon.set(None);
+            if let Some(ws) = &self.workspace {
+                self.state.remove_favicons(ws, &self.id);
+            }
+        }
+
+        if let Some(url) = self.current_url() {
+            let title = self.current_title();
+            crate::hybrid::seed_tab_state(&self.resource_key, url.as_str(), title.as_deref());
+        }
+    }
+
+    fn persisted_label(&self) -> Option<String> {
+        let url = self.current_url()?;
+        let title = self.current_title();
+        let icon = self.best_saved_icon();
+        encode_saved_browser_tab(&url, title.as_deref(), icon.as_deref())
+    }
+
     fn tab_presentation(&self) -> Option<TabPresentation> {
+        let favicons = self.favicons;
+        let failed = self.failed_favicons;
+        let loaded = self.loaded_favicon;
         Some(TabPresentation {
             title: self.title,
             close_title: self.title,
             accessibility: self.title,
             dirty: self.dirty,
-            decoration: Rc::new(tab::globe),
+            decoration: Rc::new(move || tab::favicon_or_globe(favicons, failed, loaded)),
         })
     }
 
@@ -360,10 +705,17 @@ impl PanelInstance for BrowserInstance {
     }
 
     fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
+        self.url.set(None);
+        self.page_title.set(None);
+        self.favicons.set(Vec::new());
+        self.failed_favicons.set(Vec::new());
+        self.loaded_favicon.set(None);
         if let Some(workspace) = &self.workspace {
             self.state.remove_url(workspace, &self.id);
             self.state.remove_title(workspace, &self.id);
+            self.state.remove_favicons(workspace, &self.id);
         }
+        crate::hybrid::clear_tab_state(&self.resource_key);
         Ok(None)
     }
 }
@@ -484,22 +836,50 @@ mod tests {
         let default_title = presentation.title.get();
 
         let state = super::shared_state(&plugin.state);
-        state.set_url(
-            ws.clone(),
-            id.clone(),
-            morino_domain::workspace::BrowserUrl::parse("https://example.com").unwrap(),
+        instance.handle_action(
+            "syncState",
+            &serde_json::json!({
+                "url": "https://example.com/docs",
+                "title": "Example Docs",
+                "icons": ["https://example.com/favicon.png"],
+            }),
         );
-        state.set_title(ws.clone(), id.clone(), "Example Docs".to_owned());
-        assert_eq!(instance.persisted_label(), None);
         assert_eq!(presentation.title.get(), "Example Docs");
         assert_eq!(
             state.url(&ws, &id),
-            morino_domain::workspace::BrowserUrl::parse("https://example.com")
+            morino_domain::workspace::BrowserUrl::parse("https://example.com/docs")
         );
+        assert_eq!(
+            state.favicons(&ws, &id),
+            vec!["https://example.com/favicon.png".to_owned()]
+        );
+        let saved = instance
+            .persisted_label()
+            .expect("browser tab should persist url, title and favicon");
+        let decoded = super::decode_saved_browser_tab(&saved).expect("valid saved tab");
+        assert_eq!(decoded.url.as_str(), "https://example.com/docs");
+        assert_eq!(decoded.title.as_deref(), Some("Example Docs"));
+        assert_eq!(
+            decoded.icon.as_deref(),
+            Some("https://example.com/favicon.png")
+        );
+
+        // Cross-origin navigation clears stale title and favicon unless replaced.
+        instance.handle_action(
+            "syncState",
+            &serde_json::json!({
+                "url": "https://rust-lang.org/learn",
+            }),
+        );
+        assert_eq!(presentation.title.get(), "rust-lang.org");
+        assert!(state.favicons(&ws, &id).is_empty());
 
         instance.begin_close().unwrap();
         assert_eq!(state.url(&ws, &id), None);
+        assert!(state.favicons(&ws, &id).is_empty());
         assert_eq!(presentation.title.get(), default_title);
+        assert_eq!(instance.persisted_label(), None);
+        assert!(crate::hybrid::BrowserBackend::state(tab::resource(&id).to_string()).is_none());
     }
 
     #[component]
@@ -758,7 +1138,7 @@ mod tests {
     }
 
     #[test]
-    fn private_browser_ignores_legacy_saved_url() {
+    fn browser_restores_saved_url_title_and_icon_and_rejects_unsafe_values() {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
 
@@ -769,20 +1149,84 @@ mod tests {
         let ws_json = serde_json::to_string(&workspace).unwrap();
         let mut snap = snapshot();
         snap.workspace_id = computed(move || Some(ws_json.clone()));
-        let saved_url = "https://example.com/docs";
-        let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})))
-            .with_saved_label(Some(saved_url.to_owned()));
+        let saved_json = serde_json::json!({
+            "url": "https://example.com/docs",
+            "title": "Example Docs",
+            "icon": "https://example.com/icon.png",
+        })
+        .to_string();
+        let host = HostBridge::new(snap.clone(), HostDependencies::new(Rc::new(|_| {})))
+            .with_saved_label(Some(saved_json));
 
         let mut registry = PluginRegistry::new();
         let plugin = BrowserPlugin::new();
         registry.install(&plugin).unwrap();
         let provider = registry.provider(BROWSER_KIND).unwrap();
         let id = BrowserTabId::new();
-        let instance = provider.instantiate(tab::resource(&id), host);
-        assert_eq!(instance.persisted_label(), None);
+        let resource = tab::resource(&id);
+        let instance = provider.instantiate(resource.clone(), host);
+        let presentation = instance.tab_presentation().expect("browser tab");
+        assert_eq!(presentation.title.get(), "Example Docs");
         assert_eq!(
-            super::shared_state(&plugin.state).url(&workspace, &id),
-            None
+            super::shared_state(&plugin.state)
+                .url(&workspace, &id)
+                .as_ref()
+                .map(|url| url.as_str()),
+            Some("https://example.com/docs")
         );
+        assert_eq!(
+            super::shared_state(&plugin.state).favicons(&workspace, &id),
+            vec!["https://example.com/icon.png".to_owned()]
+        );
+        let seeded = crate::hybrid::BrowserBackend::state(resource.to_string())
+            .expect("restored state should seed BrowserBackend");
+        assert_eq!(seeded.url, "https://example.com/docs");
+        assert_eq!(seeded.title, "Example Docs");
+        let saved = instance.persisted_label().expect("persisted label");
+        let decoded = super::decode_saved_browser_tab(&saved).unwrap();
+        assert_eq!(decoded.url.as_str(), "https://example.com/docs");
+        assert_eq!(decoded.title.as_deref(), Some("Example Docs"));
+        assert_eq!(decoded.icon.as_deref(), Some("https://example.com/icon.png"));
+        instance.begin_close().unwrap();
+
+        // Bare legacy URLs remain restorable, while unsafe URLs are rejected.
+        let bare_host = HostBridge::new(snap.clone(), HostDependencies::new(Rc::new(|_| {})))
+            .with_saved_label(Some("https://www.morino.app/guide".to_owned()));
+        let bare_id = BrowserTabId::new();
+        let bare_instance = provider.instantiate(tab::resource(&bare_id), bare_host);
+        assert_eq!(
+            bare_instance.tab_presentation().unwrap().title.get(),
+            "morino.app"
+        );
+        bare_instance.begin_close().unwrap();
+
+        for unsafe_saved in [
+            "javascript:alert(1)",
+            "https://user:pass@example.com/",
+            r#"{"url":"javascript:alert(1)","title":"Bad"}"#,
+        ] {
+            let bad_host = HostBridge::new(snap.clone(), HostDependencies::new(Rc::new(|_| {})))
+                .with_saved_label(Some(unsafe_saved.to_owned()));
+            let bad_id = BrowserTabId::new();
+            let bad_instance = provider.instantiate(tab::resource(&bad_id), bad_host);
+            assert_eq!(bad_instance.persisted_label(), None);
+            assert_eq!(
+                super::shared_state(&plugin.state).url(&workspace, &bad_id),
+                None
+            );
+        }
+
+        // Oversized data URLs are omitted from persisted_label without dropping url/title.
+        let big_icon = format!("data:image/png;base64,{}", "A".repeat(1024));
+        let encoded = super::encode_saved_browser_tab(
+            &morino_domain::workspace::BrowserUrl::parse("https://example.com").unwrap(),
+            Some("Big Icon"),
+            Some(&big_icon),
+        )
+        .expect("oversized icon should be dropped gracefully");
+        let parsed = super::decode_saved_browser_tab(&encoded).unwrap();
+        assert_eq!(parsed.url.as_str(), "https://example.com/");
+        assert_eq!(parsed.title.as_deref(), Some("Big Icon"));
+        assert_eq!(parsed.icon, None);
     }
 }

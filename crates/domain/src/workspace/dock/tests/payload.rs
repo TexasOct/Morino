@@ -63,10 +63,17 @@ fn browser_panel_restores_only_safe_addresses_without_changing_tab_identity() {
         panic!("a blank browser must also restore");
     };
     assert_eq!(panel.key(), blank.key());
+    let DecodedPanelPayload::Known(local) =
+        decode_panel_payload(&json!({"kind": "browser", "id": "reader-1", "url": "file:///tmp/page.html"}))
+            .unwrap()
+    else {
+        panic!("a local file browser must restore");
+    };
+    assert_eq!(local.key(), blank.key());
     for url in [
-        "file:///tmp/page.html",
         "https://user:pass@example.com/",
         "https://",
+        "javascript:alert(1)",
     ] {
         assert_eq!(
             decode_panel_payload(&json!({"kind": "browser", "id": "reader-1", "url": url})),

@@ -1,11 +1,11 @@
 shell-open-browser = Browser
 browser-tab = Browser
-browser-address = Enter an HTTP or HTTPS address
+browser-address = Enter a web, local file, or protocol address
 browser-back = Go back
 browser-forward = Go forward
 browser-reload = Reload page
 browser-stop = Stop loading
-browser-invalid-address = Enter a valid HTTP or HTTPS address without embedded credentials.
+browser-invalid-address = Enter a valid address (web, local file://, or common scheme) without embedded credentials.
 browser-load-failed = The browser could not load the page.
 browser-unavailable = The browser is unavailable in this client.
 browser-links = Workspace links

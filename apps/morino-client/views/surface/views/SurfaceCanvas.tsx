@@ -28,7 +28,7 @@ import { RetainedLayer } from "@/surface/views/RetainedLayer";
 import { OverlayDrawerLayer, RightDrawer } from "@/surface/views/RightDrawer";
 import { getFocusedLeafId, getMainPageId, getOpenPanels, getTilingRoot, getVisibleRoot, leafMinSize, setFrameLaneSize } from "@/surface/store";
 import { bindLaneNode } from "@/surface/drag/geometry";
-import { getPanelSpec, hasPluginEmptyRenderer, renderPluginEmpty } from "@/plugins/registry";
+import { getPanelContribution, getPanelSpec, hasPluginEmptyRenderer, renderPluginEmpty } from "@/plugins/registry";
 import { getHostContext } from "@/host/context";
 import { DragGhostLayer, DropPreviewLayer } from "@/surface/drag/DragLayer";
 import { MainPage } from "@/surface/views/MainPage";
@@ -249,6 +249,9 @@ function PreviewTilingLayer() {
           icon: asIconName(panel?.icon || spec?.icon || "stack"),
           status: panel?.status,
           quietDivider: spec?.headerDivider === "none",
+          identityHidden: panel
+            ? getPanelContribution(panel.kind)?.hideHeaderIdentity === true
+            : false,
         };
       });
   });
@@ -280,16 +283,18 @@ function PreviewTilingLayer() {
                 <View class="flex-none" style={{ opacity: 0.45 }}>
                   <Icon name={asIconName("grip-vertical")} size={12} tintColor={token("icon")} />
                 </View>
-                <Icon name={entry().icon} size={14} tintColor={token("icon-active")} />
-                <If when={entry().status !== undefined && entry().status !== "idle"}>
-                  <StatusDot tone={statusTone(entry().status)} size={6} />
+                <If when={!entry().identityHidden}>
+                  <Icon name={entry().icon} size={14} tintColor={token("icon-active")} />
+                  <If when={entry().status !== undefined && entry().status !== "idle"}>
+                    <StatusDot tone={statusTone(entry().status)} size={6} />
+                  </If>
+                  <Text
+                    class={`${TYPE.secondary} min-w-0 flex-1 truncate font-medium text-foreground/90`}
+                    style={{ numberOfLines: 1, lineHeight: 16 }}
+                  >
+                    {entry().title}
+                  </Text>
                 </If>
-                <Text
-                  class={`${TYPE.secondary} min-w-0 flex-1 truncate font-medium text-foreground/90`}
-                  style={{ numberOfLines: 1, lineHeight: 16 }}
-                >
-                  {entry().title}
-                </Text>
               </View>
               <View class="flex-row items-center gap-1 flex-none" style={{ opacity: 0.45 }}>
                 <View class="h-[28px] w-[28px] items-center justify-center">

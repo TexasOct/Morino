@@ -143,13 +143,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_blank_and_web_popups_open_tabs() {
+    fn popups_open_web_local_and_common_schemes_but_not_javascript() {
         let mut opened = Vec::new();
         for data in [
             json!(""),
             json!("about:blank"),
             json!("https://example.com/"),
             json!("file:///tmp/x"),
+            json!("mailto:dev@example.com"),
             json!("javascript:void(0)"),
             Value::Null,
         ] {
@@ -157,7 +158,13 @@ mod tests {
         }
         assert_eq!(
             opened,
-            vec![None, None, BrowserUrl::parse("https://example.com/")]
+            vec![
+                None,
+                None,
+                BrowserUrl::parse("https://example.com/"),
+                BrowserUrl::parse("file:///tmp/x"),
+                BrowserUrl::parse("mailto:dev@example.com"),
+            ]
         );
     }
 }

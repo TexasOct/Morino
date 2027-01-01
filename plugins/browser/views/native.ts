@@ -6,6 +6,10 @@ export interface BrowserNavigationEvent {
   canGoForward: boolean;
 }
 
+export type BrowserFaviconEvent =
+  | { url?: string; icons?: string[] }
+  | string[];
+
 /**
  * Retained cross-platform native WebView registered by the browser plugin
  * through `NativeViewRegistrar` (`morino_ui_browser::component::WEBVIEW_COMPONENT`).
@@ -16,6 +20,7 @@ export const BrowserWebView = nativeComponent<
     unavailable: unknown;
     address: string;
     title: string;
+    favicon: BrowserFaviconEvent;
     navigation: BrowserNavigationEvent;
     loaded: string;
     error: string;
@@ -29,6 +34,7 @@ export const BrowserWebView = nativeComponent<
     "unavailable",
     "address",
     "title",
+    "favicon",
     "navigation",
     "loaded",
     "error",

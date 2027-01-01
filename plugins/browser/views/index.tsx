@@ -15,9 +15,6 @@ import { BrowserBackend } from "morino-ui-browser/native";
 import { BrowserWebView, type BrowserNavigationEvent } from "./native";
 
 const HEADER_URL_MIN = 140;
-const HEADER_URL_MAX = 420;
-const HEADER_URL_DEFAULT = 260;
-const HEADER_URL_RESERVE = 360;
 const COMPACT_ACTIONS_BREAKPOINT = 480;
 
 // Plain Maps track per-instance mounts and controllers without writing signals during render.
@@ -40,8 +37,50 @@ function extractNavigation(value: unknown): BrowserNavigationEvent {
   };
 }
 
+function extractFavicons(value: unknown): { url: string; icons: string[] } | null {
+  if (Array.isArray(value)) {
+    const icons = value
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return { url: "", icons: [...new Set(icons)].slice(0, 4) };
+  }
+  if (!value || typeof value !== "object") return null;
+  const obj = value as Record<string, unknown>;
+  const url = typeof obj.url === "string" ? obj.url.trim() : "";
+  const rawIcons = Array.isArray(obj.icons) ? obj.icons : [];
+  const icons = rawIcons
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return { url, icons: [...new Set(icons)].slice(0, 4) };
+}
+
+function originKey(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const sep = trimmed.indexOf(":");
+  if (sep <= 0) return null;
+  const scheme = trimmed.slice(0, sep).toLowerCase();
+  if (scheme === "http" || scheme === "https") {
+    const afterScheme = trimmed.indexOf("://");
+    if (afterScheme < 0) return null;
+    const rest = trimmed.slice(afterScheme + 3);
+    const authority = rest.split(/[/?#]/, 1)[0] ?? "";
+    return authority ? `${scheme}://${authority.toLowerCase()}` : null;
+  }
+  if (scheme === "file") {
+    const afterScheme = trimmed.indexOf("://");
+    if (afterScheme < 0) return null;
+    const rest = trimmed.slice(afterScheme + 3);
+    const path = rest.split(/[?#]/, 1)[0] ?? "";
+    return path ? `file://${path}` : null;
+  }
+  return null;
+}
+
 class BrowserTabController {
-  readonly resourceId: string;
+  readonly resourceKey: string;
   readonly urlInput = signal("");
   readonly currentUrl = signal("");
   readonly hasNavigated = signal(false);
@@ -56,27 +95,80 @@ class BrowserTabController {
 
   webViewRef: NativeComponentRef | null = null;
   private copyResetTimer: number | undefined;
+  private lastSyncedUrl = "";
+  private lastSyncedTitle = "";
+  private lastSyncedIconsKey = "";
 
-  constructor(resourceId: string) {
-    this.resourceId = resourceId;
+  constructor(resourceKey: string) {
+    this.resourceKey = resourceKey;
+    try {
+      const saved = BrowserBackend.state(resourceKey);
+      if (saved?.url && saved.url !== "about:blank") {
+        this.urlInput.set(saved.url);
+        this.currentUrl.set(saved.url);
+        this.lastSyncedUrl = saved.url;
+        this.lastSyncedTitle = saved.title.trim();
+        if (saved.webviewAvailable) {
+          this.hasNavigated.set(true);
+        } else {
+          this.webviewUnavailable.set(true);
+        }
+      }
+    } catch {
+      // Isolated previews may omit the native BrowserBackend module.
+    }
   }
 
   private sendCommand(name: string, args: unknown = null) {
     this.webViewRef?.command(name, args);
   }
 
-  goTo(raw: string) {
+  private syncPanelState(
+    ctx: PanelRenderContext,
+    patch: {
+      url?: string;
+      title?: string;
+      icons?: string[];
+      clearTitle?: boolean;
+      clearIcons?: boolean;
+    },
+  ) {
+    if (!ctx.instance().nativeChrome && patch.title) {
+      ctx.setTitle(patch.title);
+    }
+    void ctx.dispatch({
+      type: "SendToPanel",
+      resource: ctx.instance().id,
+      action: "syncState",
+      payload: patch,
+    });
+  }
+
+  goTo(raw: string, ctx: PanelRenderContext) {
     const trimmed = raw.trim();
     if (!trimmed) {
       this.navError.set(null);
       return;
     }
     try {
-      const state = BrowserBackend.navigate(this.resourceId, trimmed);
+      const prevUrl = this.currentUrl();
+      const state = BrowserBackend.navigate(this.resourceKey, trimmed);
+      const originChanged =
+        prevUrl.length > 0 && originKey(prevUrl) !== originKey(state.url);
       this.navError.set(null);
       this.editingUrl.set(false);
       this.urlInput.set(state.url);
       this.currentUrl.set(state.url);
+      this.lastSyncedUrl = state.url;
+      if (originChanged) {
+        this.lastSyncedTitle = "";
+        this.lastSyncedIconsKey = "";
+      }
+      this.syncPanelState(ctx, {
+        url: state.url,
+        clearTitle: originChanged,
+        clearIcons: originChanged,
+      });
       if (!state.webviewAvailable) {
         this.webviewUnavailable.set(true);
         return;
@@ -131,12 +223,51 @@ class BrowserTabController {
     }, 1500);
   }
 
-  syncUrlFromEngine(raw: string) {
+  syncUrlFromEngine(raw: string, ctx: PanelRenderContext) {
     if (!raw || raw === "about:blank") return;
+    const prevUrl = this.currentUrl();
+    const originChanged =
+      prevUrl.length > 0 && originKey(prevUrl) !== originKey(raw);
     this.currentUrl.set(raw);
     if (!this.editingUrl()) {
       this.urlInput.set(raw);
     }
+    if (raw !== this.lastSyncedUrl) {
+      this.lastSyncedUrl = raw;
+      if (originChanged) {
+        this.lastSyncedTitle = "";
+        this.lastSyncedIconsKey = "";
+      }
+      this.syncPanelState(ctx, {
+        url: raw,
+        clearTitle: originChanged,
+        clearIcons: originChanged,
+      });
+    }
+  }
+
+  syncTitleFromEngine(raw: string, ctx: PanelRenderContext) {
+    const title = raw.trim();
+    if (!title || title === this.lastSyncedTitle) return;
+    this.lastSyncedTitle = title;
+    this.syncPanelState(ctx, { title });
+  }
+
+  syncFaviconsFromEngine(raw: unknown, ctx: PanelRenderContext) {
+    const parsed = extractFavicons(raw);
+    if (!parsed) return;
+    const activeUrl = this.currentUrl();
+    if (
+      parsed.url &&
+      activeUrl &&
+      originKey(parsed.url) !== originKey(activeUrl)
+    ) {
+      return;
+    }
+    const key = parsed.icons.join("\n");
+    if (key === this.lastSyncedIconsKey) return;
+    this.lastSyncedIconsKey = key;
+    this.syncPanelState(ctx, { icons: parsed.icons });
   }
 
   dispose() {
@@ -148,23 +279,22 @@ class BrowserTabController {
   }
 }
 
-function getController(resourceId: string): BrowserTabController {
-  let controller = controllers.get(resourceId);
+function getController(resourceKey: string): BrowserTabController {
+  let controller = controllers.get(resourceKey);
   if (!controller) {
-    controller = new BrowserTabController(resourceId);
-    controllers.set(resourceId, controller);
+    controller = new BrowserTabController(resourceKey);
+    controllers.set(resourceKey, controller);
   }
   return controller;
 }
 
-function disposeController(resourceId: string) {
-  const controller = controllers.get(resourceId);
+function disposeController(resourceKey: string) {
+  const controller = controllers.get(resourceKey);
   if (controller) {
     controller.dispose();
-    controllers.delete(resourceId);
+    controllers.delete(resourceKey);
   }
-  mountCounts.delete(resourceId);
-  BrowserBackend.closeInstance(resourceId);
+  mountCounts.delete(resourceKey);
 }
 
 function headerButtonClass(enabled: boolean): string {
@@ -174,13 +304,8 @@ function headerButtonClass(enabled: boolean): string {
 }
 
 function BrowserHeaderLeading(props: { ctx: PanelRenderContext }) {
-  const ctrl = getController(props.ctx.instance().id);
+  const ctrl = getController(props.ctx.instance().resourceKey);
   const tr = (key: string) => props.ctx.host.i18n.tr(key);
-  const addressWidth = () => {
-    const w = ctrl.paneWidth();
-    if (w <= 0) return HEADER_URL_DEFAULT;
-    return Math.max(HEADER_URL_MIN, Math.min(HEADER_URL_MAX, w - HEADER_URL_RESERVE));
-  };
   const navEnabled = () => ctrl.hasNavigated() && !ctrl.webviewUnavailable();
   const canBack = () => navEnabled() && ctrl.canBack();
   const canForward = () => navEnabled() && ctrl.canForward();
@@ -188,7 +313,7 @@ function BrowserHeaderLeading(props: { ctx: PanelRenderContext }) {
   return (
     <View
       testID="browser-header-leading"
-      class="flex-row flex-none items-center gap-1 pl-1"
+      class="flex-row flex-1 min-w-0 items-center gap-1 pl-1"
     >
       <BaseButton
         testID="browser-back"
@@ -224,10 +349,7 @@ function BrowserHeaderLeading(props: { ctx: PanelRenderContext }) {
           tintColor={token("icon")}
         />
       </BaseButton>
-      <View
-        class="flex-none min-w-0 pl-0.5"
-        style={{ width: addressWidth(), minWidth: HEADER_URL_MIN }}
-      >
+      <View class="flex-1 min-w-0 pl-0.5" style={{ minWidth: HEADER_URL_MIN }}>
         <Input
           testID="browser-url-input"
           value={ctrl.urlInput()}
@@ -244,7 +366,7 @@ function BrowserHeaderLeading(props: { ctx: PanelRenderContext }) {
             ctrl.urlInput.set(value);
           }}
           onBlur={() => ctrl.editingUrl.set(false)}
-          onSubmit={() => ctrl.goTo(ctrl.urlInput())}
+          onSubmit={() => ctrl.goTo(ctrl.urlInput(), props.ctx)}
           class="h-[28px] min-h-[28px] w-full rounded-full bg-inset/70 px-3 text-[12.5px] text-foreground hover:bg-hover/60 focus:bg-pane"
         />
       </View>
@@ -253,7 +375,7 @@ function BrowserHeaderLeading(props: { ctx: PanelRenderContext }) {
 }
 
 function BrowserHeaderActions(props: { ctx: PanelRenderContext }) {
-  const ctrl = getController(props.ctx.instance().id);
+  const ctrl = getController(props.ctx.instance().resourceKey);
   const canCopy = () => ctrl.currentUrl().length > 0;
   const webviewReady = () => ctrl.hasNavigated() && !ctrl.webviewUnavailable();
   const showClearData = () => {
@@ -307,7 +429,7 @@ function BrowserHeaderActions(props: { ctx: PanelRenderContext }) {
 }
 
 function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }) {
-  const ctrl = getController(props.ctx.instance().id);
+  const ctrl = getController(props.ctx.instance().resourceKey);
   const tr = (key: string) => props.ctx.host.i18n.tr(key);
 
   return (
@@ -376,14 +498,16 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
               initialUrl={ctrl.currentUrl()}
               class="flex-1 min-w-0 min-h-0"
               onUnavailable={() => ctrl.webviewUnavailable.set(true)}
-              onAddress={(raw) => ctrl.syncUrlFromEngine(extractString(raw))}
+              onAddress={(raw) => ctrl.syncUrlFromEngine(extractString(raw), props.ctx)}
               onLoaded={(raw) => {
                 ctrl.navError.set(null);
-                ctrl.syncUrlFromEngine(extractString(raw));
+                ctrl.syncUrlFromEngine(extractString(raw), props.ctx);
               }}
               onTitle={(raw) => {
-                const title = extractString(raw).trim();
-                if (title) props.ctx.setTitle(title);
+                ctrl.syncTitleFromEngine(extractString(raw), props.ctx);
+              }}
+              onFavicon={(raw) => {
+                ctrl.syncFaviconsFromEngine(raw, props.ctx);
               }}
               onNavigation={(raw) => {
                 const nav = extractNavigation(raw);
@@ -398,7 +522,7 @@ function BrowserPanelBody(props: { ctx: PanelRenderContext; mountCount: number }
               onPopup={(raw) => {
                 const target = extractString(raw).trim();
                 if (target && target !== "about:blank") {
-                  ctrl.goTo(target);
+                  ctrl.goTo(target, props.ctx);
                 }
               }}
             />
@@ -426,6 +550,8 @@ export const browserPlugin: MorinoPlugin = definePlugin({
       closeOrderWeight: 50,
       requiresBackend: false,
       headerDivider: "hairline",
+      hideHeaderIdentity: true,
+      headerLeadingExpands: true,
       renderHeaderLeading(ctx) {
         return <BrowserHeaderLeading ctx={ctx} />;
       },
@@ -434,13 +560,13 @@ export const browserPlugin: MorinoPlugin = definePlugin({
       },
       onLifecycle(ctx, event) {
         if (event === "disposed") {
-          disposeController(ctx.instance().id);
+          disposeController(ctx.instance().resourceKey);
         }
       },
       render(ctx) {
-        const id = ctx.instance().id;
-        const count = (mountCounts.get(id) ?? 0) + 1;
-        mountCounts.set(id, count);
+        const key = ctx.instance().resourceKey;
+        const count = (mountCounts.get(key) ?? 0) + 1;
+        mountCounts.set(key, count);
         return <BrowserPanelBody ctx={ctx} mountCount={count} />;
       },
     },

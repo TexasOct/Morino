@@ -16,11 +16,15 @@ pub type BrowserUrls = HashMap<(WorkspaceKey, BrowserTabId), BrowserUrl>;
 /// The last observed page title of each browser tab, keyed by workspace and tab id.
 pub type BrowserTitles = HashMap<(WorkspaceKey, BrowserTabId), String>;
 
-/// Window-scoped URL and title table for client-owned browser dock tabs.
+/// The last observed favicon candidate URLs of each browser tab, keyed by workspace and tab id.
+pub type BrowserFavicons = HashMap<(WorkspaceKey, BrowserTabId), Vec<String>>;
+
+/// Window-scoped URL, title, and favicon table for client-owned browser dock tabs.
 #[derive(Clone)]
 pub struct BrowserWindowState {
     pub urls: Signal<BrowserUrls>,
     pub titles: Signal<BrowserTitles>,
+    pub favicons: Signal<BrowserFavicons>,
 }
 
 impl Default for BrowserWindowState {
@@ -28,6 +32,7 @@ impl Default for BrowserWindowState {
         Self {
             urls: signal(BrowserUrls::default()),
             titles: signal(BrowserTitles::default()),
+            favicons: signal(BrowserFavicons::default()),
         }
     }
 }
@@ -76,6 +81,43 @@ impl BrowserWindowState {
         {
             self.titles.update(|titles| {
                 titles.remove(&key);
+            });
+        }
+    }
+
+    pub fn favicons(&self, workspace: &WorkspaceKey, id: &BrowserTabId) -> Vec<String> {
+        self.favicons.with_untracked(|favicons| {
+            favicons
+                .get(&(workspace.clone(), id.clone()))
+                .cloned()
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn set_favicons(&self, workspace: WorkspaceKey, id: BrowserTabId, icons: Vec<String>) {
+        if icons.is_empty() {
+            self.remove_favicons(&workspace, &id);
+            return;
+        }
+        let key = (workspace, id);
+        if self
+            .favicons
+            .with_untracked(|favicons| favicons.get(&key) != Some(&icons))
+        {
+            self.favicons.update(|favicons| {
+                favicons.insert(key, icons);
+            });
+        }
+    }
+
+    pub fn remove_favicons(&self, workspace: &WorkspaceKey, id: &BrowserTabId) {
+        let key = (workspace.clone(), id.clone());
+        if self
+            .favicons
+            .with_untracked(|favicons| favicons.contains_key(&key))
+        {
+            self.favicons.update(|favicons| {
+                favicons.remove(&key);
             });
         }
     }

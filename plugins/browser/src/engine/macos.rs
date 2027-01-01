@@ -42,6 +42,71 @@ use super::policy::{self, BrowserEngineConfig, EngineKind, TargetPlatform};
 use crate::component;
 
 const KVO_KEY_PATHS: &[&str] = &["URL", "title", "canGoBack", "canGoForward", "loading"];
+const MAX_FAVICON_CANDIDATES: usize = 4;
+const FAVICON_QUERY_JS: &str = r#"(() => {
+  const MAX_ICONS = 4;
+  const MAX_DATA = 65536;
+  const out = [];
+  const seen = new Set();
+  const push = (raw, score) => {
+    if (!raw || typeof raw !== 'string') return;
+    let resolved = raw.trim();
+    if (!resolved) return;
+    try {
+      resolved = new URL(resolved, document.baseURI).href;
+    } catch {
+      return;
+    }
+    const lower = resolved.toLowerCase();
+    const isData = lower.startsWith('data:image/');
+    if (isData && resolved.length > MAX_DATA) return;
+    if (!isData && !lower.startsWith('http://') && !lower.startsWith('https://')) return;
+    if (seen.has(resolved)) return;
+    seen.add(resolved);
+    out.push({ href: resolved, score });
+  };
+  const links = document.querySelectorAll('link[rel]');
+  for (const link of links) {
+    const rel = (link.getAttribute('rel') || '').toLowerCase().trim().split(/\s+/);
+    const isIcon = rel.includes('icon');
+    const isApple = rel.includes('apple-touch-icon') || rel.includes('apple-touch-icon-precomposed');
+    if (!isIcon && !isApple) continue;
+    const href = link.getAttribute('href');
+    if (!href) continue;
+    let score = isIcon ? 40 : 25;
+    const type = (link.getAttribute('type') || '').toLowerCase();
+    if (type.includes('svg') || /\.svg(?:[?#]|$)/i.test(href)) score += 30;
+    else if (type.includes('png') || /\.png(?:[?#]|$)/i.test(href)) score += 26;
+    else if (type.includes('webp') || /\.webp(?:[?#]|$)/i.test(href)) score += 24;
+    else if (type.includes('icon') || /\.ico(?:[?#]|$)/i.test(href)) score += 18;
+    const sizes = (link.getAttribute('sizes') || '').toLowerCase().trim();
+    if (sizes === 'any') {
+      score += 20;
+    } else if (sizes) {
+      let best = 0;
+      for (const token of sizes.split(/\s+/)) {
+        const m = token.match(/^(\d+)x(\d+)$/);
+        if (!m) continue;
+        const n = Math.min(parseInt(m[1], 10), parseInt(m[2], 10));
+        if (n >= 32 && n <= 64) best = Math.max(best, 22);
+        else if (n > 64 && n <= 128) best = Math.max(best, 16);
+        else if (n >= 16 && n < 32) best = Math.max(best, 14);
+        else if (n > 128) best = Math.max(best, 8);
+      }
+      score += best;
+    }
+    push(href, score);
+  }
+  out.sort((a, b) => b.score - a.score);
+  const icons = out.slice(0, MAX_ICONS).map((item) => item.href);
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    try {
+      const fallback = new URL('/favicon.ico', location.origin).href;
+      if (!seen.has(fallback) && icons.length < MAX_ICONS) icons.push(fallback);
+    } catch {}
+  }
+  return JSON.stringify({ url: location.href, icons });
+})()"#;
 const WK_CONTENT_MODE_DESKTOP: isize = 2;
 const NS_URL_ERROR_CANCELLED: isize = -999;
 const NS_URL_AUTH_USE_CREDENTIAL: isize = 0;
@@ -138,6 +203,7 @@ define_class!(
                     if let Some(url) = current_url_string(web) {
                         (self.ivars().emit)(component::ADDRESS, json!(url));
                     }
+                    query_favicons(web, &self.ivars().emit);
                 }
                 "title" => {
                     let title = current_title_string(web);
@@ -178,14 +244,29 @@ define_class!(
             decision: &Block<dyn Fn(isize)>,
         ) {
             // SAFETY: WKNavigationAction -> request -> URL -> absoluteString.
-            let allowed = unsafe {
+            let url = unsafe {
                 let request: Option<Retained<AnyObject>> = msg_send![action, request];
-                let url: Option<Retained<NSURL>> = request
-                    .as_deref()
-                    .and_then(|req| msg_send![req, URL]);
-                url.and_then(|u| u.absoluteString())
-                    .is_none_or(|s| policy::is_allowed_navigation_scheme(&s.to_string()))
+                request.as_deref().and_then(|req| {
+                    let url: Option<Retained<NSURL>> = msg_send![req, URL];
+                    url
+                })
             };
+            let allowed = url
+                .as_deref()
+                .and_then(|u| u.absoluteString())
+                .is_none_or(|s| policy::is_allowed_navigation_scheme(&s.to_string()));
+            if allowed
+                && let Some(url) = url.as_deref()
+                && let Some(scheme) = url.scheme().map(|value| value.to_string().to_ascii_lowercase())
+                && !matches!(
+                    scheme.as_str(),
+                    "http" | "https" | "file" | "about" | "blob" | "data" | "view-source"
+                )
+            {
+                open_external_url(url);
+                decision.call((WK_NAV_POLICY_CANCEL,));
+                return;
+            }
             decision.call((if allowed {
                 WK_NAV_POLICY_ALLOW
             } else {
@@ -208,6 +289,7 @@ define_class!(
             if !title.is_empty() {
                 (self.ivars().emit)(component::TITLE, json!(title));
             }
+            query_favicons(web, &self.ivars().emit);
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
@@ -406,6 +488,21 @@ impl WebViewDelegate {
     }
 }
 
+fn open_external_url(url: &NSURL) {
+    // SAFETY: NSWorkspace is the documented AppKit service for handing a URL to
+    // the application that handles its scheme.
+    unsafe {
+        let Some(workspace_cls) = AnyClass::get(c"NSWorkspace") else {
+            return;
+        };
+        let workspace: Option<Retained<AnyObject>> = msg_send![workspace_cls, sharedWorkspace];
+        let Some(workspace) = workspace else {
+            return;
+        };
+        let _: Bool = msg_send![&workspace, openURL: url];
+    }
+}
+
 fn current_url_string(web: &AnyObject) -> Option<String> {
     // SAFETY: WKWebView URL getter.
     let url: Option<Retained<NSURL>> = unsafe { msg_send![web, URL] };
@@ -418,6 +515,67 @@ fn current_title_string(web: &AnyObject) -> String {
     // SAFETY: WKWebView title getter.
     let title: Option<Retained<NSString>> = unsafe { msg_send![web, title] };
     title.map(|t| t.to_string()).unwrap_or_default()
+}
+
+fn query_favicons(web: &AnyObject, emit: &NativeEventSink) {
+    let script = NSString::from_str(FAVICON_QUERY_JS);
+    let emit = emit.clone();
+    let completion = block2::RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
+        if !error.is_null() || result.is_null() {
+            return;
+        }
+        // SAFETY: validate the ObjC return object is an NSString before reading it.
+        let Some(raw_json) = (|| -> Option<String> {
+            unsafe {
+                let string_cls = AnyClass::get(c"NSString")?;
+                let is_str: Bool = msg_send![&*result, isKindOfClass: string_cls];
+                if !is_str.as_bool() {
+                    return None;
+                }
+                Some((&*(result.cast::<NSString>())).to_string())
+            }
+        })() else {
+            return;
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(&raw_json) else {
+            return;
+        };
+        let page_url = parsed
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let mut valid = Vec::new();
+        if let Some(items) = parsed.get("icons").and_then(Value::as_array) {
+            for item in items {
+                let Some(src) = item.as_str().map(str::trim) else {
+                    continue;
+                };
+                if policy::is_valid_favicon_src(src) && !valid.iter().any(|existing| existing == src)
+                {
+                    valid.push(src.to_owned());
+                    if valid.len() >= MAX_FAVICON_CANDIDATES {
+                        break;
+                    }
+                }
+            }
+        }
+        emit(
+            component::FAVICON,
+            json!({
+                "url": page_url,
+                "icons": valid,
+            }),
+        );
+    });
+    // SAFETY: WKWebView evaluateJavaScript:completionHandler: on the main thread.
+    unsafe {
+        let _: () = msg_send![
+            web,
+            evaluateJavaScript: &*script,
+            completionHandler: &*completion
+        ];
+    }
 }
 
 fn emit_navigation_state(web: &AnyObject, emit: &NativeEventSink) {
@@ -678,6 +836,20 @@ impl WebViewComponent {
         let Some(url) = NSURL::URLWithString(&ns_str) else {
             return;
         };
+        let scheme = url
+            .scheme()
+            .map(|value| value.to_string().to_ascii_lowercase())
+            .unwrap_or_default();
+        // WebKit renders web pages and local files itself. External app schemes
+        // (mailto, tel, ssh, …) are handed to the operating system instead of
+        // being loaded as a blank document.
+        if !matches!(
+            scheme.as_str(),
+            "http" | "https" | "file" | "about" | "blob" | "data" | "view-source"
+        ) {
+            open_external_url(&url);
+            return;
+        }
         let request = NSURLRequest::requestWithURL(&url);
         // SAFETY: WKWebView loadRequest: on the main thread.
         unsafe {
@@ -899,5 +1071,21 @@ mod tests {
                 "self-forwarding proxy must not recurse infinitely"
             );
         }
+    }
+
+    #[test]
+    fn webkit_favicon_eval_and_string_check_selectors_verify() {
+        assert!(load_webkit(), "WebKit framework should load on macOS");
+        let wk_webview = AnyClass::get(c"WKWebView").expect("WKWebView class");
+        wk_webview
+            .verify_sel::<(&NSString, &Block<dyn Fn(*mut AnyObject, *mut AnyObject)>), ()>(
+                sel!(evaluateJavaScript:completionHandler:),
+            )
+            .expect("WKWebView evaluateJavaScript:completionHandler:");
+
+        let ns_object = AnyClass::get(c"NSObject").expect("NSObject class");
+        ns_object
+            .verify_sel::<(*const AnyClass,), Bool>(sel!(isKindOfClass:))
+            .expect("NSObject isKindOfClass:");
     }
 }

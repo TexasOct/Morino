@@ -55,13 +55,20 @@ impl SurfaceCore {
         let Some(resource) = self.resolve_panel(panel_id) else {
             return;
         };
-        let frame = self.frame.borrow();
-        let Some(instance) = frame.state().instance_for_resource(&resource) else {
-            return;
+        let handled = {
+            let frame = self.frame.borrow();
+            let Some(instance) = frame.state().instance_for_resource(&resource) else {
+                return;
+            };
+            untracked(|| {
+                instance.instance.handle_action(action, payload);
+            });
+            true
         };
-        untracked(|| {
-            instance.instance.handle_action(action, payload);
-        });
+        if handled {
+            self.sync_panel_presentations();
+            self.persist_live_layout();
+        }
     }
 
     pub(crate) fn cached_tab_menu_entries(&self, panel_id: &str) -> Vec<CoreTabMenuEntry> {

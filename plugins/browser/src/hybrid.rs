@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 pub struct BrowserNavigationState {
     /// Stable panel instance identifier.
     pub resource_id: String,
-    /// Validated HTTP(S) URL.
+    /// Validated browser URL.
     pub url: String,
     /// Last reported page title.
     pub title: String,
@@ -39,6 +39,19 @@ pub fn webview_available() -> bool {
 #[module]
 pub struct BrowserBackend;
 
+fn has_explicit_scheme(trimmed: &str) -> bool {
+    if trimmed.contains("://") {
+        return true;
+    }
+    let Some((scheme, _)) = trimmed.split_once(':') else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    chars.next().is_some_and(|first| first.is_ascii_alphabetic())
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+        && morino_domain::workspace::is_browser_scheme(scheme)
+}
+
 fn default_scheme_for_schemeless(trimmed: &str) -> &'static str {
     let authority = trimmed.split(['/', '?', '#']).next().unwrap_or_default();
     let host = if let Some(rest) = authority.strip_prefix('[') {
@@ -53,6 +66,48 @@ fn default_scheme_for_schemeless(trimmed: &str) -> &'static str {
     }
 }
 
+/// Seeds or updates the Rust-owned navigation cache for `resource_id` without
+/// overriding an existing title when `title` is `None`.
+pub(crate) fn seed_tab_state(resource_id: &str, url: &str, title: Option<&str>) {
+    let trimmed_url = url.trim();
+    if trimmed_url.is_empty() || trimmed_url.eq_ignore_ascii_case("about:blank") {
+        return;
+    }
+    let available = webview_available();
+    let engine = crate::engine::engine_kind().as_str().to_owned();
+    TAB_STATES.with(|map| {
+        let mut map = map.borrow_mut();
+        let next_title = match title.map(str::trim).filter(|t| !t.is_empty()) {
+            Some(explicit) => explicit.to_owned(),
+            None => map
+                .get(resource_id)
+                .filter(|prev| {
+                    crate::engine::policy::url_origin_key(&prev.url)
+                        == crate::engine::policy::url_origin_key(trimmed_url)
+                })
+                .map(|prev| prev.title.clone())
+                .unwrap_or_default(),
+        };
+        map.insert(
+            resource_id.to_owned(),
+            BrowserNavigationState {
+                resource_id: resource_id.to_owned(),
+                url: trimmed_url.to_owned(),
+                title: next_title,
+                webview_available: available,
+                engine,
+            },
+        );
+    });
+}
+
+/// Removes the Rust-owned navigation cache for a closed browser tab.
+pub(crate) fn clear_tab_state(resource_id: &str) {
+    TAB_STATES.with(|map| {
+        map.borrow_mut().remove(resource_id);
+    });
+}
+
 #[module]
 impl BrowserBackend {
     /// Normalizes and validates a raw URL string using Morino's domain `BrowserUrl` rules.
@@ -61,7 +116,7 @@ impl BrowserBackend {
         if trimmed.is_empty() {
             return Err("URL must not be empty".to_owned());
         }
-        let candidate = if trimmed.contains("://") {
+        let candidate = if has_explicit_scheme(trimmed) {
             trimmed.to_owned()
         } else {
             format!("{}://{trimmed}", default_scheme_for_schemeless(trimmed))
@@ -69,7 +124,8 @@ impl BrowserBackend {
         BrowserUrl::parse(&candidate)
             .map(|parsed| parsed.as_str().to_owned())
             .ok_or_else(|| {
-                "Only valid HTTP(S) URLs without embedded credentials are allowed".to_owned()
+                "Enter a valid http(s), file:// or common-scheme address without embedded credentials"
+                    .to_owned()
             })
     }
 
@@ -85,6 +141,10 @@ impl BrowserBackend {
             let mut map = map.borrow_mut();
             let title = map
                 .get(&resource_id)
+                .filter(|prev| {
+                    crate::engine::policy::url_origin_key(&prev.url)
+                        == crate::engine::policy::url_origin_key(&url)
+                })
                 .map(|prev| prev.title.clone())
                 .unwrap_or_default();
             let state = BrowserNavigationState {
@@ -224,7 +284,7 @@ impl MorinoRustPlugin for BrowserHybridPlugin {
                 if raw_url.is_empty() {
                     return Err("URL must not be empty".to_owned());
                 }
-                let normalized = if raw_url.contains("://") {
+                let normalized = if has_explicit_scheme(raw_url) {
                     raw_url.to_owned()
                 } else {
                     format!("{}://{raw_url}", default_scheme_for_schemeless(raw_url))
@@ -293,8 +353,28 @@ mod tests {
             BrowserBackend::normalize_url("https://localhost:8443".into()).unwrap(),
             "https://localhost:8443/"
         );
-        assert!(BrowserBackend::normalize_url("file:///etc/passwd".into()).is_err());
+        assert_eq!(
+            BrowserBackend::normalize_url("file:///Users/me/index.html".into()).unwrap(),
+            "file:///Users/me/index.html"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("mailto:dev@example.com".into()).unwrap(),
+            "mailto:dev@example.com"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("tel:+15551234567".into()).unwrap(),
+            "tel:+15551234567"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("ftp://files.example.com/pub/".into()).unwrap(),
+            "ftp://files.example.com/pub/"
+        );
+        assert_eq!(
+            BrowserBackend::normalize_url("example.com:8080/path".into()).unwrap(),
+            "https://example.com:8080/path"
+        );
         assert!(BrowserBackend::normalize_url("javascript:alert(1)".into()).is_err());
+        assert!(BrowserBackend::normalize_url("file:relative/path".into()).is_err());
         assert!(BrowserBackend::normalize_url("https://user:pass@example.com".into()).is_err());
     }
 }

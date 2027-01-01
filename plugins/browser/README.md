@@ -16,8 +16,8 @@ tabs, private navigation, toolbar/page views, the standalone
 | `src/engine/unsupported.rs` | fallback stub for platforms pending their own `engine/<os>.rs` backend (iOS `WKWebView`, Windows `WebView2`, Linux `WebKitGTK`) |
 | `src/component.rs` | native component name (`morino/browser-webview`), property, command and event constants |
 | `src/surface.rs` | `BrowserPlugin`, `PanelProvider`/`PanelInstance` registration, window URL integration and tests |
-| `src/window.rs` | `BrowserWindowState` (`urls` and `titles`), `BrowserScope`, and the narrow `BrowserApi` host port |
-| `src/tab.rs` | `KIND`, resource identity, tab title fallback and icon |
+| `src/window.rs` | `BrowserWindowState` (`urls`, `titles`, and `favicons`), `BrowserScope`, and the narrow `BrowserApi` host port |
+| `src/tab.rs` | `KIND`, resource identity, tab title fallback and favicon-or-globe decoration |
 | `src/ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `morino-ui-core::ipc` |
 | `src/view/` | Rust surface adapter (`surface.rs`), dock browser toolbar (`browser.rs`), and workspace links modal (`links.rs`) |
 | `views/` | self-contained TSX browser UI (`index.tsx`) and `nativeComponent` binding (`native.ts`) |
@@ -52,7 +52,13 @@ tabs, private navigation, toolbar/page views, the standalone
 - **Component contract.** Both Rust and TSX views mount `morino/browser-webview`
   with `initialUrl` and send commands `load`, `back`, `forward`, `reload`,
   `hardReload`, `stop`, `devTools`, `clearSiteData`. Backends emit `navigation`,
-  `loaded`, `address`, `title`, `popup`, `error`, `unavailable`, `focused`.
+  `loaded`, `address`, `title`, `favicon`, `popup`, `error`, `unavailable`, `focused`.
+- **Tab presentation & restore.** TSX syncs validated URL, webpage title, and
+  favicon candidates into the Rust `BrowserInstance` via `SendToPanel`
+  (`syncState`). Rust owns `tab_presentation()` (webpage title with host/file
+  fallback and favicon with globe fallback) and persists bounded URL/title/icon
+  metadata in `FrameLayoutDocument` via `persisted_label()` so cold restarts
+  and workspace switches reopen the saved page.
 - **Links overlay.** Workspace shared links use the daemon RPC through
   `BrowserApi` and `BrowserFeedback`; refreshing the dialog never navigates the
   page.

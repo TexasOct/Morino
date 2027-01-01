@@ -19,6 +19,7 @@ pub const NAVIGATION: &str = "navigation";
 pub const LOADED: &str = "loaded";
 pub const ADDRESS: &str = "address";
 pub const TITLE: &str = "title";
+pub const FAVICON: &str = "favicon";
 pub const POPUP: &str = "popup";
 pub const CLOSE: &str = "close";
 #[allow(dead_code)]

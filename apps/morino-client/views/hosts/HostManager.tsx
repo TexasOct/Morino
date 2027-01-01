@@ -1,5 +1,5 @@
 import { GLASS_CLASS, glassOverlayStyle, glassShadow, Icon, MOTION_CLASS, Spinner, TYPE } from "@morino/kit";
-import { effect, platform, safeArea, Scroll, Text, token, View } from "nsh";
+import { effect, keyboardFrame, platform, safeArea, Scroll, Text, token, View } from "nsh";
 import { Button as BaseButton, Dialog as ModalDialog } from "nsh/base";
 import { MorinoHosts } from "morino-client/native";
 import { dispatch } from "@/host/actions";
@@ -238,7 +238,7 @@ export function HostManager() {
             /* Compact / mobile push-pop NavStack bottom sheet */
             <View
               class="flex-col w-full flex-1 min-h-0"
-              style={{ paddingBottom: safeArea().bottom }}
+              style={{ paddingBottom: platform.desktop ? 0 : Math.max(safeArea().bottom, keyboardFrame().height) }}
             >
               <View class="items-center justify-center pt-2.5 pb-1 flex-none">
                 <View class="w-9 h-1 rounded-full bg-foreground/15" />

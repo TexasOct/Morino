@@ -39,7 +39,7 @@ function AnimatedSidebarStatusSlot(props: { status: () => string }) {
     <View
       ref={(node) => { slotRef = node; }}
       testID="sidebar-row-status-slot"
-      class="flex-none items-center justify-center overflow-hidden"
+      class={`flex-none items-center justify-center ${visible() ? "" : "overflow-hidden"}`}
       style={{
         width: visible() ? 16 : 0,
         height: 16,

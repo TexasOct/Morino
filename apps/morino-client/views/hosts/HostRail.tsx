@@ -1,4 +1,19 @@
-import { Badge, GLASS_CLASS, glassLiftedShadow, glassOverlayStyle, glassPopupMacos, glassShadow, Icon, menuPopupClass, MOTION_CLASS, TYPE } from "@morino/kit";
+import {
+  ActionSheet,
+  Badge,
+  createSheetTransition,
+  GLASS_CLASS,
+  glassLiftedShadow,
+  glassOverlayStyle,
+  glassPopupMacos,
+  glassShadow,
+  Icon,
+  ICON_SIZE,
+  ListRow,
+  menuPopupClass,
+  MOTION_CLASS,
+  TYPE,
+} from "@morino/kit";
 import { colorScheme, platform, signal, Text, token, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { HostSummary, WorkspaceBridgeSnapshot } from "morino-client/native";
@@ -60,15 +75,84 @@ function RemoteRowMenu(props: {
   const target = (): HostTarget => ({ kind: "remote", profileId: props.profile.id });
   const online = () => props.host?.connected === true;
   const canPair = () => online() && props.host?.canManagePairing === true;
+  const sheetOpen = signal(false);
+  const sheet = createSheetTransition(sheetOpen);
+  if (isCompactLayout()) {
+    return (
+      <>
+        <BaseButton
+          testID={`host-row-menu-${props.profile.id}`}
+          accessibilityLabel={props.profile.label}
+          disabled={props.blocked}
+          onPress={() => sheetOpen.set(true)}
+          class={`h-[44px] w-[44px] items-center justify-center rounded-full ${MOTION_CLASS.iconButton}`}
+        >
+          <View
+            class={`h-[34px] w-[34px] items-center justify-center ${GLASS_CLASS.pill}`}
+            style={{ boxShadow: glassShadow() }}
+          >
+            <Icon name="ellipsis" size={ICON_SIZE.sm()} tintColor={token("icon-active")} />
+          </View>
+        </BaseButton>
+        <ActionSheet
+          testID={`host-row-sheet-${props.profile.id}`}
+          open={sheetOpen()}
+          onClose={sheet.close}
+          onDismissed={sheet.onDismissed}
+          title={props.host?.hostname || props.profile.label}
+          closeLabel={t("common-close")}
+        >
+          <If when={canPair()}>
+            <ListRow
+              testID={`host-row-action-pair-${props.profile.id}`}
+              title={t("navigator-pair-new-device")}
+              leading={<Icon name="link" size={ICON_SIZE.md()} tintColor={token("icon")} />}
+              disabled={props.blocked}
+              onPress={() => sheet.closeThen(() => props.onPair(target(), "list"))}
+            />
+          </If>
+          <If when={!online()}>
+            <ListRow
+              testID={`host-row-action-connect-${props.profile.id}`}
+              title={t("navigator-host-connect", { host: props.profile.label })}
+              leading={<Icon name="link" size={ICON_SIZE.md()} tintColor={token("icon")} />}
+              disabled={props.blocked}
+              onPress={() => sheet.closeThen(() => props.onConnect(props.profile.id))}
+            />
+          </If>
+          <ListRow
+            testID={`host-row-action-edit-${props.profile.id}`}
+            title={t("navigator-host-edit")}
+            leading={<Icon name="pencil" size={ICON_SIZE.md()} tintColor={token("icon")} />}
+            disabled={props.blocked}
+            onPress={() => sheet.closeThen(() => props.onEdit(target(), props.profile))}
+          />
+          <View class="my-1 mx-1 h-px bg-border/45" />
+          <BaseButton
+            testID={`host-row-action-remove-${props.profile.id}`}
+            disabled={props.blocked}
+            accessibilityLabel={t("navigator-host-delete")}
+            onPress={() => sheet.closeThen(() => props.onRemove(props.profile))}
+            class="min-h-[54px] w-full flex-row items-center gap-[12px] rounded-[12px] px-4 py-[10px] hover:bg-destructive/10 active:bg-destructive/14"
+          >
+            <Icon name="trash" size={ICON_SIZE.md()} tintColor={token("destructive")} />
+            <Text class={`${TYPE.mobileBody} font-medium text-destructive`}>
+              {t("navigator-host-delete")}
+            </Text>
+          </BaseButton>
+        </ActionSheet>
+      </>
+    );
+  }
   return (
     <Menu
       trigger={
         <View
           testID={`host-row-menu-${props.profile.id}`}
           accessibilityLabel={props.profile.label}
-          class={`items-center justify-center rounded-full hover:bg-foreground/10 ${isCompactLayout() ? "h-10 w-10" : "h-6 w-6"}`}
+          class="h-6 w-6 items-center justify-center rounded-full hover:bg-foreground/10"
         >
-          <Icon name="ellipsis" size={isCompactLayout() ? 16 : 13} tintColor={token("icon")} />
+          <Icon name="ellipsis" size={13} tintColor={token("icon")} />
         </View>
       }
       popupClass={menuPopupClass("min-w-[168px]")}
@@ -167,7 +251,7 @@ export function HostRail(props: {
             disabled={props.blocked()}
             accessibilityLabel={localName()}
             onPress={() => props.onSelect({ kind: "local" })}
-            class={`flex-row flex-1 items-start gap-2.5 rounded-[10px] border-[0.5px] px-[11px] py-[9px] ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "local" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
+            class={`flex-row flex-1 items-start gap-2.5 border-[0.5px] px-[11px] py-[9px] ${isCompactLayout() ? "rounded-[14px]" : "rounded-[10px]"} ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "local" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
             style={{ boxShadow: targetsEqual(props.selected(), { kind: "local" }) ? glassLiftedShadow() : undefined }}
           >
             <View class="pt-[5px] flex-none">
@@ -193,7 +277,7 @@ export function HostRail(props: {
           disabled={props.blocked()}
           accessibilityLabel={attachedRow()?.hostname || t("navigator-host-attached")}
           onPress={() => props.onSelect({ kind: "attached" })}
-          class={`flex-row w-full items-start gap-2.5 rounded-[10px] border-[0.5px] px-[11px] py-[9px] ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "attached" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
+          class={`flex-row w-full items-start gap-2.5 border-[0.5px] px-[11px] py-[9px] ${isCompactLayout() ? "rounded-[14px]" : "rounded-[10px]"} ${MOTION_CLASS.row} ${targetsEqual(props.selected(), { kind: "attached" }) ? "border-glass-edge bg-selected-row" : "border-transparent hover:bg-glass-fill"}`}
           style={{ boxShadow: targetsEqual(props.selected(), { kind: "attached" }) ? glassLiftedShadow() : undefined }}
         >
           <View class="pt-[5px] flex-none">
@@ -266,7 +350,7 @@ export function HostRail(props: {
                     disabled={props.blocked()}
                     accessibilityLabel={entry().label}
                     onPress={() => props.onSelect(target())}
-                    class={`flex-row flex-1 items-start gap-2.5 rounded-[10px] border-[0.5px] pl-[11px] py-[9px] ${isCompactLayout() ? "min-h-[56px] pr-12" : "pr-8"} ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
+                    class={`flex-row flex-1 items-start gap-2.5 border-[0.5px] pl-[11px] py-[9px] ${isCompactLayout() ? "min-h-[60px] rounded-[14px] pr-[58px]" : "rounded-[10px] pr-8"} ${MOTION_CLASS.row} ${selected() ? "border-glass-edge bg-selected-row" : hovered() ? "border-transparent bg-glass-fill" : "border-transparent"}`}
                     style={{ boxShadow: selected() ? glassLiftedShadow() : undefined }}
                   >
                     <View class="pt-[5px] flex-none">

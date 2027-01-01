@@ -56,13 +56,13 @@ function AnimatedWorkspaceStatusSlot(props: {
     <View
       ref={(node) => { slotRef = node; }}
       testID="sidebar-workspace-status-slot"
-      class="flex-none items-center justify-center overflow-hidden"
+      class={`flex-none items-center justify-center ${visible() ? "" : "overflow-hidden"}`}
       accessible={visible()}
       accessibilityLabel={visible() ? t(statusLabelKey(props.activity())) : undefined}
       style={{
-        width: visible() ? 10 : 0,
-        height: 10,
-        marginRight: visible() ? 6 : 0,
+        width: visible() ? 14 : 0,
+        height: 14,
+        marginRight: visible() ? 4 : 0,
         opacity: visible() ? 1 : 0,
         transform: reduceMotion()
           ? undefined

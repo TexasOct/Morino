@@ -25,6 +25,7 @@ import {
   setKeyboardVisible,
   setWindowFocused,
   setWindowMode,
+  showWindow,
   titlebarHeight,
   windowControlInset,
 } from "@/host/window";
@@ -180,8 +181,15 @@ function ShellRoot() {
     queueMicrotask(() => setUnifiedOverlayGlass(overlayGlass));
   });
   let lastNotificationSeq = 0;
+  let lastActivateSeq = 0;
   effect(() => {
     const event = getNotificationEvent();
+    if (event.activateSeq !== lastActivateSeq) {
+      lastActivateSeq = event.activateSeq;
+      if (platform.desktop) {
+        queueMicrotask(() => showWindow());
+      }
+    }
     if (event.seq === lastNotificationSeq || !event.message) return;
     lastNotificationSeq = event.seq;
     const message = event.message;
@@ -229,7 +237,11 @@ function ShellRoot() {
         <CoreSurfacePump />
         <ShellBackground />
         <Titlebar />
-        <View class="relative flex-1 flex-row min-w-0 min-h-0">
+        <View
+          testID="shell-content-stage"
+          class="relative flex-1 flex-row min-w-0 min-h-0"
+          style={{ marginBottom: platform.desktop ? 0 : Math.max(0, keyboardFrame().height) }}
+        >
           <If when={isSidebarDocked()}>
             <If when={isSettingsOpen()} else={<Sidebar />}>
               <SettingsSidebar />

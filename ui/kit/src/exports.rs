@@ -324,6 +324,9 @@ pub enum IconName {
     /// Info circle alias for `info`.
     #[prop(rename = "info-circle")]
     InfoCircle,
+    /// Photo / image icon.
+    #[prop(rename = "image")]
+    Image,
     /// List icon.
     #[prop(rename = "list")]
     List,
@@ -1496,6 +1499,7 @@ impl KitIcons {
             IconName::Globe,
             IconName::Inbox,
             IconName::InfoCircle,
+            IconName::Image,
             IconName::List,
             IconName::Message,
             IconName::Moon,

@@ -1,15 +1,28 @@
-import { TYPE } from "@morino/kit";
-import type { HostAction } from "@morino/sdk";
-import { Button, Dialog, Icon, MOTION_CLASS, type IconName } from "@morino/kit";
-import { reduceMotion, signal, Text, token, View } from "nsh";
+import {
+  Button,
+  Dialog,
+  GLASS_CLASS,
+  glassOverlayStyle,
+  glassShadow,
+  Icon,
+  ICON_SIZE,
+  MOTION_CLASS,
+  TYPE,
+  type IconName,
+} from "@morino/kit";
+import { platform, reduceMotion, safeArea, signal, Text, token, View } from "nsh";
+import { titlebarHeight } from "@/host/window";
 import { defineFrontendSlice } from "@/state/registry";
 import {
   beginCloseDrawer,
   finishCloseDrawer,
+  isCompactLayout,
   setDrawerWidthRequest,
   showDrawerState,
   t,
 } from "@/state";
+
+import type { HostAction } from "@morino/sdk";
 
 export type ToastLevel = "info" | "success" | "warning" | "error";
 
@@ -232,11 +245,32 @@ const TOAST_ICON_TINT: Record<
   error: "status-error",
 };
 
+const TOAST_MOBILE_ICON_TINT: Record<
+  ToastLevel,
+  "primary" | "status-done" | "status-warning" | "status-error"
+> = {
+  info: "primary",
+  success: "status-done",
+  warning: "status-warning",
+  error: "status-error",
+};
+
+const TOAST_ICON_WELL_CLASS: Record<ToastLevel, string> = {
+  info: "bg-primary/12",
+  success: "bg-status-done/14",
+  warning: "bg-status-warning/14",
+  error: "bg-status-error/14",
+};
+
 function ToastRow(props: { toast: () => PendingToast }) {
   const toast = () => props.toast();
+  const compact = () => isCompactLayout();
   const offsetX = signal(0);
+  const offsetY = signal(0);
   const swiping = signal(false);
   let startX = 0;
+  let startY = 0;
+  let axis: "x" | "y" | null = null;
   return (
     <View
       testID={`framework-toast-${toast().id}`}
@@ -245,46 +279,137 @@ function ToastRow(props: { toast: () => PendingToast }) {
       accessibilityLabel={`${toast().level}: ${toast().message}`}
       onMouseEnter={() => pauseToast(toast().id)}
       onMouseLeave={() => resumeToast(toast().id)}
-      onMoveShouldSetResponderCapture={(_: unknown, gesture: { dx: number; dy: number }) =>
-        Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy)}
-      onResponderGrant={(e: { pageX: number }) => { startX = e.pageX; swiping.set(true); }}
-      onResponderMove={(e: { pageX: number }) => {
-        offsetX.set(Math.max(-120, Math.min(120, e.pageX - startX)));
+      onMoveShouldSetResponderCapture={(_: unknown, gesture: { dx: number; dy: number }) => {
+        const horiz = Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy);
+        const up = compact() && gesture.dy < -8 && Math.abs(gesture.dy) > Math.abs(gesture.dx);
+        if (horiz) axis = "x";
+        else if (up) axis = "y";
+        return horiz || up;
+      }}
+      onResponderGrant={(e: { pageX: number; pageY: number }) => {
+        startX = e.pageX;
+        startY = e.pageY;
+        swiping.set(true);
+      }}
+      onResponderMove={(e: { pageX: number; pageY: number }) => {
+        if (axis === "y" && compact()) {
+          offsetY.set(Math.max(-84, Math.min(16, e.pageY - startY)));
+        } else {
+          offsetX.set(Math.max(-120, Math.min(120, e.pageX - startX)));
+        }
       }}
       onResponderRelease={() => {
         swiping.set(false);
-        if (Math.abs(offsetX()) > 60) dismissToast(toast().id);
-        else offsetX.set(0);
+        const dismiss = (compact() && offsetY() < -32) || Math.abs(offsetX()) > 60;
+        axis = null;
+        if (dismiss) dismissToast(toast().id);
+        else {
+          offsetX.set(0);
+          offsetY.set(0);
+        }
       }}
-      onResponderTerminate={() => { swiping.set(false); offsetX.set(0); }}
+      onResponderTerminate={() => {
+        swiping.set(false);
+        axis = null;
+        offsetX.set(0);
+        offsetY.set(0);
+      }}
       onPress={() => dismissToast(toast().id)}
-      class={`flex-row items-start gap-2 rounded-[10px] border bg-popover px-3 py-2 shadow-lg hover:bg-hover/40 ${TOAST_BORDER_CLASS[toast().level]} ${MOTION_CLASS.menuPopup}`}
-      style={{
-        pointerEvents: "auto",
-        maxWidth: toastStackExpanded() ? 460 : 360,
-        transform: [{ translateX: offsetX() }],
-        transitionProperty: swiping() || reduceMotion() ? "none" : "transform",
-        transitionDuration: "200ms",
-        transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
-      }}
+      class={
+        compact()
+          ? `w-full min-h-[44px] flex-row items-center gap-2.5 rounded-[16px] px-3.5 py-2.5 active:opacity-85 ${MOTION_CLASS.menuPopup}`
+          : `flex-row items-start gap-2 rounded-[10px] border bg-popover px-3 py-2 shadow-lg hover:bg-hover/40 ${TOAST_BORDER_CLASS[toast().level]} ${MOTION_CLASS.menuPopup}`
+      }
+      style={
+        compact()
+          ? {
+              ...glassOverlayStyle("popover"),
+              pointerEvents: "auto",
+              maxWidth: 420,
+              transform: [{ translateX: offsetX() }, { translateY: offsetY() }],
+              transitionProperty: swiping() || reduceMotion() ? "none" : "transform",
+              transitionDuration: "200ms",
+              transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+            }
+          : {
+              pointerEvents: "auto",
+              maxWidth: toastStackExpanded() ? 460 : 360,
+              transform: [{ translateX: offsetX() }],
+              transitionProperty: swiping() || reduceMotion() ? "none" : "transform",
+              transitionDuration: "200ms",
+              transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+            }
+      }
     >
-      <View class="pt-[1px] flex-none">
-        <Icon
-          name={TOAST_ICON[toast().level]}
-          size={14}
-          tintColor={token(TOAST_ICON_TINT[toast().level])}
-        />
-      </View>
-      <Text class={`flex-1 ${TYPE.mobileMeta} text-popover-foreground`}>
+      <If
+        when={compact()}
+        else={
+          <View class="pt-[1px] flex-none">
+            <Icon
+              name={TOAST_ICON[toast().level]}
+              size={14}
+              tintColor={token(TOAST_ICON_TINT[toast().level])}
+            />
+          </View>
+        }
+      >
+        <View
+          class={`h-[26px] w-[26px] flex-none items-center justify-center rounded-full ${TOAST_ICON_WELL_CLASS[toast().level]}`}
+        >
+          <Icon
+            name={TOAST_ICON[toast().level]}
+            size={14}
+            tintColor={token(TOAST_MOBILE_ICON_TINT[toast().level])}
+          />
+        </View>
+      </If>
+      <Text
+        class={`flex-1 min-w-0 ${TYPE.mobileMeta} ${compact() ? "font-medium" : ""} text-popover-foreground`}
+      >
         {toast().message}
       </Text>
-      <Icon name="close" size={12} tintColor={token("icon")} />
+      <View class="flex-none">
+        <Icon name="close" size={compact() ? ICON_SIZE.xs() : 12} tintColor={token("icon")} />
+      </View>
     </View>
   );
 }
 
 /** App-level feedback layer hosting toasts and plugin-requested confirm modals. */
 export function FrameworkFeedback() {
+  const compact = () => isCompactLayout();
+  const stackToggle = () => (
+    <If when={activeToasts().length > 1}>
+      <View
+        testID="toast-stack-toggle"
+        accessibilityLabel={t("workspace-tabs")}
+        class={
+          compact()
+            ? `h-[28px] px-3 flex-row items-center gap-1 ${GLASS_CLASS.pill} ${MOTION_CLASS.iconButton}`
+            : `h-6 w-6 items-center justify-center rounded-[6px] bg-popover border border-border/50 shadow-sm ${MOTION_CLASS.iconButton}`
+        }
+        style={compact() ? { pointerEvents: "auto", boxShadow: glassShadow() } : { pointerEvents: "auto" }}
+        onPress={() => toastStackExpanded.update((value) => !value)}
+      >
+        <View
+          class={`items-center justify-center ${MOTION_CLASS.chevron}`}
+          style={{ transform: [{ rotate: toastStackExpanded() ? "90deg" : "0deg" }] }}
+        >
+          <Icon
+            name="chevron-right"
+            size={12}
+            tintColor={token("icon")}
+          />
+        </View>
+        <If when={compact()}>
+          <Text class={`${TYPE.caption} font-medium text-foreground`}>
+            {String(activeToasts().length)}
+          </Text>
+        </If>
+      </View>
+    </If>
+  );
+
   return (
     <View
       testID="framework-feedback"
@@ -293,37 +418,31 @@ export function FrameworkFeedback() {
     >
       <View
         testID="framework-toasts"
-        class="flex-col items-end gap-2"
-        style={{
-          position: "absolute",
-          right: 16,
-          bottom: 16,
-          pointerEvents: "box-none",
-          zIndex: 51,
-        }}
+        class={compact() ? "flex-col items-center gap-2" : "flex-col items-end gap-2"}
+        style={
+          compact()
+            ? {
+                position: "absolute",
+                top: (platform.desktop ? 0 : safeArea().top) + titlebarHeight() + 8,
+                left: 12,
+                right: 12,
+                pointerEvents: "box-none",
+                zIndex: 51,
+              }
+            : {
+                position: "absolute",
+                right: 16,
+                bottom: 16,
+                pointerEvents: "box-none",
+                zIndex: 51,
+              }
+        }
       >
-        <If when={activeToasts().length > 1}>
-          <View
-            testID="toast-stack-toggle"
-            accessibilityLabel={t("workspace-tabs")}
-            class={`h-6 w-6 items-center justify-center rounded-[6px] bg-popover border border-border/50 shadow-sm ${MOTION_CLASS.iconButton}`}
-            onPress={() => toastStackExpanded.update((value) => !value)}
-          >
-            <View
-              class={`items-center justify-center ${MOTION_CLASS.chevron}`}
-              style={{ transform: [{ rotate: toastStackExpanded() ? "90deg" : "0deg" }] }}
-            >
-              <Icon
-                name="chevron-right"
-                size={12}
-                tintColor={token("icon")}
-              />
-            </View>
-          </View>
-        </If>
+        <If when={!compact()}>{stackToggle()}</If>
         <Each of={activeToasts()} key={(toast) => String(toast.id)}>
           {(toast) => <ToastRow toast={toast} />}
         </Each>
+        <If when={compact()}>{stackToggle()}</If>
       </View>
 
       <Dialog

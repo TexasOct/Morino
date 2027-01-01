@@ -50,6 +50,7 @@ fn kit_exports_match_design_presets_and_icon_registry() {
         "globe",
         "inbox",
         "info-circle",
+        "image",
         "list",
         "message",
         "moon",

@@ -48,7 +48,7 @@ declare module "morino-ui-kit/native" {
   export type IconButtonTone = "default" | "muted" | "danger";
 
   /** Semantic icon names supported by the shared Rust icon registry (including aliases). */
-  export type IconName = "alert-circle" | "archive" | "arrow-left" | "arrow-up" | "bot" | "brain" | "check" | "arrows-maximize" | "browser" | "chevron-down" | "chevron-left" | "chevron-right" | "close" | "circle-x" | "columns-2" | "ellipsis" | "external-link" | "layout-dashboard" | "link" | "loader-circle" | "maximize" | "message-square" | "minimize" | "minus" | "panel-right-open" | "refresh-cw" | "replace" | "rows-2" | "copy" | "corner-down-left" | "dots" | "files" | "folder" | "folder-open" | "folder-plus" | "git" | "git-branch" | "globe" | "inbox" | "info-circle" | "list" | "message" | "moon" | "palette" | "panel-left" | "panel-left-fill" | "panel-right" | "panel-right-fill" | "paperclip" | "plus" | "refresh" | "search" | "server" | "settings" | "settings-2" | "square-terminal" | "stack" | "sun" | "case-sensitive" | "circle-check" | "code" | "grip-vertical" | "info" | "key" | "keyboard" | "undo-2" | "unlink" | "worktree" | "circle-gauge" | "circle-check-big" | "triangle-alert" | "pencil" | "trash" | "terminal" | "arrow-down" | "arrow-right" | "calendar" | "chevron-up" | "chevrons-up-down" | "clock" | "cloud" | "file" | "file-text" | "fold" | "git-all" | "git-commit" | "layers" | "panel-left-close" | "panel-left-open" | "panel-right-close" | "shield" | "signal" | "space" | "tag" | "tailscale" | "unfold" | "user" | "wifi" | "window-close" | "window-maximize" | "window-minimize" | "window-restore" | "wrap-text";
+  export type IconName = "alert-circle" | "archive" | "arrow-left" | "arrow-up" | "bot" | "brain" | "check" | "arrows-maximize" | "browser" | "chevron-down" | "chevron-left" | "chevron-right" | "close" | "circle-x" | "columns-2" | "ellipsis" | "external-link" | "layout-dashboard" | "link" | "loader-circle" | "maximize" | "message-square" | "minimize" | "minus" | "panel-right-open" | "refresh-cw" | "replace" | "rows-2" | "copy" | "corner-down-left" | "dots" | "files" | "folder" | "folder-open" | "folder-plus" | "git" | "git-branch" | "globe" | "inbox" | "info-circle" | "image" | "list" | "message" | "moon" | "palette" | "panel-left" | "panel-left-fill" | "panel-right" | "panel-right-fill" | "paperclip" | "plus" | "refresh" | "search" | "server" | "settings" | "settings-2" | "square-terminal" | "stack" | "sun" | "case-sensitive" | "circle-check" | "code" | "grip-vertical" | "info" | "key" | "keyboard" | "undo-2" | "unlink" | "worktree" | "circle-gauge" | "circle-check-big" | "triangle-alert" | "pencil" | "trash" | "terminal" | "arrow-down" | "arrow-right" | "calendar" | "chevron-up" | "chevrons-up-down" | "clock" | "cloud" | "file" | "file-text" | "fold" | "git-all" | "git-commit" | "layers" | "panel-left-close" | "panel-left-open" | "panel-right-close" | "shield" | "signal" | "space" | "tag" | "tailscale" | "unfold" | "user" | "wifi" | "window-close" | "window-maximize" | "window-minimize" | "window-restore" | "wrap-text";
 
   /** Layout geometry and breakpoint constants mirrored from `ui/kit/src/design.rs`. */
   export interface LayoutTokens {
@@ -477,7 +477,9 @@ declare module "morino-ui-kit/native" {
     closeLabel?: string | null;
     /** Optional sticky footer slot rendered below the scrolling content. */
     footer?: JSX.Element;
-    /** Scrolling sheet body children. */
+    /** Whether the sheet body wraps children in a vertical scroll container; disable for compact action lists. */
+    scrollable?: boolean;
+    /** Sheet body children (mounted lazily when the sheet opens). */
     children?: JSX.Element;
     /** The sheet requested dismissal (close button, backdrop, Escape, back, or swipe). */
     onClose?: () => void;
@@ -689,7 +691,7 @@ declare module "morino-ui-kit/native" {
     pulse?: boolean;
   }
 
-  /** Small semantic status dot with subtle breathing pulse while running. */
+  /** Small semantic status dot with a concentric circular ripple while running. */
   export const StatusDot: ((props: StatusDotProps) => JSX.Element);
 
   export interface SwitchProps extends Omit<ComponentHostProps, "accessibilityLabel"> {

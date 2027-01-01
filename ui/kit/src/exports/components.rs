@@ -270,7 +270,7 @@ pub struct StatusDotProps {
     pub pulse: Prop<bool>,
 }
 
-/// Small semantic status dot with subtle breathing pulse while running.
+/// Small semantic status dot with a concentric circular ripple while running.
 #[component]
 pub fn StatusDot(props: StatusDotProps) -> impl IntoElement {
     view()
@@ -286,17 +286,37 @@ pub fn StatusDot(props: StatusDotProps) -> impl IntoElement {
                 view()
                     .absolute()
                     .rounded_full()
+                    .border_curve(BorderCurve::Circular)
                     .pointer_events(PointerEvents::None)
-                    .w(move || px(props.size.get() + 6.0))
-                    .h(move || px(props.size.get() + 6.0))
-                    .bg(style::tint(ColorRole::Accent, 0.25))
-                    .style_when(style::animations_active, |s| s.animate_pulse())
+                    .w(move || {
+                        px(if style::animations_active() {
+                            props.size.get()
+                        } else {
+                            props.size.get() + 4.0
+                        })
+                    })
+                    .h(move || {
+                        px(if style::animations_active() {
+                            props.size.get()
+                        } else {
+                            props.size.get() + 4.0
+                        })
+                    })
+                    .bg(style::tint(ColorRole::Accent, 0.22))
+                    .style_when(style::animations_active, |s| {
+                        s.bg(style::tint(ColorRole::Accent, 0.55)).animation(
+                            KeyframeAnimation::new(Keyframes::Ping)
+                                .duration(1500.0)
+                                .easing([0.0, 0.0, 0.2, 1.0]),
+                        )
+                    })
             },
         ))
         .child(
             view()
                 .flex_none()
                 .rounded_full()
+                .border_curve(BorderCurve::Circular)
                 .w(move || px(props.size.get()))
                 .h(move || px(props.size.get()))
                 .bg(move || style::color(tone_role(props.tone.get())))
@@ -825,7 +845,12 @@ pub struct ActionSheetProps {
     pub close_label: Prop<Option<SharedString>>,
     /// Optional sticky footer slot rendered below the scrolling content.
     pub footer: Prop<Option<Slot>>,
-    /// Scrolling sheet body children.
+    /// Whether the sheet body wraps children in a vertical scroll container;
+    /// disable for compact action lists.
+    #[prop(default = true)]
+    pub scrollable: Prop<bool>,
+    /// Sheet body children (mounted lazily when the sheet opens).
+    #[prop(lazy)]
     pub children: Prop<Children>,
 }
 
@@ -835,7 +860,26 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
     let show_back = props.show_back;
     let back_label = props.back_label;
     let close_label = props.close_label;
-    let has_footer = move || props.footer.with(Option::is_some);
+    let footer = props.footer;
+    let scrollable = props.scrollable;
+    let children = props.children;
+    let has_footer = move || footer.with(Option::is_some);
+    let body_content = move || {
+        view()
+            .flex_col()
+            .w_full()
+            .px(px(space::MOBILE_PAGE_X))
+            .pt(px(space::XS))
+            .pb(move || {
+                px(if has_footer() {
+                    12.0
+                } else {
+                    (safe_area().bottom.0 + 12.0).max(20.0)
+                })
+            })
+            .gap(px(space::SM))
+            .child(children)
+    };
 
     base_sheet()
         .open(move || Some(props.open.get()))
@@ -846,8 +890,8 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
         .grabber(true)
         .grabber_style(|s| {
             s.w_full()
-                .pt(px(10.0))
-                .pb(px(space::XS))
+                .pt(px(8.0))
+                .pb(px(2.0))
                 .items_center()
                 .justify_center()
         })
@@ -861,31 +905,61 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
         )
         .backdrop_style(|s| s.bg(style::modal_scrim()))
         .popup_style(|s| {
-            let vibrant = style::vibrancy_active();
-            let solid = {
-                let vibrant = vibrant.clone();
-                move || !vibrant()
-            };
-            s.flex_col()
+            let platform_os = nsh_core::prelude::os();
+            let major = nsh_core::prelude::os_version().0;
+            let is_ios_glass = platform_os == nsh_core::platform::Os::Ios && major >= 26;
+            let is_ios_legacy = platform_os == nsh_core::platform::Os::Ios && major < 26;
+            let is_android_glass = platform_os == nsh_core::platform::Os::Android && major >= 33;
+
+            let s = s
+                .flex_col()
                 .w_full()
                 .max_h(percentage(0.82))
                 .rounded_t(px(shape::MOBILE_SHEET))
                 .rounded_b(px(0.0))
                 .border_curve(style::mobile_border_curve())
-                .bg(style::glass_dialog_fill_or_solid())
-                .shadow(style::popover_shadows_for(dark()))
-                .style_when(solid, |s| {
-                    s.border_t(px(1.0)).border_color(style::line_border())
-                })
-                .style_when(vibrant, |s| {
-                    s.glass_effect(nsh_core::GlassEffect::Regular)
-                        .glass_tint_color(style::glass_overlay_tint(
-                            style::GlassOverlayToken::DialogTint,
-                        ))
-                        .backdrop_blur(px(24.0))
-                        .shadow(style::glass_popover_shadows_for(dark()))
-                })
-                .overflow_hidden()
+                .overflow_hidden();
+
+            if is_ios_glass {
+                // Keep iOS 26+ sheets bare native Liquid Glass with no outer
+                // blur shadow (avoids extra clip/mask recomputation while sliding).
+                s.bg(AdaptiveColor::TRANSPARENT)
+                    .border_t(px(0.0))
+                    .glass_effect(nsh_core::GlassEffect::Regular)
+                    .backdrop_blur(px(20.0))
+            } else if is_ios_legacy {
+                s.bg(style::glass_overlay_color(style::GlassOverlayToken::Fallback))
+                    .backdrop_blur(px(20.0))
+                    .border_t(px(0.5))
+                    .border_color(style::line_border())
+            } else if is_android_glass {
+                let android_tint = style::glass_overlay_color(style::GlassOverlayToken::DialogTint);
+                s.glass_effect(nsh_core::GlassEffect::Regular)
+                    .glass_tint_color(move || Some(android_tint()))
+                    .bg(style::glass_overlay_color(
+                        style::GlassOverlayToken::DialogFill,
+                    ))
+                    .backdrop_blur(px(20.0))
+                    .border_t(px(0.5))
+                    .border_color(style::line_border())
+            } else {
+                let vibrant = style::vibrancy_active();
+                let solid = {
+                    let vibrant = vibrant.clone();
+                    move || !vibrant()
+                };
+                s.bg(style::glass_dialog_fill_or_solid())
+                    .style_when(solid, |s| {
+                        s.border_t(px(0.5)).border_color(style::line_border())
+                    })
+                    .style_when(vibrant, |s| {
+                        s.glass_effect(nsh_core::GlassEffect::Regular)
+                            .glass_tint_color(style::glass_overlay_tint(
+                                style::GlassOverlayToken::DialogTint,
+                            ))
+                            .backdrop_blur(px(24.0))
+                    })
+            }
         })
         .accessibility_label(move || Some(props.title.get()))
         .on_open_change(move |event: &SheetEvent| {
@@ -903,9 +977,9 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
                 .items_center()
                 .justify_between()
                 .gap(px(space::SM))
-                .px(px(space::LG))
-                .pt(px(space::XS))
-                .pb(px(space::MD))
+                .px(px(space::MOBILE_PAGE_X))
+                .pt(px(6.0))
+                .pb(px(10.0))
                 .child(when(
                     move || show_back.get(),
                     move || {
@@ -916,9 +990,10 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
                                 .items_center()
                                 .justify_center()
                                 .rounded_full()
-                                .w(px(dimension::MOBILE_CLOSE_CIRCLE))
-                                .h(px(dimension::MOBILE_CLOSE_CIRCLE))
-                                .hit_slop(EdgeInsets::all(Points(4.0)))
+                                .border_curve(BorderCurve::Circular)
+                                .w(px(32.0))
+                                .h(px(32.0))
+                                .hit_slop(EdgeInsets::all(Points(6.0)))
                                 .bg(style::wash_surface())
                                 .hover(|s| s.bg(style::hover_surface()))
                                 .accessibility_label(move || {
@@ -953,9 +1028,10 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .w(px(dimension::MOBILE_CLOSE_CIRCLE))
-                        .h(px(dimension::MOBILE_CLOSE_CIRCLE))
-                        .hit_slop(EdgeInsets::all(Points(4.0)))
+                        .border_curve(BorderCurve::Circular)
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .hit_slop(EdgeInsets::all(Points(6.0)))
                         .bg(style::wash_surface())
                         .hover(|s| s.bg(style::hover_surface()))
                         .accessibility_label(move || {
@@ -975,28 +1051,19 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
                 )),
         )
         .child(
-            scroll()
-                .w_full()
-                .min_w(px(0.0))
-                .flex_shrink_1()
-                .max_h(move || px((window().height.0 * 0.62).max(180.0)))
-                .scrollbar(false)
-                .child(
-                    view()
-                        .flex_col()
+            when(
+                move || scrollable.get(),
+                move || {
+                    scroll()
                         .w_full()
-                        .px(px(space::MOBILE_PAGE_X))
-                        .pt(px(space::XS))
-                        .pb(move || {
-                            px(if has_footer() {
-                                12.0
-                            } else {
-                                (safe_area().bottom.0 + 12.0).max(20.0)
-                            })
-                        })
-                        .gap(px(space::SM))
-                        .child(props.children),
-                ),
+                        .min_w(px(0.0))
+                        .flex_shrink_1()
+                        .max_h(move || px((window().height.0 * 0.62).max(180.0)))
+                        .scrollbar(false)
+                        .child(body_content())
+                },
+            )
+            .otherwise(body_content),
         )
         .child(when(has_footer, move || {
             view()
@@ -1006,7 +1073,7 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
                 .px(px(space::MOBILE_PAGE_X))
                 .pt(px(10.0))
                 .pb(move || px((safe_area().bottom.0 + 8.0).max(16.0)))
-                .child(props.footer.place(|c| c))
+                .child(footer.place(|c| c))
         }))
 }
 

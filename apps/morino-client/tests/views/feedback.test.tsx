@@ -214,3 +214,52 @@ test("right drawer keeps plugin drawer mounted across unrelated surface updates"
   await app.keyboard.press("mod+shift+i");
   await app.waitFor("id:right-drawer", { state: "gone" });
 });
+
+test("mobile keyboard height insets the shell content stage above the software keyboard", async () => {
+  const app = await open("../../App.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+  });
+  await app.waitFor("id:shell-content-stage");
+  const before = app.layout("id:shell-content-stage");
+  assert(!!before && before.y + before.height >= 840, "content stage fills full mobile height initially");
+
+  await app.setKeyboardHeight(320);
+  const raised = app.layout("id:shell-content-stage");
+  assert(
+    !!raised && raised.y + raised.height <= 844 - 320 + 1,
+    `content stage shrinks above keyboard, got bottom=${raised ? raised.y + raised.height : "null"}`,
+  );
+
+  await app.setKeyboardHeight(0);
+  const restored = app.layout("id:shell-content-stage");
+  assert(
+    !!restored && restored.y + restored.height >= 840,
+    `content stage restores after keyboard dismiss, got bottom=${restored ? restored.y + restored.height : "null"}`,
+  );
+});
+
+test("mobile toast floats near the top below the mobile titlebar", async () => {
+  const app = await open("../../App.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+  });
+  await app.waitFor("id:shell-titlebar");
+  const sent = MorinoNotifications.publish("Mobile top toast", "success");
+  assert(sent, "publish returned false");
+  await app.waitFor("Mobile top toast");
+  const headerRect = app.layout("id:shell-titlebar");
+  const toastRect = app.layout("id:framework-toasts");
+  assert(!!headerRect, "titlebar laid out");
+  assert(!!toastRect, "toast container laid out");
+  assert(
+    toastRect!.y >= headerRect!.y + headerRect!.height,
+    `mobile toast must render below header (toast.y=${toastRect!.y}, headerBottom=${headerRect!.y + headerRect!.height})`,
+  );
+  assert(
+    toastRect!.y < 180,
+    `mobile toast should stay near top of viewport (toast.y=${toastRect!.y})`,
+  );
+});

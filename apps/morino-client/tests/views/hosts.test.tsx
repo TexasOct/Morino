@@ -467,3 +467,71 @@ test("host manager workbench navigates host details, channels, projects, edit co
   await app.press("id:host-manager-close");
   await app.waitFor("id:host-manager-dialog", { state: "gone" });
 });
+
+test("mobile host rail uses glass touch menu button without overlapping latency and opens action sheet", async () => {
+  const emptyPairingState = JSON.stringify({
+    discovering: false,
+    permission_state: "granted",
+    hosts: [],
+    waiting_host: null,
+    completed_host: null,
+    error: null,
+  });
+  const app = await open("./fixtures/MobileHostManagerHarness.tsx", {
+    width: 390,
+    height: 844,
+    platform: "ios",
+    modules: {
+      "morino-client/native": {
+        "MorinoHosts.loadProfiles": () =>
+          JSON.stringify({
+            ok: true,
+            revision: 1,
+            local_color: "preset:green",
+            profiles: [
+              {
+                id: "prof-fedora",
+                label: "fedora-texas",
+                endpoint_kind: "paired_tls",
+                host: "100.64.0.2",
+                port: 7777,
+                device_id: "dev-fedora",
+                color: "preset:blue",
+              },
+            ],
+          }),
+        "MorinoHosts.transportsGet": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.pairingStatus": () =>
+          JSON.stringify({ ok: true, status: { devices: [], pending: null, active: null } }),
+        "MorinoHosts.pairingBegin": () => JSON.stringify({ ok: false, error: "offline" }),
+        "MorinoHosts.pairingCancel": () => true,
+        "MorinoHosts.hostAgentsGet": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.hostUpdateStatus": () => JSON.stringify({ ok: false }),
+        "MorinoHosts.defaultDeviceName": "Test iPhone",
+        "MorinoHosts.clientPairingReset": true,
+        "MorinoHosts.clientPairingDiscover": emptyPairingState,
+        "MorinoHosts.clientPairingPoll": emptyPairingState,
+      },
+    },
+  });
+  await app.waitFor("id:host-manager-dialog");
+  await app.waitFor("id:host-row-menu-prof-fedora");
+  await app.waitFor("id:host-rail-latency-prof-fedora");
+  const menuRect = app.layout("id:host-row-menu-prof-fedora");
+  const latencyRect = app.layout("id:host-rail-latency-prof-fedora");
+  check(
+    !!menuRect && menuRect.width >= 44 && menuRect.height >= 44,
+    `mobile host menu button should meet 44pt touch target, got ${JSON.stringify(menuRect)}`,
+  );
+  check(
+    !!latencyRect && !!menuRect && latencyRect.x + latencyRect.width <= menuRect.x,
+    `latency pill must not overlap menu button (latency=${JSON.stringify(latencyRect)}, menu=${JSON.stringify(menuRect)})`,
+  );
+
+  await app.press("id:host-row-menu-prof-fedora");
+  await app.waitFor("id:host-row-action-pair-prof-fedora");
+  await app.waitFor("id:host-row-action-edit-prof-fedora");
+  await app.waitFor("id:host-row-action-remove-prof-fedora");
+  await app.press("id:host-row-action-edit-prof-fedora");
+  await app.waitFor("id:host-edit-dialog");
+});

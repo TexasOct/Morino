@@ -509,7 +509,9 @@ fn table_text_width(line: &str) -> f32 {
         .sum()
 }
 
-fn table_column_content<'a>(cells: impl Iterator<Item = &'a nsh_base::text_view::TableCell>) -> f32 {
+fn table_column_content<'a>(
+    cells: impl Iterator<Item = &'a nsh_base::text_view::TableCell>,
+) -> f32 {
     cells
         .map(|cell| {
             let text = plain_text_of_inlines(&cell.content);
@@ -596,12 +598,12 @@ impl RenderCx {
                 .render_inlines(content)
                 .bg(style::tint(ColorRole::Warning, 0.22))
                 .rounded(px(3.0)),
-            Inline::SearchMatch { content, current, .. } => self
-                .render_inlines(content)
-                .bg(style::tint(
-                    ColorRole::Warning,
-                    if *current { 0.42 } else { 0.22 },
-                )),
+            Inline::SearchMatch {
+                content, current, ..
+            } => self.render_inlines(content).bg(style::tint(
+                ColorRole::Warning,
+                if *current { 0.42 } else { 0.22 },
+            )),
             Inline::TextStyle { content, .. } => self.render_inlines(content),
             Inline::Superscript { content } => self
                 .render_inlines(content)
@@ -754,7 +756,11 @@ impl RenderCx {
         first_marker: BlockMarker,
         first_gap: BlockGap,
     ) -> View {
-        let mut col = view().w_full().min_w(px(0.0)).flex_col().gap(px(block_gap_px));
+        let mut col = view()
+            .w_full()
+            .min_w(px(0.0))
+            .flex_col()
+            .gap(px(block_gap_px));
         let mut marker_slot = Some(first_marker);
         let subsequent_gap = if block_gap_px >= 8.0 {
             BlockGap::BlankLine
@@ -792,11 +798,7 @@ impl RenderCx {
         match block {
             Block::Paragraph { content, align } => {
                 if let Some(images) = only_images(content) {
-                    let mut col = view()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .flex_col()
-                        .gap(px(space::XS));
+                    let mut col = view().w_full().min_w(px(0.0)).flex_col().gap(px(space::XS));
                     for img in images {
                         col = col.child(image_element(img, self.scope));
                     }
@@ -857,14 +859,8 @@ impl RenderCx {
                 alert: None,
             } => {
                 let pad_left = if self.typo.compact { 8.0 } else { 12.0 };
-                let inner = self.render_blocks(
-                    children,
-                    path,
-                    depth,
-                    block_gap_px,
-                    marker,
-                    gap_before,
-                );
+                let inner =
+                    self.render_blocks(children, path, depth, block_gap_px, marker, gap_before);
                 let mut box_el = view()
                     .w_full()
                     .min_w(px(0.0))
@@ -992,11 +988,7 @@ impl RenderCx {
         } else {
             self.typo.tight_list_gap()
         };
-        let mut col = view()
-            .w_full()
-            .min_w(px(0.0))
-            .flex_col()
-            .gap(px(list_gap));
+        let mut col = view().w_full().min_w(px(0.0)).flex_col().gap(px(list_gap));
         for (i, item) in items.iter().enumerate() {
             let marker_str = match item.checked {
                 Some(true) => "☑".to_owned(),
@@ -1083,9 +1075,8 @@ impl RenderCx {
                 if range.start > cursor {
                     root = root.child(text(code_src[cursor..range.start].to_owned()));
                 }
-                root = root.child(
-                    text(code_src[range.clone()].to_owned()).text_color(kind.color()),
-                );
+                root =
+                    root.child(text(code_src[range.clone()].to_owned()).text_color(kind.color()));
                 cursor = range.end;
             }
             if cursor < code_src.len() {
@@ -1369,18 +1360,14 @@ impl RenderCx {
             rendered_row += 1;
         }
 
-        view()
-            .w_full()
-            .min_w(px(0.0))
-            .overflow_hidden()
-            .child(
-                scroll()
-                    .horizontal()
-                    .scrollbar(self.table_scrollbar)
-                    .w_full()
-                    .min_w(px(0.0))
-                    .child(grid),
-            )
+        view().w_full().min_w(px(0.0)).overflow_hidden().child(
+            scroll()
+                .horizontal()
+                .scrollbar(self.table_scrollbar)
+                .w_full()
+                .min_w(px(0.0))
+                .child(grid),
+        )
     }
 
     fn render_details(
@@ -1608,18 +1595,14 @@ pub fn SmoothMarkdown(
                                     .text_size(px(rcx.typo.body_size * 0.85))
                                     .text_color(style::color(ColorRole::Muted)),
                             )
-                            .child(
-                                view().flex_1().min_w(px(0.0)).child(
-                                    rcx.render_blocks(
-                                        &note.children,
-                                        &note_path,
-                                        0,
-                                        rcx.typo.tight_list_gap(),
-                                        BlockMarker::from_static(marker),
-                                        note_gap,
-                                    ),
-                                ),
-                            ),
+                            .child(view().flex_1().min_w(px(0.0)).child(rcx.render_blocks(
+                                &note.children,
+                                &note_path,
+                                0,
+                                rcx.typo.tight_list_gap(),
+                                BlockMarker::from_static(marker),
+                                note_gap,
+                            ))),
                     );
                 }
             }

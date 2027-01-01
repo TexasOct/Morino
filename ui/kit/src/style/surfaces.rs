@@ -414,8 +414,10 @@ pub fn glass_overlay_adaptive_with_intensity(
     preset: Option<morino_domain::settings::appearance::ThemePreset>,
     intensity: ThemeIntensity,
 ) -> AdaptiveColor {
-    let chrome = super::preset::pair_with_intensity(crate::design::ColorRole::Chrome, preset, intensity);
-    let shell = super::preset::pair_with_intensity(crate::design::ColorRole::Shell, preset, intensity);
+    let chrome =
+        super::preset::pair_with_intensity(crate::design::ColorRole::Chrome, preset, intensity);
+    let shell =
+        super::preset::pair_with_intensity(crate::design::ColorRole::Shell, preset, intensity);
     let menu_light = mix_rgb(chrome.light, shell.light, 0.42);
     let menu_dark = mix_rgb(chrome.dark, shell.dark, 0.20);
     let (light_rgb, light_alpha, dark_rgb, dark_alpha) = match token {

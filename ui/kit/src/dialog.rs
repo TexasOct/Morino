@@ -8,10 +8,7 @@ use nsh_core::prelude::*;
 use crate::{
     button::{ButtonSize, ButtonTone, icon_button, reactive_button},
     design::breakpoint,
-    style::{
-        self, ColorRole, ModernStyled, dimension, motion, shape, space, typography,
-        weight,
-    },
+    style::{self, ColorRole, ModernStyled, dimension, motion, shape, space, typography, weight},
     viewport,
 };
 
@@ -258,7 +255,9 @@ pub fn card(width: f32) -> View {
         .style_when(dark, |s| s.shadow(style::popover_shadows_for(true)))
         .style_when(vibrant, |s| {
             s.glass_effect(nsh_core::GlassEffect::Regular)
-                .glass_tint_color(style::glass_overlay_tint(style::GlassOverlayToken::DialogTint))
+                .glass_tint_color(style::glass_overlay_tint(
+                    style::GlassOverlayToken::DialogTint,
+                ))
                 .backdrop_blur(px(24.0))
                 .shadow(style::glass_popover_shadows())
         })

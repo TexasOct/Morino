@@ -96,7 +96,11 @@ fn first_clean_line(text: &str, limit: usize) -> Option<String> {
     None
 }
 
-fn derive_label(description: Option<&str>, agent_type: Option<&str>, prompt: Option<&str>) -> String {
+fn derive_label(
+    description: Option<&str>,
+    agent_type: Option<&str>,
+    prompt: Option<&str>,
+) -> String {
     if let Some(desc) = description.and_then(|s| first_clean_line(s, MAX_LABEL)) {
         return desc;
     }
@@ -104,7 +108,10 @@ fn derive_label(description: Option<&str>, agent_type: Option<&str>, prompt: Opt
     let excerpt = prompt.and_then(|s| first_clean_line(s, 80));
     match (role, excerpt) {
         (Some(role), Some(excerpt)) => {
-            if excerpt.to_ascii_lowercase().starts_with(&role.to_ascii_lowercase()) {
+            if excerpt
+                .to_ascii_lowercase()
+                .starts_with(&role.to_ascii_lowercase())
+            {
                 bounded(&excerpt, MAX_LABEL).0
             } else {
                 bounded(&format!("{role}: {excerpt}"), MAX_LABEL).0
@@ -460,7 +467,9 @@ impl Tracker {
                     run.agent_type.as_deref(),
                     run.task.as_deref(),
                 );
-                if raw["description"].as_str().is_some_and(|s| !s.trim().is_empty())
+                if raw["description"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
                     || run.label == "Subagent"
                 {
                     run.label = next_label;
@@ -1655,14 +1664,41 @@ mod tests {
 
         #[derive(Clone, Debug, PartialEq)]
         enum FrameOp {
-            TaskStarted { tool: u8, agent: u8, depth: u64, bg: bool },
-            TaskProgress { tool: u8, agent: u8, uses: u64 },
-            TaskUpdated { tool: u8, agent: u8, status: &'static str },
-            TaskNotification { tool: u8, agent: u8, status: &'static str },
-            ResultSpawned { spawned: u64 },
-            AssistantToolUse { tool: u8, parent: Option<u8> },
-            UserToolResult { tool: u8, is_error: bool },
-            ToggleSteering { steer: bool },
+            TaskStarted {
+                tool: u8,
+                agent: u8,
+                depth: u64,
+                bg: bool,
+            },
+            TaskProgress {
+                tool: u8,
+                agent: u8,
+                uses: u64,
+            },
+            TaskUpdated {
+                tool: u8,
+                agent: u8,
+                status: &'static str,
+            },
+            TaskNotification {
+                tool: u8,
+                agent: u8,
+                status: &'static str,
+            },
+            ResultSpawned {
+                spawned: u64,
+            },
+            AssistantToolUse {
+                tool: u8,
+                parent: Option<u8>,
+            },
+            UserToolResult {
+                tool: u8,
+                is_error: bool,
+            },
+            ToggleSteering {
+                steer: bool,
+            },
         }
 
         const TOOLS: [&str; 3] = ["tool_a", "tool_b", "tool_c"];
@@ -1822,7 +1858,10 @@ mod tests {
         let live = tracker.publish().unwrap();
         assert_eq!(live.roots[0].label, "Explore: Check state machine");
         assert_eq!(
-            live.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            live.roots[0]
+                .activity
+                .as_ref()
+                .and_then(|a| a.current_tool.as_deref()),
             Some("Bash")
         );
         assert!(tracker.on_frame(&json!({
@@ -1836,7 +1875,10 @@ mod tests {
         let done = tracker.publish().unwrap();
         assert_eq!(done.roots[0].state, SubagentState::Complete);
         assert_eq!(
-            done.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            done.roots[0]
+                .activity
+                .as_ref()
+                .and_then(|a| a.current_tool.as_deref()),
             None
         );
     }

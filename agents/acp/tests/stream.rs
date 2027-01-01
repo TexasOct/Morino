@@ -661,10 +661,19 @@ fn late_metadata_on_ended_tool_returns_late_update_while_status_flip_conflicts()
 #[test]
 fn interleaved_thinking_tools_and_progress_messages_preserve_chronological_entry_order() {
     let (mut projection, mut state) = projector();
-    let mut appended_order =
-        Vec::<(String, Option<String>, Vec<ContentBlock>, Option<ActivityState>)>::new();
+    let mut appended_order = Vec::<(
+        String,
+        Option<String>,
+        Vec<ContentBlock>,
+        Option<ActivityState>,
+    )>::new();
     let record = |events: &[SessionEvent],
-                  out: &mut Vec<(String, Option<String>, Vec<ContentBlock>, Option<ActivityState>)>| {
+                  out: &mut Vec<(
+        String,
+        Option<String>,
+        Vec<ContentBlock>,
+        Option<ActivityState>,
+    )>| {
         for event in events {
             if let SessionEvent::EntryAppended { entry } = event
                 && let SessionEntryKind::Message(message) = &entry.kind
@@ -710,9 +719,15 @@ fn interleaved_thinking_tools_and_progress_messages_preserve_chronological_entry
         "mid-turn provisional anchor must not fabricate a settled message state"
     );
     assert_eq!(appended_order.len(), 3, "think-1 + tool-1 call/result");
-    assert_eq!(appended_order[0].2, vec![ContentBlock::Thinking("think-1".into())]);
+    assert_eq!(
+        appended_order[0].2,
+        vec![ContentBlock::Thinking("think-1".into())]
+    );
     assert_eq!(appended_order[0].3, None);
-    assert_eq!(appended_order[1].1.as_deref(), Some(appended_order[0].0.as_str()));
+    assert_eq!(
+        appended_order[1].1.as_deref(),
+        Some(appended_order[0].0.as_str())
+    );
 
     let e = update(
         &mut projection,
@@ -771,7 +786,9 @@ fn interleaved_thinking_tools_and_progress_messages_preserve_chronological_entry
             TimelineItem::HistoryMessage(msg) | TimelineItem::Message(msg) => {
                 let tag = match &msg.role {
                     MessageRole::User => format!("user:{}", msg.plain_text()),
-                    MessageRole::ToolResult => format!("result:{}", msg.tool_name.as_deref().unwrap_or("")),
+                    MessageRole::ToolResult => {
+                        format!("result:{}", msg.tool_name.as_deref().unwrap_or(""))
+                    }
                     MessageRole::Assistant => match msg.blocks.as_slice() {
                         [ContentBlock::Thinking(t)] => format!("think:{t}"),
                         [ContentBlock::Text(t)] => format!("text:{t}"),

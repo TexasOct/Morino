@@ -7,9 +7,7 @@ use morino_api::{
     commands::{ExtensionAnswer, PromptMode, QueueItemAction},
 };
 use morino_domain::session::{
-    DraftMode,
-    permission::PermissionDecision,
-    subagents::observation::MAX_STEER_TEXT_BYTES,
+    DraftMode, permission::PermissionDecision, subagents::observation::MAX_STEER_TEXT_BYTES,
 };
 use morino_ui_surface::plugin::HostCommand;
 

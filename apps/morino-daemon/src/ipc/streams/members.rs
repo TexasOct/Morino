@@ -109,7 +109,16 @@ pub(super) fn open(
         let slots = streams.clone();
         async move {
             if started.await.is_ok() {
-                run(state, open, writer, stop.clone(), notify, &slots, wire_schema).await;
+                run(
+                    state,
+                    open,
+                    writer,
+                    stop.clone(),
+                    notify,
+                    &slots,
+                    wire_schema,
+                )
+                .await;
             }
             slots.remove_if_same(subscription, &stop);
         }

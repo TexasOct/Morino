@@ -8,7 +8,8 @@ use std::{
 use morino_agent_protocol::{
     AgentCommandError, AgentEvent, AgentLaunchRequest, AgentResponse, AgentRuntimeHost,
     AgentStatus, AgentStopOutcome, Capability, HistoryAnchor, ModelIdentity, NativeSessionRef,
-    ResponsePayload, SessionIntent, ThinkingLevel, intent::PromptDelivery,
+    ResponsePayload, SessionIntent, ThinkingLevel,
+    intent::PromptDelivery,
     verify::{ProtocolTraceOracle, SubagentTraceOracle},
 };
 use morino_claude::ClaudeHost;

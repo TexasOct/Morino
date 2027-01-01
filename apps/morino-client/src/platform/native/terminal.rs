@@ -711,7 +711,11 @@ impl Grid {
                         &[unsafe { NSFontCascadeListAttribute }],
                         &[cascade.as_ref()],
                     );
-                let merged = unsafe { primary.fontDescriptor().fontDescriptorByAddingAttributes(&attrs) };
+                let merged = unsafe {
+                    primary
+                        .fontDescriptor()
+                        .fontDescriptorByAddingAttributes(&attrs)
+                };
                 NSFont::fontWithDescriptor_size(&merged, size).unwrap_or_else(|| primary.clone())
             }
         } else {

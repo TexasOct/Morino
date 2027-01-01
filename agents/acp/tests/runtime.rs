@@ -1949,8 +1949,8 @@ fn v2_resume_with_replay_from_start_and_replay_complete() {
         .expect("initial v2 session succeeds");
     assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
     let _ = host.poll();
-    let launch = AgentLaunchRequest::new(local.clone(), dir.path())
-        .resuming(started.native.locator.clone());
+    let launch =
+        AgentLaunchRequest::new(local.clone(), dir.path()).resuming(started.native.locator.clone());
     host.start(launch).expect("v2 resume with replay succeeds");
     let history_id = host
         .send(
@@ -2014,7 +2014,9 @@ fn v2_permissions_and_auto_approve_fail_closed() {
         &local,
         SessionIntent::DecidePermission {
             request: request.id,
-            decision: morino_domain::session::permission::PermissionDecision::Select("allow".into()),
+            decision: morino_domain::session::permission::PermissionDecision::Select(
+                "allow".into(),
+            ),
         },
     )
     .unwrap();
@@ -2030,7 +2032,10 @@ fn v2_permissions_and_auto_approve_fail_closed() {
         }) => delta.contains("outcome:selected:allow"),
         _ => false,
     });
-    assert!(saw_selected, "expected v2 selected allow outcome: {settled:?}");
+    assert!(
+        saw_selected,
+        "expected v2 selected allow outcome: {settled:?}"
+    );
     assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
 }
 
@@ -2085,8 +2090,8 @@ fn v2_subagents_live_observation_refresh_inspect_and_disconnect_verified_by_form
     use morino_domain::session::subagents::{
         SubagentEvent, SubagentInspectionTarget,
         observation::{
-            ObservationEvent, ObservationFreshness, ObservationIdentity, ObservationTarget,
-            ObservationSteerRequest,
+            ObservationEvent, ObservationFreshness, ObservationIdentity, ObservationSteerRequest,
+            ObservationTarget,
         },
     };
 
@@ -2181,7 +2186,10 @@ fn v2_subagents_live_observation_refresh_inspect_and_disconnect_verified_by_form
         .profile
         .new_subagent_inspection(SubagentInspectionTarget::Observation(target.clone()), 10)
         .unwrap();
-    let inspect_res = host.subagents().unwrap().inspect(&local, inspect_req.clone());
+    let inspect_res = host
+        .subagents()
+        .unwrap()
+        .inspect(&local, inspect_req.clone());
     oracle
         .record_action_attempt(
             &SubagentAction::Inspect(inspect_req),
@@ -2251,7 +2259,10 @@ fn v1_fallback_reuses_single_process_with_single_initialize_and_honest_empty_sub
 
     let dir = tempfile::tempdir().unwrap();
     let method_log = dir.path().join("methods.jsonl");
-    let cfg = config("complete").env("MORINO_ACP_FIXTURE_METHOD_LOG", method_log.to_str().unwrap());
+    let cfg = config("complete").env(
+        "MORINO_ACP_FIXTURE_METHOD_LOG",
+        method_log.to_str().unwrap(),
+    );
     let mut host = agent::registration(cfg).factory.host();
     let (tx, rx) = mpsc::channel();
     host.set_event_ready_wake(Some(Arc::new(move || {
@@ -2333,10 +2344,18 @@ fn v1_fallback_reuses_single_process_with_single_initialize_and_honest_empty_sub
         .iter()
         .filter(|frame| frame["method"] == "initialize")
         .collect();
-    assert_eq!(init_frames.len(), 1, "expected exactly 1 initialize: {frames:?}");
+    assert_eq!(
+        init_frames.len(),
+        1,
+        "expected exactly 1 initialize: {frames:?}"
+    );
     let pids: std::collections::HashSet<_> = frames
         .iter()
         .filter_map(|frame| frame["pid"].as_i64())
         .collect();
-    assert_eq!(pids.len(), 1, "expected single spawned process PID: {frames:?}");
+    assert_eq!(
+        pids.len(),
+        1,
+        "expected single spawned process PID: {frames:?}"
+    );
 }

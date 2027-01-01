@@ -997,16 +997,12 @@ fn host_agents_sync_broadcasts_across_connected_clients_on_connect_and_mutation(
 
     let client_a_dir = tempfile::tempdir().unwrap();
     let client_b_dir = tempfile::tempdir().unwrap();
-    let conn_a = Connection::start_isolated(
-        fixture.socket.clone(),
-        client_a_dir.path().to_path_buf(),
-    )
-    .unwrap();
-    let conn_b = Connection::start_isolated(
-        fixture.socket.clone(),
-        client_b_dir.path().to_path_buf(),
-    )
-    .unwrap();
+    let conn_a =
+        Connection::start_isolated(fixture.socket.clone(), client_a_dir.path().to_path_buf())
+            .unwrap();
+    let conn_b =
+        Connection::start_isolated(fixture.socket.clone(), client_b_dir.path().to_path_buf())
+            .unwrap();
 
     // Both clients automatically receive initial host agents snapshot on connect.
     let initial_a = wait_connection_snapshot(&conn_a, |s| {

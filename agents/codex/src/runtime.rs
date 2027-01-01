@@ -38,10 +38,10 @@ use tokio::task::JoinHandle;
 
 use crate::{CodexConfig, MAX_PROMPT_BYTES};
 
-#[cfg(unix)]
-mod worker;
 #[cfg(test)]
 mod tests;
+#[cfg(unix)]
+mod worker;
 
 pub(crate) fn model_catalog(
     mut config: CodexConfig,
@@ -320,11 +320,9 @@ impl Queue {
     }
 
     fn evict_one(&mut self, tier: u8) -> bool {
-        let Some(index) = self
-            .events
-            .iter()
-            .position(|entry| !entry.reserved && event_eviction_tier(&entry.envelope.kind) == Some(tier))
-        else {
+        let Some(index) = self.events.iter().position(|entry| {
+            !entry.reserved && event_eviction_tier(&entry.envelope.kind) == Some(tier)
+        }) else {
             return false;
         };
         if let Some(removed) = self.events.remove(index) {
@@ -403,11 +401,7 @@ impl Sink {
                 let budget = queue.reserved.saturating_mul(4096);
                 queue.evict_for_push(1, size, budget);
                 let fits = queue.events.len() + queue.reserved < EVENT_CAPACITY
-                    && queue
-                        .bytes
-                        .saturating_add(size)
-                        .saturating_add(budget)
-                        <= EVENT_BYTES;
+                    && queue.bytes.saturating_add(size).saturating_add(budget) <= EVENT_BYTES;
                 if fits || event_eviction_tier(&envelope.kind).is_none() {
                     queue.bytes = queue.bytes.saturating_add(size);
                     queue.events.push_back(QueuedEvent {
@@ -1505,13 +1499,10 @@ impl SubagentObserver for CodexHost {
             operation: SessionOperation::Other("subagent_inspect".into()),
             finished: false,
         };
-        if let Err(error) = handle
-            .subagent_commands
-            .try_send(SubagentCommand::Inspect {
-                request,
-                completion,
-            })
-        {
+        if let Err(error) = handle.subagent_commands.try_send(SubagentCommand::Inspect {
+            request,
+            completion,
+        }) {
             let (cmd, full) = match error {
                 mpsc::TrySendError::Full(cmd) => (cmd, true),
                 mpsc::TrySendError::Disconnected(cmd) => (cmd, false),

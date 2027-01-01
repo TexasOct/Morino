@@ -618,7 +618,9 @@ fn probe(
                         if let Some((_, models)) = &model_select_parts {
                             levels.push((
                                 models.current.clone(),
-                                thought_levels(response.config_options.as_deref().unwrap_or_default()),
+                                thought_levels(
+                                    response.config_options.as_deref().unwrap_or_default(),
+                                ),
                             ));
                             (self.publish.lock().unwrap_or_else(|e| e.into_inner()))(
                                 catalog_from_parts(
@@ -640,7 +642,10 @@ fn probe(
                                 if Instant::now() >= enrichment_deadline {
                                     break;
                                 }
-                                *self.notified_options.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                                *self
+                                    .notified_options
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) = None;
                                 let options = match cx
                                     .send_request(SetSessionConfigOptionRequest::new(
                                         response.session_id.clone(),
@@ -679,7 +684,9 @@ fn probe(
                             .is_some()
                         {
                             let _ = cx
-                                .send_request(DeleteSessionRequest::new(response.session_id.clone()))
+                                .send_request(DeleteSessionRequest::new(
+                                    response.session_id.clone(),
+                                ))
                                 .block_task()
                                 .await;
                         }
@@ -720,12 +727,13 @@ fn probe(
                     .name("morino")
                     .on_receive_notification(
                         async move |notification: v2::UpdateSessionNotification, _cx| {
-                            if let v2::SessionUpdate::ConfigOptionUpdate(update) = notification.update {
-                                *capture_options.lock().unwrap_or_else(|e| e.into_inner()) = Some(
-                                    crate::v2::translate::translate_config_options(
+                            if let v2::SessionUpdate::ConfigOptionUpdate(update) =
+                                notification.update
+                            {
+                                *capture_options.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(crate::v2::translate::translate_config_options(
                                         update.config_options,
-                                    ),
-                                );
+                                    ));
                             }
                             Ok(())
                         },
@@ -739,7 +747,9 @@ fn probe(
                             .block_task()
                             .await?
                         {
-                            agent_client_protocol::v2::InitializeOutcome::Initialized(resp) => *resp,
+                            agent_client_protocol::v2::InitializeOutcome::Initialized(resp) => {
+                                *resp
+                            }
                             _ => {
                                 return Err(Error::internal_error()
                                     .data("ACP v2 probe received non-v2 initialize outcome"));
@@ -760,7 +770,9 @@ fn probe(
                         let mut session_to_close: Option<v2::SessionId> = None;
                         let response = if has_options {
                             let opts = cx
-                                .send_request(v2::SessionOptionsRequest::new(self.workspace.clone()))
+                                .send_request(v2::SessionOptionsRequest::new(
+                                    self.workspace.clone(),
+                                ))
                                 .block_task()
                                 .await?;
                             let translated = NewSessionResponse::new("morino-options-probe")
@@ -792,7 +804,9 @@ fn probe(
                         if let Some((_, models)) = &model_select_parts {
                             levels.push((
                                 models.current.clone(),
-                                thought_levels(response.config_options.as_deref().unwrap_or_default()),
+                                thought_levels(
+                                    response.config_options.as_deref().unwrap_or_default(),
+                                ),
                             ));
                             (self.publish.lock().unwrap_or_else(|e| e.into_inner()))(
                                 catalog_from_parts(
@@ -816,7 +830,10 @@ fn probe(
                                 if Instant::now() >= enrichment_deadline {
                                     break;
                                 }
-                                *self.notified_options.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                                *self
+                                    .notified_options
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) = None;
                                 let options = match cx
                                     .send_request(v2::SetSessionConfigOptionRequest::new(
                                         sid.clone(),
@@ -926,7 +943,9 @@ fn probe(
                 .await?;
             match result_rx.try_recv() {
                 Ok(res) => res,
-                Err(_) => Err(Error::internal_error().data("ACP settings probe ended without result")),
+                Err(_) => {
+                    Err(Error::internal_error().data("ACP settings probe ended without result"))
+                }
             }
         };
         let result = futures_lite::future::race(
@@ -1253,7 +1272,9 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
                             .block_task()
                             .await?
                         {
-                            agent_client_protocol::v2::InitializeOutcome::Initialized(resp) => *resp,
+                            agent_client_protocol::v2::InitializeOutcome::Initialized(resp) => {
+                                *resp
+                            }
                             _ => {
                                 return Err(Error::internal_error()
                                     .data("ACP v2 list received non-v2 initialize outcome"));
@@ -1346,7 +1367,9 @@ fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, 
                 .await?;
             match result_rx.try_recv() {
                 Ok(res) => res,
-                Err(_) => Err(Error::internal_error().data("ACP session listing ended without result")),
+                Err(_) => {
+                    Err(Error::internal_error().data("ACP session listing ended without result"))
+                }
             }
         };
         let result = futures_lite::future::race(

@@ -3,12 +3,12 @@
 use morino_domain::session::DraftMode;
 use nsh_core::prelude::*;
 
-use super::{Composer, dispatch::retry_binding_acks};
 use super::super::{
     binding::{Binding, Proposal, Source},
     edits::{coordinate_native_event, coordination_pending, propose_ordinary},
     protocol::{EditorEvent, EditorMeasure, EditorRequest},
 };
+use super::{Composer, dispatch::retry_binding_acks};
 
 impl Composer {
     pub(super) fn desired_source(&self) -> Option<Source> {
@@ -152,9 +152,9 @@ impl Composer {
         }
         self.adopted_source().is_some_and(|proposal| {
             proposal.request.editable
-                && self
-                    .edits
-                    .with(|edits| super::super::edits::ordinary_edits_pending(edits, &proposal.source))
+                && self.edits.with(|edits| {
+                    super::super::edits::ordinary_edits_pending(edits, &proposal.source)
+                })
         })
     }
 

@@ -695,7 +695,6 @@ fn newly_synced_live_tab_waits_for_worker_snapshot_before_retiring() {
 #[test]
 fn add_menu_entries_react_to_host_agents_cache_presets_and_disable_when_offline() {
     use morino_ui_surface::plugin::{AddMenuSection, HostAgentsCache};
-    use nsh_core::prelude::signal;
     use morino_wire::{
         WIRE_SCHEMA_VERSION,
         host_agents::{
@@ -703,6 +702,7 @@ fn add_menu_entries_react_to_host_agents_cache_presets_and_disable_when_offline(
             WireSessionAgentConfig, WireSessionAgentKind,
         },
     };
+    use nsh_core::prelude::signal;
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();

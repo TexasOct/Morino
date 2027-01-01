@@ -432,7 +432,9 @@ fn project_snapshot_uses_daemon_vcs_summaries_for_remote_paths() {
 fn host_phase_label_isolates_observation_unavailable_and_exposes_backend_id() {
     use morino_api::{BackendId, ServiceId};
     use morino_domain::workspace::WorkspaceId;
-    use morino_ui_workspace::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState, Status};
+    use morino_ui_workspace::snapshot::{
+        DaemonEndpointSummary, DaemonRow, MemberFeedState, Status,
+    };
 
     let local_backend = BackendId::parse("local-backend").unwrap();
     let remote_backend = BackendId::parse("remote-backend").unwrap();
@@ -496,9 +498,15 @@ fn host_phase_label_isolates_observation_unavailable_and_exposes_backend_id() {
         &HashMap::new(),
     );
     assert_eq!(projected.hosts[0].phase, "syncing");
-    assert_eq!(projected.hosts[0].backend_id.as_deref(), Some("local-backend"));
+    assert_eq!(
+        projected.hosts[0].backend_id.as_deref(),
+        Some("local-backend")
+    );
     assert_eq!(projected.hosts[1].phase, "connected");
-    assert_eq!(projected.hosts[1].backend_id.as_deref(), Some("remote-backend"));
+    assert_eq!(
+        projected.hosts[1].backend_id.as_deref(),
+        Some("remote-backend")
+    );
     assert_eq!(projected.hosts[2].phase, "disconnected");
     assert_eq!(
         projected.hosts[2].backend_id.as_deref(),

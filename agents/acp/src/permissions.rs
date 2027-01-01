@@ -309,7 +309,9 @@ impl Permissions {
             .title
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| format!("Tool action · {tool}"));
-        self.insert_inner(responder, bytes, valid, tool, title, options, consumer, shared)
+        self.insert_inner(
+            responder, bytes, valid, tool, title, options, consumer, shared,
+        )
     }
 
     pub(crate) fn insert_v2(
@@ -356,7 +358,9 @@ impl Permissions {
         } else {
             request.title
         };
-        self.insert_inner(responder, bytes, valid, tool, title, options, consumer, shared)
+        self.insert_inner(
+            responder, bytes, valid, tool, title, options, consumer, shared,
+        )
     }
 
     pub(crate) fn settle(

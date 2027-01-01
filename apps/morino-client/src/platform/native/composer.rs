@@ -489,7 +489,11 @@ impl State {
             let family = trimmed
                 .strip_prefix('"')
                 .and_then(|s| s.strip_suffix('"'))
-                .or_else(|| trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                .or_else(|| {
+                    trimmed
+                        .strip_prefix('\'')
+                        .and_then(|s| s.strip_suffix('\''))
+                })
                 .unwrap_or(trimmed)
                 .trim();
             if family.is_empty() {
@@ -532,8 +536,11 @@ impl State {
                         &[unsafe { NSFontCascadeListAttribute }],
                         &[cascade.as_ref()],
                     );
-                let merged =
-                    unsafe { primary.fontDescriptor().fontDescriptorByAddingAttributes(&attrs) };
+                let merged = unsafe {
+                    primary
+                        .fontDescriptor()
+                        .fontDescriptorByAddingAttributes(&attrs)
+                };
                 NSFont::fontWithDescriptor_size(&merged, size).unwrap_or_else(|| primary.clone())
             }
         } else {

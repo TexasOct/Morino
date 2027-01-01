@@ -171,11 +171,8 @@ pub(super) fn refresh_cache(
     }
 
     let mut subagents_by_session = HashMap::new();
-    let row_subagents: Vec<(SessionKey, crate::subagents::view_model::SubagentsView)> = rt
-        .binding
-        .window
-        .store
-        .with_untracked(|store| {
+    let row_subagents: Vec<(SessionKey, crate::subagents::view_model::SubagentsView)> =
+        rt.binding.window.store.with_untracked(|store| {
             store
                 .rows
                 .iter()

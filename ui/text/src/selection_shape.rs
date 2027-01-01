@@ -475,7 +475,9 @@ impl SmoothSelectionAnimator {
                 .lines
                 .iter()
                 .enumerate()
-                .filter(|(idx, l)| !used[*idx] && (l.center_y() - cy).abs() <= half_h.max(l.height() * 0.5))
+                .filter(|(idx, l)| {
+                    !used[*idx] && (l.center_y() - cy).abs() <= half_h.max(l.height() * 0.5)
+                })
                 .min_by(|(_, a), (_, b)| {
                     (a.center_y() - cy)
                         .abs()
@@ -712,12 +714,28 @@ fn match_tail(
         if after_gap.is_empty() || is_separator_only(after_gap) {
             consider(approx_start, true, ranges.clone());
             if bk.text.is_empty() && !after_gap.is_empty() {
-                match_tail(blocks, k + 1, after_gap, approx_start, ranges, consider, budget);
+                match_tail(
+                    blocks,
+                    k + 1,
+                    after_gap,
+                    approx_start,
+                    ranges,
+                    consider,
+                    budget,
+                );
             }
             continue;
         }
         if bk.text.is_empty() {
-            match_tail(blocks, k + 1, after_gap, approx_start, ranges, consider, budget);
+            match_tail(
+                blocks,
+                k + 1,
+                after_gap,
+                approx_start,
+                ranges,
+                consider,
+                budget,
+            );
             continue;
         }
 
@@ -940,10 +958,16 @@ mod tests {
 
     #[test]
     fn single_line_builds_four_rounded_corners() {
-        let outlines = build_selection_outlines(&[rect(10.0, 20.0, 110.0, 40.0)], SelectionShapeConfig::default());
+        let outlines = build_selection_outlines(
+            &[rect(10.0, 20.0, 110.0, 40.0)],
+            SelectionShapeConfig::default(),
+        );
         assert_eq!(outlines.len(), 1);
         assert_eq!(outlines[0].corners, 4);
-        assert!(matches!(outlines[0].segments.first(), Some(PathSeg::MoveTo(..))));
+        assert!(matches!(
+            outlines[0].segments.first(),
+            Some(PathSeg::MoveTo(..))
+        ));
         assert!(matches!(outlines[0].segments.last(), Some(PathSeg::Close)));
         let cubics = outlines[0]
             .segments
@@ -960,7 +984,10 @@ mod tests {
             rect(10.0, 20.0, 260.0, 40.0),
             rect(10.0, 40.0, 140.0, 60.0),
         ];
-        assert_eq!(turning_balance(&mut run, SelectionShapeConfig::default()), 4);
+        assert_eq!(
+            turning_balance(&mut run, SelectionShapeConfig::default()),
+            4
+        );
         let outlines = build_selection_outlines(&run, SelectionShapeConfig::default());
         assert_eq!(outlines.len(), 1);
         assert_eq!(outlines[0].corners, 10);
@@ -986,10 +1013,7 @@ mod tests {
     #[test]
     fn micro_steps_under_epsilon_collapse_without_extra_corners() {
         let outlines = build_selection_outlines(
-            &[
-                rect(10.0, 0.0, 120.0, 20.0),
-                rect(10.3, 20.0, 120.4, 40.0),
-            ],
+            &[rect(10.0, 0.0, 120.0, 20.0), rect(10.3, 20.0, 120.4, 40.0)],
             SelectionShapeConfig::default(),
         );
         assert_eq!(outlines.len(), 1);
@@ -1076,7 +1100,10 @@ mod tests {
             let touch = hidden_native_selection_hsla(true);
             let touch_color = nsh_core::Color::from(touch);
             assert_eq!(touch_color.0 & 0xff, 1, "touch alpha byte must stay 0x01");
-            assert_eq!(nsh_core::selection::handle_color(touch_color).0 & 0xff, 0xff);
+            assert_eq!(
+                nsh_core::selection::handle_color(touch_color).0 & 0xff,
+                0xff
+            );
             view()
         }
 

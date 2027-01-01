@@ -696,12 +696,16 @@ fn SettingsPanelHostProbe() -> impl IntoElement {
     SETTINGS_PANEL_PROBE.with(|slot| *slot.borrow_mut() = Some(panel));
     install_shell_contexts(&core);
     crate::core::client::ClientCore::set_current_for_test(Some(core));
-    view().flex_1().w_full().h_full().child(core_panel_host_view(
-        Prop::new(SharedString::from(
-            morino_ui_settings::surface::SETTINGS_KIND,
-        )),
-        Prop::new(SharedString::from("main")),
-    ))
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .child(core_panel_host_view(
+            Prop::new(SharedString::from(
+                morino_ui_settings::surface::SETTINGS_KIND,
+            )),
+            Prop::new(SharedString::from("main")),
+        ))
 }
 
 #[test]
@@ -774,10 +778,16 @@ fn settings_intensity_popover_stays_open_under_core_panel_host_on_preset_and_dra
     pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
 
     let violet = ids["settings-theme-preset-violet"];
-    assert!(app.core.component_event(violet, EventKind::Press, &EventPayload::None));
+    assert!(
+        app.core
+            .component_event(violet, EventKind::Press, &EventPayload::None)
+    );
     pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
 
-    assert_eq!(panel.preference_snapshot().theme_preset, ThemePreset::Violet);
+    assert_eq!(
+        panel.preference_snapshot().theme_preset,
+        ThemePreset::Violet
+    );
     let popover = ids["settings-theme-intensity-popover"];
     let track = ids["settings-theme-intensity-track"];
     let overlay = overlay_id.expect("popover overlay node created");
@@ -817,14 +827,23 @@ fn settings_intensity_popover_stays_open_under_core_panel_host_on_preset_and_dra
             activated: None,
         }))
     };
-    app.core
-        .component_event(ROOT_ID, EventKind::Touch, &touch(TouchPhase::Start, start_x, 10.0));
+    app.core.component_event(
+        ROOT_ID,
+        EventKind::Touch,
+        &touch(TouchPhase::Start, start_x, 10.0),
+    );
     pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
-    app.core
-        .component_event(ROOT_ID, EventKind::Touch, &touch(TouchPhase::Move, end_x, 26.0));
+    app.core.component_event(
+        ROOT_ID,
+        EventKind::Touch,
+        &touch(TouchPhase::Move, end_x, 26.0),
+    );
     pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
-    app.core
-        .component_event(ROOT_ID, EventKind::Touch, &touch(TouchPhase::End, end_x, 42.0));
+    app.core.component_event(
+        ROOT_ID,
+        EventKind::Touch,
+        &touch(TouchPhase::End, end_x, 42.0),
+    );
     pump(&mut app, &mut ids, &mut overlay_id, &mut removed);
 
     assert!(

@@ -624,11 +624,7 @@ mod tests {
             ))));
             let initial = morino_ui_workspace::snapshot::Snapshot::connecting(1);
             let core = Rc::new(ClientCore {
-                link: crate::core::client::ClientLink::new(
-                    signal(initial.clone()),
-                    initial,
-                    None,
-                ),
+                link: crate::core::client::ClientLink::new(signal(initial.clone()), initial, None),
                 surface: Rc::new(SurfaceCore::new(frame, locale_cell.clone())),
                 updates: Rc::new(morino_ui_core::runtime::scope::SurfaceUpdates::default()),
                 locale_cell,
@@ -654,8 +650,8 @@ mod tests {
                     (),
                 ))
                 .child(nsh_core::prelude::text(move || {
-                    let ids: Vec<String> = snap
-                        .with(|s| s.add_menu_entries.iter().map(|e| e.id.clone()).collect());
+                    let ids: Vec<String> =
+                        snap.with(|s| s.add_menu_entries.iter().map(|e| e.id.clone()).collect());
                     format!("agents:{}", ids.join(","))
                 }))
                 .child(

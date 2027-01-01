@@ -2180,24 +2180,25 @@ fn failed_terminal_with_frame_keeps_grid_visible_unless_no_process() {
             .child(terminal_body(leaf, None, copy))
     }
 
-    let collect_batch = |core: &mut Core<ApproxTextEngine>| -> (Vec<String>, Vec<(String, nsh_core::NodeId)>) {
-        let mut texts = Vec::new();
-        let mut ids = Vec::new();
-        while let Some(batch) = core.commit() {
-            for item in batch.items {
-                match item {
-                    MountItem::Text { text, .. } => texts.push(text.text.clone()),
-                    MountItem::ViewProps { id, props } => {
-                        if let Some(tid) = props.test_id {
-                            ids.push((tid.to_string(), id));
+    let collect_batch =
+        |core: &mut Core<ApproxTextEngine>| -> (Vec<String>, Vec<(String, nsh_core::NodeId)>) {
+            let mut texts = Vec::new();
+            let mut ids = Vec::new();
+            while let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::Text { text, .. } => texts.push(text.text.clone()),
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(tid) = props.test_id {
+                                ids.push((tid.to_string(), id));
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
-        }
-        (texts, ids)
-    };
+            (texts, ids)
+        };
 
     STATE_SLOT.with(|s| *s.borrow_mut() = Some((leaf(), copy_labels, sample_notice)));
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(800.0), Points(600.0)));
@@ -2214,7 +2215,9 @@ fn failed_terminal_with_frame_keeps_grid_visible_unless_no_process() {
     let no_frame_btn = find_btn("set-no-frame");
 
     assert!(
-        !texts.iter().any(|t| t == "FAILED_TITLE" || t == "RESTORE_MISSING"),
+        !texts
+            .iter()
+            .any(|t| t == "FAILED_TITLE" || t == "RESTORE_MISSING"),
         "Failed with captured frame and live process must keep grid visible, got {texts:?}"
     );
 

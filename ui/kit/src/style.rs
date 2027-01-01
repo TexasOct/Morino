@@ -34,13 +34,13 @@ mod progress;
 mod resize_edge;
 mod surfaces;
 
+pub use crate::occlusion::popover as animated_popover;
 use nsh_core::{
     AccessibilityRole,
     element::{ImageSrc, Svg, Tokens, linked_signal, svg},
     prelude::*,
 };
 pub use preset::{RoleColor, install_preset, install_preset_with_intensity};
-pub use crate::occlusion::popover as animated_popover;
 pub use progress::progress_ring;
 pub use resize_edge::canvas_resize_edge;
 pub use surfaces::{
@@ -48,10 +48,11 @@ pub use surfaces::{
     canvas_shadows_for, composer_shadows, composer_shadows_for, current_canvas_opacity,
     drag_ghost_shadows, drag_ghost_shadows_for, glass_dialog_fill_or_solid, glass_lifted_shadows,
     glass_lifted_shadows_for, glass_menu_fill_or_solid, glass_overlay_adaptive,
-    glass_overlay_adaptive_with_intensity, glass_overlay_color, glass_overlay_tint, glass_pill_shadows, glass_pill_shadows_for,
-    glass_popover_shadows, glass_popover_shadows_for, install_canvas_opacity, install_surface_mode,
-    mix_rgb, popover_shadows, popover_shadows_for, selected_row_shadows, selected_row_shadows_for,
-    shell_sky_bottom, shell_sky_top, surface_edge, surface_fill, vibrancy_active,
+    glass_overlay_adaptive_with_intensity, glass_overlay_color, glass_overlay_tint,
+    glass_pill_shadows, glass_pill_shadows_for, glass_popover_shadows, glass_popover_shadows_for,
+    install_canvas_opacity, install_surface_mode, mix_rgb, popover_shadows, popover_shadows_for,
+    selected_row_shadows, selected_row_shadows_for, shell_sky_bottom, shell_sky_top, surface_edge,
+    surface_fill, vibrancy_active,
 };
 
 pub use crate::design::{
@@ -388,7 +389,11 @@ pub fn text_selection_hsla() -> nsh_core::color::Hsla {
         preset::current_intensity(),
         1.0,
     );
-    if dark() { adaptive.dark } else { adaptive.light }
+    if dark() {
+        adaptive.dark
+    } else {
+        adaptive.light
+    }
 }
 
 /// Host indicator dot color by daemon index (`--h1`..`--h4`).

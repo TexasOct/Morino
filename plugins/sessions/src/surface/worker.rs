@@ -977,8 +977,7 @@ mod tests {
             .unwrap();
         let _rt_guard = rt.enter();
         let temp = tempfile::tempdir().unwrap();
-        let backend =
-            crate::controller::sync::workspace::client::tests::CommandBackend::new(8);
+        let backend = crate::controller::sync::workspace::client::tests::CommandBackend::new(8);
         let ws_a = backend.workspace.clone();
         let mut ws_b = ws_a.clone();
         ws_b.workspace = WorkspaceId::parse("other-ws").unwrap();

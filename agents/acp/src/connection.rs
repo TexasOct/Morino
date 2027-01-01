@@ -302,7 +302,9 @@ impl AcpConnection {
         let backpressure_exceeded = Arc::new(AtomicBool::new(false));
         let permission_terminal = Arc::new(Mutex::new(Vec::new()));
         let permission_slots = Arc::new(AtomicUsize::new(0));
-        let subagents = Arc::new(Mutex::new(crate::v2::subagents::V2SubagentTracker::default()));
+        let subagents = Arc::new(Mutex::new(
+            crate::v2::subagents::V2SubagentTracker::default(),
+        ));
         let subagents_notified = Arc::new(AtomicBool::new(false));
         let decision_slots = Arc::new(AtomicUsize::new(0));
         let event_lock = Arc::new(Mutex::new(()));
@@ -1188,7 +1190,9 @@ mod tests {
             event_lock: Arc::new(Mutex::new(())),
             cancel_requested: Arc::new(AtomicU64::new(0)),
             space_notify: Arc::new(Notify::new()),
-            subagents: Arc::new(Mutex::new(crate::v2::subagents::V2SubagentTracker::default())),
+            subagents: Arc::new(Mutex::new(
+                crate::v2::subagents::V2SubagentTracker::default(),
+            )),
             subagents_notified: Arc::new(AtomicBool::new(false)),
         };
         let _ = shared.fail("ACP event bytes exceed capacity");

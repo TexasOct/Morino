@@ -338,8 +338,8 @@ mod tests {
             fs::Permissions::from_mode(0o775),
         )
         .unwrap();
-        let err = inspect_private_directory_with_sandbox(&creds, false, Some(&morino_home))
-            .unwrap_err();
+        let err =
+            inspect_private_directory_with_sandbox(&creds, false, Some(&morino_home)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
 
         let _ = fs::remove_dir_all(&base);

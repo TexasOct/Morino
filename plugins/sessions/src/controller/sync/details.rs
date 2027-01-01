@@ -858,8 +858,7 @@ impl SessionInbox {
         let originals = if published_request == current_request.load(Ordering::Acquire)
             && published_service == Some(observation_service)
         {
-            let mut set =
-                session.inspection_demands(published_request, observation_service, now);
+            let mut set = session.inspection_demands(published_request, observation_service, now);
             set.extend(session.steer_demands(published_request, observation_service, now));
             set
         } else {

@@ -87,7 +87,9 @@ impl HostAgentsSyncTracker {
             .or_default();
         let accepted = match state.in_flight_epoch {
             Some(expected) => service.epoch == expected,
-            None => state.synced_epoch.is_none_or(|epoch| service.epoch >= epoch),
+            None => state
+                .synced_epoch
+                .is_none_or(|epoch| service.epoch >= epoch),
         };
         if accepted {
             state.synced_epoch = Some(service.epoch);
@@ -179,7 +181,11 @@ fn legacy_host_agents_services(snapshot: &Snapshot) -> (Vec<ServiceId>, HashSet<
     let (connected, known_backends) = connected_host_agents_services(snapshot);
     let legacy = connected
         .into_iter()
-        .filter(|service| !snapshot.host_agents_sync_backends.contains(&service.backend))
+        .filter(|service| {
+            !snapshot
+                .host_agents_sync_backends
+                .contains(&service.backend)
+        })
         .collect();
     (legacy, known_backends)
 }
@@ -243,9 +249,9 @@ pub(super) fn install_host_agents_sync(link: &ClientLink, surface: &Rc<SurfaceCo
             let mut prev = projected.borrow_mut();
             for (backend, snapshot) in pushed_snapshots.iter() {
                 let key = backend.as_str();
-                let same = prev
-                    .get(key)
-                    .is_some_and(|existing| Arc::ptr_eq(existing, snapshot) || existing == snapshot);
+                let same = prev.get(key).is_some_and(|existing| {
+                    Arc::ptr_eq(existing, snapshot) || existing == snapshot
+                });
                 if same {
                     continue;
                 }
@@ -599,10 +605,7 @@ mod tests {
         impl std::future::Future for Gate {
             type Output = ();
 
-            fn poll(
-                self: std::pin::Pin<&mut Self>,
-                cx: &mut std::task::Context<'_>,
-            ) -> Poll<()> {
+            fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<()> {
                 let mut state = self.0.lock().unwrap();
                 if state.open {
                     Poll::Ready(())

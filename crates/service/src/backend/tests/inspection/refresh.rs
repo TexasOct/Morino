@@ -931,13 +931,13 @@ fn pushed_inspection_updates_in_place_and_cancel_unsubscribes_adapter() {
             .conversation_mut()
             .subagent_observation
             .apply(
-                morino_domain::session::subagents::observation::ObservationEvent::Inspection(
-                    Some(Box::new(ObservationInspection {
+                morino_domain::session::subagents::observation::ObservationEvent::Inspection(Some(
+                    Box::new(ObservationInspection {
                         history: None,
                         reply: serde_json::from_value(raw.clone()).unwrap(),
                         source: raw.to_string(),
-                    })),
-                ),
+                    }),
+                )),
             );
     };
     push(&mut h, "delta-1", 1);

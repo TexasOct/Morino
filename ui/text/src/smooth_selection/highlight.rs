@@ -126,7 +126,8 @@ fn is_keyword(lang: Lang, word: &str) -> bool {
         ),
         Lang::Hash => matches!(
             word,
-            "def" | "class"
+            "def"
+                | "class"
                 | "import"
                 | "from"
                 | "as"
@@ -386,9 +387,7 @@ pub(super) fn tokenize(code: &str, language: Option<&str>) -> Vec<(Range<usize>,
         if b.is_ascii_digit() {
             let mut end = i + 1;
             while end < bytes.len()
-                && (bytes[end].is_ascii_alphanumeric()
-                    || bytes[end] == b'_'
-                    || bytes[end] == b'.')
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.')
             {
                 end += 1;
             }
@@ -432,12 +431,36 @@ mod tests {
     fn tokenize_rust_marks_comments_keywords_types_strings_and_numbers() {
         let src = "// note\npub fn demo(x: String) -> usize { let s = \"hi\"; 42 }";
         let spans = tokenize(src, Some("rust"));
-        assert!(spans.iter().any(|(r, k)| &src[r.clone()] == "// note" && *k == TokenKind::Comment));
-        assert!(spans.iter().any(|(r, k)| &src[r.clone()] == "pub" && *k == TokenKind::Keyword));
-        assert!(spans.iter().any(|(r, k)| &src[r.clone()] == "fn" && *k == TokenKind::Keyword));
-        assert!(spans.iter().any(|(r, k)| &src[r.clone()] == "String" && *k == TokenKind::TypeOrAttr));
-        assert!(spans.iter().any(|(r, k)| &src[r.clone()] == "\"hi\"" && *k == TokenKind::String));
-        assert!(spans.iter().any(|(r, k)| &src[r.clone()] == "42" && *k == TokenKind::Number));
+        assert!(
+            spans
+                .iter()
+                .any(|(r, k)| &src[r.clone()] == "// note" && *k == TokenKind::Comment)
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|(r, k)| &src[r.clone()] == "pub" && *k == TokenKind::Keyword)
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|(r, k)| &src[r.clone()] == "fn" && *k == TokenKind::Keyword)
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|(r, k)| &src[r.clone()] == "String" && *k == TokenKind::TypeOrAttr)
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|(r, k)| &src[r.clone()] == "\"hi\"" && *k == TokenKind::String)
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|(r, k)| &src[r.clone()] == "42" && *k == TokenKind::Number)
+        );
     }
 
     #[test]

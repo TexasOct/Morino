@@ -1,7 +1,4 @@
-use std::{
-    collections::HashMap,
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use nsh_core::{
     ApproxTextEngine, AttributedText, Bounds, Core, EventKind, EventPayload, MountBatch, MountItem,
@@ -241,7 +238,10 @@ impl SelectionTexts for MountedTexts<'_> {
     }
 
     fn range_bounds(&self, _i: usize, _range: std::ops::Range<u32>) -> Option<Bounds<Points>> {
-        Some(Bounds::new(point(px(0.0), px(0.0)), size(px(10.0), px(10.0))))
+        Some(Bounds::new(
+            point(px(0.0), px(0.0)),
+            size(px(10.0), px(10.0)),
+        ))
     }
 }
 
@@ -295,7 +295,10 @@ fn select_all_copy_and_paint(
     let (plain, html, start, ids) = {
         let texts = MountedTexts::collect(tree, area);
         let mut model = SelectionModel::new();
-        assert!(model.select_all(&texts), "expected non-empty selectable texts");
+        assert!(
+            model.select_all(&texts),
+            "expected non-empty selectable texts"
+        );
         let plain = model.text(&texts);
         let html = model.html(&texts);
         let start = model.start_offset(&texts);
@@ -426,7 +429,10 @@ fn smooth_markdown_copies_and_paints_across_inline_special_styles() {
     );
     let html = html.expect("expected HTML flavor with bold, italic, and link tags");
     assert!(html.contains("<b>bold</b>"), "missing bold in html: {html}");
-    assert!(html.contains("<i>italic</i>"), "missing italic in html: {html}");
+    assert!(
+        html.contains("<i>italic</i>"),
+        "missing italic in html: {html}"
+    );
     assert!(
         html.contains("<a href=\"https://example.com\">link</a>"),
         "missing link href in html: {html}"
@@ -461,7 +467,11 @@ fn smooth_markdown_copies_and_paints_across_inline_special_styles() {
             .iter()
             .any(|s| s.style.color == link_light || s.style.color == link_dark),
         "single-inline link must preserve ColorRole::Link (got {:?})",
-        link_text.spans.iter().map(|s| s.style.color).collect::<Vec<_>>()
+        link_text
+            .spans
+            .iter()
+            .map(|s| s.style.color)
+            .collect::<Vec<_>>()
     );
     // Single-inline code paragraph must preserve inline code font size and color,
     // and must NOT leak horizontal padding onto the outer block text box.
@@ -560,7 +570,10 @@ Outro\n",
         plain.contains("fn f<'a>(s: &'a str) -> char {"),
         "missing code block: {plain:?}"
     );
-    assert!(plain.contains("row1\tgo"), "missing table row copy: {plain:?}");
+    assert!(
+        plain.contains("row1\tgo"),
+        "missing table row copy: {plain:?}"
+    );
     assert!(plain.ends_with("Outro"), "missing outro: {plain:?}");
 
     let html = html.expect("expected html flavor");
@@ -639,13 +652,21 @@ fn smooth_markdown_preserves_selection_registry_across_streaming_updates() {
     );
     for (idx, id) in ids.iter().enumerate() {
         let node = tree.nodes.get(id).unwrap();
-        let txt = node.text.as_ref().map(|(t, _)| t.text.as_str()).unwrap_or("");
+        let txt = node
+            .text
+            .as_ref()
+            .map(|(t, _)| t.text.as_str())
+            .unwrap_or("");
         assert_eq!(
             tree.painted_canvas_for_text(*id),
             1,
             "old scope cleanup must not erase live registry block idx={idx} id={id} text={txt:?} frame={:?} canvas_ops={:?}",
             node.frame,
-            tree.nodes.get(&node.parent.unwrap()).map(|p| p.children.iter().map(|c| (*c, tree.nodes.get(c).map(|n| n.canvas_ops).unwrap_or(0))).collect::<Vec<_>>())
+            tree.nodes.get(&node.parent.unwrap()).map(|p| p
+                .children
+                .iter()
+                .map(|c| (*c, tree.nodes.get(c).map(|n| n.canvas_ops).unwrap_or(0)))
+                .collect::<Vec<_>>())
         );
     }
 }
@@ -825,7 +846,9 @@ fn smooth_markdown_surfaces_track_theme_intensity_changes() {
 
     let find_matching =
         |styles: &HashMap<NodeId, nsh_core::Color>, target: nsh_core::Color| -> Option<NodeId> {
-            styles.iter().find_map(|(&id, &bg)| (bg == target).then_some(id))
+            styles
+                .iter()
+                .find_map(|(&id, &bg)| (bg == target).then_some(id))
         };
     let (r1, i1, t1) = expected_for(1);
     let code_id = find_matching(&styles, r1).expect("code block Raised bg at L1");
@@ -842,7 +865,11 @@ fn smooth_markdown_surfaces_track_theme_intensity_changes() {
 
     assert!(core.component_event(ids["pick-l5"], EventKind::Press, &EventPayload::None));
     let (created5, removed5) = drain(&mut core, &mut ids, &mut styles);
-    assert_eq!((created5, removed5), (0, 0), "L1->L5 must not remount nodes");
+    assert_eq!(
+        (created5, removed5),
+        (0, 0),
+        "L1->L5 must not remount nodes"
+    );
     let (r5, i5, t5) = expected_for(5);
     assert_eq!(styles[&code_id], r5);
     assert_eq!(styles[&math_id], i5);
@@ -850,7 +877,11 @@ fn smooth_markdown_surfaces_track_theme_intensity_changes() {
 
     assert!(core.component_event(ids["pick-l9"], EventKind::Press, &EventPayload::None));
     let (created9, removed9) = drain(&mut core, &mut ids, &mut styles);
-    assert_eq!((created9, removed9), (0, 0), "L5->L9 must not remount nodes");
+    assert_eq!(
+        (created9, removed9),
+        (0, 0),
+        "L5->L9 must not remount nodes"
+    );
     let (r9, i9, t9) = expected_for(9);
     assert_eq!(styles[&code_id], r9);
     assert_eq!(styles[&math_id], i9);

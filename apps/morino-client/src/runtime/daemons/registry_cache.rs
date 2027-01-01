@@ -16,9 +16,7 @@ use morino_api::{
 };
 use morino_ui_core::runtime::activity::{ClientActivityMode, PlatformSyncPolicy};
 use morino_ui_workspace::snapshot::{self, MemberFeedState, Snapshot};
-use morino_wire::{
-    host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
-};
+use morino_wire::{host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot};
 use tokio::task::JoinHandle;
 
 use crate::runtime::workspace::backend::{

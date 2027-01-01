@@ -38,7 +38,10 @@ impl<T> OnceTransport<T> {
 }
 
 impl<T: ConnectTo<Client>> ConnectTo<Client> for OnceTransport<T> {
-    async fn connect_to(self, client: impl ConnectTo<agent_client_protocol::Agent>) -> Result<(), Error> {
+    async fn connect_to(
+        self,
+        client: impl ConnectTo<agent_client_protocol::Agent>,
+    ) -> Result<(), Error> {
         let transport = self
             .inner
             .lock()

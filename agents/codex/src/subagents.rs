@@ -378,9 +378,8 @@ fn project_item_messages(item: &Value) -> Vec<ProjectedItem> {
                     .map(extract_content_text)
                     .filter(|s| !s.is_empty())
                     .or_else(|| {
-                        item.get("result").map(|r| {
-                            serde_json::to_string(r).unwrap_or_else(|_| r.to_string())
-                        })
+                        item.get("result")
+                            .map(|r| serde_json::to_string(r).unwrap_or_else(|_| r.to_string()))
                     })
                     .or_else(|| {
                         item.get("error")
@@ -869,9 +868,7 @@ impl Tracker {
         let existing_live: Vec<ChildMessage> = run
             .messages
             .iter()
-            .filter(|msg| {
-                !collected_keys.contains(&msg.key) && !msg.key.starts_with("collab:")
-            })
+            .filter(|msg| !collected_keys.contains(&msg.key) && !msg.key.starts_with("collab:"))
             .cloned()
             .collect();
         let combined_len = collected.len().saturating_add(existing_live.len());
@@ -1054,7 +1051,10 @@ impl Tracker {
         let (stored_parent, depth) = match parent_thread_id {
             Some(pid) if pid != owner_thread_id && pid != child_id => {
                 if let Some(&pidx) = self.index_by_id.get(pid) {
-                    (Some(pid.to_owned()), self.runs[pidx].depth.saturating_add(1))
+                    (
+                        Some(pid.to_owned()),
+                        self.runs[pidx].depth.saturating_add(1),
+                    )
                 } else {
                     (None, 1)
                 }
@@ -1297,7 +1297,10 @@ impl Tracker {
                 true
             }
             "item/agentMessage/delta" => {
-                let item_id = params.get("itemId").and_then(Value::as_str).unwrap_or("msg");
+                let item_id = params
+                    .get("itemId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("msg");
                 let delta = params.get("delta").and_then(Value::as_str).unwrap_or("");
                 if matches!(run.state, SubagentState::Queued) {
                     run.set_state(SubagentState::Running);
@@ -1336,7 +1339,10 @@ impl Tracker {
                 true
             }
             "item/commandExecution/outputDelta" => {
-                let item_id = params.get("itemId").and_then(Value::as_str).unwrap_or("cmd");
+                let item_id = params
+                    .get("itemId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("cmd");
                 let delta = params.get("delta").and_then(Value::as_str).unwrap_or("");
                 if matches!(run.state, SubagentState::Queued) {
                     run.set_state(SubagentState::Running);
@@ -1568,9 +1574,7 @@ impl Tracker {
             }
             let total = merged.len();
             let start = total.saturating_sub(limit);
-            omitted_messages = tracked
-                .map_or(0, |r| r.omitted_messages)
-                .max(start as u64);
+            omitted_messages = tracked.map_or(0, |r| r.omitted_messages).max(start as u64);
             for msg in merged.into_iter().skip(start) {
                 truncated_any |= msg.truncated;
                 messages.push(InspectionMessage {
@@ -1735,12 +1739,15 @@ fn build_node(
     owner: &str,
     freshness: ObservationFreshness,
 ) -> ObservationNode {
-    let parent = run.parent_thread_id.as_deref().map(|pid| ObservationIdentity {
-        owner_session_uuid: owner.to_owned(),
-        provider_id: crate::KEY.to_owned(),
-        run_id: pid.to_owned(),
-        node_id: pid.to_owned(),
-    });
+    let parent = run
+        .parent_thread_id
+        .as_deref()
+        .map(|pid| ObservationIdentity {
+            owner_session_uuid: owner.to_owned(),
+            provider_id: crate::KEY.to_owned(),
+            run_id: pid.to_owned(),
+            node_id: pid.to_owned(),
+        });
     let controls = (freshness != ObservationFreshness::Disconnected)
         .then_some(ObservationControls { steer: false });
     let children = children_by_parent
@@ -2021,7 +2028,10 @@ mod tests {
         assert_eq!(snap.roots[0].label, "Audit auth flow");
         assert_eq!(snap.roots[0].state, SubagentState::Failed);
         assert_eq!(
-            snap.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            snap.roots[0]
+                .activity
+                .as_ref()
+                .and_then(|a| a.current_tool.as_deref()),
             None
         );
 
@@ -2096,7 +2106,10 @@ mod tests {
         assert_eq!(initial_stream.messages[0].text, "Start");
         assert_eq!(initial_stream.messages[1].text, "Earlier turn");
         assert_eq!(initial_stream.messages[2].text, "Live delta");
-        assert_eq!(initial_stream.messages[3].tool_call_id.as_deref(), Some("cmd-live"));
+        assert_eq!(
+            initial_stream.messages[3].tool_call_id.as_deref(),
+            Some("cmd-live")
+        );
 
         let t0 = Instant::now();
         tracker.subscribe(request.clone(), t0);
@@ -2107,7 +2120,13 @@ mod tests {
         ));
         assert!(
             tracker
-                .take_due_inspections(t0 + Duration::from_millis(50), Duration::from_millis(100), owner, &ep, 1)
+                .take_due_inspections(
+                    t0 + Duration::from_millis(50),
+                    Duration::from_millis(100),
+                    owner,
+                    &ep,
+                    1
+                )
                 .is_empty()
         );
         let pushed = tracker.take_due_inspections(
@@ -2119,10 +2138,26 @@ mod tests {
         );
         assert_eq!(pushed.len(), 1);
         assert_eq!(pushed[0].reply.request_id, "codex-sub-1");
-        let pushed_stream = pushed[0].reply.stream.as_ref().expect("stream populated on push");
+        let pushed_stream = pushed[0]
+            .reply
+            .stream
+            .as_ref()
+            .expect("stream populated on push");
         assert!(pushed_stream.sequence > initial_stream.sequence);
-        assert!(pushed[0].reply.messages.iter().any(|m| m.text == "Earlier turn"));
-        assert!(pushed[0].reply.messages.iter().any(|m| m.text == "Live delta continued"));
+        assert!(
+            pushed[0]
+                .reply
+                .messages
+                .iter()
+                .any(|m| m.text == "Earlier turn")
+        );
+        assert!(
+            pushed[0]
+                .reply
+                .messages
+                .iter()
+                .any(|m| m.text == "Live delta continued")
+        );
 
         tracker.unsubscribe("codex-sub-1");
         assert!(tracker.on_child_notification(
@@ -2132,7 +2167,13 @@ mod tests {
         ));
         assert!(
             tracker
-                .take_due_inspections(t0 + Duration::from_millis(300), Duration::from_millis(100), owner, &ep, 3)
+                .take_due_inspections(
+                    t0 + Duration::from_millis(300),
+                    Duration::from_millis(100),
+                    owner,
+                    &ep,
+                    3
+                )
                 .is_empty()
         );
     }
@@ -2214,7 +2255,9 @@ mod tests {
         assert_eq!(reason.text, "Check layout");
         assert_eq!(
             reason.content,
-            Some(vec![json!({"type": "thinking", "thinking": "Check layout"})])
+            Some(vec![
+                json!({"type": "thinking", "thinking": "Check layout"})
+            ])
         );
         let call = stream
             .messages
@@ -2275,12 +2318,39 @@ mod tests {
             m.key == "reason:r2"
                 && m.content == Some(vec![json!({"type": "thinking", "thinking": "Plan step"})])
         }));
-        assert!(read_stream.messages.iter().any(|m| m.key == "cmd:c2" && m.kind == InspectionMessageKind::ToolCall));
-        assert!(read_stream.messages.iter().any(|m| m.key == "cmd-out:c2" && m.kind == InspectionMessageKind::ToolResult && m.text == "/repo\n"));
-        assert!(read_stream.messages.iter().any(|m| m.key == "mcp:m2" && m.name.as_deref() == Some("fs.read")));
-        assert!(read_stream.messages.iter().any(|m| m.key == "mcp-out:m2" && m.text == "hello"));
-        assert!(read_stream.messages.iter().any(|m| m.key == "patch:p2" && m.name.as_deref() == Some("apply_patch")));
-        assert!(read_stream.messages.iter().any(|m| m.key == "patch-out:p2" && m.text == "+ok"));
+        assert!(
+            read_stream
+                .messages
+                .iter()
+                .any(|m| m.key == "cmd:c2" && m.kind == InspectionMessageKind::ToolCall)
+        );
+        assert!(read_stream.messages.iter().any(|m| m.key == "cmd-out:c2"
+            && m.kind == InspectionMessageKind::ToolResult
+            && m.text == "/repo\n"));
+        assert!(
+            read_stream
+                .messages
+                .iter()
+                .any(|m| m.key == "mcp:m2" && m.name.as_deref() == Some("fs.read"))
+        );
+        assert!(
+            read_stream
+                .messages
+                .iter()
+                .any(|m| m.key == "mcp-out:m2" && m.text == "hello")
+        );
+        assert!(
+            read_stream
+                .messages
+                .iter()
+                .any(|m| m.key == "patch:p2" && m.name.as_deref() == Some("apply_patch"))
+        );
+        assert!(
+            read_stream
+                .messages
+                .iter()
+                .any(|m| m.key == "patch-out:p2" && m.text == "+ok")
+        );
     }
 
     #[test]

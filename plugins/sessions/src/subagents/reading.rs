@@ -771,7 +771,9 @@ mod tests {
                     message_key: Some("thought:1".into()),
                     block_offset: Some(0),
                     tool_call_id: None,
-                    content: Some(vec![json!({"type": "thinking", "thinking": "checking state"})]),
+                    content: Some(vec![
+                        json!({"type": "thinking", "thinking": "checking state"}),
+                    ]),
                     key: "thought:1".into(),
                     role: "assistant".into(),
                     kind: InspectionMessageKind::Text,
@@ -904,7 +906,9 @@ mod tests {
                     message_key: Some("reason:r1".into()),
                     block_offset: Some(0),
                     tool_call_id: None,
-                    content: Some(vec![json!({"type": "thinking", "thinking": "Inspecting layout"})]),
+                    content: Some(vec![
+                        json!({"type": "thinking", "thinking": "Inspecting layout"}),
+                    ]),
                     key: "reason:r1".into(),
                     role: "assistant".into(),
                     kind: InspectionMessageKind::Text,
@@ -972,7 +976,10 @@ mod tests {
         let mut reader = Reader::default();
         assert!(reader.adopt(&roundtripped));
         let reading = reader.reading().unwrap();
-        assert!(matches!(reading.status, ReadingStatus::LiveOnly { tail: 4 }));
+        assert!(matches!(
+            reading.status,
+            ReadingStatus::LiveOnly { tail: 4 }
+        ));
         let all_rows: Vec<_> = reading
             .rows
             .iter()

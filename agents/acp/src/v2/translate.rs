@@ -13,7 +13,9 @@ use agent_client_protocol::{
 const MAX_SEEN_TOOLS: usize = 512;
 const MAX_SEEN_MESSAGES: usize = 512;
 
-pub(crate) fn translate_initialize_response(response: v2::InitializeResponse) -> v1::InitializeResponse {
+pub(crate) fn translate_initialize_response(
+    response: v2::InitializeResponse,
+) -> v1::InitializeResponse {
     let mut capabilities = v1::AgentCapabilities::new();
     if let Some(session) = response.capabilities.session {
         capabilities = capabilities.load_session(true);
@@ -169,7 +171,9 @@ pub(crate) fn translate_config_value_to_v2(
     }
 }
 
-pub(crate) fn translate_content_blocks_to_v2(blocks: Vec<v1::ContentBlock>) -> Vec<v2::ContentBlock> {
+pub(crate) fn translate_content_blocks_to_v2(
+    blocks: Vec<v1::ContentBlock>,
+) -> Vec<v2::ContentBlock> {
     blocks
         .into_iter()
         .map(translate_content_block_to_v2)
@@ -265,9 +269,7 @@ pub(crate) fn translate_content_block_to_v1(block: &v2::ContentBlock) -> v1::Con
                     v1::TextResourceContents::new("", ""),
                 ),
             };
-            v1::ContentBlock::Resource(
-                v1::EmbeddedResource::new(inner).meta(resource.meta.clone()),
-            )
+            v1::ContentBlock::Resource(v1::EmbeddedResource::new(inner).meta(resource.meta.clone()))
         }
         _ => v1::ContentBlock::Text(v1::TextContent::new("")),
     }
@@ -341,7 +343,9 @@ pub(crate) fn translate_stop_reason(
     stop_reason: Option<v2::StopReason>,
 ) -> Result<v1::PromptResponse, String> {
     match stop_reason {
-        None | Some(v2::StopReason::EndTurn) => Ok(v1::PromptResponse::new(v1::StopReason::EndTurn)),
+        None | Some(v2::StopReason::EndTurn) => {
+            Ok(v1::PromptResponse::new(v1::StopReason::EndTurn))
+        }
         Some(v2::StopReason::Cancelled) => Ok(v1::PromptResponse::new(v1::StopReason::Cancelled)),
         Some(v2::StopReason::MaxTokens) => Ok(v1::PromptResponse::new(v1::StopReason::MaxTokens)),
         Some(v2::StopReason::MaxTurnRequests) => {
@@ -437,9 +441,7 @@ fn translate_tool_content_item(item: &v2::ToolCallContent) -> v1::ToolCallConten
                     _ => None,
                 })
                 .unwrap_or_else(|| PathBuf::from("."));
-            v1::ToolCallContent::Diff(
-                v1::Diff::new(first_path, summary).meta(diff.meta.clone()),
-            )
+            v1::ToolCallContent::Diff(v1::Diff::new(first_path, summary).meta(diff.meta.clone()))
         }
         v2::ToolCallContent::Terminal(terminal) => v1::ToolCallContent::Terminal(
             v1::Terminal::new(terminal.terminal_id.0.to_string()).meta(terminal.meta.clone()),
@@ -457,7 +459,11 @@ fn translate_tool_content_item(item: &v2::ToolCallContent) -> v1::ToolCallConten
 fn translate_tool_call_new(tool: &v2::ToolCallUpdate) -> v1::ToolCall {
     let mut call = v1::ToolCall::new(
         tool.tool_call_id.0.to_string(),
-        tool.title.as_opt_ref().flatten().cloned().unwrap_or_default(),
+        tool.title
+            .as_opt_ref()
+            .flatten()
+            .cloned()
+            .unwrap_or_default(),
     )
     .kind(
         tool.kind
@@ -494,7 +500,10 @@ fn translate_tool_call_new(tool: &v2::ToolCallUpdate) -> v1::ToolCall {
     call
 }
 
-fn translate_tool_call_patch(patch: &v2::ToolCallUpdate, stored: &v2::ToolCallUpdate) -> v1::ToolCallUpdate {
+fn translate_tool_call_patch(
+    patch: &v2::ToolCallUpdate,
+    stored: &v2::ToolCallUpdate,
+) -> v1::ToolCallUpdate {
     let mut fields = v1::ToolCallUpdateFields::new();
     if let MaybeUndefined::Value(kind) = &patch.kind {
         fields = fields.kind(translate_tool_kind(kind));
@@ -531,7 +540,9 @@ fn translate_tool_call_patch(patch: &v2::ToolCallUpdate, stored: &v2::ToolCallUp
     if let MaybeUndefined::Value(raw_output) = &patch.raw_output {
         fields = fields.raw_output(raw_output.clone());
     }
-    if patch.content.is_undefined() && let MaybeUndefined::Value(content) = &stored.content {
+    if patch.content.is_undefined()
+        && let MaybeUndefined::Value(content) = &stored.content
+    {
         let _ = content;
     }
     v1::ToolCallUpdate::new(patch.tool_call_id.0.to_string(), fields).meta(match &patch.meta {
@@ -595,7 +606,8 @@ impl V2UpdateTranslator {
         if self.seen_chunk_messages.len() >= MAX_SEEN_MESSAGES {
             self.seen_chunk_messages.clear();
         }
-        self.seen_chunk_messages.insert(format!("{prefix}:{}", id.0));
+        self.seen_chunk_messages
+            .insert(format!("{prefix}:{}", id.0));
     }
 
     fn has_chunk_message(&self, prefix: &str, id: &v2::MessageId) -> bool {
@@ -795,8 +807,10 @@ impl V2UpdateTranslator {
                 vec![v1::SessionNotification::new(
                     session_id.clone(),
                     v1::SessionUpdate::ConfigOptionUpdate(
-                        v1::ConfigOptionUpdate::new(translate_config_options(update.config_options))
-                            .meta(update.meta),
+                        v1::ConfigOptionUpdate::new(translate_config_options(
+                            update.config_options,
+                        ))
+                        .meta(update.meta),
                     ),
                 )]
             }
@@ -814,12 +828,12 @@ impl V2UpdateTranslator {
                 self.last_usage = (used, size);
                 vec![v1::SessionNotification::new(
                     session_id.clone(),
-                    v1::SessionUpdate::UsageUpdate(
-                        v1::UsageUpdate::new(used, size).meta(match update.meta {
+                    v1::SessionUpdate::UsageUpdate(v1::UsageUpdate::new(used, size).meta(
+                        match update.meta {
                             MaybeUndefined::Value(meta) => Some(meta),
                             _ => None,
-                        }),
-                    ),
+                        },
+                    )),
                 )]
             }
             _ => Vec::new(),
@@ -939,6 +953,8 @@ mod tests {
                 .stop_reason,
             v1::StopReason::Cancelled
         );
-        assert!(translate_stop_reason(Some(v2::StopReason::Error(v2::ErrorStopReason::new()))).is_err());
+        assert!(
+            translate_stop_reason(Some(v2::StopReason::Error(v2::ErrorStopReason::new()))).is_err()
+        );
     }
 }

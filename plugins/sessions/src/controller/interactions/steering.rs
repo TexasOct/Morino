@@ -67,10 +67,7 @@ impl Steerings {
 
     fn feedback(&mut self, intent: SteerIntent, error: String) {
         self.errors.insert(
-            (
-                intent.scope.lease.session,
-                intent.target.identity.clone(),
-            ),
+            (intent.scope.lease.session, intent.target.identity.clone()),
             (Some(intent.target), error),
         );
     }
@@ -91,7 +88,11 @@ impl Steerings {
             let current_idx = idx;
             idx += 1;
             let keep_unresolved = !original.terminal
-                || (original.adoptable && matches!(original.phase, ChildSteerPhase::Queued | ChildSteerPhase::Unknown));
+                || (original.adoptable
+                    && matches!(
+                        original.phase,
+                        ChildSteerPhase::Queued | ChildSteerPhase::Unknown
+                    ));
             let is_latest = latest.get(&(
                 original.scope.lease.session.clone(),
                 original.request.target.identity.clone(),
@@ -138,7 +139,10 @@ impl Steerings {
                 return Err("Subagent steering target is unavailable.".into());
             };
             let allowed = node.kind == ObservationNodeKind::Agent
-                && node.controls.as_ref().is_some_and(|controls| controls.steer)
+                && node
+                    .controls
+                    .as_ref()
+                    .is_some_and(|controls| controls.steer)
                 && matches!(node.state, SubagentState::Running | SubagentState::Queued)
                 && node.freshness == Some(ObservationFreshness::Live);
             if !allowed {
@@ -393,12 +397,9 @@ impl Steerings {
                 original.adoptable = false;
                 changed = true;
             }
-            let Some(snapshot) = details
-                .get(key)
-                .filter(|snapshot| {
-                    original.adoptable && capture(snapshot).as_ref() == Some(&original.scope)
-                })
-            else {
+            let Some(snapshot) = details.get(key).filter(|snapshot| {
+                original.adoptable && capture(snapshot).as_ref() == Some(&original.scope)
+            }) else {
                 continue;
             };
             if original
@@ -452,10 +453,7 @@ impl Steerings {
 }
 
 impl SessionHandle {
-    fn with_steerings<R>(
-        &self,
-        operation: impl FnOnce(&mut Steerings) -> R,
-    ) -> Result<R, String> {
+    fn with_steerings<R>(&self, operation: impl FnOnce(&mut Steerings) -> R) -> Result<R, String> {
         self.with(|owner| operation(&mut owner.steerings))
     }
 
@@ -754,7 +752,10 @@ mod tests {
             .try_next()
             .unwrap()
             .completion
-            .complete(Err(BackendError::new(ErrorCode::DeadlineExceeded, "timeout")))
+            .complete(Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "timeout",
+            )))
             .unwrap();
         assert!(owner.tick());
         let unknown = owner.views(3, Some(&backend.service), &snapshot);

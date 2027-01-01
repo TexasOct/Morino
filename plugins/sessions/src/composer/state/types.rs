@@ -161,7 +161,6 @@ pub(super) struct PendingSend {
     pub(super) defer_until_idle: bool,
 }
 
-
 thread_local! {
     static FALLBACK_COPY: std::cell::RefCell<Option<morino_plugin_sdk::i18n::I18n>> =
         const { std::cell::RefCell::new(None) };

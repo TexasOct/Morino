@@ -141,10 +141,18 @@ impl Inspections {
         self.originals.iter().all(|original| original.terminal)
     }
 
-    fn matches_target(original: &Original, session: &SessionKey, target: &ObservationTarget) -> bool {
+    fn matches_target(
+        original: &Original,
+        session: &SessionKey,
+        target: &ObservationTarget,
+    ) -> bool {
         &original.scope.lease.session == session
             && (original.request.target.identity == target.identity
-                || original.request.target.identity.same_child(&target.identity))
+                || original
+                    .request
+                    .target
+                    .identity
+                    .same_child(&target.identity))
     }
 
     fn latest(&self, session: &SessionKey) -> Option<&Original> {
@@ -348,7 +356,12 @@ impl Inspections {
         snapshot: &SessionSnapshot,
         intent: InspectionIntent,
     ) -> Result<(), String> {
-        let view = self.view_for_target(connection, Some(&backend.identity()), snapshot, &intent.target);
+        let view = self.view_for_target(
+            connection,
+            Some(&backend.identity()),
+            snapshot,
+            &intent.target,
+        );
         if !view.enabled
             || view.scope.as_ref() != Some(&intent.scope)
             || view.generation != intent.generation
@@ -1299,7 +1312,8 @@ mod tests {
             .unwrap();
         assert!(owner.tick());
 
-        let reply_for = |request: &ObservationInspectRequest| ObservationInspection {
+        let reply_for = |request: &ObservationInspectRequest| {
+            ObservationInspection {
             reply: serde_json::from_value(json!({
                 "kind":"morino.subagents.inspect-reply","version":1,"requestId":request.request_id,"revision":1,
                 "target":request.target,
@@ -1310,6 +1324,7 @@ mod tests {
             .unwrap(),
             history: None,
             source: "fixture".into(),
+        }
         };
         snapshot
             .conversation
@@ -1327,7 +1342,11 @@ mod tests {
 
         let settled = owner.views(3, Some(&backend.service), &snapshot);
         assert_eq!(settled.len(), 2);
-        assert!(settled.iter().all(|v| v.enabled && !v.in_flight && v.reading.is_some()));
+        assert!(
+            settled
+                .iter()
+                .all(|v| v.enabled && !v.in_flight && v.reading.is_some())
+        );
         assert_eq!(settled[0].target.as_ref(), Some(&target_a));
         assert_eq!(settled[1].target.as_ref(), Some(&target_b));
     }
@@ -1435,7 +1454,10 @@ mod tests {
             Command::CancelSubagentInspection { ref request_id, .. } if request_id == &req1.request_id
         ));
         let new_cmd = backend.try_next().unwrap();
-        assert!(matches!(new_cmd.payload, Command::InspectSubagentObservation { .. }));
+        assert!(matches!(
+            new_cmd.payload,
+            Command::InspectSubagentObservation { .. }
+        ));
         let req2 = owner.originals.last().unwrap().request.clone();
         new_cmd
             .completion
@@ -1454,7 +1476,10 @@ mod tests {
         };
         assert!(owner.unsubscribe_selector(Some(&handle), &snapshot.key, &selector));
         let close_cancel = backend.try_next().unwrap();
-        assert!(matches!(close_cancel.payload, Command::CancelSubagentInspection { .. }));
+        assert!(matches!(
+            close_cancel.payload,
+            Command::CancelSubagentInspection { .. }
+        ));
         let after_close = owner.view_for_target(3, Some(&backend.service), &snapshot, &target);
         assert!(!after_close.subscribed);
         assert!(after_close.reading.is_some());

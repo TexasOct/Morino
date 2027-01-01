@@ -525,7 +525,10 @@ impl StreamProjection {
         Ok(prefix_events)
     }
 
-    fn should_flush_before_tool(&self, update: &schema::SessionUpdate) -> Result<bool, StreamError> {
+    fn should_flush_before_tool(
+        &self,
+        update: &schema::SessionUpdate,
+    ) -> Result<bool, StreamError> {
         if self.turn.is_none() {
             return Ok(false);
         }
@@ -538,8 +541,9 @@ impl StreamProjection {
                 if let Some(previous) = self.tool(&source_id)? {
                     let current_turn_id = self.turn.as_ref().map(|turn| turn.id.as_str());
                     let reused_across_turns = previous.ended
-                        && current_turn_id
-                            .is_some_and(|turn_id| !turn_id.is_empty() && previous.turn_id != turn_id);
+                        && current_turn_id.is_some_and(|turn_id| {
+                            !turn_id.is_empty() && previous.turn_id != turn_id
+                        });
                     if !reused_across_turns && (previous.ended || previous.call == *call) {
                         return Ok(false);
                     }
@@ -1546,7 +1550,11 @@ mod steer_tests {
         let seg1_and_tool = projection
             .notification(&text_chunk(Some("seg-1"), "before tool"))
             .unwrap();
-        assert!(seg1_and_tool.iter().all(|e| !matches!(e, SessionEvent::EntryAppended { .. })));
+        assert!(
+            seg1_and_tool
+                .iter()
+                .all(|e| !matches!(e, SessionEvent::EntryAppended { .. }))
+        );
         let tool_events = projection.notification(&tool_call("tool-1")).unwrap();
         let tool_ids = tool_events
             .iter()
@@ -1555,7 +1563,11 @@ mod steer_tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(tool_ids.len(), 3, "seg-1 anchor + tool-1 call + tool-1 result");
+        assert_eq!(
+            tool_ids.len(),
+            3,
+            "seg-1 anchor + tool-1 call + tool-1 result"
+        );
         projection
             .notification(&text_chunk(Some("step-1"), "starting"))
             .unwrap();

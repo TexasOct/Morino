@@ -28,9 +28,8 @@ fn envelope(kind: AgentEvent) -> AgentEnvelope {
     AgentEnvelope {
         session_id: SessionId::new("test-codex-session"),
         generation: 1,
-        observation: ObservationProducer::default().observe(
-            morino_agent_protocol::observation::ObservationOrigin::Output,
-        ),
+        observation: ObservationProducer::default()
+            .observe(morino_agent_protocol::observation::ObservationOrigin::Output),
         kind,
     }
 }
@@ -137,9 +136,12 @@ fn large_reserved_history_response_evicts_old_logs_and_is_never_corrupted() {
 fn non_reserved_overflow_evicts_oldest_ephemeral_logs_and_preserves_critical_events() {
     let sink = sink();
     assert!(sink.push(envelope(permission("perm-1")), false));
-    assert!(sink.push(envelope(AgentEvent::Session(SessionEvent::TurnEnd {
-        raw: json!({"turnId": "t-1"}),
-    })), false));
+    assert!(sink.push(
+        envelope(AgentEvent::Session(SessionEvent::TurnEnd {
+            raw: json!({"turnId": "t-1"}),
+        })),
+        false
+    ));
     for i in 0..(EVENT_CAPACITY + 200) {
         assert!(
             sink.push(envelope(delta(&format!("d-{i}"))), false),
@@ -155,17 +157,16 @@ fn non_reserved_overflow_evicts_oldest_ephemeral_logs_and_preserves_critical_eve
         queue.events.len()
     );
     assert!(
-        queue
-            .events
-            .iter()
-            .any(|e| matches!(&e.envelope.kind, AgentEvent::PermissionRequested(p) if p.id == "perm-1")),
+        queue.events.iter().any(
+            |e| matches!(&e.envelope.kind, AgentEvent::PermissionRequested(p) if p.id == "perm-1")
+        ),
         "permission request must never be evicted"
     );
     assert!(
-        queue
-            .events
-            .iter()
-            .any(|e| matches!(&e.envelope.kind, AgentEvent::Session(SessionEvent::TurnEnd { .. }))),
+        queue.events.iter().any(|e| matches!(
+            &e.envelope.kind,
+            AgentEvent::Session(SessionEvent::TurnEnd { .. })
+        )),
         "turn end must never be evicted"
     );
     assert!(
@@ -218,17 +219,14 @@ fn buffered_emitter_evicts_old_startup_logs_instead_of_failing() {
         queue.events.len()
     );
     assert!(
-        queue
-            .events
-            .iter()
-            .any(|e| matches!(&e.envelope.kind, AgentEvent::Session(SessionEvent::TurnStart))),
+        queue.events.iter().any(|e| matches!(
+            &e.envelope.kind,
+            AgentEvent::Session(SessionEvent::TurnStart)
+        )),
         "critical TurnStart must survive startup log eviction"
     );
     assert!(
-        queue
-            .events
-            .iter()
-            .all(|e| e.envelope.generation == 7),
+        queue.events.iter().all(|e| e.envelope.generation == 7),
         "installed events must carry the live generation"
     );
 }

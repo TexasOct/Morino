@@ -108,7 +108,9 @@ impl ProtocolTraceOracle {
         if intent.validate_command_target(self.static_caps).is_err() && outcome.is_ok() {
             return Err(self.violation(
                 "command_target_soundness",
-                format!("intent {intent:?} succeeded despite invalid or unsupported command target"),
+                format!(
+                    "intent {intent:?} succeeded despite invalid or unsupported command target"
+                ),
             ));
         }
         if let Some(required) = intent.required_capability()
@@ -188,10 +190,9 @@ impl ProtocolTraceOracle {
         match &envelope.kind {
             AgentEvent::PermissionRequested(request) => {
                 if request.id.is_empty() {
-                    return Err(self.violation(
-                        "permission_id",
-                        "permission request id must be non-empty",
-                    ));
+                    return Err(
+                        self.violation("permission_id", "permission request id must be non-empty")
+                    );
                 }
                 if !self.static_caps.supports(Capability::Approvals) {
                     return Err(self.violation(

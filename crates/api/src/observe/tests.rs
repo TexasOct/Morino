@@ -210,14 +210,8 @@ fn outcome_preview_validation_enforces_bounds_and_single_line_text() {
         exact_cjk.chars().count(),
         summary::MAX_OUTCOME_PREVIEW_CHARS
     );
-    assert_eq!(
-        summary::validate_outcome_preview(Some(&exact_cjk)),
-        Ok(())
-    );
-    let with_ellipsis = format!(
-        "{}…",
-        "a".repeat(summary::MAX_OUTCOME_PREVIEW_CHARS - 1)
-    );
+    assert_eq!(summary::validate_outcome_preview(Some(&exact_cjk)), Ok(()));
+    let with_ellipsis = format!("{}…", "a".repeat(summary::MAX_OUTCOME_PREVIEW_CHARS - 1));
     assert_eq!(
         summary::validate_outcome_preview(Some(&with_ellipsis)),
         Ok(())

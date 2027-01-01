@@ -1155,7 +1155,8 @@ fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
                 connected: true,
                 ..SubagentsView::default()
             };
-            let summary = projection::project_subagents_summary(rt, &parent_key, &view).expect("summary");
+            let summary =
+                projection::project_subagents_summary(rt, &parent_key, &view).expect("summary");
             assert_eq!(summary.total_count, 2);
             assert_eq!(summary.running_count, 1);
             assert_eq!(summary.status, "running");
@@ -1206,7 +1207,8 @@ fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
                 ..SubagentsView::default()
             };
             let legacy_summary =
-                projection::project_subagents_summary(rt, &parent_key, &legacy_view).expect("legacy summary");
+                projection::project_subagents_summary(rt, &parent_key, &legacy_view)
+                    .expect("legacy summary");
             assert_eq!(legacy_summary.total_count, 1);
             assert_eq!(legacy_summary.failed_count, 1);
             assert_eq!(legacy_summary.status, "error");
@@ -1217,8 +1219,8 @@ fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
                 protocol_error: Some("subagent channel unavailable".into()),
                 ..SubagentsView::default()
             };
-            let err_summary =
-                projection::project_subagents_summary(rt, &parent_key, &err_view).expect("error summary");
+            let err_summary = projection::project_subagents_summary(rt, &parent_key, &err_view)
+                .expect("error summary");
             assert_eq!(err_summary.total_count, 0);
             assert_eq!(err_summary.status, "error");
             assert_eq!(
@@ -1323,7 +1325,8 @@ fn project_subagents_summary_covers_empty_running_failed_omitted_and_legacy() {
                 connected: true,
                 ..SubagentsView::default()
             };
-            let aligned = projection::project_subagents_summary(rt, &parent_key, &aligned_view).expect("aligned");
+            let aligned = projection::project_subagents_summary(rt, &parent_key, &aligned_view)
+                .expect("aligned");
             assert_eq!(aligned.attention_count, 1);
             assert_eq!(aligned.failed_count, 1);
             assert_eq!(aligned.status, "error");
@@ -1442,7 +1445,11 @@ fn project_subagent_snapshot_gates_steer_composer_across_capabilities_disconnect
                 run_id: "r1".into(),
             },
         };
-        super::install_runtime(binding.clone(), DemandLedger::default(), ServiceContainer::default());
+        super::install_runtime(
+            binding.clone(),
+            DemandLedger::default(),
+            ServiceContainer::default(),
+        );
         super::with_runtime(|rt| {
             // Non-steerable (Codex/ACP): composer completely hidden.
             binding.window.store.update(|store| {
@@ -1455,7 +1462,8 @@ fn project_subagent_snapshot_gates_steer_composer_across_capabilities_disconnect
                     None,
                 )];
             });
-            let (non_steer, _, mem) = projection::project_subagent_snapshot(rt, &panel_key, false, 1);
+            let (non_steer, _, mem) =
+                projection::project_subagent_snapshot(rt, &panel_key, false, 1);
             assert!(!non_steer.steer.supported);
             assert!(!non_steer.steer.visible);
             assert!(!non_steer.steer.can_send);
@@ -1472,7 +1480,8 @@ fn project_subagent_snapshot_gates_steer_composer_across_capabilities_disconnect
                     None,
                 )];
             });
-            let (steerable, _, mem) = projection::project_subagent_snapshot(rt, &panel_key, false, 2);
+            let (steerable, _, mem) =
+                projection::project_subagent_snapshot(rt, &panel_key, false, 2);
             assert!(steerable.steer.supported);
             assert!(steerable.steer.visible);
             assert!(steerable.steer.can_send);
@@ -1706,7 +1715,11 @@ fn project_subagent_snapshot_localizes_unavailable_gap_and_evidence_producer() {
                 run_id: "r-i18n".into(),
             },
         };
-        super::install_runtime(binding.clone(), DemandLedger::default(), ServiceContainer::default());
+        super::install_runtime(
+            binding.clone(),
+            DemandLedger::default(),
+            ServiceContainer::default(),
+        );
         super::with_runtime(|rt| {
             let (snap, _, _) = projection::project_subagent_snapshot(rt, &panel_key, false, 1);
             assert_eq!(snap.reading_status, "unavailable");
@@ -1731,8 +1744,12 @@ fn project_subagent_snapshot_localizes_unavailable_gap_and_evidence_producer() {
                 next.transcript_body = "Unavailable".into();
                 insp.evidence = Some(Arc::new(next));
             });
-            let (snap_empty, _, _) = projection::project_subagent_snapshot(rt, &panel_key, false, 2);
-            assert_eq!(snap_empty.evidence.expect("evidence").transcript, "Unavailable");
+            let (snap_empty, _, _) =
+                projection::project_subagent_snapshot(rt, &panel_key, false, 2);
+            assert_eq!(
+                snap_empty.evidence.expect("evidence").transcript,
+                "Unavailable"
+            );
         });
         super::clear_runtime();
     });

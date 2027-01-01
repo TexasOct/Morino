@@ -7,15 +7,15 @@ use morino_api::{self as api, identity::QueueItemId};
 use morino_domain::session::DraftMode;
 use nsh_core::prelude::*;
 
-use super::{
-    Composer,
-    types::{ComposerModel, PendingSend},
-};
 use super::super::{
     binding::Proposal,
     edits::{LocalEdit, admit_binding_acks, handoff_pending},
     port::SessionPort,
     protocol::AttachmentPaste,
+};
+use super::{
+    Composer,
+    types::{ComposerModel, PendingSend},
 };
 use crate::{
     controller::{
@@ -588,4 +588,3 @@ pub(super) fn retry_binding_acks(
         }
     });
 }
-

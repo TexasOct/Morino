@@ -376,7 +376,13 @@ pub(super) async fn rename_workspace(workspace_key: String, name: String) -> boo
     let Some(naming) = row.naming.clone() else {
         return false;
     };
-    if validate_name(snapshot.workspaces_for_backend(&service.backend), &key, &name).is_err() {
+    if validate_name(
+        snapshot.workspaces_for_backend(&service.backend),
+        &key,
+        &name,
+    )
+    .is_err()
+    {
         return false;
     }
     let capture = WorkspaceCapture {

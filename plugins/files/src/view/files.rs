@@ -7,6 +7,13 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc};
 
+use super::{FilesFeedback, FilesModel};
+use crate::{
+    DirectoryFailure, FilesTreePath, TreeProjectionKey,
+    browser::{FilesAction, FilesIntent, FilesScope, FilesView},
+    navigator::projection::{TreeProjectionItem, TreeProjectionKind},
+    style::dimension::FILE_TREE_HIDDEN_OPACITY,
+};
 use morino_domain::workspace::WorkspaceFileId;
 use morino_plugin_sdk::i18n::{
     I18n,
@@ -21,13 +28,6 @@ use morino_ui_kit::{
         space,
         weight::SELECTED_ROW,
     },
-};
-use super::{FilesFeedback, FilesModel};
-use crate::{
-    DirectoryFailure, FilesTreePath, TreeProjectionKey,
-    browser::{FilesAction, FilesIntent, FilesScope, FilesView},
-    navigator::projection::{TreeProjectionItem, TreeProjectionKind},
-    style::dimension::FILE_TREE_HIDDEN_OPACITY,
 };
 
 const FILE_TREE_INSET_X: f32 = 12.75;

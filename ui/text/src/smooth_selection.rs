@@ -112,7 +112,10 @@ impl SmoothTextSlot {
         self.box_width.set(cached.box_width);
     }
 
-    fn compute_rects(&self, range: Option<&Range<u32>>) -> Vec<crate::selection_shape::SelectionRect> {
+    fn compute_rects(
+        &self,
+        range: Option<&Range<u32>>,
+    ) -> Vec<crate::selection_shape::SelectionRect> {
         let Some(range) = range.filter(|r| r.start < r.end) else {
             return Vec::new();
         };
@@ -270,7 +273,12 @@ impl SmoothTextSlot {
                 return Painter::new();
             }
             let outlines = build_selection_outlines(&rects, draw_config);
-            paint_selection_outlines(Painter::new(), &outlines, style::text_selection_hsla(), None)
+            paint_selection_outlines(
+                Painter::new(),
+                &outlines,
+                style::text_selection_hsla(),
+                None,
+            )
         })
         .absolute()
         .inset_0()
@@ -355,12 +363,7 @@ pub fn SmoothText(props: SmoothTextProps) -> impl IntoElement {
         .style_when(
             move || font_family.get().is_some(),
             move |s| {
-                s.font_family(move || {
-                    font_family
-                        .get()
-                        .map(|f| f.to_string())
-                        .unwrap_or_default()
-                })
+                s.font_family(move || font_family.get().map(|f| f.to_string()).unwrap_or_default())
             },
         )
         .style_when(

@@ -928,10 +928,12 @@ pub fn ActionSheet(props: ActionSheetProps, cx: Scope<ActionSheetEvent>) -> impl
                     .glass_effect(nsh_core::GlassEffect::Regular)
                     .backdrop_blur(px(20.0))
             } else if is_ios_legacy {
-                s.bg(style::glass_overlay_color(style::GlassOverlayToken::Fallback))
-                    .backdrop_blur(px(20.0))
-                    .border_t(px(0.5))
-                    .border_color(style::line_border())
+                s.bg(style::glass_overlay_color(
+                    style::GlassOverlayToken::Fallback,
+                ))
+                .backdrop_blur(px(20.0))
+                .border_t(px(0.5))
+                .border_color(style::line_border())
             } else if is_android_glass {
                 let android_tint = style::glass_overlay_color(style::GlassOverlayToken::DialogTint);
                 s.glass_effect(nsh_core::GlassEffect::Regular)

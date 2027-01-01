@@ -171,9 +171,10 @@ impl SurfaceCore {
             doc
         };
         if self.provisional_startup.get() {
-            let empty_live = doc.stages.iter().all(|stage| {
-                stage.panes.iter().all(|pane| pane.items.is_empty())
-            });
+            let empty_live = doc
+                .stages
+                .iter()
+                .all(|stage| stage.panes.iter().all(|pane| pane.items.is_empty()));
             if empty_live {
                 return;
             }

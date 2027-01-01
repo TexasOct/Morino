@@ -16,9 +16,7 @@ use morino_api::{
 use morino_domain::workspace::{ProjectId, WorkspaceDefinition};
 pub(crate) use morino_ui_core::runtime::reconnect::ReconnectSnapshot;
 use morino_ui_core::{ipc::outbound::LinkHealthSnapshot, runtime::profile::ProfileId};
-use morino_wire::{
-    host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
-};
+use morino_wire::{host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot};
 use tokio::sync::Notify;
 
 pub use crate::registry::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};

@@ -121,10 +121,7 @@ pub fn emit_glyph(
     if !is_geometric(c) {
         return false;
     }
-    if !(rect.x0.is_finite()
-        && rect.y0.is_finite()
-        && rect.x1.is_finite()
-        && rect.y1.is_finite())
+    if !(rect.x0.is_finite() && rect.y0.is_finite() && rect.x1.is_finite() && rect.y1.is_finite())
         || rect.width() <= 0.0
         || rect.height() <= 0.0
     {
@@ -875,7 +872,10 @@ mod tests {
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
         let mut visit = |x: f32, y: f32| {
-            assert!(x.is_finite() && y.is_finite(), "non-finite coord ({x}, {y})");
+            assert!(
+                x.is_finite() && y.is_finite(),
+                "non-finite coord ({x}, {y})"
+            );
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             max_x = max_x.max(x);
@@ -946,7 +946,9 @@ mod tests {
 
     #[test]
     fn powerline_shades_blocks_and_vertical_bars_span_full_line_height() {
-        let glyphs = ['\u{E0B4}', '\u{E0B6}', '\u{E0B0}', '\u{E0B2}', '█', '░', '▒', '▓', '│', '╭'];
+        let glyphs = [
+            '\u{E0B4}', '\u{E0B6}', '\u{E0B0}', '\u{E0B2}', '█', '░', '▒', '▓', '│', '╭',
+        ];
         for line_height in [18.5_f32, 20.5, 22.5, 28.0] {
             for dpr in [1.0_f32, 2.0, 3.0] {
                 let rect = CellRect {

@@ -338,11 +338,18 @@ pub fn observation_rows(
             role: node
                 .mode
                 .clone()
-                .or_else(|| node.runner.as_ref().and_then(|runner| runner.provider.clone()))
+                .or_else(|| {
+                    node.runner
+                        .as_ref()
+                        .and_then(|runner| runner.provider.clone())
+                })
                 .or_else(|| node.host_step.as_ref().and_then(|step| step.role.clone())),
             node_kind: Some(node.kind),
             steer_supported: node.kind == ObservationNodeKind::Agent
-                && node.controls.as_ref().is_some_and(|controls| controls.steer),
+                && node
+                    .controls
+                    .as_ref()
+                    .is_some_and(|controls| controls.steer),
             updated_at: node.updated_at,
             depth,
             branch: !node.children.is_empty(),
@@ -1559,12 +1566,7 @@ mod tests {
         );
         assert_eq!(
             display_label(
-                &make_row(
-                    "Subagent",
-                    Some("code_reviewer"),
-                    None,
-                    "run-12345678",
-                ),
+                &make_row("Subagent", Some("code_reviewer"), None, "run-12345678",),
                 Some("Review authentication patch"),
                 "Agent",
             ),

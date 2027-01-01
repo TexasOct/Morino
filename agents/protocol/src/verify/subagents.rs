@@ -396,12 +396,12 @@ impl SubagentTraceOracle {
         let Some(epoch) = self.active_epoch.as_deref() else {
             return Ok(());
         };
-        if let Some(((_, request_id), _)) = self
-            .receipt_states
-            .iter()
-            .find(|((entry_epoch, _), state)| {
-                entry_epoch == epoch && **state == ControlDeliveryState::Queued
-            })
+        if let Some(((_, request_id), _)) =
+            self.receipt_states
+                .iter()
+                .find(|((entry_epoch, _), state)| {
+                    entry_epoch == epoch && **state == ControlDeliveryState::Queued
+                })
         {
             return Err(self.violation(
                 "steer_liveness_on_exit",
@@ -441,8 +441,7 @@ impl SubagentTraceOracle {
         nodes: &[ObservationNode],
     ) -> Result<(), InvariantViolation> {
         for node in nodes {
-            if node.freshness != Some(ObservationFreshness::Disconnected)
-                || node.controls.is_some()
+            if node.freshness != Some(ObservationFreshness::Disconnected) || node.controls.is_some()
             {
                 return Err(self.violation(
                     "disconnect_node_freshness",

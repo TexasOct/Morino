@@ -407,7 +407,9 @@ impl DaemonState {
             .map(|u| u.host_app_info())
             .unwrap_or_default();
         WireBootstrap {
-            schema: self.origin_wire_schema(origin).unwrap_or(WIRE_SCHEMA_VERSION),
+            schema: self
+                .origin_wire_schema(origin)
+                .unwrap_or(WIRE_SCHEMA_VERSION),
             service: WireServiceId::from(&self.service),
             capabilities: self.capabilities.clone(),
             can_manage_host,

@@ -177,7 +177,11 @@ pub(super) async fn edit_local_color(color: String) -> String {
     .unwrap_or_else(|_| err_json("Saving local color interrupted"))
 }
 
-pub(super) async fn edit_host_appearance(profile_id: String, label: String, color: String) -> String {
+pub(super) async fn edit_host_appearance(
+    profile_id: String,
+    label: String,
+    color: String,
+) -> String {
     let Ok(id) = ProfileId::parse(profile_id) else {
         return err_json("Invalid profile id");
     };

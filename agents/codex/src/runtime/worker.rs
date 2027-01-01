@@ -245,27 +245,27 @@ fn prepare_shutdown(
             morino_domain::session::subagents::observation::ObservationFreshness::Disconnected,
         ) {
             worker.subagent_revision = next_rev;
-            let _ = worker.emitter.event(AgentEvent::Session(
-                SessionEvent::Subagents(
+            let _ = worker
+                .emitter
+                .event(AgentEvent::Session(SessionEvent::Subagents(
                     morino_domain::session::subagents::SubagentEvent::Observation(
                         morino_domain::session::subagents::observation::ObservationEvent::Snapshot(
                             Some(snapshot),
                         ),
                     ),
-                ),
-            ));
+                )));
         }
     }
     if worker.subagent_liveness_active == Some(true) {
         worker.subagent_liveness_active = Some(false);
-        let _ = worker.emitter.event(AgentEvent::Session(
-            SessionEvent::SessionLiveness(
+        let _ = worker
+            .emitter
+            .event(AgentEvent::Session(SessionEvent::SessionLiveness(
                 morino_domain::session::subagents::SessionLiveness {
                     active: false,
                     subagents_registered: true,
                 },
-            ),
-        ));
+            )));
     }
     worker.pending.clear();
     worker.pending_subagent_refresh.clear();
@@ -1070,12 +1070,17 @@ impl Worker {
                 .catalog_pending
                 .values()
                 .map(|(deadline, _)| *deadline)
-                .chain(self.pending_subagent_refresh.values().map(|(deadline, _)| *deadline))
-                .chain(self.pending_subagent_inspect.values().map(|(deadline, _, _)| *deadline))
                 .chain(
-                    self.subagents
-                        .next_due_deadline(Duration::from_millis(100)),
+                    self.pending_subagent_refresh
+                        .values()
+                        .map(|(deadline, _)| *deadline),
                 )
+                .chain(
+                    self.pending_subagent_inspect
+                        .values()
+                        .map(|(deadline, _, _)| *deadline),
+                )
+                .chain(self.subagents.next_due_deadline(Duration::from_millis(100)))
                 .chain(self.skills_refresh.as_ref().map(|(_, deadline)| *deadline))
                 .chain(self.startup.is_some().then_some(self.startup_deadline))
                 .chain(self.closing_at)
@@ -1201,7 +1206,9 @@ impl Worker {
         if size > MAX_HISTORY {
             return Ok(());
         }
-        while self.deferred_frames.len() >= 256 || self.deferred_bytes.saturating_add(size) > MAX_HISTORY {
+        while self.deferred_frames.len() >= 256
+            || self.deferred_bytes.saturating_add(size) > MAX_HISTORY
+        {
             let Some((_, old_size)) = self.deferred_frames.pop_front() else {
                 break;
             };
@@ -2251,27 +2258,27 @@ impl Worker {
                 != morino_domain::session::subagents::observation::ObservationFreshness::Disconnected
                 && snapshot.active_executions > 0;
             self.subagent_revision = next_rev;
-            let _ = self.emitter.event(AgentEvent::Session(
-                SessionEvent::Subagents(
+            let _ = self
+                .emitter
+                .event(AgentEvent::Session(SessionEvent::Subagents(
                     morino_domain::session::subagents::SubagentEvent::Observation(
                         morino_domain::session::subagents::observation::ObservationEvent::Snapshot(
                             Some(snapshot),
                         ),
                     ),
-                ),
-            ));
+                )));
             if self.subagent_liveness_active != Some(active)
                 && (active || self.subagent_liveness_active.is_some())
             {
                 self.subagent_liveness_active = Some(active);
-                let _ = self.emitter.event(AgentEvent::Session(
-                    SessionEvent::SessionLiveness(
+                let _ = self
+                    .emitter
+                    .event(AgentEvent::Session(SessionEvent::SessionLiveness(
                         morino_domain::session::subagents::SessionLiveness {
                             active,
                             subagents_registered: true,
                         },
-                    ),
-                ));
+                    )));
             }
         }
     }
@@ -2343,15 +2350,15 @@ impl Worker {
             self.subagent_revision,
         );
         for inspection in inspections {
-            let _ = self.emitter.event(AgentEvent::Session(
-                SessionEvent::Subagents(
-                    morino_domain::session::subagents::SubagentEvent::Observation(
-                        morino_domain::session::subagents::observation::ObservationEvent::Inspection(
-                            Some(Box::new(inspection)),
-                        ),
+            let _ = self
+                .emitter
+                .event(AgentEvent::Session(SessionEvent::Subagents(
+                morino_domain::session::subagents::SubagentEvent::Observation(
+                    morino_domain::session::subagents::observation::ObservationEvent::Inspection(
+                        Some(Box::new(inspection)),
                     ),
                 ),
-            ));
+            )));
         }
     }
     fn subagent_command(&mut self, cmd: super::SubagentCommand) -> Result<(), String> {

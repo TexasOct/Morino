@@ -17,12 +17,12 @@ use nsh_core::{
 };
 
 use super::{
-    DARK_ANSI_COLORS, LIGHT_ANSI_COLORS,
     super::{
         emulator::{RenderedCell, RenderedCursor, RenderedRow, RenderedStyle, UnderlineStyle},
         glyphs::{self, CellRect, DrawOp, GlyphMetrics, PathCmd, SeamBleed},
         presentation::Theme,
     },
+    DARK_ANSI_COLORS, LIGHT_ANSI_COLORS,
 };
 
 #[inline]
@@ -209,7 +209,10 @@ pub(super) fn seam_bleed(
 
 #[inline]
 fn is_cell_geometric(cell: &RenderedCell) -> bool {
-    cell.width == 1 && cell.zerowidth.is_none() && !cell.style.hidden && glyphs::is_geometric(cell.c)
+    cell.width == 1
+        && cell.zerowidth.is_none()
+        && !cell.style.hidden
+        && glyphs::is_geometric(cell.c)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,9 +253,11 @@ fn apply_path_cmds(mut painter: Painter, cmds: &[PathCmd]) -> Painter {
         painter = match *cmd {
             PathCmd::MoveTo(x, y) => painter.move_to(x, y),
             PathCmd::LineTo(x, y) => painter.line_to(x, y),
-            PathCmd::CubicTo(x1, y1, x2, y2, x, y) => {
-                painter.bezier_curve_to(point(px(x1), px(y1)), point(px(x2), px(y2)), point(px(x), px(y)))
-            }
+            PathCmd::CubicTo(x1, y1, x2, y2, x, y) => painter.bezier_curve_to(
+                point(px(x1), px(y1)),
+                point(px(x2), px(y2)),
+                point(px(x), px(y)),
+            ),
             PathCmd::Close => painter.close_path(),
         };
     }
@@ -318,8 +323,22 @@ fn paint_decorations(
                 let mid = (x0 + x1) * 0.5;
                 let cmds = vec![
                     PathCmd::MoveTo(x0, cy),
-                    PathCmd::CubicTo(x0 + (mid - x0) * 0.5, cy - amp, mid - (mid - x0) * 0.5, cy - amp, mid, cy),
-                    PathCmd::CubicTo(mid + (x1 - mid) * 0.5, cy + amp, x1 - (x1 - mid) * 0.5, cy + amp, x1, cy),
+                    PathCmd::CubicTo(
+                        x0 + (mid - x0) * 0.5,
+                        cy - amp,
+                        mid - (mid - x0) * 0.5,
+                        cy - amp,
+                        mid,
+                        cy,
+                    ),
+                    PathCmd::CubicTo(
+                        mid + (x1 - mid) * 0.5,
+                        cy + amp,
+                        x1 - (x1 - mid) * 0.5,
+                        cy + amp,
+                        x1,
+                        cy,
+                    ),
                 ];
                 painter = apply_path_cmds(painter, &cmds)
                     .stroke_color(ink)
@@ -386,9 +405,12 @@ fn build_row_painter(
         let x0 = snap_x(c.cursor.col, cell_width, dpr);
         let x1 = snap_x(c.cursor.col.saturating_add(span), cell_width, dpr);
         if x1 > x0 {
-            painter = painter
-                .fill_color(to_hsla(palette.cursor))
-                .fill_rect(x0, 0.0, x1 - x0, line_height);
+            painter = painter.fill_color(to_hsla(palette.cursor)).fill_rect(
+                x0,
+                0.0,
+                x1 - x0,
+                line_height,
+            );
         }
     }
 
@@ -443,7 +465,13 @@ fn build_row_painter(
             ),
             y1: line_height,
         };
-        painter = paint_decorations(painter, cell.style, rect, to_hsla_alpha(ink_rgb, alpha), dpr);
+        painter = paint_decorations(
+            painter,
+            cell.style,
+            rect,
+            to_hsla_alpha(ink_rgb, alpha),
+            dpr,
+        );
     }
 
     // 1e. Non-block and unfocused cursors.
@@ -473,9 +501,12 @@ fn build_row_painter(
             match c.cursor.shape {
                 CursorShape::Beam => {
                     let beam_w = snap_y(2.0, dpr).max(1.0 / dpr);
-                    painter = painter
-                        .fill_color(to_hsla(palette.cursor))
-                        .fill_rect(x0, 0.0, beam_w, line_height);
+                    painter = painter.fill_color(to_hsla(palette.cursor)).fill_rect(
+                        x0,
+                        0.0,
+                        beam_w,
+                        line_height,
+                    );
                 }
                 CursorShape::Underline => {
                     let bar_h = snap_y(2.0, dpr).max(1.0 / dpr);
@@ -543,7 +574,10 @@ fn build_segments(
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Kind {
         Narrow,
-        Fitted { advance_hundredths: i32, cells: usize },
+        Fitted {
+            advance_hundredths: i32,
+            cells: usize,
+        },
     }
     let mut out: Vec<(Kind, bool, u16, Segment)> = Vec::new();
     let mut grapheme = String::new();
@@ -696,7 +730,15 @@ pub(super) fn render_row(
 ) -> Vec<AnyElement> {
     let mut children = Vec::new();
     if row_needs_canvas(row, cursor) {
-        let painter = build_row_painter(row, cell_width, line_height, font_size, dpr, palette, cursor);
+        let painter = build_row_painter(
+            row,
+            cell_width,
+            line_height,
+            font_size,
+            dpr,
+            palette,
+            cursor,
+        );
         children.push(
             canvas(painter)
                 .absolute()

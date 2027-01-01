@@ -652,7 +652,8 @@ fn card_pane_tracks_surface_mode_and_canvas_opacity() {
     #[component]
     fn CardHarness() -> impl IntoElement {
         let mode = signal(SurfaceMode::Vibrancy);
-        let intensity = computed(|| morino_domain::settings::material::MaterialIntensity::default());
+        let intensity =
+            computed(|| morino_domain::settings::material::MaterialIntensity::default());
         style::install_surface_mode(computed(move || mode.get()), intensity);
         view()
             .flex_1()
@@ -698,9 +699,8 @@ fn card_pane_tracks_surface_mode_and_canvas_opacity() {
         }
     };
 
-    let alpha_byte = |alpha: f32| {
-        Color::from(nsh_core::color::rgb(0).to_hsla().alpha(alpha)).0 & 0xff
-    };
+    let alpha_byte =
+        |alpha: f32| Color::from(nsh_core::color::rgb(0).to_hsla().alpha(alpha)).0 & 0xff;
 
     for (dark, expected_vib) in [
         (false, alpha_byte(material::CANVAS_OPACITY_LIGHT)),

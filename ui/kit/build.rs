@@ -175,8 +175,12 @@ fn resolve_font_cache_dir(out_dir: &Path) -> (PathBuf, bool) {
         return (candidate, explicit);
     }
     let fallback = out_dir.join("morino-fonts");
-    fs::create_dir_all(&fallback)
-        .unwrap_or_else(|e| panic!("failed to create font cache dir {}: {e}", fallback.display()));
+    fs::create_dir_all(&fallback).unwrap_or_else(|e| {
+        panic!(
+            "failed to create font cache dir {}: {e}",
+            fallback.display()
+        )
+    });
     (fallback, false)
 }
 
@@ -240,14 +244,17 @@ fn atomic_write_verified(dir: &Path, path: &Path, stamp: &Path, spec: &FontSpec,
     fs::create_dir_all(dir)
         .unwrap_or_else(|e| panic!("create font cache dir {}: {e}", dir.display()));
     let tmp = dir.join(format!(".{}.tmp.{}", spec.file, std::process::id()));
-    fs::write(&tmp, bytes)
-        .unwrap_or_else(|e| panic!("write temp font {}: {e}", tmp.display()));
+    fs::write(&tmp, bytes).unwrap_or_else(|e| panic!("write temp font {}: {e}", tmp.display()));
     if let Err(err) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         if is_valid_cached_file(path, stamp, spec) {
             return;
         }
-        panic!("rename temp font {} -> {}: {err}", tmp.display(), path.display());
+        panic!(
+            "rename temp font {} -> {}: {err}",
+            tmp.display(),
+            path.display()
+        );
     }
     let _ = fs::write(stamp, spec.size.to_string());
 }
@@ -392,7 +399,10 @@ fn decompress_zip_entry(entry: ZipEntryInfo, comp_data: &[u8]) -> Result<Vec<u8>
     Ok(out)
 }
 
-fn extract_from_full_zip(zip: &[u8], specs: &[&FontSpec]) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn extract_from_full_zip(
+    zip: &[u8],
+    specs: &[&FontSpec],
+) -> Result<Vec<(String, Vec<u8>)>, String> {
     let tail_start = zip.len().saturating_sub(ZIP_EOCD_TAIL_BYTES as usize);
     let (cd_off, cd_size) = parse_eocd(&zip[tail_start..])?;
     let cd_start = cd_off as usize;
@@ -480,9 +490,10 @@ fn fetch_zip_entries(
         let entry = *entries
             .get(entry_name)
             .ok_or_else(|| format!("ZIP archive {url} missing entry {entry_name}"))?;
-        let rough_end = (entry.local_off + 30 + entry.name_len + ZIP_LOCAL_EXTRA_SLACK + entry.comp_size)
-            .min(total_len)
-            - 1;
+        let rough_end =
+            (entry.local_off + 30 + entry.name_len + ZIP_LOCAL_EXTRA_SLACK + entry.comp_size)
+                .min(total_len)
+                - 1;
         let (status, mut buf) = fetch_range(
             agent,
             &final_url,
@@ -604,7 +615,8 @@ fn generate_bundled_fonts(out_dir: &Path) {
             for (url, specs) in zip_groups {
                 let extracted = fetch_zip_entries(&agent, url, &specs)
                     .unwrap_or_else(|e| panic!("failed to fetch fonts from {url}: {e}"));
-                let by_file: BTreeMap<_, _> = specs.into_iter().map(|s| (s.file.as_str(), s)).collect();
+                let by_file: BTreeMap<_, _> =
+                    specs.into_iter().map(|s| (s.file.as_str(), s)).collect();
                 for (file, bytes) in extracted {
                     let spec = by_file[file.as_str()];
                     let entry_dir = cache_dir.join(&spec.sha256);
@@ -617,9 +629,8 @@ fn generate_bundled_fonts(out_dir: &Path) {
         }
     }
 
-    let mut code = String::from(
-        "pub const BUNDLED_FONT_ASSETS: &[::nsh_core::element::AssetFile] = &[\n",
-    );
+    let mut code =
+        String::from("pub const BUNDLED_FONT_ASSETS: &[::nsh_core::element::AssetFile] = &[\n");
     for spec in &manifest.fonts {
         let path = &resolved[&spec.file];
         println!("cargo:rerun-if-changed={}", path.display());
@@ -629,7 +640,11 @@ fn generate_bundled_fonts(out_dir: &Path) {
             .unwrap_or_else(|| panic!("non-UTF-8 font cache path: {}", path.display()));
         writeln!(code, "    ::nsh_core::element::AssetFile {{").unwrap();
         writeln!(code, "        uri: {uri:?},").unwrap();
-        writeln!(code, "        source: ::nsh_core::__asset_source!({source:?}),").unwrap();
+        writeln!(
+            code,
+            "        source: ::nsh_core::__asset_source!({source:?}),"
+        )
+        .unwrap();
         writeln!(code, "        kind: ::nsh_core::element::AssetKind::Font,").unwrap();
         writeln!(code, "    }},").unwrap();
     }

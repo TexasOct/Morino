@@ -11,9 +11,9 @@ use super::tiling::LeafId;
 use crate::{
     frame::stage::ResourceStagePlacement,
     plugin::{
-        DemandLedger, DragPolicy, EventBus, GuardArbitrator, HostCommand, InstanceKey, NativeHost,
-        PanelInstance, RequestBus, ResourceKey, ServiceContainer, SurfaceSlot, WorkerRegistry,
-        DaemonBridge,
+        DaemonBridge, DemandLedger, DragPolicy, EventBus, GuardArbitrator, HostCommand,
+        InstanceKey, NativeHost, PanelInstance, RequestBus, ResourceKey, ServiceContainer,
+        SurfaceSlot, WorkerRegistry,
     },
 };
 

@@ -72,7 +72,9 @@ pub(crate) fn new_inspection_request(
 ) -> Result<ObservationInspectRequest, String> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     if limit == 0 || limit > MAX_MESSAGES {
-        return Err(format!("inspection limit must be between 1 and {MAX_MESSAGES}"));
+        return Err(format!(
+            "inspection limit must be between 1 and {MAX_MESSAGES}"
+        ));
     }
     if !valid_token(&target.identity.owner_session_uuid)
         || !valid_token(&target.identity.provider_id)
@@ -117,7 +119,10 @@ fn map_state(state: &v2::StateUpdate) -> SubagentState {
 fn is_terminal(state: SubagentState) -> bool {
     matches!(
         state,
-        SubagentState::Complete | SubagentState::Failed | SubagentState::Stopped | SubagentState::Rejected
+        SubagentState::Complete
+            | SubagentState::Failed
+            | SubagentState::Stopped
+            | SubagentState::Rejected
     )
 }
 
@@ -464,7 +469,10 @@ impl V2SubagentTracker {
                 .index_by_id
                 .get(parent_session_id)
                 .map_or(1, |&idx| self.runs[idx].depth);
-            (Some(parent_session_id.to_owned()), parent_depth.saturating_add(1))
+            (
+                Some(parent_session_id.to_owned()),
+                parent_depth.saturating_add(1),
+            )
         };
         let Some(idx) = self.ensure_run(child_id, parent_id, depth) else {
             return true;
@@ -934,7 +942,11 @@ impl V2SubagentTracker {
             .messages
             .iter()
             .rev()
-            .find(|msg| msg.role == "assistant" && msg.kind == InspectionMessageKind::Text && !msg.is_thinking)
+            .find(|msg| {
+                msg.role == "assistant"
+                    && msg.kind == InspectionMessageKind::Text
+                    && !msg.is_thinking
+            })
             .map(|msg| msg.text.clone());
         let has_messages = !messages.is_empty();
         let has_output = final_output.is_some();
@@ -1006,12 +1018,15 @@ fn build_node(
     owner: &str,
     freshness: ObservationFreshness,
 ) -> ObservationNode {
-    let parent = run.parent_session_id.as_deref().map(|pid| ObservationIdentity {
-        owner_session_uuid: owner.to_owned(),
-        provider_id: provider.to_owned(),
-        run_id: pid.to_owned(),
-        node_id: pid.to_owned(),
-    });
+    let parent = run
+        .parent_session_id
+        .as_deref()
+        .map(|pid| ObservationIdentity {
+            owner_session_uuid: owner.to_owned(),
+            provider_id: provider.to_owned(),
+            run_id: pid.to_owned(),
+            node_id: pid.to_owned(),
+        });
     let controls = (freshness != ObservationFreshness::Disconnected)
         .then_some(ObservationControls { steer: false });
     let children = children_by_parent
@@ -1101,7 +1116,12 @@ mod tests {
         let nested_update = v2::SubagentUpdate::new("child-2")
             .title("Helper")
             .state(v2::StateUpdate::Running(v2::RunningStateUpdate::new()));
-        assert!(tracker.on_child_notification("child-1", &v2::SessionUpdate::SubagentUpdate(nested_update)));
+        assert!(
+            tracker.on_child_notification(
+                "child-1",
+                &v2::SessionUpdate::SubagentUpdate(nested_update)
+            )
+        );
         assert!(tracker.on_child_notification(
             "child-1",
             &v2::SessionUpdate::AgentMessageChunk(v2::ContentChunk::new(
@@ -1131,7 +1151,10 @@ mod tests {
         let req = new_inspection_request(target, 10).unwrap();
         let inspection = tracker.inspect(&req, "agy", owner, &epoch, 1);
         assert_eq!(inspection.reply.messages.len(), 1);
-        assert_eq!(inspection.reply.final_output.as_deref(), Some("found root cause"));
+        assert_eq!(
+            inspection.reply.final_output.as_deref(),
+            Some("found root cause")
+        );
         oracle
             .record_observation(&ObservationEvent::Inspection(Some(Box::new(inspection))))
             .unwrap();
@@ -1173,7 +1196,10 @@ mod tests {
                     .state(state);
                 let is_nested = id_num >= 4 && tracker.is_tracked("child-0");
                 let changed = if is_nested {
-                    tracker.on_child_notification("child-0", &v2::SessionUpdate::SubagentUpdate(update))
+                    tracker.on_child_notification(
+                        "child-0",
+                        &v2::SessionUpdate::SubagentUpdate(update),
+                    )
                 } else {
                     tracker.on_subagent_update(owner, true, &update)
                 };
@@ -1190,7 +1216,13 @@ mod tests {
             if tracker.observed() {
                 rev += 1;
                 let snap = tracker
-                    .snapshot("agy", owner, &epoch, rev, ObservationFreshness::Disconnected)
+                    .snapshot(
+                        "agy",
+                        owner,
+                        &epoch,
+                        rev,
+                        ObservationFreshness::Disconnected,
+                    )
                     .unwrap();
                 oracle
                     .record_observation(&ObservationEvent::Snapshot(Some(snap)))
@@ -1211,16 +1243,17 @@ mod tests {
         assert!(tracker.on_subagent_update(owner, true, &update));
         assert!(tracker.on_child_notification(
             "sess-12345678",
-            &v2::SessionUpdate::ToolCallUpdate(
-                v2::ToolCallUpdate::new("tool-1").name("read_file")
-            )
+            &v2::SessionUpdate::ToolCallUpdate(v2::ToolCallUpdate::new("tool-1").name("read_file"))
         ));
         let live = tracker
             .snapshot("agy", owner, &ep, 1, ObservationFreshness::Live)
             .unwrap();
         assert_eq!(live.roots[0].label, "Check ACP v2 alignment");
         assert_eq!(
-            live.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            live.roots[0]
+                .activity
+                .as_ref()
+                .and_then(|a| a.current_tool.as_deref()),
             Some("read_file")
         );
 
@@ -1233,7 +1266,10 @@ mod tests {
             .unwrap();
         assert_eq!(done.roots[0].state, SubagentState::Rejected);
         assert_eq!(
-            done.roots[0].activity.as_ref().and_then(|a| a.current_tool.as_deref()),
+            done.roots[0]
+                .activity
+                .as_ref()
+                .and_then(|a| a.current_tool.as_deref()),
             None
         );
     }
@@ -1243,13 +1279,15 @@ mod tests {
         let mut tracker = V2SubagentTracker::default();
         let owner = "owner";
         let ep = subagent_epoch(owner, 1);
-        assert!(tracker.on_subagent_update(
-            owner,
-            true,
-            &v2::SubagentUpdate::new("child-push")
-                .title("Push Worker")
-                .state(v2::StateUpdate::Running(v2::RunningStateUpdate::new()))
-        ));
+        assert!(
+            tracker.on_subagent_update(
+                owner,
+                true,
+                &v2::SubagentUpdate::new("child-push")
+                    .title("Push Worker")
+                    .state(v2::StateUpdate::Running(v2::RunningStateUpdate::new()))
+            )
+        );
         let request = ObservationInspectRequest {
             request_id: "acp-sub-1".into(),
             target: ObservationTarget {
@@ -1272,12 +1310,16 @@ mod tests {
                 "th-1",
             ))
         ));
-        assert!(tracker.on_child_notification(
-            "child-push",
-            &v2::SessionUpdate::ToolCallUpdate(
-                v2::ToolCallUpdate::new("t-1").name("read").title("Read file")
+        assert!(
+            tracker.on_child_notification(
+                "child-push",
+                &v2::SessionUpdate::ToolCallUpdate(
+                    v2::ToolCallUpdate::new("t-1")
+                        .name("read")
+                        .title("Read file")
+                )
             )
-        ));
+        );
         assert!(tracker.on_child_notification(
             "child-push",
             &v2::SessionUpdate::ToolCallContentChunk(v2::ToolCallContentChunk::new(
@@ -1297,7 +1339,14 @@ mod tests {
         // Before 100ms elapses, non-terminal delta is held for coalescing.
         assert!(
             tracker
-                .take_due_inspections(t0 + Duration::from_millis(40), Duration::from_millis(100), "agy", owner, &ep, 1)
+                .take_due_inspections(
+                    t0 + Duration::from_millis(40),
+                    Duration::from_millis(100),
+                    "agy",
+                    owner,
+                    &ep,
+                    1
+                )
                 .is_empty()
         );
         // After 100ms elapses, delta pushes with the same request_id.
@@ -1313,18 +1362,25 @@ mod tests {
         assert_eq!(pushed[0].reply.request_id, "acp-sub-1");
         assert_eq!(pushed[0].reply.final_output.as_deref(), Some("hello "));
         let stream1 = pushed[0].reply.stream.as_ref().expect("stream populated");
-        assert!(stream1
-            .messages
-            .iter()
-            .any(|m| m.content.as_ref().is_some_and(|c| c[0]["type"] == "thinking")));
-        assert!(stream1
-            .messages
-            .iter()
-            .any(|m| m.kind == InspectionMessageKind::ToolCall && m.tool_call_id.as_deref() == Some("t-1")));
-        assert!(stream1
-            .messages
-            .iter()
-            .any(|m| m.kind == InspectionMessageKind::ToolResult && m.tool_call_id.as_deref() == Some("t-1")));
+        assert!(stream1.messages.iter().any(|m| {
+            m.content
+                .as_ref()
+                .is_some_and(|c| c[0]["type"] == "thinking")
+        }));
+        assert!(
+            stream1
+                .messages
+                .iter()
+                .any(|m| m.kind == InspectionMessageKind::ToolCall
+                    && m.tool_call_id.as_deref() == Some("t-1"))
+        );
+        assert!(
+            stream1
+                .messages
+                .iter()
+                .any(|m| m.kind == InspectionMessageKind::ToolResult
+                    && m.tool_call_id.as_deref() == Some("t-1"))
+        );
 
         // Terminal update flushes immediately even inside the throttle window and auto-drops.
         assert!(tracker.on_subagent_update(
@@ -1344,12 +1400,18 @@ mod tests {
         );
         assert_eq!(final_push.len(), 1);
         assert_eq!(final_push[0].reply.status, Some(SubagentState::Complete));
-        let stream2 = final_push[0].reply.stream.as_ref().expect("final stream populated");
+        let stream2 = final_push[0]
+            .reply
+            .stream
+            .as_ref()
+            .expect("final stream populated");
         assert!(stream2.sequence > stream1.sequence);
-        assert!(stream2
-            .messages
-            .iter()
-            .all(|m| m.phase == ObservationStreamPhase::Complete));
+        assert!(
+            stream2
+                .messages
+                .iter()
+                .all(|m| m.phase == ObservationStreamPhase::Complete)
+        );
         assert!(tracker.subscriptions.is_empty());
 
         // Explicit unsubscribe drops active subscriptions before any later push.
@@ -1364,7 +1426,14 @@ mod tests {
         ));
         assert!(
             tracker
-                .take_due_inspections(t0 + Duration::from_millis(400), Duration::from_millis(100), "agy", owner, &ep, 4)
+                .take_due_inspections(
+                    t0 + Duration::from_millis(400),
+                    Duration::from_millis(100),
+                    "agy",
+                    owner,
+                    &ep,
+                    4
+                )
                 .is_empty()
         );
     }

@@ -838,9 +838,10 @@ fn clone_repository_in(
             )
         })?;
 
-    let stderr_handle = child.stderr.take().map(|pipe| {
-        std::thread::spawn(move || drain_pipe_tail(pipe, MAX_CLONE_STDERR_BYTES))
-    });
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|pipe| std::thread::spawn(move || drain_pipe_tail(pipe, MAX_CLONE_STDERR_BYTES)));
 
     let deadline = Instant::now() + CLONE_TIMEOUT;
     let status = loop {

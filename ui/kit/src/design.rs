@@ -2237,8 +2237,10 @@ mod tests {
         let text = color(ColorRole::Text);
         for preset in ThemePreset::ALL {
             for level in ThemeIntensity::MIN..=ThemeIntensity::MAX {
-                let surfaces =
-                    super::surface_palette_with_intensity(Some(preset), ThemeIntensity::clamped(level));
+                let surfaces = super::surface_palette_with_intensity(
+                    Some(preset),
+                    ThemeIntensity::clamped(level),
+                );
                 assert!(
                     contrast(text.light, surfaces.user_message.light) >= 8.0,
                     "{preset:?} level {level} light user bubble contrast too low"

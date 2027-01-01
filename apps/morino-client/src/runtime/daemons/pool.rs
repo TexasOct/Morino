@@ -25,9 +25,7 @@ use morino_ui_core::{
     },
 };
 use morino_ui_workspace::snapshot::{self, Snapshot};
-use morino_wire::{
-    host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot,
-};
+use morino_wire::{host_agents::WireHostAgentsSnapshot, surface::WireSurfaceSnapshot};
 
 use super::{
     commands::{Command, DialReply, ProfileChange},

@@ -98,11 +98,9 @@ pub(super) fn intensity_popover_content(
     let hit_edge = signal(false);
     let dragging = signal(false);
     let skip_next_sync = stored(false);
-    let last_continuous_u = signal(
-        f32::from(
-            feedback.get_untracked().preferences.theme_intensity.level() - ThemeIntensity::MIN,
-        ),
-    );
+    let last_continuous_u = signal(f32::from(
+        feedback.get_untracked().preferences.theme_intensity.level() - ThemeIntensity::MIN,
+    ));
 
     let usable_span = move || (track_width.get() - 2.0 * SIDE_INSET).max(0.0);
     let usable_span_untracked = move || (track_width.get_untracked() - 2.0 * SIDE_INSET).max(0.0);
@@ -471,10 +469,7 @@ pub(super) fn intensity_popover_content(
                 wheel_acc.set(acc);
                 if !reduce_motion() {
                     let span = usable_span_untracked();
-                    let base_x = stop_x(
-                        feedback.get_untracked().preferences.theme_intensity,
-                        span,
-                    );
+                    let base_x = stop_x(feedback.get_untracked().preferences.theme_intensity, span);
                     let nudge = (acc / WHEEL_THRESHOLD_PT) * 4.0;
                     thumb_x.set((base_x + nudge).clamp(-4.0, span + 4.0));
                 }
@@ -486,7 +481,9 @@ pub(super) fn intensity_popover_content(
             }
             let current = feedback.get_untracked().preferences.theme_intensity.level();
             let target = match e.key.as_ref() {
-                "ArrowLeft" | "ArrowDown" => Some(current.saturating_sub(1).max(ThemeIntensity::MIN)),
+                "ArrowLeft" | "ArrowDown" => {
+                    Some(current.saturating_sub(1).max(ThemeIntensity::MIN))
+                }
                 "ArrowRight" | "ArrowUp" => Some((current + 1).min(ThemeIntensity::MAX)),
                 "Home" => Some(ThemeIntensity::MIN),
                 "End" => Some(ThemeIntensity::MAX),
@@ -605,7 +602,10 @@ pub(super) fn intensity_popover_content(
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .accessibility_label(move || {
-                    Some(copy.text(SettingsMessage::SettingsThemeIntensityReset).into())
+                    Some(
+                        copy.text(SettingsMessage::SettingsThemeIntensityReset)
+                            .into(),
+                    )
                 })
                 .on_press(move || {
                     if !blocked.get_untracked() {
@@ -675,7 +675,10 @@ mod tests {
         for step in 0..=800 {
             let u = step as f32 / 100.0;
             let y = detent_damped_position(u);
-            assert!(y >= prev - 1e-5, "curve must stay monotonic at u={u}: {prev} -> {y}");
+            assert!(
+                y >= prev - 1e-5,
+                "curve must stay monotonic at u={u}: {prev} -> {y}"
+            );
             prev = y;
         }
         for stop in 0..=8 {
@@ -687,7 +690,11 @@ mod tests {
         }
         // Slope near a stop is strongly damped (< 0.25) relative to un-damped motion (1.0).
         let near_stop = detent_damped_position(3.05) - detent_damped_position(3.0);
-        assert!(near_stop / 0.05 < 0.25, "expected thick detent well near stop, got slope {}", near_stop / 0.05);
+        assert!(
+            near_stop / 0.05 < 0.25,
+            "expected thick detent well near stop, got slope {}",
+            near_stop / 0.05
+        );
     }
 
     #[test]
@@ -753,7 +760,10 @@ mod tests {
             }
         }
         let panel = PANEL.with(|slot| slot.borrow().clone().expect("panel created"));
-        assert_eq!(panel.preference_snapshot().theme_preset, ThemePreset::Original);
+        assert_eq!(
+            panel.preference_snapshot().theme_preset,
+            ThemePreset::Original
+        );
         assert_eq!(panel.preference_snapshot().theme_intensity.level(), 5);
 
         assert!(core.component_event(
@@ -789,7 +799,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(panel.preference_snapshot().theme_preset, ThemePreset::Violet);
+        assert_eq!(
+            panel.preference_snapshot().theme_preset,
+            ThemePreset::Violet
+        );
         let track = track_id.expect("intensity track mounted in popover");
         let default_btn = default_id.expect("default reset pill mounted in popover");
         let popover = popover_id.expect("popover body mounted");
@@ -831,7 +844,10 @@ mod tests {
                     } else {
                         Vec::new()
                     },
-                    page: nsh_core::geometry::point(bounds.page.x + px(x), bounds.page.y + px(mid_y)),
+                    page: nsh_core::geometry::point(
+                        bounds.page.x + px(x),
+                        bounds.page.y + px(mid_y),
+                    ),
                     location: nsh_core::geometry::point(px(x), px(mid_y)),
                     changed: true,
                     pointer_type: nsh_core::PointerType::Mouse,

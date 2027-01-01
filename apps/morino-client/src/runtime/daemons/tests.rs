@@ -844,7 +844,9 @@ fn reconnect_with_active_secondary_advances_model_request_and_keeps_publishing()
         backend: BackendId::parse("secondary-backend").unwrap(),
         workspace: WorkspaceId::new(),
     };
-    let select_req = connection.select_with_hints(sec_key.clone(), Vec::new()).unwrap();
+    let select_req = connection
+        .select_with_hints(sec_key.clone(), Vec::new())
+        .unwrap();
     wait_snapshot(&connection, |model| {
         model.request == select_req && model.selected.as_ref() == Some(&sec_key)
     });

@@ -2283,8 +2283,7 @@ impl SubagentObserver for SessionHost {
                 revision,
             );
             let run_id = &request.target.identity.run_id;
-            let should_subscribe =
-                tracker.is_tracked(run_id) && !tracker.is_terminal_run(run_id);
+            let should_subscribe = tracker.is_tracked(run_id) && !tracker.is_terminal_run(run_id);
             (inspection, should_subscribe)
         };
         if should_subscribe {

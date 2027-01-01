@@ -631,7 +631,9 @@ fn formal_protocol_oracle_verifies_codex_rich_session() {
         .with(Capability::ExtensionUi)
         .with(Capability::QueueSteering);
     let mut oracle = ProtocolTraceOracle::new(caps);
-    oracle.record_start(&session, &started).expect("valid start");
+    oracle
+        .record_start(&session, &started)
+        .expect("valid start");
     host.send(&session, prompt()).expect("prompt admitted");
     let mid_events = wait(&mut host, &wake, |events| {
         events
@@ -779,7 +781,8 @@ fn subagents_observation_refresh_inspect_and_disconnect_verified_by_formal_oracl
         epoch: snap.epoch.clone(),
     };
     let req = morino_codex::new_subagent_inspection(target.clone(), 10).unwrap();
-    let inspect_action = SubagentAction::Inspect(SubagentInspectionRequest::Observation(req.clone()));
+    let inspect_action =
+        SubagentAction::Inspect(SubagentInspectionRequest::Observation(req.clone()));
     let inspect_res = host
         .subagents()
         .unwrap()

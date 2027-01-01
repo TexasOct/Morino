@@ -348,7 +348,9 @@ impl Grid {
     }
 
     fn screen_size(&self, emu: &AlacrittyEmulator) -> TerminalSize {
-        emu.screen_size().or(self.emu_size.get()).unwrap_or_default()
+        emu.screen_size()
+            .or(self.emu_size.get())
+            .unwrap_or_default()
     }
 
     fn feed_emu(&self, bytes: &[u8]) {
@@ -1299,10 +1301,8 @@ impl Grid {
                     if row_idx != index {
                         return None;
                     }
-                    let is_focused = focused.get()
-                        && focus_owner
-                            .as_ref()
-                            .is_none_or(PanelFocus::has_keyboard);
+                    let is_focused =
+                        focused.get() && focus_owner.as_ref().is_none_or(PanelFocus::has_keyboard);
                     let visible = !is_focused || blink.get();
                     Some(row::CursorPaint {
                         cursor,
@@ -1355,9 +1355,7 @@ impl Grid {
                             .top_0()
                             .bottom_0()
                             .left(move || {
-                                let col = composing_here
-                                    .get()
-                                    .map_or(0, |(col, _)| col);
+                                let col = composing_here.get().map_or(0, |(col, _)| col);
                                 Length::from(px(measured.get().cell_width * f32::from(col)))
                             })
                             .justify_center()
@@ -1500,37 +1498,31 @@ impl Grid {
         };
         let layout_grid = self.clone();
         let press_grid = self.clone();
-        let terminal = view()
-            .flex_1()
-            .w_full()
-            .min_h(px(0.0))
-            .overflow_hidden()
-            .font_family(move || {
-                SharedString::from(
-                    font.get()
-                        .family
-                        .unwrap_or_else(|| {
-                            morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()
-                        }),
-                )
-            })
-            .text_size(move || Length::from(px(font.get().effective_size() as f32)))
-            .text_color(move || row::to_hsla(palette.get().foreground))
-            .on_press(move |_: &PressEvent| press_grid.focus_sink())
-            .focusable(false)
-            .child(
-                rows.selectable(true)
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .on_layout(move |b: &Bounds<Points>| {
+        let terminal =
+            view()
+                .flex_1()
+                .w_full()
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .font_family(move || {
+                    SharedString::from(font.get().family.unwrap_or_else(|| {
+                        morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK.to_owned()
+                    }))
+                })
+                .text_size(move || Length::from(px(font.get().effective_size() as f32)))
+                .text_color(move || row::to_hsla(palette.get().foreground))
+                .on_press(move |_: &PressEvent| press_grid.focus_sink())
+                .focusable(false)
+                .child(rows.selectable(true).flex_1().min_h(px(0.0)).on_layout(
+                    move |b: &Bounds<Points>| {
                         if layout_grid.rows_frame.get_untracked() != *b {
                             layout_grid.rows_frame.set(*b);
                         }
                         layout_grid.focus_if_ready();
                         layout_grid.fit_cells(*b, measured.get_untracked());
-                    }),
-            )
-            .child(sink_el);
+                    },
+                ))
+                .child(sink_el);
         // Mouse reporting / OSC 8 + plain file links overlay.
         let tracking = {
             let grid = self.clone();

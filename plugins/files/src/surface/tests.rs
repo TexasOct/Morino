@@ -1506,7 +1506,9 @@ fn files_drawer_preserves_directory_context_across_session_switches_and_clears_r
     );
 
     // Same-workspace disconnect (service dropped, request bumped) preserves cached tree & editor_error.
-    binding.editor_error.set(Some("cached editor notice".into()));
+    binding
+        .editor_error
+        .set(Some("cached editor notice".into()));
     let offline_a = ScopeStamp {
         request: 2,
         service: None,

@@ -308,7 +308,10 @@ fn member_outcome_preview_respects_schema_30_omission_and_validation() {
                 members: vec![invalid],
             }],
         });
-        assert!(rx.receive(roundtrip(&baseline(&open, &bad_baseline))).is_err());
+        assert!(
+            rx.receive(roundtrip(&baseline(&open, &bad_baseline)))
+                .is_err()
+        );
     }
 }
 

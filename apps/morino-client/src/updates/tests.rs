@@ -585,9 +585,12 @@ fn signed_manifest_for(
 }
 
 fn bundled_updater_version(bundle: &Path) -> String {
-    let bytes =
-        fs::read(bundle.join("Contents/Resources/nsh/assets").join(nsh_updater::CONFIG_ASSET))
-            .unwrap();
+    let bytes = fs::read(
+        bundle
+            .join("Contents/Resources/nsh/assets")
+            .join(nsh_updater::CONFIG_ASSET),
+    )
+    .unwrap();
     let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     parsed["version"].as_str().unwrap().to_owned()
 }

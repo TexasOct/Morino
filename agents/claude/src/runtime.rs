@@ -418,7 +418,17 @@ const MAX_PENDING_STEERS: usize = 8;
 const MAX_PENDING_INSPECTS: usize = 16;
 const HOOKS_TIMEOUT: Duration = Duration::from_secs(2);
 
-type PendingInspectMap = Arc<Mutex<HashMap<String, (morino_domain::session::subagents::observation::ObservationInspectRequest, Option<String>)>>>;
+type PendingInspectMap = Arc<
+    Mutex<
+        HashMap<
+            String,
+            (
+                morino_domain::session::subagents::observation::ObservationInspectRequest,
+                Option<String>,
+            ),
+        >,
+    >,
+>;
 
 fn reconcile_pending_inspects(
     pending_inspects: &PendingInspectMap,
@@ -577,7 +587,8 @@ impl Worker {
             return;
         };
         let native = self.projection.session().to_owned();
-        let emitted = reconcile_pending_inspects(&self.pending_inspects, &dir, &native, epoch, revision);
+        let emitted =
+            reconcile_pending_inspects(&self.pending_inspects, &dir, &native, epoch, revision);
         for inspection in emitted {
             self.emit(AgentEvent::Session(SessionEvent::Subagents(
                 SubagentEvent::Observation(ObservationEvent::Inspection(Some(Box::new(
@@ -1966,7 +1977,10 @@ impl SubagentObserver for SubagentControl {
 
     fn unsubscribe(&mut self, session: &SessionId, request_id: &str) {
         if let Some(context) = self.sessions.get(session) {
-            context.pending_inspects.lock_or_recover().remove(request_id);
+            context
+                .pending_inspects
+                .lock_or_recover()
+                .remove(request_id);
         }
     }
 
@@ -2640,9 +2654,7 @@ mod tests {
         pending_inspects
             .lock_or_recover()
             .insert(req2.request_id.clone(), (req2.clone(), None));
-        pending_inspects
-            .lock_or_recover()
-            .remove(&req2.request_id);
+        pending_inspects.lock_or_recover().remove(&req2.request_id);
         assert!(
             reconcile_pending_inspects(&pending_inspects, &dir, "parent-1", &epoch, 3).is_empty()
         );

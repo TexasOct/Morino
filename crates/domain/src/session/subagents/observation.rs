@@ -488,9 +488,11 @@ impl RetainedObservation {
                 {
                     return;
                 }
-                if self.control_receipts.iter().any(|old| {
-                    old.request_id == receipt.request_id && old.state.is_terminal()
-                }) {
+                if self
+                    .control_receipts
+                    .iter()
+                    .any(|old| old.request_id == receipt.request_id && old.state.is_terminal())
+                {
                     return;
                 }
                 self.control_receipts
@@ -591,7 +593,11 @@ mod tests {
 
         let mut retained = RetainedObservation::default();
         retained.apply(make_snapshot("epoch-1", 1));
-        retained.apply(make_receipt("epoch-1", "req-1", ControlDeliveryState::Queued));
+        retained.apply(make_receipt(
+            "epoch-1",
+            "req-1",
+            ControlDeliveryState::Queued,
+        ));
         assert_eq!(
             retained.control_receipts[0].state,
             ControlDeliveryState::Queued
@@ -605,9 +611,21 @@ mod tests {
             retained.control_receipts[0].state,
             ControlDeliveryState::Delivered
         );
-        retained.apply(make_receipt("epoch-1", "req-1", ControlDeliveryState::Queued));
-        retained.apply(make_receipt("epoch-1", "req-1", ControlDeliveryState::Refused));
-        retained.apply(make_receipt("epoch-1", "req-1", ControlDeliveryState::Unknown));
+        retained.apply(make_receipt(
+            "epoch-1",
+            "req-1",
+            ControlDeliveryState::Queued,
+        ));
+        retained.apply(make_receipt(
+            "epoch-1",
+            "req-1",
+            ControlDeliveryState::Refused,
+        ));
+        retained.apply(make_receipt(
+            "epoch-1",
+            "req-1",
+            ControlDeliveryState::Unknown,
+        ));
         assert_eq!(retained.control_receipts.len(), 1);
         assert_eq!(
             retained.control_receipts[0].state,
@@ -616,7 +634,11 @@ mod tests {
 
         retained.apply(make_snapshot("epoch-2", 1));
         assert!(retained.control_receipts.is_empty());
-        retained.apply(make_receipt("epoch-2", "req-1", ControlDeliveryState::Queued));
+        retained.apply(make_receipt(
+            "epoch-2",
+            "req-1",
+            ControlDeliveryState::Queued,
+        ));
         assert_eq!(
             retained.control_receipts[0].state,
             ControlDeliveryState::Queued

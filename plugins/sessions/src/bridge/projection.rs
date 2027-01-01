@@ -962,7 +962,11 @@ pub(crate) fn find_matching_inspection<'a>(
 ) -> Option<&'a InspectionView> {
     view.inspections
         .iter()
-        .find(|insp| insp.target.as_ref().is_some_and(|t| t.identity == target.identity))
+        .find(|insp| {
+            insp.target
+                .as_ref()
+                .is_some_and(|t| t.identity == target.identity)
+        })
         .or_else(|| {
             view.inspections
                 .iter()
@@ -980,7 +984,12 @@ fn find_matching_steer<'a>(
 ) -> Option<&'a ChildSteerView> {
     view.steerings
         .iter()
-        .find(|steer| steer.target.as_ref().is_some_and(|t| t.identity == target.identity))
+        .find(|steer| {
+            steer
+                .target
+                .as_ref()
+                .is_some_and(|t| t.identity == target.identity)
+        })
         .or_else(|| {
             view.steerings
                 .iter()
@@ -1070,7 +1079,8 @@ pub(crate) fn project_subagent_snapshot(
             .iter()
             .find(|saved| saved.identity.same_child(&target.identity))
     });
-    let title = subagent_model::display_label(child, saved.and_then(|s| s.task.as_deref()), &kind_label);
+    let title =
+        subagent_model::display_label(child, saved.and_then(|s| s.task.as_deref()), &kind_label);
     let inspection = child
         .observation
         .as_ref()
@@ -1234,7 +1244,9 @@ pub(crate) fn project_subagent_snapshot(
         None
     };
     let receipt = steer_view
-        .filter(|s| s.request_id.is_some() || s.reason.is_some() || s.phase != ChildSteerPhase::Idle)
+        .filter(|s| {
+            s.request_id.is_some() || s.reason.is_some() || s.phase != ChildSteerPhase::Idle
+        })
         .map(|s| SubagentSteerReceiptDto {
             request_id: s.request_id.clone(),
             phase: match s.phase {
@@ -1275,11 +1287,7 @@ pub(crate) fn project_subagent_snapshot(
         ObservationFreshness::Disconnected => "disconnected".to_owned(),
     });
     let ev_meta = inspection.and_then(|i| i.evidence.as_deref());
-    let next_steer_memory = if is_terminal {
-        false
-    } else {
-        steer_supported
-    };
+    let next_steer_memory = if is_terminal { false } else { steer_supported };
 
     let dto = SubagentPanelSnapshotDto {
         status: if transcript_rows.is_empty() && inspecting {

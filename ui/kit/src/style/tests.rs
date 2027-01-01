@@ -699,10 +699,7 @@ fn menu_glass_tokens_track_preset_hue_intensity_and_neutral_original() {
     use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
 
     let token_pair = |preset: ThemePreset, intensity: u8, name: &str| {
-        let vars = theme_css_vars_with_intensity(
-            Some(preset),
-            ThemeIntensity::clamped(intensity),
-        );
+        let vars = theme_css_vars_with_intensity(Some(preset), ThemeIntensity::clamped(intensity));
         vars.into_iter()
             .find(|(k, _, _)| *k == name)
             .map(|(_, light, dark)| (light, dark))
@@ -735,9 +732,21 @@ fn menu_glass_tokens_track_preset_hue_intensity_and_neutral_original() {
             let (l1, d1) = token_pair(preset, 1, name);
             let (l5, d5) = token_pair(preset, 5, name);
             let (l9, d9) = token_pair(preset, 9, name);
-            assert_ne!((l5.as_str(), d5.as_str()), (orig_l.as_str(), orig_d.as_str()), "{preset:?} {name}");
-            assert_ne!((l1.as_str(), d1.as_str()), (l5.as_str(), d5.as_str()), "{preset:?} {name} level 1 vs 5");
-            assert_ne!((l9.as_str(), d9.as_str()), (l5.as_str(), d5.as_str()), "{preset:?} {name} level 9 vs 5");
+            assert_ne!(
+                (l5.as_str(), d5.as_str()),
+                (orig_l.as_str(), orig_d.as_str()),
+                "{preset:?} {name}"
+            );
+            assert_ne!(
+                (l1.as_str(), d1.as_str()),
+                (l5.as_str(), d5.as_str()),
+                "{preset:?} {name} level 1 vs 5"
+            );
+            assert_ne!(
+                (l9.as_str(), d9.as_str()),
+                (l5.as_str(), d5.as_str()),
+                "{preset:?} {name} level 9 vs 5"
+            );
             assert!(
                 chroma(&l9) >= chroma(&l5) && chroma(&l5) >= chroma(&l1),
                 "{preset:?} {name} light chroma should scale with intensity: {l1} {l5} {l9}"
@@ -753,7 +762,10 @@ fn menu_glass_tokens_track_preset_hue_intensity_and_neutral_original() {
     let rose_l5 = token_pair(ThemePreset::Rose, 5, "glass-overlay-fallback").0;
     let amber_l5 = token_pair(ThemePreset::Amber, 5, "glass-overlay-fallback").0;
     let green_l5 = token_pair(ThemePreset::Green, 5, "glass-overlay-fallback").0;
-    assert!(chroma(&blue_l5) >= 16, "Blue menu fallback should stay visibly blue: {blue_l5}");
+    assert!(
+        chroma(&blue_l5) >= 16,
+        "Blue menu fallback should stay visibly blue: {blue_l5}"
+    );
     assert_ne!(blue_l5, rose_l5);
     assert_ne!(amber_l5, green_l5);
 }

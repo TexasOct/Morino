@@ -916,13 +916,14 @@ mod tests {
     #[test]
     fn rendered_row_preserves_wide_underline_and_cursor_shapes() {
         let mut emulator = AlacrittyEmulator::new(TerminalSize::default(), 100);
-        emulator.feed(
-            "界\x1b[4:3;58;2;255;0;128m\u{E0B4}\x1b[0m".as_bytes(),
-        );
+        emulator.feed("界\x1b[4:3;58;2;255;0;128m\u{E0B4}\x1b[0m".as_bytes());
         let first = emulator.line_count() - 24;
         let row = emulator.rendered_row(first);
         assert_eq!(row.cells.len(), 2);
-        assert_eq!((row.cells[0].col, row.cells[0].width, row.cells[0].c), (0, 2, '界'));
+        assert_eq!(
+            (row.cells[0].col, row.cells[0].width, row.cells[0].c),
+            (0, 2, '界')
+        );
         assert_eq!(
             (row.cells[1].col, row.cells[1].width, row.cells[1].c),
             (2, 1, '\u{E0B4}')

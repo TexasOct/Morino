@@ -95,7 +95,9 @@ impl Worker {
             let now = Instant::now();
             self.observation_retry.reset_and_retry_now(now);
             self.last_revalidate = None;
-            self.maybe_emit_revalidate(morino_ui_core::runtime::activity::RevalidateReason::LinkVerified);
+            self.maybe_emit_revalidate(
+                morino_ui_core::runtime::activity::RevalidateReason::LinkVerified,
+            );
             return;
         }
         if matches!(&command, Command::ProbeOffline) {

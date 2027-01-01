@@ -401,5 +401,4 @@ impl FrameState {
     pub fn queued_commands(&self) -> usize {
         self.commands.borrow().len()
     }
-
 }

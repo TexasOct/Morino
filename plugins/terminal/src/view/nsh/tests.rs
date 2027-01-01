@@ -67,7 +67,16 @@ fn geometric_rows_mount_full_height_canvas_and_plain_rows_emit_none() {
             .w(px(320.0))
             .h(px(21.0))
             .justify_center()
-            .children(row::render_row(&r, "14px monospace", 8.4, 21.0, 14.0, 2.0, &pal, None))
+            .children(row::render_row(
+                &r,
+                "14px monospace",
+                8.4,
+                21.0,
+                14.0,
+                2.0,
+                &pal,
+                None,
+            ))
     }
 
     let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(320.0), px(21.0)));
@@ -95,7 +104,9 @@ fn geometric_rows_mount_full_height_canvas_and_plain_rows_emit_none() {
             .map(|(_, frame)| *frame)
     });
     assert!(
-        canvas_frame.is_some_and(|f| f.origin.y.0 == 0.0 && f.size.height.0 == 21.0 && f.size.width.0 == 320.0),
+        canvas_frame.is_some_and(|f| f.origin.y.0 == 0.0
+            && f.size.height.0 == 21.0
+            && f.size.width.0 == 320.0),
         "expected full-height canvas layer: canvas_nodes={canvas_nodes:?}, frames={frames:?}"
     );
 }
@@ -117,7 +128,10 @@ fn background_runs_coalesce_and_starship_powerline_bleeds_into_matching_neighbor
         .position(|c| c.c == '\u{E0B4}')
         .expect("powerline cap");
     let bleed = row::seam_bleed(&rendered.cells, cap_idx, [163, 174, 210], &pal);
-    assert!(bleed.left, "cap should bleed left into matching gray segment");
+    assert!(
+        bleed.left,
+        "cap should bleed left into matching gray segment"
+    );
     assert!(!bleed.right, "cap should not bleed right into blue segment");
 }
 

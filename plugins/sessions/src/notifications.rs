@@ -38,7 +38,10 @@ pub(crate) struct SessionNotificationProducer {
 impl SessionNotificationProducer {
     fn next_attention_key(&mut self, prefix: &str, session: &SessionKey, epoch: u128) -> String {
         self.attention_seq = self.attention_seq.wrapping_add(1);
-        format!("{prefix}:{}:{epoch}:{}", session.session.0, self.attention_seq)
+        format!(
+            "{prefix}:{}:{epoch}:{}",
+            session.session.0, self.attention_seq
+        )
     }
 
     fn resolve_session_attention(
@@ -283,7 +286,8 @@ impl SessionNotificationProducer {
                         NotificationLevel::Warning,
                         NotificationKind::Task,
                     );
-                } else if was_perm && !now_perm
+                } else if was_perm
+                    && !now_perm
                     && let Some(old_key) = self.active_permission_keys.remove(&session)
                 {
                     handle.resolve(PLUGIN_ID, old_key);
@@ -313,7 +317,8 @@ impl SessionNotificationProducer {
                         NotificationLevel::Warning,
                         NotificationKind::Task,
                     );
-                } else if was_input && !now_input
+                } else if was_input
+                    && !now_input
                     && let Some(old_key) = self.active_input_keys.remove(&session)
                 {
                     handle.resolve(PLUGIN_ID, old_key);
@@ -667,14 +672,28 @@ mod tests {
         let titles = |_: &SessionKey| Some("Crash test".to_owned());
 
         // Baseline running row is silent.
-        producer.observe_active_rows(&scope, true, &[row.clone()], &titles, Some("Alpha"), &handle);
+        producer.observe_active_rows(
+            &scope,
+            true,
+            &[row.clone()],
+            &titles,
+            Some("Alpha"),
+            &handle,
+        );
         assert!(handle.drain().is_empty());
 
         // Transition to Crashed emits one Error event.
         row.state = RuntimeState::Crashed {
             reason: "exit code 1".to_owned(),
         };
-        producer.observe_active_rows(&scope, true, &[row.clone()], &titles, Some("Alpha"), &handle);
+        producer.observe_active_rows(
+            &scope,
+            true,
+            &[row.clone()],
+            &titles,
+            Some("Alpha"),
+            &handle,
+        );
         let cmds = handle.drain();
         assert_eq!(cmds.len(), 1);
         match &cmds[0] {
@@ -781,6 +800,9 @@ mod tests {
                 .ui_text()
                 .with_arg("workspace", UiValue::Text("Alpha".to_owned()))
         );
-        assert_eq!(intent_s2.body, UiText::verbatim("Finished migrating schema."));
+        assert_eq!(
+            intent_s2.body,
+            UiText::verbatim("Finished migrating schema.")
+        );
     }
 }

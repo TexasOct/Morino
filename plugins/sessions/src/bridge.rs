@@ -805,9 +805,9 @@ impl MorinoSessions {
                     .map(|entry| (entry.snapshot.publication, entry.steer_supported_memory))
                     .unwrap_or((0, false))
             });
-            if let Some((snapshot, images, steer_supported_memory)) =
-                with_runtime(|rt| projection::project_subagent_snapshot(rt, &key, prev_memory, prev_pub))
-            {
+            if let Some((snapshot, images, steer_supported_memory)) = with_runtime(|rt| {
+                projection::project_subagent_snapshot(rt, &key, prev_memory, prev_pub)
+            }) {
                 let mut final_snapshot = snapshot;
                 BRIDGE_CACHE.with(|slot| {
                     let mut cache = slot.borrow_mut();

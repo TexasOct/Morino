@@ -4,11 +4,7 @@
 //! `session_reading` demand on their parent session so parent observation
 //! details remain live while the child panel is visible. Closing a subagent
 //! panel is always direct and never stops or prompts the child run.
-use std::{
-    cell::Cell,
-    collections::HashSet,
-    rc::Rc,
-};
+use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 use morino_domain::session::subagents::SubagentState;
 use morino_plugin_sdk::i18n::message::UiValue;
@@ -17,8 +13,8 @@ use morino_ui_surface::{
     frame::close::CloseKind,
     plugin::{
         DemandHandle, DemandKey, HostBridge, HostCommand, LifecycleEvent, MountMode,
-        PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, ResourceKey,
-        SurfaceSlot, TabInlineEditor, TabMenuEntry, TabPresentation,
+        PaneHeaderDivider, PanelDescriptor, PanelInstance, PanelProvider, ResourceKey, SurfaceSlot,
+        TabInlineEditor, TabMenuEntry, TabPresentation,
     },
 };
 use nsh_core::prelude::*;
@@ -107,8 +103,10 @@ impl PanelProvider for SubagentProvider {
         let key_for_info = panel_key.clone();
         let info = computed(move || {
             let fallback_title = copy.with(|i18n| {
-                i18n.borrow_mut()
-                    .tr_ref(crate::i18n::SessionsMessage::SubagentsPanelFallbackTitle, &[])
+                i18n.borrow_mut().tr_ref(
+                    crate::i18n::SessionsMessage::SubagentsPanelFallbackTitle,
+                    &[],
+                )
             });
             let kind_fallback = copy.with(|i18n| {
                 i18n.borrow_mut()

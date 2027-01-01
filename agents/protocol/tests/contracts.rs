@@ -644,9 +644,17 @@ fn formal_model_check_retained_observation_safety() {
 
     #[derive(Clone, Debug)]
     enum Action {
-        Snapshot { owner: u8, epoch: u8, revision: u64 },
+        Snapshot {
+            owner: u8,
+            epoch: u8,
+            revision: u64,
+        },
         Disconnect,
-        Inspect { owner: u8, epoch: u8, req: u8 },
+        Inspect {
+            owner: u8,
+            epoch: u8,
+            req: u8,
+        },
         Receipt {
             owner: u8,
             epoch: u8,
@@ -1052,8 +1060,8 @@ fn formal_model_check_parent_retirement_safety() {
         projection::ConversationState,
         subagents::{
             HostMonitorKind, HostMonitorState, STATUS_KIND, SessionLiveness, SubagentCaps,
-            SubagentEvent, SubagentNode, SubagentNodeKind, SubagentOmitted, SubagentSnapshot,
-            SubagentState, SubagentHostStep,
+            SubagentEvent, SubagentHostStep, SubagentNode, SubagentNodeKind, SubagentOmitted,
+            SubagentSnapshot, SubagentState,
         },
     };
 
@@ -1266,10 +1274,17 @@ fn stateful_property_test_subagent_trace_oracle() {
 
     #[derive(Clone, Debug)]
     enum Op {
-        Snapshot { epoch: u8, revision: u64, omitted: bool },
+        Snapshot {
+            epoch: u8,
+            revision: u64,
+            omitted: bool,
+        },
         Disconnect,
         ForeignSnapshot,
-        Inspect { req: u8, epoch: u8 },
+        Inspect {
+            req: u8,
+            epoch: u8,
+        },
         Receipt {
             req: u8,
             epoch: u8,
@@ -1331,7 +1346,9 @@ fn stateful_property_test_subagent_trace_oracle() {
                             u64::from(omitted),
                             !omitted,
                         );
-                        oracle.record_observation(&event).map_err(|e| e.to_string())?;
+                        oracle
+                            .record_observation(&event)
+                            .map_err(|e| e.to_string())?;
                     }
                     Op::Disconnect => {
                         oracle
@@ -1340,7 +1357,9 @@ fn stateful_property_test_subagent_trace_oracle() {
                     }
                     Op::ForeignSnapshot => {
                         let event = make_snapshot("owner-b", "e9", 99, 0, true);
-                        oracle.record_observation(&event).map_err(|e| e.to_string())?;
+                        oracle
+                            .record_observation(&event)
+                            .map_err(|e| e.to_string())?;
                     }
                     Op::Inspect { req, epoch } => {
                         let ep = if epoch == 0 { "e1" } else { "e2" };
@@ -1359,8 +1378,8 @@ fn stateful_property_test_subagent_trace_oracle() {
                         oracle
                             .record_action_attempt(&action, Ok(()))
                             .map_err(|e| e.to_string())?;
-                        let event = ObservationEvent::Inspection(Some(Box::new(
-                            ObservationInspection {
+                        let event =
+                            ObservationEvent::Inspection(Some(Box::new(ObservationInspection {
                                 history: None,
                                 reply: ObservationInspectReply {
                                     stream: None,
@@ -1395,9 +1414,10 @@ fn stateful_property_test_subagent_trace_oracle() {
                                     error: None,
                                 },
                                 source: "{}".into(),
-                            },
-                        )));
-                        oracle.record_observation(&event).map_err(|e| e.to_string())?;
+                            })));
+                        oracle
+                            .record_observation(&event)
+                            .map_err(|e| e.to_string())?;
                     }
                     Op::Receipt {
                         req,
@@ -1422,7 +1442,9 @@ fn stateful_property_test_subagent_trace_oracle() {
                                 state,
                                 reason: None,
                             })));
-                        oracle.record_observation(&event).map_err(|e| e.to_string())?;
+                        oracle
+                            .record_observation(&event)
+                            .map_err(|e| e.to_string())?;
                     }
                 }
             }
@@ -1592,8 +1614,10 @@ fn formal_model_check_queue_dispatch_gate_and_custody() {
         }
 
         fn actions(&self, state: &Self::State) -> Vec<Self::Action> {
-            if matches!(state.item, QueueItem::Dispatched | QueueItem::UnknownDelivery)
-                && !state.turn_active
+            if matches!(
+                state.item,
+                QueueItem::Dispatched | QueueItem::UnknownDelivery
+            ) && !state.turn_active
             {
                 return Vec::new();
             }
@@ -2038,7 +2062,8 @@ fn formal_model_check_auto_approve_option_selection_exhaustive() {
             .enumerate()
             .map(|(i, kind)| PermissionOption::new(format!("opt-{i}"), format!("Opt {i}"), *kind))
             .collect();
-        let request = PermissionRequest::new("req-1".into(), "tool".into(), "Title".into(), options);
+        let request =
+            PermissionRequest::new("req-1".into(), "tool".into(), "Title".into(), options);
         let picked = select_auto_approve_option(&request);
         let expected_index = seq
             .iter()
@@ -2140,7 +2165,12 @@ fn formal_model_check_history_pagination_and_continuity() {
             } else {
                 None
             };
-            Ok(HistoryPage::new(slice, next_older, end - start, end - start))
+            Ok(HistoryPage::new(
+                slice,
+                next_older,
+                end - start,
+                end - start,
+            ))
         }
     }
 
@@ -2163,16 +2193,11 @@ fn formal_model_check_history_pagination_and_continuity() {
                 unstable_flip: false,
                 over_limit: false,
             };
-            let collected = verify_history_page_source(
-                &mut source,
-                HistoryPageLimits::new(limit).unwrap(),
-                32,
-            )
-            .expect("valid pagination holds");
-            let expected: Vec<Option<String>> =
-                entries.iter().map(|e| e.meta.id.clone()).collect();
-            let actual: Vec<Option<String>> =
-                collected.iter().map(|e| e.meta.id.clone()).collect();
+            let collected =
+                verify_history_page_source(&mut source, HistoryPageLimits::new(limit).unwrap(), 32)
+                    .expect("valid pagination holds");
+            let expected: Vec<Option<String>> = entries.iter().map(|e| e.meta.id.clone()).collect();
+            let actual: Vec<Option<String>> = collected.iter().map(|e| e.meta.id.clone()).collect();
             assert_eq!(actual, expected, "total={total}, limit={limit}");
         }
     }
@@ -2455,10 +2480,7 @@ fn stateful_property_test_whole_protocol_oracle() {
     let mut oracle = ProtocolTraceOracle::new(caps);
     let s1 = AgentStartResult::new(
         1,
-        NativeSessionIdentity::new(
-            session.clone(),
-            NativeSessionRef::opaque("session", "n1"),
-        ),
+        NativeSessionIdentity::new(session.clone(), NativeSessionRef::opaque("session", "n1")),
     );
     oracle.record_start(&session, &s1).unwrap();
     assert_eq!(

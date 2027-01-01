@@ -980,8 +980,7 @@ impl ClientCore {
         Self::current()
             .filter(|core| {
                 !core.headless
-                    && (core.link.connection.is_some()
-                        || core.bridge.workspace_loop_started.get())
+                    && (core.link.connection.is_some() || core.bridge.workspace_loop_started.get())
             })
             .map(|core| core.link.snapshot())
     }

@@ -95,14 +95,18 @@ impl SubagentObserver for RuntimeSupervisor {
         let RuntimeStatus::Running { generation } = self.status(id) else {
             return;
         };
-        if self.agent_pending.iter().any(|((sid, entry_gen, _), kind)| {
-            sid == id
-                && *entry_gen == generation
-                && matches!(
-                    kind.as_str(),
-                    "prompt" | "reload" | "new_session" | "switch_session"
-                )
-        }) {
+        if self
+            .agent_pending
+            .iter()
+            .any(|((sid, entry_gen, _), kind)| {
+                sid == id
+                    && *entry_gen == generation
+                    && matches!(
+                        kind.as_str(),
+                        "prompt" | "reload" | "new_session" | "switch_session"
+                    )
+            })
+        {
             return;
         }
         if let Ok(receipt) = self.send_command(id, command) {

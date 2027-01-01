@@ -306,9 +306,16 @@ fn formal_oracle_verifies_randomized_pi_observation_traces() {
 
     #[derive(Clone, Debug, PartialEq)]
     enum WidgetOp {
-        Snapshot { epoch: u8, revision: u64, omitted: bool },
+        Snapshot {
+            epoch: u8,
+            revision: u64,
+            omitted: bool,
+        },
         Disconnect,
-        Inspection { epoch: u8, req: u8 },
+        Inspection {
+            epoch: u8,
+            req: u8,
+        },
         Receipt {
             epoch: u8,
             req: u8,
@@ -320,7 +327,10 @@ fn formal_oracle_verifies_randomized_pi_observation_traces() {
         .with(Capability::SubagentEvents)
         .with(Capability::SubagentControl);
 
-    let decode_widget = |key: &str, prefix: &str, payload: Option<&Value>| -> Option<ObservationEvent> {
+    let decode_widget = |key: &str,
+                         prefix: &str,
+                         payload: Option<&Value>|
+     -> Option<ObservationEvent> {
         let lines = payload.map(|value| vec![format!("{prefix}{value}")]);
         let raw = json!({
             "type": "extension_ui_request",

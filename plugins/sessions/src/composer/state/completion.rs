@@ -4,15 +4,15 @@ use std::time::Duration;
 
 use nsh_core::prelude::*;
 
-use super::{
-    Composer,
-    types::{FileSearchState, file_search_state_from_result},
-};
 use super::super::{
     binding::Binding,
     completion::{Completion, FileSearchView, Insertion, Intent, Scope},
     edits::propose_insertion,
     protocol::{CompletionEvent, CompletionPolicy},
+};
+use super::{
+    Composer,
+    types::{FileSearchState, file_search_state_from_result},
 };
 
 impl Composer {

@@ -975,11 +975,8 @@ fn clear_provisional_startup_layout_clears_restored_panels_on_no_workspaces() {
             FrameServices::default(),
             [0.0, 0.0, 1200.0, 800.0],
         ))));
-        let surface = SurfaceCore::with_display_workspace_scope(
-            frame,
-            locale_cell,
-            display_workspace_scope,
-        );
+        let surface =
+            SurfaceCore::with_display_workspace_scope(frame, locale_cell, display_workspace_scope);
 
         let item = serde_json::json!({
             "kind": "session",

@@ -32,9 +32,9 @@ use crate::{
 mod completion;
 mod dispatch;
 mod editor;
-mod types;
 #[cfg(test)]
 mod tests;
+mod types;
 
 pub use self::types::{ComposerModel, ComposerSequencer, PickerSearch};
 
@@ -82,7 +82,6 @@ pub struct Composer {
     render: Rc<dyn Fn(&UiText) -> String>,
     picker_search: PickerSearch,
 }
-
 
 impl Composer {
     /// `selected` stays app-owned; the composer only reads it. `on_composition_end` runs after a

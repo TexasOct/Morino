@@ -17,9 +17,9 @@ mod tests;
 pub(in crate::bridge) use projection::host_summary;
 use projection::project_snapshot_with_statuses_and_vcs;
 pub use projection::{HostSummary, RuntimeInfo, WorkspaceBridgeSnapshot};
-pub(in crate::bridge) use scope::{project_path_from_id, resolve_workspace_access};
 #[cfg(test)]
 use scope::{browse_error_json, project_host_and_id};
+pub(in crate::bridge) use scope::{project_path_from_id, resolve_workspace_access};
 
 pub(super) fn active_connection() -> Option<Rc<Connection>> {
     ClientCore::active_connection()

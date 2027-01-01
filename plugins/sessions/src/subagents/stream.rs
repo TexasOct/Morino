@@ -500,10 +500,7 @@ fn parse_content_block(value: &Value) -> ContentBlock {
                 .or_else(|| value.get("mime_type"))
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            data: value
-                .get("data")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            data: value.get("data").and_then(Value::as_str).map(str::to_owned),
         },
         _ => ContentBlock::Unknown(HistoryRaw::from(value.clone())),
     }
@@ -561,21 +558,26 @@ pub(crate) fn resolve_stream_evidence(
                     })
             });
         let mut msg = NormalizedMessage::new(role, blocks, raw.clone());
-        if msg.role == MessageRole::System || raw.get("display").and_then(Value::as_bool) == Some(false) {
+        if msg.role == MessageRole::System
+            || raw.get("display").and_then(Value::as_bool) == Some(false)
+        {
             msg.visibility = MessageVisibility::Hidden;
         }
         msg.reported_at = raw
             .get("timestamp")
             .and_then(Value::as_u64)
             .map(MessageTimestamp::from_millis);
-        msg.reported_duration = raw.get("durationMs").and_then(Value::as_u64).and_then(|ms| {
-            let elapsed = Duration::from_millis(ms);
-            match msg.role {
-                MessageRole::ToolResult => Some(MessageDuration::ToolExecution(elapsed)),
-                MessageRole::Assistant => Some(MessageDuration::Response(elapsed)),
-                _ => None,
-            }
-        });
+        msg.reported_duration = raw
+            .get("durationMs")
+            .and_then(Value::as_u64)
+            .and_then(|ms| {
+                let elapsed = Duration::from_millis(ms);
+                match msg.role {
+                    MessageRole::ToolResult => Some(MessageDuration::ToolExecution(elapsed)),
+                    MessageRole::Assistant => Some(MessageDuration::Response(elapsed)),
+                    _ => None,
+                }
+            });
         msg.tool_call_id = raw
             .get("toolCallId")
             .and_then(Value::as_str)
@@ -607,7 +609,11 @@ pub(crate) fn resolve_stream_evidence(
             MessageRole::Assistant => match msg.stop_reason.as_deref() {
                 Some("error") => Some(ActivityState::Failed),
                 Some("aborted") => Some(ActivityState::Cancelled),
-                _ if msg.error_message.as_deref().is_some_and(|e| !e.trim().is_empty()) => {
+                _ if msg
+                    .error_message
+                    .as_deref()
+                    .is_some_and(|e| !e.trim().is_empty()) =>
+                {
                     Some(ActivityState::Failed)
                 }
                 _ => None,
@@ -668,8 +674,8 @@ pub(crate) fn resolve_stream_evidence(
         msg.tool_call_id = tool_call_id;
         msg.tool_name = tool_name;
         msg.is_error = is_error;
-        msg.reported_duration = duration_ms
-            .map(|ms| MessageDuration::ToolExecution(Duration::from_millis(ms)));
+        msg.reported_duration =
+            duration_ms.map(|ms| MessageDuration::ToolExecution(Duration::from_millis(ms)));
         msg.state = (event.get("type").and_then(Value::as_str) == Some("tool_execution_end"))
             .then_some(if is_error {
                 ActivityState::Failed
@@ -688,10 +694,7 @@ pub(crate) fn resolve_stream_evidence(
                         .tool_call_id
                         .clone()
                         .unwrap_or_else(|| projection.key.clone());
-                    let name = projection
-                        .name
-                        .clone()
-                        .unwrap_or_else(|| "tool".into());
+                    let name = projection.name.clone().unwrap_or_else(|| "tool".into());
                     let arguments = serde_json::from_str::<Value>(&projection.text)
                         .unwrap_or_else(|_| Value::String(projection.text.clone()));
                     vec![ContentBlock::ToolCall {

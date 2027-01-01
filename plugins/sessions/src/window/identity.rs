@@ -267,12 +267,15 @@ mod tests {
 
         // Node rotation keeps matching Child selector and picks freshest row.
         let rotated = [
-            make_row("run-1", "node-old", Some(ObservationFreshness::Disconnected)),
+            make_row(
+                "run-1",
+                "node-old",
+                Some(ObservationFreshness::Disconnected),
+            ),
             make_row("run-1", "node-new", Some(ObservationFreshness::Live)),
         ];
         assert_eq!(
-            match_subagent_row(&rotated, &selector)
-                .and_then(|r| r.child.as_deref()),
+            match_subagent_row(&rotated, &selector).and_then(|r| r.child.as_deref()),
             Some("node-new")
         );
 

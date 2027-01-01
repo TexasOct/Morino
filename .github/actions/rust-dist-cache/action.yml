@@ -33,6 +33,7 @@ runs:
       if: ${{ endsWith(inputs.scope, '-nsh') }}
       shell: bash
       run: |
+        echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
         python3 -B "${{ github.action_path }}/nsh_cache.py" resolve \
           --scope "${{ inputs.scope }}" \
           --prefix "${{ inputs.prefix }}" \
@@ -46,6 +47,23 @@ runs:
         key: ${{ steps.resolve-nsh.outputs.cache-key }}
         restore-keys: ${{ steps.resolve-nsh.outputs.restore-key }}
         path: ${{ steps.resolve-nsh.outputs.cache-paths }}
+    - name: Report NSH and Cargo cache restore
+      if: ${{ endsWith(inputs.scope, '-nsh') }}
+      shell: bash
+      env:
+        REQUESTED: ${{ steps.resolve-nsh.outputs.cache-key }}
+        MATCHED: ${{ steps.restore-nsh.outputs.cache-matched-key }}
+        STARTED: ${{ steps.resolve-nsh.outputs.started }}
+      run: |
+        result=miss
+        if [[ -n "$MATCHED" ]]; then
+          result="fallback hit"
+          if [[ "$MATCHED" == "$REQUESTED" ]]; then result="exact hit"; fi
+        fi
+        {
+          printf '### NSH and Cargo cache — %s (%ss)\n' "$result" "$(( $(date +%s) - STARTED ))"
+          printf 'Requested `%s`  \nRestored `%s`\n' "$REQUESTED" "${MATCHED:-none}"
+        } >> "$GITHUB_STEP_SUMMARY"
     - name: Restore Rust dependency cache
       id: rust-cache
       if: ${{ !endsWith(inputs.scope, '-nsh') }}

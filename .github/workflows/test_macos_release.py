@@ -333,7 +333,12 @@ class ReleaseGates(unittest.TestCase):
             "android-arm64": "dist-android-arm64-nsh",
             "ios-arm64": "dist-ios-arm64-nsh",
         }
-        self.assertEqual(set(warmup_jobs), set(expected_warmup))
+        self.assertEqual(set(warmup_jobs), set(expected_warmup) | {"cleanup"})
+        self.assertIn("cancel-in-progress: false", warmup_text)
+        self.assertIn("actions: write", warmup_jobs["cleanup"])
+        self.assertEqual(warmup_text.count("actions: write"), 1)
+        self.assertIn("github.ref == 'refs/heads/main'", warmup_jobs["cleanup"])
+        self.assertIn("toJSON(needs)", warmup_jobs["cleanup"])
         for target in expected_warmup:
             self.assertIn(f"          - {target}", warmup_text)
         for job_name, scope in expected_warmup.items():

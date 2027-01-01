@@ -137,7 +137,7 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
 `.github/workflows/cache-warmup.yml` 预热：
 
 - **写侧隔离**：仅 `main` 上的 `cache-warmup.yml`（依赖/工具链变更触发 + 每 5 天保活，
-  只读权限、无发布凭据）与 `agent-contracts.yml` 写入缓存；`release.yml`、
+  预热任务只读、无发布凭据）与 `agent-contracts.yml` 写入缓存；`release.yml`、
   `app-artifacts.yml`、`daemon-artifacts.yml` 统一经 `.github/actions/rust-dist-cache`
   以 `save: 'false'` 只读消费，避免 Tag/PR 缓存挤占 10 GB 配额或污染 `main` 作用域。
 - **依赖预热方式**：`.github/workflows/warmup_deps.py` 临时将 workspace 成员入口替换为
@@ -146,7 +146,11 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
   Android（`aarch64-linux-android`）与 iOS（`aarch64-apple-ios`）上还会复用根
   `CARGO_TARGET_DIR`、`CARGO_PROFILE_RUNNER_LTO=thin` 和
   `CARGO_PROFILE_RUNNER_CODEGEN_UNITS=4` 预热 `nsh package` runner 三方依赖。结束后由
-  `Swatinem/rust-cache` 仅保存三方依赖层。
+  `actions/cache` 保存裁剪后的 NSH 和 Cargo 缓存，Linux 使用 `Swatinem/rust-cache`。
+  NSH 平台的任务摘要列出请求键、恢复键、命中类型和恢复耗时。
+- **预热与清理**：新预热等待正在运行的任务完成。仅 `main` 的独立 `cleanup` 任务有
+  `actions: write`，只清理本次预热成功的平台。相同环境和归档版本下保留创建时间最新的
+  非空缓存。调整缓存前缀时同步更新 `.github/workflows/cache_cleanup.py`。
 - **缓存域与轮换**：按平台分为 `dist-macos-arm64-nsh`、`dist-linux-x64`、
   `dist-linux-arm64-daemon`、`dist-android-arm64-nsh`、`dist-ios-arm64-nsh`（外加
   `contracts-dev`）。需要全量作废并重建时，递增

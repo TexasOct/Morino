@@ -15,6 +15,7 @@ on:
       - '.github/actions/rust-dist-cache/**'
       - '.github/actions/setup-nsh/**'
       - '.github/workflows/cache-warmup.yml'
+      - '.github/workflows/cache_cleanup.py'
       - '.github/workflows/warmup_deps.py'
       - '.github/workflows/test_warmup_deps.py'
       - '.github/workflows/test_nsh_cache.py'
@@ -40,7 +41,8 @@ permissions:
 
 concurrency:
   group: cache-warmup-${{ github.ref }}
-  cancel-in-progress: true
+  # Let the active run finish uploading before starting the next warmup.
+  cancel-in-progress: false
 
 jobs:
   macos-arm64:
@@ -256,3 +258,20 @@ jobs:
         with:
           key: ${{ steps.cache.outputs.cache-key }}
           path: ${{ steps.cache.outputs.cache-paths }}
+
+  cleanup:
+    needs: [macos-arm64, linux-x64, linux-arm64-daemon, android-arm64, ios-arm64]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && contains(needs.*.result, 'success') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Remove superseded main dependency caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WARMUP_RESULTS: ${{ toJSON(needs) }}
+        run: python3 -B .github/workflows/cache_cleanup.py

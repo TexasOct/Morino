@@ -45,6 +45,14 @@ export function markAllNotificationsRead(): boolean {
   }
 }
 
+export function clearRecentNotifications(): boolean {
+  try {
+    return MorinoNotifications.clearRecent();
+  } catch {
+    return false;
+  }
+}
+
 export function openNotificationItem(backend: string, id: string): boolean {
   try {
     return MorinoNotifications.openNotification(backend, id);

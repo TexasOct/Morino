@@ -270,6 +270,9 @@ function ShellRoot() {
           <If when={(isSidebarOpen() || isSidebarOverlayClosing()) && isSidebarOverlay() && !isSidebarFullscreen()}>
             <SidebarOverlay />
           </If>
+          <If when={!isCompactLayout()}>
+            <NotificationCenterDrawer />
+          </If>
         </View>
         <If when={(isSidebarOpen() || isSidebarOverlayClosing()) && isSidebarFullscreen()}>
           <SidebarOverlay fullscreen />
@@ -282,7 +285,9 @@ function ShellRoot() {
         <CoreShellOverlays />
         <>{renderPluginShellOverlays(getHostContext())}</>
         <HostManager />
-        <NotificationCenterDrawer />
+        <If when={isCompactLayout()}>
+          <NotificationCenterDrawer fullscreen />
+        </If>
         <CloseChoiceDialog />
         <QuitFailureDialog />
       </View>

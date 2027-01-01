@@ -309,6 +309,40 @@ class SyncClientPluginsTests(unittest.TestCase):
             with self.assertRaisesRegex(scp.ManifestError, "dev_only: must be a boolean"):
                 scp.load_and_validate(root)
 
+    def test_render_rust_matches_rustfmt_slice_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_repo(root)
+            rust_gen = scp.render_rust(scp.load_and_validate(root))
+            self.assertIn("    panels: &[ClientPanelContract {\n        kind: \"alpha\",", rust_gen)
+            self.assertIn("        icon: \"message\",\n    }],\n", rust_gen)
+            self.assertIn("    drawers: &[ClientDrawerContract {\n        id: \"alpha-drawer\",", rust_gen)
+            self.assertIn("        max_width: 480.0,\n    }],\n", rust_gen)
+
+            second_panel = (
+                "\n[[panels]]\n"
+                'kind = "alpha-child"\n'
+                'slot = "tiling"\n'
+                'mount_mode = "inline"\n'
+                "persisted = false\n"
+                "requires_backend = true\n"
+                "occludes_native = false\n"
+                "primary_candidate = false\n"
+                "singleton = false\n"
+                "listed_in_sidebar = false\n"
+                "close_order_weight = 20\n"
+                'header_divider = "none"\n'
+                'drag_policy = "movable"\n'
+                "min_width = 320\n"
+                "min_height = 180\n"
+                'icon = "bot"\n'
+            )
+            alpha_toml = root / "plugins/alpha/plugin.toml"
+            alpha_toml.write_text(alpha_toml.read_text(encoding="utf-8") + second_panel, encoding="utf-8")
+            multi_gen = scp.render_rust(scp.load_and_validate(root))
+            self.assertIn("    panels: &[\n        ClientPanelContract {\n            kind: \"alpha\",", multi_gen)
+            self.assertIn("            icon: \"bot\",\n        },\n    ],\n", multi_gen)
+
 
 if __name__ == "__main__":
     unittest.main()

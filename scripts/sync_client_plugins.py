@@ -561,6 +561,27 @@ def render_rust(manifests: list[PluginManifest]) -> str:
         "",
     ]
 
+    def _append_struct_slice(
+        field_name: str,
+        type_name: str,
+        items: list[list[str]],
+    ) -> None:
+        if not items:
+            lines.append(f"    {field_name}: &[],")
+        elif len(items) == 1:
+            lines.append(f"    {field_name}: &[{type_name} {{")
+            for field_line in items[0]:
+                lines.append(f"        {field_line}")
+            lines.append("    }],")
+        else:
+            lines.append(f"    {field_name}: &[")
+            for fields in items:
+                lines.append(f"        {type_name} {{")
+                for field_line in fields:
+                    lines.append(f"            {field_line}")
+                lines.append("        },")
+            lines.append("    ],")
+
     for m in manifests:
         const_name = _const_ident(m.id)
         caps = ", ".join(_rust_str(c) for c in m.capabilities)
@@ -571,45 +592,47 @@ def render_rust(manifests: list[PluginManifest]) -> str:
         lines.append(f"    name: {_rust_str(m.name)},")
         lines.append(f"    kind: {_rust_kind(m.kind)},")
         lines.append(f"    capabilities: &[{caps}],")
-        if m.panels:
-            lines.append("    panels: &[")
-            for p in m.panels:
-                lines.append("        ClientPanelContract {")
-                lines.append(f"            kind: {_rust_str(p.kind)},")
-                lines.append(f"            surface_kind: {_rust_str(p.surface_kind)},")
-                lines.append(f"            slot: {_rust_slot(p.slot)},")
-                lines.append(f"            mount_mode: {_rust_mount_mode(p.mount_mode)},")
-                lines.append(f"            persisted: {_rust_bool(p.persisted)},")
-                lines.append(f"            requires_backend: {_rust_bool(p.requires_backend)},")
-                lines.append(f"            occludes_native: {_rust_bool(p.occludes_native)},")
-                lines.append(f"            primary_candidate: {_rust_bool(p.primary_candidate)},")
-                lines.append(f"            singleton: {_rust_bool(p.singleton)},")
-                lines.append(f"            listed_in_sidebar: {_rust_bool(p.listed_in_sidebar)},")
-                lines.append(f"            close_order_weight: {p.close_order_weight},")
-                lines.append(f"            header_divider: {_rust_str(p.header_divider)},")
-                lines.append(f"            drag_policy: {_rust_str(p.drag_policy)},")
-                lines.append(f"            min_width: {_rust_f32(p.min_width)},")
-                lines.append(f"            min_height: {_rust_f32(p.min_height)},")
-                lines.append(f"            icon: {_rust_str(p.icon)},")
-                lines.append("        },")
-            lines.append("    ],")
-        else:
-            lines.append("    panels: &[],")
-        if m.drawers:
-            lines.append("    drawers: &[")
-            for d in m.drawers:
-                lines.append("        ClientDrawerContract {")
-                lines.append(f"            id: {_rust_str(d.id)},")
-                lines.append(f"            surface_kind: {_rust_str(d.surface_kind)},")
-                lines.append(f"            order: {d.order},")
-                lines.append(f"            icon: {_rust_str(d.icon)},")
-                lines.append(f"            default_width: {_rust_f32(d.default_width)},")
-                lines.append(f"            min_width: {_rust_f32(d.min_width)},")
-                lines.append(f"            max_width: {_rust_f32(d.max_width)},")
-                lines.append("        },")
-            lines.append("    ],")
-        else:
-            lines.append("    drawers: &[],")
+        _append_struct_slice(
+            "panels",
+            "ClientPanelContract",
+            [
+                [
+                    f"kind: {_rust_str(p.kind)},",
+                    f"surface_kind: {_rust_str(p.surface_kind)},",
+                    f"slot: {_rust_slot(p.slot)},",
+                    f"mount_mode: {_rust_mount_mode(p.mount_mode)},",
+                    f"persisted: {_rust_bool(p.persisted)},",
+                    f"requires_backend: {_rust_bool(p.requires_backend)},",
+                    f"occludes_native: {_rust_bool(p.occludes_native)},",
+                    f"primary_candidate: {_rust_bool(p.primary_candidate)},",
+                    f"singleton: {_rust_bool(p.singleton)},",
+                    f"listed_in_sidebar: {_rust_bool(p.listed_in_sidebar)},",
+                    f"close_order_weight: {p.close_order_weight},",
+                    f"header_divider: {_rust_str(p.header_divider)},",
+                    f"drag_policy: {_rust_str(p.drag_policy)},",
+                    f"min_width: {_rust_f32(p.min_width)},",
+                    f"min_height: {_rust_f32(p.min_height)},",
+                    f"icon: {_rust_str(p.icon)},",
+                ]
+                for p in m.panels
+            ],
+        )
+        _append_struct_slice(
+            "drawers",
+            "ClientDrawerContract",
+            [
+                [
+                    f"id: {_rust_str(d.id)},",
+                    f"surface_kind: {_rust_str(d.surface_kind)},",
+                    f"order: {d.order},",
+                    f"icon: {_rust_str(d.icon)},",
+                    f"default_width: {_rust_f32(d.default_width)},",
+                    f"min_width: {_rust_f32(d.min_width)},",
+                    f"max_width: {_rust_f32(d.max_width)},",
+                ]
+                for d in m.drawers
+            ],
+        )
         lines.append("};")
         lines.append("")
 

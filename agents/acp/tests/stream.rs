@@ -438,6 +438,8 @@ mod guardian_review;
 fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder() {
     for (mode, expected) in [
         ("complete", ActivityState::Succeeded),
+        ("orphan", ActivityState::Succeeded),
+        ("tool-snapshot", ActivityState::Succeeded),
         ("failed", ActivityState::Failed),
     ] {
         let config = AcpAgentConfig::new("python3").args([
@@ -457,6 +459,7 @@ fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder(
             .unwrap();
         let mut state = ConversationState::default();
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut ignored = 0;
         let mut finished = false;
         while !finished || state.phase != ConversationPhase::Settled {
             for event in stream.poll() {
@@ -465,6 +468,7 @@ fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder(
                     StreamEvent::ImportedHistoryEntry(entry) => {
                         state.apply(SessionEvent::EntryAppended { entry: *entry })
                     }
+                    StreamEvent::Ignored(StreamError::OrphanTool) => ignored += 1,
                     StreamEvent::Refused(error) => panic!("stream refused: {error}"),
                     StreamEvent::Source(Event::PromptFinished { result: Ok(_), .. }) => {
                         finished = true
@@ -475,7 +479,14 @@ fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder(
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert_eq!(ignored, usize::from(mode == "orphan"));
         assert_eq!(state.activities.len(), 1);
+        if mode == "tool-snapshot" {
+            assert_eq!(
+                state.activities.values().next().unwrap().output.as_deref(),
+                Some(&[ContentBlock::Text("recovered output".into())][..])
+            );
+        }
         assert_eq!(state.activities.values().next().unwrap().state, expected);
         assert!(state.activities.values().next().unwrap().output_final);
         stream.shutdown(Duration::from_secs(3)).unwrap();

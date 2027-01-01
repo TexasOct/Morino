@@ -158,6 +158,11 @@ pub enum Event {
         session: SessionId,
     },
     PermissionRequested(PermissionRequest),
+    /// A v1 peer can introduce a tool only through request_permission.
+    AutoApprovedTool {
+        id: String,
+        title: Option<String>,
+    },
     PermissionSettled {
         request: String,
         timed_out: bool,

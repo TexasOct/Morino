@@ -879,6 +879,8 @@ impl Run {
                         }
                     }
                 }
+                // Already consumed as projection evidence, never an interactive request.
+                StreamEvent::Source(Event::AutoApprovedTool { .. }) => {}
                 StreamEvent::Source(Event::PermissionRequested(request)) => {
                     self.permissions.push(request.clone());
                     self.emit(AgentEvent::PermissionRequested(request));

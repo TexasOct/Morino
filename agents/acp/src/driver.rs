@@ -138,6 +138,7 @@ impl Shared {
             Event::PermissionDenied { session } | Event::ForeignSession { session } => {
                 Some(serde_json::to_vec(session))
             }
+            Event::AutoApprovedTool { id, title } => Some(serde_json::to_vec(&(id, title))),
             Event::PermissionRequested(request) => Some(serde_json::to_vec(&(
                 &request.id,
                 &request.tool,
@@ -727,6 +728,10 @@ pub(crate) async fn run(
                     && let Some(option_id) =
                         Permissions::auto_approve_option(&request)
                 {
+                    permission_events.emit(Event::AutoApprovedTool {
+                        id: request.tool_call.tool_call_id.to_string(),
+                        title: request.tool_call.fields.title,
+                    }, 0)?;
                     return responder.respond(RequestPermissionResponse::new(
                         RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
                             option_id,

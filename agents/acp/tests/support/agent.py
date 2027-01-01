@@ -537,10 +537,17 @@ for line in sys.stdin:
             update({"sessionUpdate": "available_commands_update", "availableCommands": []})
         # ACP tool IDs are session-unique, including sequential queued turns.
         tool_id = f"tool-{prompt_count}"
-        update({"sessionUpdate": "tool_call", "toolCallId": tool_id,
-                "title": "fixture command", "kind": "execute", "status": "in_progress"})
-        update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id,
-                "content": [{"type": "content", "content": {"type": "text", "text": "partial"}}]})
+        if mode == "orphan":
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "unknown", "status": "completed"})
+        if mode == "tool-snapshot":
+            update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id,
+                    "title": "fixture command", "kind": "execute", "status": "in_progress",
+                    "rawOutput": "recovered output"})
+        elif mode != "permission-only":
+            update({"sessionUpdate": "tool_call", "toolCallId": tool_id,
+                    "title": "fixture command", "kind": "execute", "status": "in_progress"})
+            update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id,
+                    "content": [{"type": "content", "content": {"type": "text", "text": "partial"}}]})
         if mode in ("cancel", "cancel-disconnect", "config-pending") or (
             mode == "cancel-streaming" and prompt_count == 1
         ):
@@ -608,6 +615,9 @@ for line in sys.stdin:
             continue
         if len(permission_replies) == permission_count and pending is not None:
             status = "completed" if (mode == "auto-approve" and selected_mode != "plan") or v2_permission_mode else "failed"
+            if mode == "permission-only":
+                assert outcome["outcome"] == "selected"
+                status = "completed"
             if v2_permission_mode:
                 update({"sessionUpdate": "tool_call_update", "toolCallId": f"v2-tool-{prompt_count}", "status": status})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": f"perm-{prompt_count}",

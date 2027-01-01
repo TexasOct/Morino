@@ -148,6 +148,27 @@ pub struct StreamProjection {
     continuation_chunk: bool,
 }
 
+// A failed prompt has one failure owner. Earlier segments still need their
+// original IDs retired, but must not each render the turn's error.
+fn settle_message(
+    message: &mut NormalizedMessage,
+    state: ActivityState,
+    stop: Option<&str>,
+    error: Option<&str>,
+    last: bool,
+) {
+    // Keep the terminal state for every producer. An unreadable body also
+    // needs an explicit failure marker so the reducer retires its preview.
+    message.state = Some(state);
+    if error.is_some() && !last {
+        message.is_error = message.terminal_body_unavailable;
+        return;
+    }
+    message.stop_reason = stop.map(str::to_owned);
+    message.is_error = error.is_some();
+    message.error_message = error.map(str::to_owned);
+}
+
 impl StreamProjection {
     pub fn new(session: SessionId, scope: String) -> Self {
         Self {
@@ -933,10 +954,13 @@ impl StreamProjection {
                     Err(detail) => return Err(StreamError::Storage(detail)),
                 }
             };
-            message.state = Some(completion.state);
-            message.stop_reason = completion.stop.clone();
-            message.is_error = completion.error.is_some();
-            message.error_message = completion.error.clone();
+            settle_message(
+                &mut message,
+                completion.state,
+                completion.stop.as_deref(),
+                completion.error.as_deref(),
+                completion.next + 1 == turn.order.len(),
+            );
             let events = vec![
                 SessionEvent::MessageEnd {
                     message: message.clone(),
@@ -1006,11 +1030,15 @@ impl StreamProjection {
         source_result: Option<&PromptResponse>,
     ) -> Vec<SessionEvent> {
         let mut events = Vec::new();
-        for (key, mut message) in messages {
-            message.state = Some(state);
-            message.stop_reason = stop.clone();
-            message.is_error = error.is_some();
-            message.error_message = error.clone();
+        let count = messages.len();
+        for (index, (key, mut message)) in messages.into_iter().enumerate() {
+            settle_message(
+                &mut message,
+                state,
+                stop.as_deref(),
+                error.as_deref(),
+                index + 1 == count,
+            );
             events.push(SessionEvent::MessageEnd {
                 message: message.clone(),
             });
@@ -1032,6 +1060,7 @@ impl StreamProjection {
 pub struct AcpStream {
     connection: AcpConnection,
     projection: StreamProjection,
+    permission_tools: VecDeque<(String, String)>,
     pending: VecDeque<StreamEvent>,
     // One connection snapshot at a time. Incremental consumers may stop under
     // output pressure without dropping later control/terminal evidence.
@@ -1132,6 +1161,7 @@ impl AcpStream {
         Ok(Self {
             connection,
             projection,
+            permission_tools: VecDeque::new(),
             pending: replay_events.into(),
             sources: VecDeque::new(),
             source_bytes: VecDeque::new(),
@@ -1333,6 +1363,64 @@ impl AcpStream {
         !self.pending.is_empty() || self.completion.is_some() || !self.sources.is_empty()
     }
 
+    // Keep only bounded identity hints until a real update arrives. A permission
+    // request alone does not prove execution, and must never replace a known call.
+    fn remember_permission_tool(&mut self, id: &str, title: Option<&str>) {
+        if self.projection.turn.is_none() || id.trim().is_empty() {
+            return;
+        }
+        self.permission_tools.retain(|(key, _)| key != id);
+        if self.permission_tools.len() == crate::permissions::CAPACITY {
+            self.permission_tools.pop_front();
+        }
+        let title = title
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("Tool action · {id}"));
+        self.permission_tools.push_back((id.to_owned(), title));
+    }
+
+    fn live_update(
+        &mut self,
+        update: &SessionNotification,
+        bytes: usize,
+    ) -> Result<Vec<SessionEvent>, StreamError> {
+        let result = if bytes > 0 {
+            self.projection.notification_with_bytes(update, bytes)
+        } else {
+            self.projection.notification(update)
+        };
+        let schema::SessionUpdate::ToolCallUpdate(patch) = &update.update else {
+            return result;
+        };
+        if !matches!(result, Err(StreamError::OrphanTool)) || self.projection.turn.is_none() {
+            return result;
+        }
+        // The SDK accepts a v1 patch as a full call when it carries a title.
+        // Never infer identity from a terminal ID or another tool's output.
+        let id = patch.tool_call_id.0.as_ref();
+        if id.trim().is_empty() {
+            return result;
+        }
+        let mut patch = patch.clone();
+        if patch
+            .fields
+            .title
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+        {
+            let Some((_, title)) = self.permission_tools.iter().find(|(key, _)| key == id) else {
+                return result;
+            };
+            patch.fields.title = Some(title.clone());
+        }
+        let call = schema::ToolCall::try_from(patch).map_err(|_| StreamError::InvalidContent)?;
+        self.projection.notification(&SessionNotification::new(
+            update.session_id.clone(),
+            schema::SessionUpdate::ToolCall(call),
+        ))
+    }
+
     /// Never starts another source snapshot. A terminal/configuration event
     /// later in this snapshot must be consumed before automatic dispatch.
     pub(crate) fn next_in_batch(&mut self) -> Option<StreamEvent> {
@@ -1368,6 +1456,7 @@ impl AcpStream {
                 self.pending
                     .extend(events.into_iter().map(StreamEvent::Session));
                 if done {
+                    self.permission_tools.clear();
                     if let Some(error) = completion.refusal {
                         self.pending.push_back(StreamEvent::Refused(error));
                         self.poisoned = true;
@@ -1424,12 +1513,14 @@ impl AcpStream {
             };
             let imported = provenance.as_ref().copied().unwrap_or(false);
             let mapped = provenance.and_then(|_| match &event {
-                Event::Update(update) => {
-                    if bytes > 0 {
-                        self.projection.notification_with_bytes(update, bytes)
-                    } else {
-                        self.projection.notification(update)
-                    }
+                Event::Update(update) => self.live_update(update, bytes),
+                Event::PermissionRequested(request) => {
+                    self.remember_permission_tool(&request.tool, Some(&request.title));
+                    Ok(Vec::new())
+                }
+                Event::AutoApprovedTool { id, title } => {
+                    self.remember_permission_tool(id, title.as_deref());
+                    Ok(Vec::new())
                 }
                 Event::PromptFinished { id, result } => self.projection.finish_prompt(*id, result),
                 _ => Ok(Vec::new()),
@@ -1447,7 +1538,9 @@ impl AcpStream {
                     if matches!(&event, Event::Update(_))
                         && matches!(
                             error,
-                            StreamError::NoActivePrompt | StreamError::LateEndedToolUpdate
+                            StreamError::NoActivePrompt
+                                | StreamError::LateEndedToolUpdate
+                                | StreamError::OrphanTool
                         ) =>
                 {
                     self.pending.push_back(StreamEvent::Ignored(error));
@@ -1710,5 +1803,113 @@ mod steer_tests {
         assert_eq!(entries[1].meta.parent_id, entries[0].meta.id);
         assert!(anon.turn.as_ref().unwrap().order.is_empty());
         assert!(anon.turn.as_ref().unwrap().focus.is_none());
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use morino_domain::session::permission::PermissionConsumer;
+    use std::time::Instant;
+
+    #[test]
+    fn permission_only_tool_preserves_the_result_with_manual_and_auto_approval() {
+        for auto in [false, true] {
+            let consumer = PermissionConsumer::default();
+            let _guard = consumer.acquire();
+            let mut stream = AcpStream::connect(
+                AcpAgentConfig::new("python3").args([
+                    format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
+                    "permission-only".into(),
+                ]),
+                SessionOptions::new(std::env::current_dir().unwrap())
+                    .with_permission_consumer(consumer),
+                "permission-only".into(),
+            )
+            .unwrap();
+            stream.set_auto_approve(auto).unwrap();
+            stream
+                .prompt(vec![schema::ContentBlock::Text(schema::TextContent::new(
+                    "test",
+                ))])
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut results = 0;
+            let mut requests = 0;
+            'poll: loop {
+                for event in stream.poll() {
+                    match event {
+                        StreamEvent::Source(Event::PermissionRequested(request)) => {
+                            requests += 1;
+                            stream
+                                .decide_permission(
+                                    request.id,
+                                    PermissionDecision::Select("allow".into()),
+                                )
+                                .unwrap();
+                        }
+                        StreamEvent::Session(SessionEvent::ToolEnd { state, .. }) => {
+                            assert_eq!(state, ActivityState::Succeeded);
+                            results += 1;
+                        }
+                        StreamEvent::Refused(error) => panic!("stream refused: {error}"),
+                        StreamEvent::Source(Event::PromptFinished { result: Ok(_), .. }) => {
+                            break 'poll;
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(requests, usize::from(!auto));
+            assert_eq!(results, 1);
+            stream.shutdown(Duration::from_secs(3)).unwrap();
+        }
+    }
+
+    #[test]
+    fn failed_turn_reports_one_error_across_multiple_segments() {
+        for incremental in [true, false] {
+            let mut projection = StreamProjection::new(SessionId::new("test"), "scope".into());
+            projection
+                .begin_prompt(
+                    1,
+                    &[schema::ContentBlock::Text(schema::TextContent::new("test"))],
+                )
+                .unwrap();
+            for id in ["a", "b", "c"] {
+                projection.notification(&serde_json::from_value(json!({"sessionId":"test","update":{
+                    "sessionUpdate":"agent_message_chunk","messageId":id,"content":{"type":"text","text":id}
+                }})).unwrap()).unwrap();
+            }
+            let result = Err("failure".to_string());
+            let events = if incremental {
+                let mut completion = projection
+                    .start_completion(&Event::PromptFinished { id: 1, result }, None)
+                    .unwrap();
+                let mut events = Vec::new();
+                loop {
+                    let (step, done) = projection.completion_step(&mut completion).unwrap();
+                    events.extend(step);
+                    if done {
+                        break;
+                    }
+                }
+                events
+            } else {
+                projection.finish_prompt(1, &result).unwrap()
+            };
+            let messages = events
+                .iter()
+                .filter_map(|e| match e {
+                    SessionEvent::MessageEnd { message } => Some(message),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(messages.len(), 3);
+            assert_eq!(messages.iter().filter(|m| m.was_failed()).count(), 1);
+            assert_eq!(messages[2].error_message.as_deref(), Some("failure"));
+        }
     }
 }

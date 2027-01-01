@@ -132,8 +132,8 @@ export function DesktopTitlebar(props: { leftClearance: () => number; leftZoneMi
             testID="toggle-sidebar"
             desktop={{ windowDrag: false }}
             selected={isSidebarOpen()}
-            accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar")}
-            tooltip={sidebarTooltip(() => t(isSidebarOpen() ? "shell-hide-sidebar" : "shell.showSidebar"))}
+            accessibilityLabel={t(isSidebarOpen() ? "shell-hide-sidebar" : "shell-show-sidebar")}
+            tooltip={sidebarTooltip(() => t(isSidebarOpen() ? "shell-hide-sidebar" : "shell-show-sidebar"))}
             onPress={() => void runCommand("shell.sidebar")}
             onMouseEnter={() => toggleHovered.set("sidebar")}
             onMouseLeave={() => toggleHovered.set(null)}

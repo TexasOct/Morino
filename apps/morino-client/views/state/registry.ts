@@ -9,7 +9,7 @@ type SliceObject = Record<string, unknown>;
 type FrontendActionHandler = (payload?: unknown) => void;
 
 const slices = new Map<string, SliceObject>();
-const actionHandlers = new Map<string, Set<FrontendActionHandler>>();
+const actionHandlers = new Map<string, FrontendActionHandler>();
 
 export function defineFrontendSlice<T extends SliceObject>(name: string, slice: T): T {
   slices.set(name, slice);
@@ -28,19 +28,18 @@ export function registerFrontendAction(
   type: string,
   handler: FrontendActionHandler,
 ): () => void {
-  const handlers = actionHandlers.get(type) ?? new Set<FrontendActionHandler>();
-  handlers.add(handler);
-  actionHandlers.set(type, handlers);
+  actionHandlers.set(type, handler);
   return () => {
-    handlers.delete(handler);
-    if (handlers.size === 0) actionHandlers.delete(type);
+    if (actionHandlers.get(type) === handler) {
+      actionHandlers.delete(type);
+    }
   };
 }
 
 export function dispatchFrontendAction(type: string, payload?: unknown): boolean {
-  const handlers = actionHandlers.get(type);
-  if (!handlers || handlers.size === 0) return false;
-  for (const handler of handlers) handler(payload);
+  const handler = actionHandlers.get(type);
+  if (!handler) return false;
+  handler(payload);
   return true;
 }
 

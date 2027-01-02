@@ -27,25 +27,18 @@ Authorization: MorinoRelayV1 <base64url(claims_json)>.<base64url(hmac_sha256)>
 
 吊销链路：daemon 调用 `revoke(device_id)` 时持久化 `revoked_device_ids` 到 `devices.json`，立即通过控制通道发送 `RevokeDevice`；每次控制 WS 重连时发送 `SyncRevocations` 覆盖同步。DO 持久化到 SQLite 并立即关闭带有 `device:<id>` 标签的在线 socket，后续重连在边缘直接返回 `403`。
 
-## 与 Provider 无关的中继抽象模型
+## 多通道选路
 
-`crates/relay`（L2）定义统一契约，将 Cloudflare Workers 与未来的应用内 Tailscale 隔离开：
+设备经一条可用路径完成[配对与认证](runtime.md#远程配对与-mtls-设备认证)后，通道由宿主统一管理。
+daemon 在通道或通告地址变化时更新 `route_revision`。客户端通过
+`host.device_routes_get` 获取路由快照，通过 `host.device_routes_observe` 接收变更，
+按设备保存凭据。新增通道无需重新配对。
 
-- `RelayProviderKind`：`CloudflareWorker`、`Tailscale`
-- `RelayStatus`：`Disabled`、`Connecting`、`NeedsAuth { auth_url }`、`Connected { endpoint_summary }`、`Reconnecting { attempt, last_error }`、`Error { message }`
-- `RelayHostConfig`：宿主配置枚举（`CloudflareWorker { url, secret }` / `Tailscale { auth_key, hostname, state_dir }`）
-- `RelayEndpoint`：写入配对链接的公开中继描述（`WirePairingRelay`）
-- `RelayClientGrant`：配对通过后写入客户端 `0600` 凭据文件的长期授权（`WireRelayGrant`）
-- `RelayHostControl` + `RelayIncoming`：宿主侧控制面与入站裸字节流
-- `RelayDialer` + `RelayConnectorAdapter`：桥接到 `morino_transport::remote_tls::RelayConnector`
+- `MorinoRelay` 使用配对时取得的设备授权。旧配置中的 `cloudflare_worker` 仍可读取。
+- `Tailscale` 依赖设备已加入相应网络。客户端跳过未就绪的通道，继续尝试其他路径。
 
-### Happy Eyeballs 并发竞速
-
-`crates/transport/src/remote_tls.rs` 在 `connect_tls_first` 中先发起所有直连 TCP 候选端点：
-
-- 存在直连端点时，中继延迟 `300ms` 再拨号，局域网/公网直连优先且不产生额外中继流量；
-- 纯中继模式（无直连端点）延迟 `0ms` 立即拨号；
-- 即使本次通过中继建连成功，也不会将 `"relay"` 记录为 sticky 直连偏好，回到局域网后自动恢复直连优先。
+客户端在 `apps/morino-client/src/daemon/dial.rs` 中调度候选路径。网络切换后，
+客户端重新探测局域网直连，确认对端身份后才切换。竞速顺序见[运行时与生命周期](runtime.md#远程配对与-mtls-设备认证)。
 
 ## Cloudflare Worker 数据面（DO WebSocket Hibernation）
 

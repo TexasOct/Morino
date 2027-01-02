@@ -64,13 +64,19 @@ checkout 路径。worktree 建在 daemon 数据目录下的私有目录里，名
 
 ## 命名
 
-工作区名有三个来源，语义由 `WorkspaceNameProvenance` 记录：
+工作区名有四个来源，语义由 `WorkspaceNameProvenance` 记录：
 
 | provenance | 何时 |
 | --- | --- |
 | `Placeholder` | 刚创建，还没有可用文本 |
 | `FirstUserText` | 由首个用户输入推导的自动名 |
+| `FirstSessionName` | 继承最先完成自动命名的会话标题 |
 | `User` | 用户显式命名 |
+
+首条含可用文本的用户消息收到投递回执后触发会话命名。纯图片或空文本会等到下一条
+有文本的消息。主机未启用命名 Agent 或生成失败时，使用首条可用文本兜底。
+多个会话并发命名时，尚未定名的工作区只继承最先定稿的标题。用户改名后，
+迟到的自动命名结果不能覆盖手动标题。
 
 自动命名是**独立 revision**（`WorkspaceNaming { revision, auto_name_settled }`）：命名收敛
 不会与成员关系写入互相拒绝。自动名一旦被用户改写就不再回退。

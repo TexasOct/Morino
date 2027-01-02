@@ -1,17 +1,16 @@
 # Morino 设计规范
 
-本文是界面设计与样式的入口：新增界面、改样式、做 UI 评审时先读这里。当前视觉目标以本文的语义 token/表面规范与 `ui/kit`、TSX 已落地的 Dia 实现为准；历史 HTML 预览稿已按要求删除，不再作为仓库入口，改造顺序见[Dia 改造计划](docs/dia-redesign-plan.md)。状态、身份、权限、持久化与生命周期一律以
+新增界面、改样式或评审 UI 时，先查本文的语义 token 与表面规范。实现参见 `ui/kit` 与 TSX。状态、身份、权限、持久化与生命周期以 [项目文档](docs/README.md) 和源码为准。
 [docs/](docs/README.md) 与源码为准。
 
 取值只由 `ui/kit` 提供，页面不复制数字或颜色；插件专有的布局尺寸、排版角色与组合配方闭环在各自插件的 `style.rs`（`ui/settings`、`ui/git`、`ui/files`、`ui/message`、`ui/sessions`）。
 
-### 当前落地与待迁移范围
+### 界面与布局基线
 
-- **已落地基础（继续有效）**：隐藏系统标题栏与原生窗控对齐、AppKit / GPUI Fast 双宿主窗口级材质与降级策略、语义 `ColorRole` 与 8 套强调色预设、原生多行 Composer 与终端保留层、V2 `FrameLayoutDocument` 持久化、无障碍、键盘路径、本地化与既有业务规则。
-- **阶段 A 已落地（美术改造）**：Dia 表面与色阶（浅色冰蓝略暖外壳、深色蓝灰外壳）、圆角 12 面板与轻微边缘阴影、圆角 19 亮色浮影 Composer 与正文共中轴、柔和蓝底右对齐用户消息、侧栏展开分组与选中行层级、文件/Git/子代理抽屉内容统一，以及 `ui/kit` 动效 token 收口。
-- **阶段 B 已落地（工作区布局与恢复系统）**：同一分栏树跨宽度投影（980 浮层侧栏、760 单栏活动叶、960 停靠/覆盖右抽屉）、双栏与第三会话替换非活动栏并保留标签栈、顶部收起恢复入口、项目/工作区/会话连续切换，以及右抽屉子代理随活动栏联动。
-- **阶段 C 已落地（移动端双平台专项）**：基于同一 `WorkspaceFrame` 与布局投影适配 iOS (`44pt` + `BorderCurve::Continuous`) 与 Android (`48dp` + `BorderCurve::Circular` + 分层 `on_back_press`)；包含安全区与软键盘避让、移动端双行顶栏、贴边顶部圆角主画布与锚定式会话下拉框 + 桌面对等 `+` 添加标签菜单、无会话列表的桌面同款全屏左抽屉（`[⚙][📥][☀]` 图标页脚）、右侧水平滑入工具抽屉（`min(88%, 360pt)` 左圆角 + 右滑关闭）、可扩展的 Agent/Model/Options 子页与自动搜索、贴底模态 Sheet，以及裁剪后跟随系统设置的移动端设置页（仅保留外观、代码高亮与关于）。
-- **旧稿说明**：早期 Modern / Quiet 等历史预览稿及 `docs/previews/` 下全部 HTML 预览稿已删除，不再保留或恢复。
+- **基础交互**：隐藏系统标题栏与原生窗控对齐、AppKit / GPUI Fast 双宿主窗口级材质与降级策略、语义 `ColorRole` 与 8 套强调色预设、原生多行 Composer 与终端保留层、V2 `FrameLayoutDocument` 持久化、无障碍、键盘路径、本地化与既有业务规则。
+- **视觉风格**：Dia 表面与色阶（浅色冰蓝略暖外壳、深色蓝灰外壳）、圆角 12 面板与轻微边缘阴影、圆角 19 亮色浮影 Composer 与正文共中轴、柔和蓝底右对齐用户消息、侧栏展开分组与选中行层级、文件/Git/子代理抽屉内容统一，以及 `ui/kit` 动效 token 收口。
+- **工作区布局与恢复**：同一分栏树跨宽度投影（980 浮层侧栏、760 单栏活动叶、960 停靠/覆盖右抽屉）、双栏与第三会话替换非活动栏并保留标签栈、顶部收起恢复入口、项目/工作区/会话连续切换，以及右抽屉子代理随活动栏联动。
+- **移动端适配**：基于同一 `WorkspaceFrame` 与布局投影适配 iOS (`44pt` + `BorderCurve::Continuous`) 与 Android (`48dp` + `BorderCurve::Circular` + 分层 `on_back_press`)；包含安全区与软键盘避让、移动端双行顶栏、贴边顶部圆角主画布与锚定式会话下拉框 + 桌面对等 `+` 添加标签菜单、无会话列表的桌面同款全屏左抽屉（`[⚙][📥][☀]` 图标页脚）、右侧水平滑入工具抽屉（`min(88%, 360pt)` 左圆角 + 右滑关闭）、可扩展的 Agent/Model/Options 子页与自动搜索、贴底模态 Sheet，以及裁剪后跟随系统设置的移动端设置页（仅保留外观、代码高亮与关于）。
 
 ## 1. 设计方向
 
@@ -226,9 +225,9 @@ Morino 是面向本地 agent 会话的桌面工作区。会话阅读与输入是
 
 ### 动效 Token 约定
 
-当前基线保留现有值，阶段 A1 统一收口到 `ui/kit/src/design.rs` 的 `motion` 模块：
+动效参数由 `ui/kit/src/design.rs` 的 `motion` 模块统一定义。
 
-- **时长**：`FEEDBACK_MS`（目标 130 ms，对应 Dia `--feedback: 130ms`，A1 统一现有 `INSTANT_MS = 120.0` 及按钮/行 `140.0`）、`FAST_MS`（180 ms）、`OVERLAY_DRAWER_ENTER_MS`（165 ms，覆盖式抽屉入场参考）、`DRAWER_ENTER_MS`（220 ms，停靠抽屉布局弹性）、`DRAWER_EXIT_MS`（180 ms，退出不慢于进入）、`POPUP_ENTER_MS`（150 ms）、`POPUP_EXIT_MS`（100 ms）、`POPUP_TRAVEL`（4 pt）、`DIALOG_ENTER_MS`（180 ms）、`DIALOG_ENTER_Y`（10 pt）、`DIALOG_ENTER_SCALE`（0.97）、`TAB_INDICATOR_MS`（240 ms）、`TAB_INDICATOR_DAMPING`（0.88）、`TAB_CONTENT_SLIDE`（10 pt）、`MESSAGE_ENTER_MS`（320 ms）、`STREAM_FADE_MS`（280 ms）。
+- **时长**：`FEEDBACK_MS`（130 ms，`INSTANT_MS` 为其别名）、`FAST_MS`（180 ms）、`OVERLAY_DRAWER_ENTER_MS`（165 ms，覆盖式抽屉入场参考）、`DRAWER_ENTER_MS`（220 ms，停靠抽屉布局弹性）、`DRAWER_EXIT_MS`（180 ms，退出不慢于进入）、`POPUP_ENTER_MS`（150 ms）、`POPUP_EXIT_MS`（100 ms）、`POPUP_TRAVEL`（4 pt）、`DIALOG_ENTER_MS`（180 ms）、`DIALOG_ENTER_Y`（10 pt）、`DIALOG_ENTER_SCALE`（0.97）、`TAB_INDICATOR_MS`（240 ms）、`TAB_INDICATOR_DAMPING`（0.88）、`TAB_CONTENT_SLIDE`（10 pt）、`MESSAGE_ENTER_MS`（320 ms）、`STREAM_FADE_MS`（280 ms）。
 - **按压与控件形变**：`PRESS_SCALE`（0.97，标准/胶囊/操作按钮）、`ICON_PRESS_SCALE`（0.95，方形/圆形图标按钮）、`ROW_PRESS_SCALE`（0.985，宽行/选择器/标签/侧栏行）、`SWITCH_PRESS_STRETCH`（1.15，开关圆钮按压横向拉伸）。
 - **缓动与弹簧**：`ease_out`（进入与颜色反馈）、`ease_in`（弹层退出）、`ease_in_out`（滑块位移与波浪点）、`ease_bezier(0.22, 1.0, 0.36, 1.0)`（柔顺落位，用于按压、模态对话框与覆盖抽屉滑入）、`LayoutCurve::FittedSpring { damping_ratio: 1.0 }`（停靠抽屉与工具组布局展开）、`Spring::new(220.0)`（侧栏拖拽释放归位）、`DRAG_FOLLOW_STIFFNESS/DAMPING` / `DRAG_SCALE_STIFFNESS/DAMPING` / `DRAG_TILT_STIFFNESS/DAMPING`（抓起拖卡跟手、抬升缩放与速度倾角）、`DRAG_LIFT_SCALE` / `DRAG_TILT_*` / `DRAG_TILT_DECAY_MS`（拖卡抬起与 3D 参数）。
 

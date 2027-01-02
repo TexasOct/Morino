@@ -946,6 +946,75 @@ def build_prebuilt(output_dir: Path):
     )
 
 
+def assemble_unsigned_macos(args, stage):
+    """Assemble a channel-configured unsigned macOS .app archive for remote signing."""
+    manifest = prebuilt.load_and_verify_manifest(
+        Path(args.prebuilt_dir),
+        expected_target="darwin-arm64",
+        required_components=("macos_app", "daemon", "supervisor", "licenses"),
+    )
+    resolved = manifest["resolved"]
+    commit = manifest["source_commit"]
+    bundle_id = os.environ.get("MORINO_BUNDLE_ID", "").strip() or DEFAULT_BUNDLE_ID
+    identity = nightly_identity(commit, requested=args.nightly)
+    updater_version = identity or VERSION
+
+    stage.mkdir(parents=True, exist_ok=False)
+    shutil.copytree(resolved["licenses"], stage / "licenses")
+    app = stage / "Morino.app"
+    shutil.copytree(resolved["macos_app"], app, symlinks=True)
+    members = [app.name]
+    entitlements_src = resolved.get("entitlements")
+    if entitlements_src is not None and Path(entitlements_src).is_file():
+        entitlements_dest = stage / "Morino.entitlements"
+        shutil.copy2(entitlements_src, entitlements_dest)
+        members.append(entitlements_dest.name)
+
+    configure_macos_plist(app, bundle_id=bundle_id, app_version=VERSION)
+    configure_macos_nsh_app_json(app, bundle_id=bundle_id, app_version=VERSION)
+    c = app / "Contents"
+    licenses_dest = c / "Resources/licenses"
+    if not licenses_dest.exists():
+        shutil.copytree(stage / "licenses", licenses_dest)
+    shutil.copy2(resolved["daemon"], c / "MacOS" / SERVICE_BINARIES[0])
+    shutil.copy2(resolved["supervisor"], c / "MacOS" / SERVICE_BINARIES[1])
+    for name in BINARIES:
+        executable = c / "MacOS" / name
+        if executable.exists():
+            executable.chmod(0o755)
+    write_updater_config(app, bundle_id, updater_version)
+    verify_macos_ota_identity(app, bundle_id)
+    verify_layout(app)
+
+    archive = stage / f"Morino-{VERSION}-macos-arm64-unsigned-app.tar.gz"
+    tar_env = dict(os.environ, COPYFILE_DISABLE="1")
+    run("/usr/bin/tar", "-p", "-c", "-z", "-f", archive, "-C", stage, *members, env=tar_env)
+    archive_sha = sha(archive)
+    (stage / "SHA256SUMS").write_text(f"{archive_sha}  {archive.name}\n")
+    provenance = {
+        "source_commit": commit,
+        "source_dirty": manifest["source_dirty"],
+        "rust": manifest["rustc"],
+        "target": "darwin-arm64",
+        "cargo_lock_sha256": manifest["cargo_lock_sha256"],
+        "payload": "Morino client, daemon and local supervisor only; user-managed Node/Pi/plugins",
+        "assembled_from_prebuilt": True,
+        "prebuilt_manifest_sha256": manifest["manifest_sha256"],
+        "ota_transport": "public-github",
+        "bundle_id": bundle_id,
+        "version": VERSION,
+        "updater_version": updater_version,
+        "unsigned_archive": archive.name,
+        "unsigned_sha256": archive_sha,
+    }
+    if identity:
+        provenance["nightly_identity"] = identity
+    if nightly := os.environ.get("MORINO_OTA_NIGHTLY_BUILD"):
+        provenance["nightly_build"] = int(nightly)
+    js(stage / "unsigned-provenance.json", provenance)
+    print(str(archive))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path)
@@ -975,6 +1044,11 @@ def main():
         "--prebuilt-dir", type=Path, metavar="DIR",
         help="Assemble (and sign/notarize) from a verified prebuilt payload in DIR",
     )
+    parser.add_argument(
+        "--assemble-unsigned",
+        action="store_true",
+        help="Assemble channel-configured unsigned macOS .app archive from --prebuilt-dir for remote signing",
+    )
     args = parser.parse_args()
     if args.build_prebuilt and (
         args.prebuilt_dir
@@ -982,11 +1056,30 @@ def main():
         or args.client_only_from
         or args.verify
         or args.output_dir
+        or args.assemble_unsigned
     ):
         parser.error("--build-prebuilt cannot be combined with assembly or release flags")
     if args.build_prebuilt:
         manifest_path = build_prebuilt(args.build_prebuilt)
         print(manifest_path)
+        return
+    if args.assemble_unsigned:
+        if (
+            not args.prebuilt_dir
+            or args.formal_release
+            or args.client_only_from
+            or args.verify
+            or platform.system() != "Darwin"
+            or platform.machine() != "arm64"
+        ):
+            parser.error(
+                "--assemble-unsigned requires --prebuilt-dir on native macOS arm64 "
+                "and cannot be combined with --formal-release, --client-only-from, or --verify"
+            )
+        stage = Path(args.output_dir or OUT) / "darwin-arm64"
+        if stage.exists():
+            parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
+        assemble_unsigned_macos(args, stage)
         return
     if args.client_only_from and not args.formal_release:
         parser.error("--client-only-from requires --formal-release")

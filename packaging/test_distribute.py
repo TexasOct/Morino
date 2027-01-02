@@ -803,6 +803,167 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertEqual(sum(failure(a) for a in calls), 3)
             self.assertFalse(any(a[0] == "spctl" for a in calls))
 
+    def test_assemble_unsigned_produces_configured_archive_without_signing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pb_dir = root / "prebuilt"
+            bin_dir = pb_dir / "bin"
+            bin_dir.mkdir(parents=True)
+            app_dir = pb_dir / "app" / "Morino.app"
+            (app_dir / "Contents/MacOS").mkdir(parents=True)
+            (app_dir / "Contents/Resources/nsh").mkdir(parents=True)
+            (app_dir / "Contents/Resources/nsh/app.json").write_text(
+                json.dumps({"id": "app.morino.client", "version": "0.1.0"}) + "\n"
+            )
+            with (app_dir / "Contents/Info.plist").open("wb") as info:
+                plistlib.dump(
+                    {
+                        "CFBundleExecutable": "Morino",
+                        "CFBundleIdentifier": "app.morino.client",
+                        "CFBundleShortVersionString": "0.1.0",
+                    },
+                    info,
+                )
+            (app_dir / "Contents/MacOS/Morino").write_bytes(b"client")
+            (app_dir / "Contents/MacOS/Morino").chmod(0o755)
+            daemon = bin_dir / "morino-daemon"
+            daemon.write_bytes(b"daemon")
+            daemon.chmod(0o755)
+            supervisor = bin_dir / "morino-supervisor"
+            supervisor.write_bytes(b"supervisor")
+            supervisor.chmod(0o755)
+            entitlements = pb_dir / "app" / "Morino.entitlements"
+            entitlements.write_text("<plist/>")
+            (pb_dir / "licenses").mkdir()
+            (pb_dir / "licenses/README.txt").write_text("notices")
+            distribute.prebuilt.write_manifest(
+                pb_dir,
+                target="darwin-arm64",
+                triple="aarch64-apple-darwin",
+                version=distribute.VERSION,
+                source_commit="abc123def456",
+                source_dirty=False,
+                cargo_lock_sha256="0" * 64,
+                rustc="rustc 1.90.0",
+                components={
+                    "macos_app": {
+                        "kind": "tree",
+                        "path": "app/Morino.app",
+                        "sha256": distribute.prebuilt.tree_digest(app_dir),
+                    },
+                    "entitlements": {
+                        "kind": "file",
+                        "path": "app/Morino.entitlements",
+                        "sha256": distribute.prebuilt.sha256_file(entitlements),
+                    },
+                    "daemon": {
+                        "kind": "file",
+                        "path": "bin/morino-daemon",
+                        "sha256": distribute.prebuilt.sha256_file(daemon),
+                    },
+                    "supervisor": {
+                        "kind": "file",
+                        "path": "bin/morino-supervisor",
+                        "sha256": distribute.prebuilt.sha256_file(supervisor),
+                    },
+                    "licenses": {
+                        "kind": "tree",
+                        "path": "licenses",
+                        "sha256": distribute.prebuilt.tree_digest(pb_dir / "licenses"),
+                    },
+                },
+            )
+            out_dir = root / "out"
+            calls = []
+
+            def fake_run(*args, **kwargs):
+                calls.append(args)
+                if args[0] == "/usr/bin/tar":
+                    return subprocess.check_output(
+                        [str(a) for a in args], text=True, **kwargs
+                    ).strip()
+                raise AssertionError(f"unexpected tool invocation: {args}")
+
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "MORINO_BUNDLE_ID": "app.morino.ui",
+                        "MORINO_OTA_PUBLIC_KEYS": "keyA",
+                        "MORINO_OTA_NIGHTLY_IDENTITY": "0.1.0-nightly.202701021200",
+                    },
+                    clear=True,
+                ),
+                patch.object(distribute.platform, "system", return_value="Darwin"),
+                patch.object(distribute.platform, "machine", return_value="arm64"),
+                patch.object(distribute, "run", side_effect=fake_run),
+                patch(
+                    "sys.argv",
+                    [
+                        "distribute.py",
+                        "--assemble-unsigned",
+                        "--prebuilt-dir",
+                        str(pb_dir),
+                        "--output-dir",
+                        str(out_dir),
+                    ],
+                ),
+            ):
+                distribute.main()
+
+            stage = out_dir / "darwin-arm64"
+            archive = stage / f"Morino-{distribute.VERSION}-macos-arm64-unsigned-app.tar.gz"
+            self.assertTrue(archive.is_file())
+            self.assertEqual(
+                [a[0] for a in calls],
+                ["/usr/bin/tar"],
+            )
+            for forbidden in ("codesign", "notarytool", "stapler", "spctl", "hdiutil"):
+                self.assertFalse(any(forbidden in [str(x) for x in a] for a in calls))
+            prov = json.loads((stage / "unsigned-provenance.json").read_text())
+            self.assertEqual(prov["bundle_id"], "app.morino.ui")
+            self.assertEqual(prov["unsigned_archive"], archive.name)
+            self.assertEqual(prov["unsigned_sha256"], distribute.sha(archive))
+            self.assertEqual(
+                prov["nightly_identity"], "0.1.0-nightly.202701021200"
+            )
+            self.assertEqual(
+                (stage / "SHA256SUMS").read_text(),
+                f"{distribute.sha(archive)}  {archive.name}\n",
+            )
+            app = stage / "Morino.app"
+            with (app / "Contents/Info.plist").open("rb") as info_stream:
+                info = plistlib.load(info_stream)
+            self.assertEqual(info["CFBundleIdentifier"], "app.morino.ui")
+            app_json = json.loads(
+                (app / "Contents/Resources/nsh/app.json").read_text()
+            )
+            self.assertEqual(app_json["id"], "app.morino.ui")
+            updater = json.loads(
+                (app / "Contents/Resources/nsh/assets/nsh-updater.json").read_text()
+            )
+            self.assertEqual(updater["id"], "app.morino.ui")
+            self.assertEqual(updater["publicKey"], "keyA")
+            self.assertEqual(updater["version"], "0.1.0-nightly.202701021200")
+            self.assertTrue((app / "Contents/MacOS/morino-daemon").is_file())
+            self.assertTrue((app / "Contents/MacOS/morino-supervisor").is_file())
+            self.assertTrue((app / "Contents/Resources/licenses/README.txt").is_file())
+
+    def test_assemble_unsigned_rejects_invalid_flag_combinations(self):
+        for argv in (
+            ["distribute.py", "--assemble-unsigned"],
+            [
+                "distribute.py",
+                "--assemble-unsigned",
+                "--prebuilt-dir",
+                "/tmp/pb",
+                "--formal-release",
+            ],
+        ):
+            with patch("sys.argv", argv), self.assertRaises(SystemExit) as ctx:
+                distribute.main()
+            self.assertEqual(ctx.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

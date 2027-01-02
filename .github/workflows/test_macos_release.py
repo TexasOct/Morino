@@ -291,6 +291,21 @@ class ReleaseGates(unittest.TestCase):
         ):
             self.assertIn(f"name: {artifact_name}", release)
 
+        validate_text = "\n".join(jobs["validate"])
+        self.assertIn("remote_sign_macos:", validate_text)
+        self.assertIn("remote_sign_ios:", validate_text)
+        self.assertIn("packaging/distribute.py --assemble-unsigned", macos_text)
+        self.assertIn(".github/workflows/remote_sign.py macos", macos_text)
+        self.assertIn("needs.validate.outputs.remote_sign_macos == 'true'", macos_text)
+        self.assertIn(
+            "needs.validate.outputs.manual_nightly != 'true' && needs.validate.outputs.remote_sign_macos != 'true'",
+            macos_text,
+        )
+        ios_text = "\n".join(jobs["ios"])
+        self.assertIn(".github/workflows/remote_sign.py ios", ios_text)
+        self.assertIn("needs.validate.outputs.remote_sign_ios == 'true'", ios_text)
+        self.assertIn("MORINO_IOS_BUNDLE_ID", ios_text)
+
     def test_dist_cache_scopes_are_wired_across_warmup_release_and_artifacts(self):
         def parse_jobs(workflow_path: Path) -> dict[str, str]:
             text = workflow_path.read_text(encoding="utf-8")

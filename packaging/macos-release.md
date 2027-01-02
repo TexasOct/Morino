@@ -14,6 +14,11 @@ and credential files it owns. No secrets, publishing, or CI configuration are ad
 here. Credentials and signing identity availability are checked before output
 staging or Cargo build, including an authenticated notary history request.
 
+When signing credentials live in an external Apple Developer Account owner's
+repository instead of this repository's Secrets, see
+[remote-signer/README.md](remote-signer/README.md) for the `repository_dispatch`
+handoff and `distribute.py --assemble-unsigned` flow.
+
 macOS packaging ships only `Morino`, `morino-daemon`, and `morino-supervisor`
 under `Contents/MacOS` with no bundled browser framework or helper subprocesses.
 The browser plugin uses the host OS's native WebView (`WKWebView` on macOS).

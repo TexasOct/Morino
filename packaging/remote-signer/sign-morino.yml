@@ -1,0 +1,489 @@
+# Sign Morino releases (macOS Developer ID + notarization, iOS Distribution + TestFlight).
+# Copy this file to `.github/workflows/sign-morino.yml` in the Apple Developer Account
+# holder's signer repository. All signing credentials stay strictly in this repo's Secrets.
+name: Sign Morino Release
+run-name: "Sign Morino (${{ github.event.client_payload.platform || 'unknown' }} / ${{ github.event.client_payload.correlation_id || github.run_id }})"
+
+on:
+  repository_dispatch:
+    types: [sign-morino-release]
+
+permissions: {}
+
+jobs:
+  sign-macos:
+    if: github.event.client_payload.platform == 'macos'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      ALLOWED_SOURCE_REPO: ${{ vars.ALLOWED_SOURCE_REPO || 'TexasOct/Morino' }}
+      ALLOWED_MACOS_BUNDLE_ID: ${{ vars.ALLOWED_MACOS_BUNDLE_ID || 'app.morino.ui' }}
+      ALLOWED_UNSIGNED_HOST: ${{ vars.ALLOWED_UNSIGNED_HOST || '' }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
+      NOTARY_PROFILE: morino-signer-notary
+    steps:
+      - name: Validate dispatch payload and download unsigned macOS bundle
+        env:
+          PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, shutil, urllib.parse, urllib.request
+          from pathlib import Path
+
+          p = json.loads(os.environ["PAYLOAD_JSON"])
+          allowed_repo = os.environ["ALLOWED_SOURCE_REPO"]
+          allowed_bundle = os.environ["ALLOWED_MACOS_BUNDLE_ID"]
+          allowed_host = os.environ.get("ALLOWED_UNSIGNED_HOST", "").strip().lower()
+          team_id = os.environ["APPLE_TEAM_ID"].strip()
+
+          assert p.get("source_repo") == allowed_repo, "source_repo rejected"
+          assert p.get("bundle_id") == allowed_bundle, "bundle_id rejected"
+          assert p.get("team_id") == team_id and re.fullmatch(r"[A-Z0-9]{10}", team_id), "team_id rejected"
+          assert re.fullmatch(r"[0-9a-f]{64}", str(p.get("unsigned_sha256", ""))), "invalid sha256"
+          assert re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(p.get("correlation_id", ""))), "invalid correlation_id"
+          assert re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(p.get("expected_artifact_name", ""))), "invalid artifact name"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(p.get("version", ""))), "invalid version"
+
+          url = str(p.get("unsigned_url", ""))
+          parsed = urllib.parse.urlsplit(url)
+          host = (parsed.hostname or "").lower()
+          assert parsed.scheme == "https" and host, "unsigned_url must use https"
+          if allowed_host:
+              assert host == allowed_host or host.endswith("." + allowed_host), f"unsigned host rejected: {host}"
+          else:
+              assert host.endswith(".r2.cloudflarestorage.com"), f"unsigned host rejected: {host}"
+
+          work = Path(os.environ["RUNNER_TEMP"]) / "morino-sign-macos"
+          work.mkdir(parents=True, exist_ok=True)
+          archive = work / "unsigned.tar.gz"
+          with urllib.request.urlopen(url, timeout=300) as resp, archive.open("wb") as out:
+              shutil.copyfileobj(resp, out)
+          actual = hashlib.file_digest(archive.open("rb"), "sha256").hexdigest()
+          assert actual == p["unsigned_sha256"], f"sha256 mismatch: {actual}"
+          PY
+
+      - name: Provision ephemeral macOS signing keychain and notary profile
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, secrets, shlex, subprocess
+          from pathlib import Path
+
+          team = os.environ["APPLE_TEAM_ID"].strip()
+          identity = os.environ["MACOS_SIGN_IDENTITY"].strip()
+          assert re.fullmatch(r"[A-Z0-9]{10}", team)
+          assert identity.startswith("Developer ID Application: ") and identity.endswith(f" ({team})")
+
+          cred = Path(os.environ["RUNNER_TEMP"]) / "morino-creds"
+          cred.mkdir(mode=0o700, exist_ok=False)
+          os.umask(0o077)
+          kc = str(cred / "signing.keychain-db")
+          pw = secrets.token_urlsafe(48)
+          search = shlex.split(subprocess.check_output(["security", "list-keychains", "-d", "user"], text=True).strip())
+          (cred / "search-list.json").write_text(json.dumps(search))
+          (cred / "cert.p12").write_bytes(base64.b64decode(os.environ["MACOS_CERTIFICATE_P12_BASE64"], validate=True))
+          (cred / "notary.p8").write_bytes(base64.b64decode(os.environ["ASC_API_KEY_P8_BASE64"], validate=True))
+          subprocess.check_call(["security", "create-keychain", "-p", pw, kc])
+          subprocess.check_call(["security", "set-keychain-settings", "-lut", "7200", kc])
+          subprocess.check_call(["security", "unlock-keychain", "-p", pw, kc])
+          subprocess.check_call(["security", "import", str(cred / "cert.p12"), "-k", kc, "-P", os.environ["MACOS_CERTIFICATE_PASSWORD"], "-T", "/usr/bin/codesign", "-T", "/usr/bin/security"])
+          subprocess.check_call(["security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", pw, kc])
+          found = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning", kc], text=True)
+          names = re.findall(r'\b[0-9A-Fa-f]{40} "([^"]+)"', found)
+          assert names == [identity], f"unexpected identities in temporary keychain: {len(names)}"
+          subprocess.check_call([
+              "xcrun", "notarytool", "store-credentials", os.environ["NOTARY_PROFILE"],
+              "--key", str(cred / "notary.p8"),
+              "--key-id", os.environ["ASC_API_KEY_ID"].strip(),
+              "--issuer", os.environ["ASC_API_ISSUER_ID"].strip(),
+              "--keychain", kc,
+              "--validate",
+          ])
+          (cred / "search-changed").touch()
+          subprocess.check_call(["security", "list-keychains", "-d", "user", "-s", kc])
+          (cred / "cert.p12").unlink()
+          (cred / "notary.p8").unlink()
+          PY
+
+      - name: Sign, notarize, staple, and pack DMG + OTA tar.gz
+        env:
+          PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, plistlib, shutil, subprocess, tarfile, tempfile, time
+          from pathlib import Path
+
+          p = json.loads(os.environ["PAYLOAD_JSON"])
+          version = p["version"]
+          bundle_id = p["bundle_id"]
+          team_id = os.environ["APPLE_TEAM_ID"].strip()
+          identity = os.environ["MACOS_SIGN_IDENTITY"].strip()
+          profile = os.environ["NOTARY_PROFILE"]
+
+          work = Path(os.environ["RUNNER_TEMP"]) / "morino-sign-macos"
+          extract = work / "extract"
+          extract.mkdir()
+          subprocess.check_call(["/usr/bin/tar", "-x", "-p", "-f", str(work / "unsigned.tar.gz"), "-C", str(extract)])
+          app = extract / "Morino.app"
+          assert app.is_dir() and not app.is_symlink(), "missing Morino.app"
+          with (app / "Contents/Info.plist").open("rb") as f:
+              info = plistlib.load(f)
+          assert info.get("CFBundleIdentifier") == bundle_id, "Info.plist bundle id mismatch"
+          assert info.get("CFBundleExecutable") == "Morino", "unexpected CFBundleExecutable"
+          mac_bins = {x.name for x in (app / "Contents/MacOS").iterdir()}
+          assert mac_bins == {"Morino", "morino-daemon", "morino-supervisor"}, f"unexpected binaries: {mac_bins}"
+
+          def verify_publisher(target, expected_bundle=None):
+              req = (
+                  "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] "
+                  f'and certificate leaf[subject.OU] = "{team_id}"'
+              )
+              if expected_bundle:
+                  req += f' and identifier "{expected_bundle}"'
+              subprocess.check_call(["codesign", "--verify", "--deep", "--strict", "-R", "=" + req, str(target)])
+
+          def notarize(archive, out_dir, staple_target, evidence):
+              proc = subprocess.run(
+                  ["xcrun", "notarytool", "submit", str(archive), "--keychain-profile", profile, "--wait", "--timeout", "30m", "--output-format", "json"],
+                  text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+              )
+              (out_dir / f"{evidence}-submit.json").write_text(proc.stdout + "\n")
+              result = json.loads(proc.stdout)
+              sid = result.get("id")
+              if sid:
+                  log = subprocess.check_output(
+                      ["xcrun", "notarytool", "log", sid, "--keychain-profile", profile],
+                      text=True, stderr=subprocess.STDOUT,
+                  )
+                  (out_dir / f"{evidence}-log.json").write_text(log + "\n")
+              if proc.returncode != 0 or result.get("status") != "Accepted" or not sid:
+                  raise RuntimeError(f"Notarization failed for {evidence}")
+              for attempt in range(3):
+                  if subprocess.run(["xcrun", "stapler", "staple", str(staple_target)], check=False).returncode == 0:
+                      break
+                  if attempt == 2:
+                      raise RuntimeError(f"Staple failed for {evidence}")
+                  time.sleep(5)
+              subprocess.check_call(["xcrun", "stapler", "validate", str(staple_target)])
+
+          c = app / "Contents"
+          for item in sorted(c.rglob("*"), key=lambda x: (-len(x.parts), str(x))):
+              if item.is_file() and not item.is_symlink():
+                  desc = subprocess.check_output(["file", "-b", str(item)], text=True)
+                  if "Mach-O" in desc:
+                      subprocess.check_call(["codesign", "--force", "--timestamp", "--options", "runtime", "--sign", identity, str(item)])
+          outer = ["codesign", "--force", "--timestamp", "--options", "runtime"]
+          ent = extract / "Morino.entitlements"
+          if ent.is_file():
+              outer.extend(["--entitlements", str(ent)])
+          outer.extend(["--sign", identity, str(app)])
+          subprocess.check_call(outer)
+          verify_publisher(app, bundle_id)
+
+          out_dir = work / "out"
+          out_dir.mkdir()
+          app_zip = work / "app-submission.zip"
+          subprocess.check_call(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(app_zip)])
+          notarize(app_zip, out_dir, app, "notary-app")
+
+          tar_env = dict(os.environ, COPYFILE_DISABLE="1")
+          tar_name = f"Morino-{version}-macos-aarch64.tar.gz"
+          tar_path = out_dir / tar_name
+          subprocess.check_call(["/usr/bin/tar", "-p", "-c", "-z", "-f", str(tar_path), "-C", str(extract), "Morino.app"], env=tar_env)
+          subprocess.check_call(["spctl", "--assess", "--type", "execute", "--verbose=2", str(app)])
+
+          def sha(path):
+              return hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
+
+          (out_dir / "Morino.app-SHA256SUMS").write_text(
+              "".join(
+                  f"{sha(f)}  {f.relative_to(app)}\n"
+                  for f in sorted(app.rglob("*"))
+                  if f.is_file() and not f.is_symlink()
+              )
+          )
+
+          dmg_root = work / "dmg-root"
+          dmg_root.mkdir()
+          subprocess.check_call(["ditto", str(app), str(dmg_root / "Morino.app")])
+          (dmg_root / "Applications").symlink_to("/Applications")
+          dmg_name = f"Morino-{version}-macos-arm64.dmg"
+          dmg_path = out_dir / dmg_name
+          subprocess.check_call(["hdiutil", "create", "-volname", "Morino", "-srcfolder", str(dmg_root), "-ov", "-format", "UDZO", str(dmg_path)])
+          subprocess.check_call(["codesign", "--force", "--timestamp", "--sign", identity, str(dmg_path)])
+          verify_publisher(dmg_path)
+          notarize(dmg_path, out_dir, dmg_path, "notary")
+          verify_publisher(dmg_path)
+          subprocess.check_call(["spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "--verbose=2", str(dmg_path)])
+
+          (out_dir / "SHA256SUMS").write_text(f"{sha(dmg_path)}  {dmg_name}\n{sha(tar_path)}  {tar_name}\n")
+          (out_dir / "remote-sign-manifest.json").write_text(json.dumps({
+              "correlation_id": p["correlation_id"],
+              "unsigned_sha256": p["unsigned_sha256"],
+              "team_id": team_id,
+              "bundle_id": bundle_id,
+              "version": version,
+              "artifacts": {dmg_name: sha(dmg_path), tar_name: sha(tar_path)},
+          }, indent=2) + "\n")
+          PY
+
+      - name: Upload signed macOS artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event.client_payload.expected_artifact_name }}
+          path: ${{ runner.temp }}/morino-sign-macos/out/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Clean up ephemeral credentials
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil, subprocess
+          from pathlib import Path
+
+          cred = Path(os.environ["RUNNER_TEMP"]) / "morino-creds"
+          if cred.exists():
+              if (cred / "search-changed").exists():
+                  search = json.loads((cred / "search-list.json").read_text())
+                  subprocess.run(["security", "list-keychains", "-d", "user", "-s", *search], check=False)
+              kc = cred / "signing.keychain-db"
+              if kc.exists():
+                  subprocess.run(["security", "delete-keychain", str(kc)], check=False)
+              shutil.rmtree(cred, ignore_errors=True)
+          PY
+
+  sign-ios:
+    if: github.event.client_payload.platform == 'ios'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      ALLOWED_SOURCE_REPO: ${{ vars.ALLOWED_SOURCE_REPO || 'TexasOct/Morino' }}
+      ALLOWED_IOS_BUNDLE_ID: ${{ vars.ALLOWED_IOS_BUNDLE_ID || 'app.morino.client' }}
+      ALLOWED_UNSIGNED_HOST: ${{ vars.ALLOWED_UNSIGNED_HOST || '' }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - name: Validate dispatch payload and download unsigned iOS IPA
+        env:
+          PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, shutil, urllib.parse, urllib.request
+          from pathlib import Path
+
+          p = json.loads(os.environ["PAYLOAD_JSON"])
+          allowed_repo = os.environ["ALLOWED_SOURCE_REPO"]
+          allowed_bundle = os.environ["ALLOWED_IOS_BUNDLE_ID"]
+          allowed_host = os.environ.get("ALLOWED_UNSIGNED_HOST", "").strip().lower()
+          team_id = os.environ["APPLE_TEAM_ID"].strip()
+
+          assert p.get("source_repo") == allowed_repo, "source_repo rejected"
+          assert p.get("bundle_id") == allowed_bundle, "bundle_id rejected"
+          assert p.get("team_id") == team_id and re.fullmatch(r"[A-Z0-9]{10}", team_id), "team_id rejected"
+          assert re.fullmatch(r"[0-9a-f]{64}", str(p.get("unsigned_sha256", ""))), "invalid sha256"
+          assert re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(p.get("correlation_id", ""))), "invalid correlation_id"
+          assert re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(p.get("expected_artifact_name", ""))), "invalid artifact name"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(p.get("ios_short_version", ""))), "invalid ios_short_version"
+          assert re.fullmatch(r"[0-9]+", str(p.get("ios_build_number", ""))), "invalid ios_build_number"
+
+          url = str(p.get("unsigned_url", ""))
+          parsed = urllib.parse.urlsplit(url)
+          host = (parsed.hostname or "").lower()
+          assert parsed.scheme == "https" and host, "unsigned_url must use https"
+          if allowed_host:
+              assert host == allowed_host or host.endswith("." + allowed_host), f"unsigned host rejected: {host}"
+          else:
+              assert host.endswith(".r2.cloudflarestorage.com"), f"unsigned host rejected: {host}"
+
+          work = Path(os.environ["RUNNER_TEMP"]) / "morino-sign-ios"
+          work.mkdir(parents=True, exist_ok=True)
+          ipa = work / "unsigned.ipa"
+          with urllib.request.urlopen(url, timeout=300) as resp, ipa.open("wb") as out:
+              shutil.copyfileobj(resp, out)
+          actual = hashlib.file_digest(ipa.open("rb"), "sha256").hexdigest()
+          assert actual == p["unsigned_sha256"], f"sha256 mismatch: {actual}"
+          PY
+
+      - name: Provision ephemeral iOS distribution keychain and API key
+        env:
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_SIGN_IDENTITY: ${{ vars.IOS_SIGN_IDENTITY }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, secrets, shlex, subprocess
+          from pathlib import Path
+
+          cred = Path(os.environ["RUNNER_TEMP"]) / "morino-ios-creds"
+          cred.mkdir(mode=0o700, exist_ok=False)
+          os.umask(0o077)
+          kc = str(cred / "ios-signing.keychain-db")
+          pw = secrets.token_urlsafe(48)
+          search = shlex.split(subprocess.check_output(["security", "list-keychains", "-d", "user"], text=True).strip())
+          (cred / "search-list.json").write_text(json.dumps(search))
+          (cred / "cert.p12").write_bytes(base64.b64decode(os.environ["IOS_CERTIFICATE_P12_BASE64"], validate=True))
+          subprocess.check_call(["security", "create-keychain", "-p", pw, kc])
+          subprocess.check_call(["security", "set-keychain-settings", "-lut", "7200", kc])
+          subprocess.check_call(["security", "unlock-keychain", "-p", pw, kc])
+          subprocess.check_call(["security", "import", str(cred / "cert.p12"), "-k", kc, "-P", os.environ["IOS_CERTIFICATE_PASSWORD"], "-T", "/usr/bin/codesign", "-T", "/usr/bin/security"])
+          subprocess.check_call(["security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", pw, kc])
+          (cred / "cert.p12").unlink()
+          found = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning", kc], text=True)
+          names = re.findall(r'\b[0-9A-Fa-f]{40} "([^"]+)"', found)
+          identity = os.environ["IOS_SIGN_IDENTITY"].strip()
+          assert identity in names, f"expected iOS signing identity missing (found {len(names)})"
+          (cred / "search-changed").touch()
+          subprocess.check_call(["security", "list-keychains", "-d", "user", "-s", kc, *search])
+
+          keys_dir = cred / "private_keys"
+          keys_dir.mkdir(mode=0o700)
+          key_id = os.environ["ASC_API_KEY_ID"].strip()
+          (keys_dir / f"AuthKey_{key_id}.p8").write_bytes(base64.b64decode(os.environ["ASC_API_KEY_P8_BASE64"], validate=True))
+          PY
+
+      - name: Sign iOS IPA, upload to TestFlight, and optionally sign Ad Hoc IPA
+        env:
+          PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+          IOS_SIGN_IDENTITY: ${{ vars.IOS_SIGN_IDENTITY }}
+          IOS_APPSTORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROVISIONING_PROFILE_BASE64 }}
+          IOS_ADHOC_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_ADHOC_PROVISIONING_PROFILE_BASE64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, plistlib, shutil, subprocess
+          from pathlib import Path
+
+          p = json.loads(os.environ["PAYLOAD_JSON"])
+          team_id = os.environ["APPLE_TEAM_ID"].strip()
+          identity = os.environ["IOS_SIGN_IDENTITY"].strip()
+          bundle_id = p["bundle_id"]
+          short_ver = str(p["ios_short_version"])
+          build_num = str(p["ios_build_number"])
+          upload_tf = bool(p.get("upload_testflight", True))
+          ipa_name = f"Morino-{p['version']}-ios-arm64.ipa"
+
+          work = Path(os.environ["RUNNER_TEMP"]) / "morino-sign-ios"
+          out_dir = work / "out"
+          out_dir.mkdir()
+          cred = Path(os.environ["RUNNER_TEMP"]) / "morino-ios-creds"
+
+          def sign_variant(profile_b64, dest_ipa, label):
+              stage = work / f"stage-{label}"
+              subprocess.check_call(["ditto", "-x", "-k", str(work / "unsigned.ipa"), str(stage)])
+              apps = sorted(x for x in (stage / "Payload").glob("*.app") if x.is_dir())
+              assert len(apps) == 1, f"expected 1 .app, got {len(apps)}"
+              app = apps[0]
+              plist_path = app / "Info.plist"
+              with plist_path.open("rb") as f:
+                  info = plistlib.load(f)
+              info["CFBundleIdentifier"] = bundle_id
+              info["CFBundleShortVersionString"] = short_ver
+              info["CFBundleVersion"] = build_num
+              info["ITSAppUsesNonExemptEncryption"] = False
+              with plist_path.open("wb") as f:
+                  plistlib.dump(info, f, sort_keys=True)
+              prof_path = stage / "embedded.mobileprovision"
+              prof_bytes = base64.b64decode(profile_b64, validate=True)
+              prof_path.write_bytes(prof_bytes)
+              shutil.copy2(prof_path, app / "embedded.mobileprovision")
+              raw = subprocess.check_output(["security", "cms", "-D", "-i", str(prof_path)])
+              entitlements = plistlib.loads(raw).get("Entitlements", {})
+              ent_path = stage / "entitlements.plist"
+              with ent_path.open("wb") as f:
+                  plistlib.dump(entitlements, f, sort_keys=True)
+              for dylib in sorted(app.rglob("*.dylib")):
+                  if dylib.is_file():
+                      subprocess.check_call(["codesign", "--force", "--sign", identity, str(dylib)])
+              for nested in sorted(
+                  [x for x in app.rglob("*") if x.is_dir() and x.suffix in (".framework", ".appex")],
+                  key=lambda x: -len(x.parts),
+              ):
+                  subprocess.check_call(["codesign", "--force", "--sign", identity, str(nested)])
+              subprocess.check_call([
+                  "codesign", "--force", "--sign", identity,
+                  "--entitlements", str(ent_path),
+                  "--generate-entitlement-der", str(app),
+              ])
+              subprocess.check_call(["codesign", "--verify", "--deep", "--strict", str(app)])
+              subprocess.check_call(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(stage / "Payload"), str(dest_ipa)])
+
+          appstore_ipa = work / "appstore.ipa"
+          sign_variant(os.environ["IOS_APPSTORE_PROVISIONING_PROFILE_BASE64"], appstore_ipa, "appstore")
+
+          tf_uploaded = False
+          if upload_tf:
+              env = dict(os.environ, API_PRIVATE_KEYS_DIR=str(cred / "private_keys"))
+              proc = subprocess.run(
+                  [
+                      "xcrun", "altool", "--upload-app",
+                      "-f", str(appstore_ipa),
+                      "-t", "ios",
+                      "--apiKey", os.environ["ASC_API_KEY_ID"].strip(),
+                      "--apiIssuer", os.environ["ASC_API_ISSUER_ID"].strip(),
+                      "--output-format", "json",
+                  ],
+                  text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, check=False,
+              )
+              if proc.stderr:
+                  import sys
+                  print(proc.stderr, file=sys.stderr, end="")
+              (out_dir / "testflight-upload.json").write_text(proc.stdout + "\n")
+              if proc.returncode != 0:
+                  raise RuntimeError("xcrun altool upload failed")
+              tf_uploaded = True
+
+          adhoc_b64 = os.environ.get("IOS_ADHOC_PROVISIONING_PROFILE_BASE64", "").strip()
+          adhoc_name = None
+          if adhoc_b64:
+              adhoc_path = out_dir / ipa_name
+              sign_variant(adhoc_b64, adhoc_path, "adhoc")
+              digest = hashlib.file_digest(adhoc_path.open("rb"), "sha256").hexdigest()
+              (out_dir / "SHA256SUMS").write_text(f"{digest}  {ipa_name}\n")
+              adhoc_name = ipa_name
+
+          (out_dir / "remote-sign-manifest.json").write_text(json.dumps({
+              "correlation_id": p["correlation_id"],
+              "unsigned_sha256": p["unsigned_sha256"],
+              "team_id": team_id,
+              "bundle_id": bundle_id,
+              "ios_short_version": short_ver,
+              "ios_build_number": build_num,
+              "testflight_uploaded": tf_uploaded,
+              "adhoc_ipa": adhoc_name,
+          }, indent=2) + "\n")
+          PY
+
+      - name: Upload signed iOS artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event.client_payload.expected_artifact_name }}
+          path: ${{ runner.temp }}/morino-sign-ios/out/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Clean up ephemeral credentials
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil, subprocess
+          from pathlib import Path
+
+          cred = Path(os.environ["RUNNER_TEMP"]) / "morino-ios-creds"
+          if cred.exists():
+              if (cred / "search-changed").exists():
+                  search = json.loads((cred / "search-list.json").read_text())
+                  subprocess.run(["security", "list-keychains", "-d", "user", "-s", *search], check=False)
+              kc = cred / "ios-signing.keychain-db"
+              if kc.exists():
+                  subprocess.run(["security", "delete-keychain", str(kc)], check=False)
+              shutil.rmtree(cred, ignore_errors=True)
+          PY

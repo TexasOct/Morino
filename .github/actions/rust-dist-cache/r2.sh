@@ -3,7 +3,12 @@
 # restores the previous snapshot but still runs the warmup.
 set -euo pipefail
 export AWS_DEFAULT_REGION=auto AWS_PAGER="" AWS_REQUEST_CHECKSUM_CALCULATION=when_required
-[[ "$CACHE_KEY" =~ ^[a-zA-Z0-9_-]+-[0-9a-f]{8}$ ]]
+# Bash 3.2 does not reliably apply errexit to failed [[ ... ]] commands.
+reject() {
+  echo "R2 cache: $1" >&2
+  exit 1
+}
+[[ "$CACHE_KEY" =~ ^[a-zA-Z0-9_-]+-[0-9a-f]{8}$ ]] || reject "invalid cache key"
 prefix=${CACHE_KEY%-*}-
 object="nsh/v1/${prefix}latest.tar.zst"
 archive=$(mktemp "$RUNNER_TEMP/morino-cache.XXXXXXXX")
@@ -21,18 +26,18 @@ case "$1" in
       cat "$archive.err" >&2
       exit 1
     fi
-    [[ "$matched" == "$prefix"* && "${matched#"$prefix"}" =~ ^[0-9a-f]{8}$ ]]
+    [[ "$matched" == "$prefix"* && "${matched#"$prefix"}" =~ ^[0-9a-f]{8}$ ]] || reject "incompatible snapshot"
     zstd -dc "$archive" | tar -xf - -C "$HOME"
     echo "Restored R2 snapshot $matched"
     echo "matched=$matched" >> "$GITHUB_OUTPUT"
     if [[ "$matched" == "$CACHE_KEY" ]]; then echo "hit=true" >> "$GITHUB_OUTPUT"; fi
     ;;
   save)
-    [[ "$GITHUB_REF" == refs/heads/main ]]
+    [[ "${GITHUB_REF:-}" == refs/heads/main ]] || reject "only main may save snapshots"
     paths=()
     while IFS= read -r path; do
       [[ -e "$path" ]] || continue
-      [[ "$path" == "$HOME/"* && "$path" != */../* ]]
+      [[ "$path" == "$HOME/"* && "$path" != */../* && "$path" != */.. ]] || reject "invalid cache path"
       paths+=("${path#"$HOME/"}")
       # NSH creates the wrapper sources after cache resolution. Keep their
       # mtimes alongside the binary fingerprints, but exclude session locks.
@@ -46,7 +51,7 @@ case "$1" in
           ;;
       esac
     done <<< "$CACHE_PATHS"
-    [[ ${#paths[@]} -gt 0 ]]
+    [[ ${#paths[@]} -gt 0 ]] || reject "no cache paths"
     COPYFILE_DISABLE=1 tar -cf - -C "$HOME" -- "${paths[@]}" | zstd -T2 -3 -o "$archive" -f
     "${s3[@]}" s3 cp "$archive" "s3://$R2_BUCKET/$object" --metadata "cachekey=$CACHE_KEY" --only-show-errors
     ;;

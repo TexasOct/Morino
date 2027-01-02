@@ -17,6 +17,7 @@ s3=(aws --endpoint-url "$R2_ENDPOINT")
 
 case "$1" in
   restore)
+    started=$SECONDS
     if ! matched=$("${s3[@]}" s3api get-object --bucket "$R2_BUCKET" --key "$object" \
       --query Metadata.cachekey --output text "$archive" 2>"$archive.err"); then
       if grep -q '(NoSuchKey)' "$archive.err"; then
@@ -27,7 +28,10 @@ case "$1" in
       exit 1
     fi
     [[ "$matched" == "$prefix"* && "${matched#"$prefix"}" =~ ^[0-9a-f]{8}$ ]] || reject "incompatible snapshot"
+    echo "R2 download $((SECONDS-started))s ($(wc -c < "$archive") bytes)"
+    started=$SECONDS
     zstd -dc "$archive" | tar -xf - -C "$HOME"
+    echo "R2 extraction $((SECONDS-started))s"
     echo "Restored R2 snapshot $matched"
     echo "matched=$matched" >> "$GITHUB_OUTPUT"
     if [[ "$matched" == "$CACHE_KEY" ]]; then echo "hit=true" >> "$GITHUB_OUTPUT"; fi
@@ -35,6 +39,7 @@ case "$1" in
   save)
     [[ "${GITHUB_REF:-}" == refs/heads/main ]] || reject "only main may save snapshots"
     paths=()
+    saved_app=""
     while IFS= read -r path; do
       [[ -e "$path" ]] || continue
       [[ "$path" == "$HOME/"* && "$path" != */../* && "$path" != */.. ]] || reject "invalid cache path"
@@ -44,7 +49,15 @@ case "$1" in
       case "$path" in
         */.nsh/rust/Cargo.lock|*/.nsh/rust-describe/Cargo.lock)
           ws=${path%/*}
-          for item in "$ws"/{target,.built,Cargo.toml} "$ws"/*/{Cargo.toml,*.rs}; do
+          app=${ws%/*}
+          if [[ "$app" != "$saved_app" ]]; then
+            for item in "$app"/{cargo-nshm-cache,describe-cache,describe-stat-cache}.json; do
+              [[ -f "$item" && ! -L "$item" ]] || continue
+              paths+=("${item#"$HOME/"}")
+            done
+            saved_app=$app
+          fi
+          for item in "$ws"/{target,.built,Cargo.toml,description.json} "$ws"/*/{Cargo.toml,*.rs}; do
             [[ -e "$item" && ! -L "$item" ]] || continue
             paths+=("${item#"$HOME/"}")
           done
@@ -52,7 +65,9 @@ case "$1" in
       esac
     done <<< "$CACHE_PATHS"
     [[ ${#paths[@]} -gt 0 ]] || reject "no cache paths"
-    COPYFILE_DISABLE=1 tar -cf - -C "$HOME" -- "${paths[@]}" | zstd -T2 -3 -o "$archive" -f
+    # NSH description stamps include the binary mtime in nanoseconds.
+    # GNU tar's default format rounds it down to whole seconds.
+    COPYFILE_DISABLE=1 tar --format=pax -cf - -C "$HOME" -- "${paths[@]}" | zstd -T2 -3 -o "$archive" -f
     "${s3[@]}" s3 cp "$archive" "s3://$R2_BUCKET/$object" --metadata "cachekey=$CACHE_KEY" --only-show-errors
     ;;
   *) exit 2 ;;

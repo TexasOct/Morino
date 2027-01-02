@@ -333,7 +333,7 @@ class ReleaseGates(unittest.TestCase):
             "android-arm64": "dist-android-arm64-nsh",
             "ios-arm64": "dist-ios-arm64-nsh",
         }
-        self.assertEqual(set(warmup_jobs), set(expected_warmup) | {"cleanup"})
+        self.assertEqual(set(warmup_jobs), set(expected_warmup) | {"cleanup", "check-publish"})
         self.assertIn("cancel-in-progress: false", warmup_text)
         self.assertIn("actions: write", warmup_jobs["cleanup"])
         self.assertEqual(warmup_text.count("actions: write"), 1)
@@ -356,7 +356,7 @@ class ReleaseGates(unittest.TestCase):
         ):
             self.assertIn(env_line, android_warmup)
         self.assertIn(
-            "nsh package --target android --format apk --abi arm64-v8a apps/morino-client",
+            "packaging/warm_nsh.py android",
             android_warmup,
         )
 
@@ -369,10 +369,14 @@ class ReleaseGates(unittest.TestCase):
             "CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'",
         ):
             self.assertIn(env_line, ios_warmup)
-        self.assertIn("nsh package --target ios apps/morino-client", ios_warmup)
+        self.assertIn("packaging/warm_nsh.py ios", ios_warmup)
 
         for nsh_job in ("macos-arm64", "android-arm64", "ios-arm64"):
-            self.assertIn("nsh_cache.py prune", warmup_jobs[nsh_job])
+            job = warmup_jobs[nsh_job]
+            self.assertIn("needs.check-publish.outputs.active != 'true'", job)
+            self.assertIn("inputs.benchmark && '--benchmark'", job)
+            self.assertIn("inputs.benchmark != true && steps.cache.outputs.r2-hit", job)
+            self.assertIn("nsh_cache.py prune", job)
             self.assertIn("r2.sh save", warmup_jobs[nsh_job])
             self.assertIn("steps.cache.outputs.r2-hit != 'true'", warmup_jobs[nsh_job])
 

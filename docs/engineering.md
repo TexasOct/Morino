@@ -147,7 +147,9 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
   `CARGO_TARGET_DIR`、`CARGO_PROFILE_RUNNER_LTO=thin` 和
   `CARGO_PROFILE_RUNNER_CODEGEN_UNITS=4` 预热 `nsh package`。根目录和两个 NSH 生成工作区的
   `target` 都保留 workspace、NSH SDK、生成的 Runner 和 describe crate 编译结果、指纹及构建脚本输出。
-  R2 另保留生成工作区的 Cargo 清单、Rust 入口和 `.built` 状态，跳过会话锁与描述输出。
+  R2 另保留生成工作区的 Cargo 清单、Rust 入口、`.built` 和 `description.json`，
+  以及应用 `.nsh/` 下模块发现和描述缓存。NSH 自行验证指纹，跳过会话锁。
+  `packaging/warm_nsh.py` 复用发布插件清单、移动端 OTA 公钥和打包命令构造器，不传发布签名凭据。
   Rust 源码变化时复用上一份快照，按内容校验恢复未变更的 Rust 文件、清单和内嵌资源的时间戳。
   Cargo 判断哪些目标需要重建。安装包、签名和发布目录不参与复用。结束后由
   `r2.sh` 将裁剪后的 NSH 和 Cargo 缓存写入私有桶 `morino-ci-build-cache`，每个工具链环境覆盖一份快照。
@@ -155,6 +157,10 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
   `MORINO_R2_CACHE_ACCESS_KEY_ID`、`MORINO_R2_CACHE_SECRET_ACCESS_KEY` 为共用的读写 Secrets。
   仅 main 及发布标签使用该凭证，PR 或恢复失败时回退到旧 GitHub 缓存，Linux 使用 `Swatinem/rust-cache`。
   NSH 平台的任务摘要列出请求键、恢复键、命中类型和恢复耗时。
+  main 推送检测到同提交发布进行中或已成功时跳过重复 NSH 预热，快照等下次预热刷新。
+  手动执行 `gh workflow run cache-warmup.yml -f target=all -f benchmark=true` 可在三个 NSH 平台
+  比较恢复后首次打包与原地第二次打包，精确命中也会运行，两次均不发布、不回写缓存。
+  先检查摘要中的恢复键，只有精确命中时才能衡量同输入恢复效果。
 - **预热与清理**：新预热等待正在运行的任务完成。仅 `main` 的独立 `cleanup` 任务有
   `actions: write`，只清理本次预热成功的平台。相同环境和归档版本下保留创建时间最新的
   非空缓存。调整缓存前缀时同步更新 `.github/workflows/cache_cleanup.py`。

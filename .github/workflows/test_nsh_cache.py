@@ -44,7 +44,15 @@ esac
             source = root / "work" / "target" / "deps" / "lib"
             source.parent.mkdir(parents=True)
             source.write_text("cached")
+            stamp = 1_700_000_000_123_456_789
+            os.utime(source, ns=(stamp, stamp))
+            stamp = source.stat().st_mtime_ns
             workspaces = [root / ws for ws in nsh_cache.NSH_WORKSPACES]
+            app = workspaces[0].parent
+            records = ("cargo-nshm-cache.json", "describe-cache.json", "describe-stat-cache.json")
+            for record in records:
+                _write(app / record, "record")
+            _write(app / "session.json", "private")
             for ws in workspaces:
                 for item in ("Cargo.lock", "Cargo.toml", "describe/main.rs", "hack/lib.rs",
                              "hack/Cargo.toml", ".built/stat-cache.json", "target/describe/build/lib",
@@ -73,19 +81,22 @@ esac
             env["GITHUB_REF"] = "refs/heads/main"
             subprocess.run(cmd + ["save"], env=env, check=True)
             for key, exact in [("test-12345678", True), ("test-87654321", False)]:
-                for ws in workspaces:
-                    shutil.rmtree(ws)
+                shutil.rmtree(app)
                 source.unlink()
                 output.write_text("")
                 env["CACHE_KEY"] = key
                 subprocess.run(cmd + ["restore"], env=env, check=True)
                 self.assertEqual(source.read_text(), "cached")
+                self.assertEqual(source.stat().st_mtime_ns, stamp)
+                for record in records:
+                    self.assertEqual((app / record).read_text(), "record")
+                self.assertFalse((app / "session.json").exists())
                 for ws in workspaces:
                     for item in ("Cargo.lock", "Cargo.toml", "describe/main.rs", "hack/lib.rs",
                                  "hack/Cargo.toml", ".built/stat-cache.json", "target/describe/build/lib"):
                         self.assertEqual((ws / item).read_text(), "generated")
                     self.assertFalse((ws / ".describe.lock").exists())
-                    self.assertFalse((ws / "description.json").exists())
+                    self.assertEqual((ws / "description.json").read_text(), "generated")
                 self.assertIn("matched=test-12345678", output.read_text())
                 self.assertEqual("hit=true" in output.read_text(), exact)
 

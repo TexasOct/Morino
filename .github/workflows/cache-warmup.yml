@@ -11,6 +11,11 @@ on:
       - '**/*.rs'
       - 'apps/morino-client/nsh.json'
       - 'ui/kit/fonts.json'
+      - 'packaging/warm_nsh.py'
+      - 'packaging/release_plugins.py'
+      - 'packaging/android_package.py'
+      - 'packaging/ios_package.py'
+      - 'packaging/distribute.py'
       - 'rust-toolchain.toml'
       - '.cargo/config.toml'
       - '.github/actions/rust-dist-cache/**'
@@ -25,6 +30,10 @@ on:
     - cron: '0 3 */5 * *'
   workflow_dispatch:
     inputs:
+      benchmark:
+        description: Measure restored and repeat NSH builds without saving or publishing
+        type: boolean
+        default: false
       target:
         description: Platform cache scope to warm
         type: choice
@@ -46,8 +55,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check-publish:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      active: ${{ steps.release.outputs.active }}
+    steps:
+      - name: Check for a concurrent release of this commit
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if active=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$GITHUB_SHA&event=push" \
+            --jq 'any(.workflow_runs[]; .status != "completed" or .conclusion == "success")'); then
+            echo "active=$active" >> "$GITHUB_OUTPUT"
+            if [[ "$active" == true ]]; then
+              echo "Skipping duplicate NSH warmup for $GITHUB_SHA. Release is read-only. Next main or scheduled warmup will refresh R2." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "::warning::Could not check concurrent releases. Continuing warmup."
+          fi
+
   macos-arm64:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'macos-arm64'
+    needs: check-publish
+    if: >-
+      !cancelled() && needs.check-publish.outputs.active != 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'macos-arm64')
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -73,30 +108,26 @@ jobs:
           r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
           r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Warmup helper tests
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         run: python3 -B -m unittest discover -s .github/workflows -p 'test_*.py' -v
       - name: Build daemon and supervisor for the macOS cache
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         run: python3 -B .github/workflows/warmup_deps.py --scope dist-macos-arm64-nsh
       - name: Install nsh CLI
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-nsh
       - name: Warm nsh macOS runner dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CARGO_PROFILE_RUNNER_LTO: thin
           CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'
-        run: |
-          out="${{ runner.temp }}/morino-nsh-warmup"
-          rm -rf "$out"
-          nsh package --target macos apps/morino-client --out "$out" --id app.morino.ui
-          rm -rf "$out"
+        run: python3 -B packaging/warm_nsh.py macos ${{ inputs.benchmark && '--benchmark' || '' }}
       - name: Prune NSH and Cargo caches
-        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: inputs.benchmark != true && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
       - name: Save NSH and Cargo cache to R2
-        if: steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
+        if: inputs.benchmark != true && steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
         env:
           R2_BUCKET: ${{ vars.MORINO_R2_CACHE_BUCKET }}
           R2_ENDPOINT: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
@@ -107,7 +138,7 @@ jobs:
         run: bash .github/actions/rust-dist-cache/r2.sh save
 
   linux-x64:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-x64'
+    if: inputs.benchmark != true && (github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-x64')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -139,7 +170,7 @@ jobs:
         run: python3 -B .github/workflows/warmup_deps.py --scope dist-linux-x64
 
   linux-arm64-daemon:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-arm64-daemon'
+    if: inputs.benchmark != true && (github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux-arm64-daemon')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -166,7 +197,10 @@ jobs:
         run: python3 -B .github/workflows/warmup_deps.py --scope dist-linux-arm64-daemon
 
   android-arm64:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'android-arm64'
+    needs: check-publish
+    if: >-
+      !cancelled() && needs.check-publish.outputs.active != 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'android-arm64')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -191,37 +225,34 @@ jobs:
           r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
           r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Set up JDK 21
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
       - name: Install Android NDK
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" >/dev/null
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/29.0.14206865" >> "$GITHUB_ENV"
       - name: Install nsh CLI
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-nsh
       - name: Warm nsh Android runner dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CARGO_PROFILE_RUNNER_LTO: thin
           CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'
-        run: |
-          out="${{ runner.temp }}/morino-nsh-android-warmup"
-          rm -rf "$out"
-          nsh package --target android --format apk --abi arm64-v8a apps/morino-client --out "$out" --id app.morino.client
-          rm -rf "$out"
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+        run: python3 -B packaging/warm_nsh.py android ${{ inputs.benchmark && '--benchmark' || '' }}
       - name: Prune NSH and Cargo caches
-        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: inputs.benchmark != true && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
       - name: Save NSH and Cargo cache to R2
-        if: steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
+        if: inputs.benchmark != true && steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
         env:
           R2_BUCKET: ${{ vars.MORINO_R2_CACHE_BUCKET }}
           R2_ENDPOINT: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
@@ -232,7 +263,10 @@ jobs:
         run: bash .github/actions/rust-dist-cache/r2.sh save
 
   ios-arm64:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios-arm64'
+    needs: check-publish
+    if: >-
+      !cancelled() && needs.check-publish.outputs.active != 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios-arm64')
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -257,24 +291,21 @@ jobs:
           r2-access-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_ACCESS_KEY_ID || '' }}
           r2-secret-key: ${{ github.ref == 'refs/heads/main' && secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY || '' }}
       - name: Install nsh CLI
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-nsh
       - name: Warm nsh iOS runner dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.benchmark || steps.cache.outputs.cache-hit != 'true'
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CARGO_PROFILE_RUNNER_LTO: thin
           CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'
-        run: |
-          out="${{ runner.temp }}/morino-nsh-ios-warmup"
-          rm -rf "$out"
-          nsh package --target ios apps/morino-client --out "$out" --id app.morino.client
-          rm -rf "$out"
+          MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+        run: python3 -B packaging/warm_nsh.py ios ${{ inputs.benchmark && '--benchmark' || '' }}
       - name: Prune NSH and Cargo caches
-        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: inputs.benchmark != true && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         run: python3 -B .github/actions/rust-dist-cache/nsh_cache.py prune
       - name: Save NSH and Cargo cache to R2
-        if: steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
+        if: inputs.benchmark != true && steps.cache.outputs.r2-hit != 'true' && github.ref == 'refs/heads/main'
         env:
           R2_BUCKET: ${{ vars.MORINO_R2_CACHE_BUCKET }}
           R2_ENDPOINT: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
@@ -286,7 +317,7 @@ jobs:
 
   cleanup:
     needs: [macos-arm64, linux-x64, linux-arm64-daemon, android-arm64, ios-arm64]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && contains(needs.*.result, 'success') }}
+    if: ${{ !cancelled() && !inputs.benchmark && github.ref == 'refs/heads/main' && contains(needs.*.result, 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

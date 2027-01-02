@@ -127,6 +127,13 @@ def _collect_dep_files(repo_root: Path, metadata: dict) -> list[Path]:
         "apps/morino-client/nsh.json",
         "ui/kit/fonts.json",
         ".github/actions/rust-dist-cache/nsh_cache.py",
+        ".github/actions/rust-dist-cache/r2.sh",
+        ".github/workflows/cache-warmup.yml",
+        "packaging/warm_nsh.py",
+        "packaging/release_plugins.py",
+        "packaging/android_package.py",
+        "packaging/ios_package.py",
+        "packaging/distribute.py",
     ):
         candidate = repo_root / rel
         if candidate.is_file():

@@ -586,6 +586,30 @@ async fn poll_subscription_updates(
                 updates = next;
                 stats.delivered_frames = stats.delivered_frames.saturating_add(1);
             }
+            if stats.collapsed_events > 0 {
+                let presence_label = match mode {
+                    WireClientPresence::Active => "active",
+                    WireClientPresence::Background => "background",
+                    WireClientPresence::Parked => "parked",
+                };
+                let flush_reason = if mode == WireClientPresence::Active {
+                    "active_wake"
+                } else {
+                    "window"
+                };
+                morino_telemetry::sync::record_coalesce_batch(
+                    morino_telemetry::sync::process_sync_counters(),
+                    crate::logging::logger(),
+                    "subscription",
+                    presence_label,
+                    flush_reason,
+                    stats.collapsed_events,
+                    stats.overwritten_dropped,
+                    stats.delivered_frames,
+                    presence.coalesce_window().as_millis() as u64,
+                );
+                stats = CoalesceStats::default();
+            }
             continue;
         }
         if observer.queue_observation_due()

@@ -188,7 +188,12 @@ impl ResumeBases {
         }
     }
 
-    pub fn get(&mut self, service: &ServiceId, key: &SessionKey, now: Instant) -> Option<Arc<SessionSnapshot>> {
+    pub fn get(
+        &mut self,
+        service: &ServiceId,
+        key: &SessionKey,
+        now: Instant,
+    ) -> Option<Arc<SessionSnapshot>> {
         self.seq = self.seq.saturating_add(1);
         let seq = self.seq;
         let entry = self.entries.get_mut(&(service.clone(), key.clone()))?;
@@ -1091,6 +1096,22 @@ impl SessionInbox {
                     .filter(|view| same_opening(control, view));
                 match detail {
                     Some(view) if !lane.stream_projected || matches!(update, Ok(true)) => {
+                        if !lane.stream_projected && stream.used_resume() {
+                            let (outcome, reason) = if stream.used_live_baseline() {
+                                ("hit", "none")
+                            } else {
+                                ("fallback", "unknown")
+                            };
+                            morino_telemetry::sync::record_catchup_result(
+                                morino_telemetry::sync::process_sync_counters(),
+                                None,
+                                "live_baseline",
+                                outcome,
+                                reason,
+                                view.conversation.timeline.len() as u64,
+                                0,
+                            );
+                        }
                         lane.failures = 0;
                         lane.stream_projected = true;
                         lane.warm_projected = None;
@@ -1499,12 +1520,38 @@ mod tests {
         let (kb, sb) = make("b", 1, false);
         let (kc, sc) = make("c", 1, false);
         bases.remember(service.clone(), ka.clone(), sa, now);
-        bases.remember(service.clone(), kb.clone(), sb, now + Duration::from_millis(1));
-        assert!(bases.get(&service, &ka, now + Duration::from_millis(2)).is_some());
-        bases.remember(service.clone(), kc.clone(), sc, now + Duration::from_millis(3));
-        assert!(bases.get(&service, &kb, now + Duration::from_millis(4)).is_none());
-        assert!(bases.get(&service, &ka, now + Duration::from_millis(4)).is_some());
-        assert!(bases.get(&service, &kc, now + Duration::from_millis(4)).is_some());
+        bases.remember(
+            service.clone(),
+            kb.clone(),
+            sb,
+            now + Duration::from_millis(1),
+        );
+        assert!(
+            bases
+                .get(&service, &ka, now + Duration::from_millis(2))
+                .is_some()
+        );
+        bases.remember(
+            service.clone(),
+            kc.clone(),
+            sc,
+            now + Duration::from_millis(3),
+        );
+        assert!(
+            bases
+                .get(&service, &kb, now + Duration::from_millis(4))
+                .is_none()
+        );
+        assert!(
+            bases
+                .get(&service, &ka, now + Duration::from_millis(4))
+                .is_some()
+        );
+        assert!(
+            bases
+                .get(&service, &kc, now + Duration::from_millis(4))
+                .is_some()
+        );
         bases.retain_sessions(&HashSet::from([kc.clone()]));
         assert_eq!(bases.len(), 1);
     }

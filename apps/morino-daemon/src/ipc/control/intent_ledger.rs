@@ -131,9 +131,55 @@ pub(crate) fn sha256_fingerprint(payload: &impl Serialize) -> Result<[u8; 32], W
     Ok(out)
 }
 
+fn kind_label(kind: WireIntentOperationKind) -> &'static str {
+    match kind {
+        WireIntentOperationKind::Command => "command",
+        WireIntentOperationKind::Git => "git",
+        WireIntentOperationKind::FileAccess => "file_access",
+    }
+}
+
+fn reply_outcome_label(reply: &WireIntentOutcomeReply) -> &'static str {
+    match reply {
+        WireIntentOutcomeReply::Pending => "pending",
+        WireIntentOutcomeReply::Completed { .. } => "completed",
+        WireIntentOutcomeReply::Failed { .. } => "failed",
+        WireIntentOutcomeReply::Cancelled => "cancelled",
+        WireIntentOutcomeReply::Unknown { .. } => "unknown",
+        WireIntentOutcomeReply::Expired => "expired",
+    }
+}
+
 impl IntentLedger {
     pub(crate) fn begin(&self, key: IntentKey, fingerprint: [u8; 32]) -> IntentAdmission {
-        self.begin_at(key, fingerprint, Instant::now())
+        let kind = kind_label(key.kind);
+        let (admission, len) = self.begin_at_counted(key, fingerprint, Instant::now());
+        let outcome = match &admission {
+            IntentAdmission::Fresh => "fresh",
+            IntentAdmission::Attached(_) => "dedup_attached",
+            IntentAdmission::Completed(_) => "dedup_replayed",
+            IntentAdmission::Conflict => "conflict",
+            IntentAdmission::Full => "full",
+        };
+        morino_telemetry::sync::record_intent_outcome(
+            morino_telemetry::sync::process_sync_counters(),
+            crate::logging::logger(),
+            kind,
+            "admit",
+            outcome,
+        );
+        if matches!(admission, IntentAdmission::Full) || (len > 0 && len % 256 == 0) {
+            morino_telemetry::sync::record_backlog_sampled(
+                morino_telemetry::sync::process_sync_counters(),
+                crate::logging::logger(),
+                "intent_ledger",
+                "global",
+                len as u64,
+                0,
+                len as u64,
+            );
+        }
+        admission
     }
 
     pub(crate) fn begin_at(
@@ -142,6 +188,15 @@ impl IntentLedger {
         fingerprint: [u8; 32],
         now: Instant,
     ) -> IntentAdmission {
+        self.begin_at_counted(key, fingerprint, now).0
+    }
+
+    fn begin_at_counted(
+        &self,
+        key: IntentKey,
+        fingerprint: [u8; 32],
+        now: Instant,
+    ) -> (IntentAdmission, usize) {
         let mut inner = self.inner.lock_or_recover();
         inner.evict_expired(now);
         match inner.entries.get_mut(&key) {
@@ -151,28 +206,31 @@ impl IntentLedger {
                 ..
             }) => {
                 if *existing != fingerprint {
-                    return IntentAdmission::Conflict;
+                    return (IntentAdmission::Conflict, inner.entries.len());
                 }
-                return IntentAdmission::Completed(outcome.clone());
+                return (
+                    IntentAdmission::Completed(outcome.clone()),
+                    inner.entries.len(),
+                );
             }
             Some(Entry::Pending {
                 fingerprint: existing,
                 waiters,
             }) => {
                 if *existing != fingerprint {
-                    return IntentAdmission::Conflict;
+                    return (IntentAdmission::Conflict, inner.entries.len());
                 }
                 if waiters.len() >= MAX_INTENT_WAITERS {
-                    return IntentAdmission::Full;
+                    return (IntentAdmission::Full, inner.entries.len());
                 }
                 let (tx, rx) = oneshot::channel();
                 waiters.push(tx);
-                return IntentAdmission::Attached(rx);
+                return (IntentAdmission::Attached(rx), inner.entries.len());
             }
             None => {}
         }
         if inner.entries.len() >= INTENT_LEDGER_CAPACITY && !inner.evict_oldest_completed() {
-            return IntentAdmission::Full;
+            return (IntentAdmission::Full, inner.entries.len());
         }
         inner.entries.insert(
             key.clone(),
@@ -182,7 +240,7 @@ impl IntentLedger {
             },
         );
         inner.order.push_back(key);
-        IntentAdmission::Fresh
+        (IntentAdmission::Fresh, inner.entries.len())
     }
 
     pub(crate) fn finish(&self, key: &IntentKey, outcome: &Outcome) {
@@ -227,7 +285,15 @@ impl IntentLedger {
     }
 
     pub(crate) fn lookup(&self, key: &IntentKey) -> WireIntentOutcomeReply {
-        self.lookup_at(key, Instant::now())
+        let reply = self.lookup_at(key, Instant::now());
+        morino_telemetry::sync::record_intent_outcome(
+            morino_telemetry::sync::process_sync_counters(),
+            crate::logging::logger(),
+            kind_label(key.kind),
+            "lookup",
+            reply_outcome_label(&reply),
+        );
+        reply
     }
 
     pub(crate) fn lookup_at(&self, key: &IntentKey, now: Instant) -> WireIntentOutcomeReply {
@@ -365,10 +431,7 @@ mod tests {
 
         for idx in 1..INTENT_LEDGER_CAPACITY {
             let k = key(IntentPrincipal::Local, &format!("p-{idx}"));
-            assert!(matches!(
-                ledger.begin_at(k, fp, t0),
-                IntentAdmission::Fresh
-            ));
+            assert!(matches!(ledger.begin_at(k, fp, t0), IntentAdmission::Fresh));
         }
 
         // Next admission evicts `c-0` (oldest completed), keeping all pending entries.
@@ -377,7 +440,10 @@ mod tests {
             ledger.begin_at(overflow_ok, fp, t0),
             IntentAdmission::Fresh
         ));
-        assert_eq!(ledger.lookup_at(&first, t0), WireIntentOutcomeReply::Expired);
+        assert_eq!(
+            ledger.lookup_at(&first, t0),
+            WireIntentOutcomeReply::Expired
+        );
 
         // Now all INTENT_LEDGER_CAPACITY slots are Pending -> Full.
         let refused = key(IntentPrincipal::Local, "p-refused");

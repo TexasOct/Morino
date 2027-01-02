@@ -18,6 +18,7 @@ pub(crate) struct NetworkSignalState {
 }
 
 impl NetworkSignalState {
+    #[allow(dead_code)]
     pub(crate) fn observe(&mut self, kind: NetworkKind) -> Option<PlatformSignal> {
         self.observe_with_fingerprint(kind, None)
     }
@@ -227,7 +228,9 @@ pub(crate) fn decode_dbus_prepare_for_sleep_signal(
 /// Parse one raw D-Bus binary message frame (little- or big-endian) and return
 /// `Some(PlatformSignal)` when it is a `PrepareForSleep(bool)` signal.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn parse_dbus_prepare_for_sleep_frame(frame: &[u8]) -> Option<(usize, Option<PlatformSignal>)> {
+pub(crate) fn parse_dbus_prepare_for_sleep_frame(
+    frame: &[u8],
+) -> Option<(usize, Option<PlatformSignal>)> {
     if frame.len() < 16 {
         return None;
     }

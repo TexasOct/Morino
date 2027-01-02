@@ -59,7 +59,10 @@ use super::{
     pty::{AgentLaunch, PtyService},
     surface::SurfaceService,
 };
-use crate::ipc::control::{intent_ledger::{IntentLedger, IntentPrincipal}, ledger::Ledger};
+use crate::ipc::control::{
+    intent_ledger::{IntentLedger, IntentPrincipal},
+    ledger::Ledger,
+};
 
 mod archive;
 mod checkout;
@@ -110,6 +113,7 @@ pub struct DaemonState {
     next_ticket: AtomicU64,
     ledger: Ledger,
     intent_ledger: IntentLedger,
+    sync_telemetry: Arc<morino_telemetry::sync::SyncTelemetryCounters>,
     pub(crate) outputs: pty_output::OutputRegistry,
     pub(crate) git: GitService,
     pub(crate) pty: PtyService,
@@ -259,6 +263,7 @@ impl DaemonState {
             next_ticket: AtomicU64::new(0),
             ledger: Ledger::new(),
             intent_ledger: IntentLedger::default(),
+            sync_telemetry: Arc::new(morino_telemetry::sync::SyncTelemetryCounters::new()),
             outputs: pty_output::OutputRegistry::default(),
             git: GitService::default(),
             pty,
@@ -532,6 +537,10 @@ impl DaemonState {
 
     pub(crate) fn intent_ledger(&self) -> &IntentLedger {
         &self.intent_ledger
+    }
+
+    pub(crate) fn sync_telemetry(&self) -> &Arc<morino_telemetry::sync::SyncTelemetryCounters> {
+        &self.sync_telemetry
     }
 
     pub(crate) fn origin_principal(&self, origin: u64) -> IntentPrincipal {

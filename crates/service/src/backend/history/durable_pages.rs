@@ -380,6 +380,7 @@ impl HistoryPageSource for DiskBackedHistoryPageSource {
         after: &HistoryContinuation,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
+        let started = std::time::Instant::now();
         let cursor = self.decode_continuation(after)?;
         let (budget_mode, max_source_bytes, max_scanned_bytes) = page_budget(limits);
         let query = DurablePageQuery {
@@ -392,7 +393,58 @@ impl HistoryPageSource for DiskBackedHistoryPageSource {
             max_scanned_bytes,
             whole_turns: false,
         };
-        self.run_query(&query)
+        let result = self.run_query(&query);
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        match &result {
+            Ok(page) => morino_telemetry::sync::record_catchup_result(
+                morino_telemetry::sync::process_sync_counters(),
+                None,
+                "history_after",
+                "hit",
+                "none",
+                page.entries.len() as u64,
+                elapsed_ms,
+            ),
+            Err(HistoryPageError::ResetRequired) => morino_telemetry::sync::record_catchup_result(
+                morino_telemetry::sync::process_sync_counters(),
+                None,
+                "history_after",
+                "fallback",
+                "reset_required",
+                0,
+                elapsed_ms,
+            ),
+            Err(HistoryPageError::AnchorNotFound) => morino_telemetry::sync::record_catchup_result(
+                morino_telemetry::sync::process_sync_counters(),
+                None,
+                "history_after",
+                "fallback",
+                "anchor_missing",
+                0,
+                elapsed_ms,
+            ),
+            Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported)) => {
+                morino_telemetry::sync::record_catchup_result(
+                    morino_telemetry::sync::process_sync_counters(),
+                    None,
+                    "history_after",
+                    "fallback",
+                    "unsupported",
+                    0,
+                    elapsed_ms,
+                )
+            }
+            Err(_) => morino_telemetry::sync::record_catchup_result(
+                morino_telemetry::sync::process_sync_counters(),
+                None,
+                "history_after",
+                "error",
+                "none",
+                0,
+                elapsed_ms,
+            ),
+        }
+        result
     }
 }
 

@@ -92,6 +92,7 @@ pub(crate) struct Writer {
     closed: Arc<AtomicBool>,
     shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
     queued_bytes: Arc<AtomicUsize>,
+    high_watermark_bytes: Arc<AtomicUsize>,
     next_transfer: Arc<AtomicU64>,
     presence: crate::ipc::streams::presence::OriginPresenceHandle,
     /// History pages currently streaming, keyed by request sequence. A write
@@ -290,6 +291,7 @@ impl Writer {
             closed: Arc::default(),
             shutdown: Arc::new(Mutex::new(Some(shutdown_lane))),
             queued_bytes: Arc::default(),
+            high_watermark_bytes: Arc::default(),
             next_transfer: Arc::new(AtomicU64::new(1)),
             presence,
             history_targets: Arc::default(),
@@ -413,6 +415,7 @@ impl Writer {
             closed: Arc::new(AtomicBool::new(false)),
             shutdown: Arc::new(Mutex::new(None)),
             queued_bytes: Arc::new(AtomicUsize::new(queued_bytes)),
+            high_watermark_bytes: Arc::new(AtomicUsize::new(queued_bytes)),
             next_transfer: Arc::new(AtomicU64::new(1)),
             presence: crate::ipc::streams::presence::OriginPresenceHandle::new_active(),
             history_targets: Arc::default(),
@@ -768,11 +771,33 @@ impl Writer {
         }
         let length = frame.len();
         let reserved = self.queued_bytes.fetch_add(length, Ordering::AcqRel) + length;
+        let prev_hwm = self
+            .high_watermark_bytes
+            .fetch_max(reserved, Ordering::AcqRel);
+        if reserved > prev_hwm && reserved >= 256 * 1024 {
+            morino_telemetry::sync::record_backlog_sampled(
+                morino_telemetry::sync::process_sync_counters(),
+                crate::logging::logger(),
+                "daemon_writer",
+                "global",
+                0,
+                reserved as u64,
+                reserved as u64,
+            );
+        }
         let result = if reserved <= WRITER_QUEUE_BYTES {
             self.sender.try_send(frame).map_err(|error| match error {
                 TrySendError::Full(frame) | TrySendError::Disconnected(frame) => frame,
             })
         } else {
+            morino_telemetry::sync::record_stall_detected(
+                morino_telemetry::sync::process_sync_counters(),
+                crate::logging::logger(),
+                "writer_backpressure",
+                "control_congested",
+                0,
+                0,
+            );
             Err(frame)
         };
         if result.is_err() {

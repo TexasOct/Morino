@@ -1,4 +1,6 @@
 //! Backend-owned evidence. No raw result/error formatting crosses this seam.
+pub mod sync;
+
 use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, RequestId, ServiceId, WorkspaceKey,
     commands::DeliveryReceipt, identity::RuntimeLease,
@@ -953,4 +955,10 @@ pub static INVENTORY: &[&EventSpec] = &[
     &RUNTIME_RECOVERY_FAILED,
     &RUNTIME_BACKPRESSURE_EXCEEDED,
     &RUNTIME_OPERATION_UNKNOWN_OUTCOME,
+    &sync::SYNC_STALL_DETECTED,
+    &sync::SYNC_RECOVERY_COMPLETED,
+    &sync::SYNC_CATCHUP_RESULT,
+    &sync::SYNC_COALESCE_BATCH,
+    &sync::SYNC_BACKLOG_SAMPLED,
+    &sync::SYNC_INTENT_OUTCOME,
 ];

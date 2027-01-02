@@ -354,16 +354,38 @@ impl Observation {
         // Normalize once into the observer window without round-tripping through wire DTOs.
         let view = WireSessionSnapshot::normalize_observer_window(&next, self.limit);
         let Some(before) = before else {
+            let started = std::time::Instant::now();
             let delivery = if self.wire_schema >= morino_wire::WIRE_SCHEMA_SYNC_P2
                 && let Some(resume) = self.open.resume.as_ref()
             {
                 match WireLiveBaseline::between(&view, resume, self.limit) {
-                    Ok(live) => WireDelivery::LiveBaseline {
-                        opened: (&self.open.request).into(),
-                        cursor: Cursor(next_revision),
-                        value: Box::new(live),
-                    },
-                    Err(_reason) => {
+                    Ok(live) => {
+                        let entries = live.snapshot.conversation.timeline.len() as u64;
+                        morino_telemetry::sync::record_catchup_result(
+                            self.state.sync_telemetry(),
+                            crate::logging::logger(),
+                            "live_baseline",
+                            "hit",
+                            "none",
+                            entries,
+                            started.elapsed().as_millis() as u64,
+                        );
+                        WireDelivery::LiveBaseline {
+                            opened: (&self.open.request).into(),
+                            cursor: Cursor(next_revision),
+                            value: Box::new(live),
+                        }
+                    }
+                    Err(reason) => {
+                        morino_telemetry::sync::record_catchup_result(
+                            self.state.sync_telemetry(),
+                            crate::logging::logger(),
+                            "live_baseline",
+                            "fallback",
+                            reason.as_label(),
+                            view.conversation.timeline.len() as u64,
+                            started.elapsed().as_millis() as u64,
+                        );
                         let wire = WireSessionSnapshot::from_observer_window(&view).ok()?;
                         WireDelivery::Baseline {
                             opened: (&self.open.request).into(),
@@ -518,7 +540,8 @@ impl Observation {
                         last_sent_at.and_then(|last| {
                             let due = last + window;
                             let now = tokio::time::Instant::now();
-                            (now < due).then_some(due.saturating_duration_since(now).min(REVALIDATE))
+                            (now < due)
+                                .then_some(due.saturating_duration_since(now).min(REVALIDATE))
                         })
                     }
                 }
@@ -577,6 +600,32 @@ impl Observation {
                 stats.delivered_frames = stats.delivered_frames.saturating_add(1);
                 if was_critical {
                     stats.critical_flushes = stats.critical_flushes.saturating_add(1);
+                }
+                if stats.collapsed_events > 0 {
+                    let presence_label = match self.presence.get() {
+                        WireClientPresence::Active => "active",
+                        WireClientPresence::Background => "background",
+                        WireClientPresence::Parked => "parked",
+                    };
+                    let flush_reason = if was_critical {
+                        "critical"
+                    } else if self.presence.get() == WireClientPresence::Active {
+                        "active_wake"
+                    } else {
+                        "window"
+                    };
+                    morino_telemetry::sync::record_coalesce_batch(
+                        self.state.sync_telemetry(),
+                        crate::logging::logger(),
+                        "session_detail",
+                        presence_label,
+                        flush_reason,
+                        stats.collapsed_events,
+                        stats.overwritten_dropped,
+                        stats.delivered_frames,
+                        self.presence.coalesce_window().as_millis() as u64,
+                    );
+                    stats = CoalesceStats::default();
                 }
             } else {
                 // Revalidate the lease, grant and membership before waiting:

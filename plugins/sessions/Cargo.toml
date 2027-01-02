@@ -16,6 +16,7 @@ morino-domain.workspace     = true
 morino-logging.workspace    = true
 morino-plugin-sdk.workspace = true
 morino-sync.workspace       = true
+morino-telemetry.workspace  = true
 morino-ui-core.workspace    = true
 morino-ui-kit.workspace     = true
 morino-ui-surface.workspace = true

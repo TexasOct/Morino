@@ -124,10 +124,160 @@ fn lifecycle_telemetry_inventory_registers_all_diagnostic_specs_and_agent_labels
         "runtime.recovery.failed",
         "runtime.backpressure.exceeded",
         "runtime.operation.unknown_outcome",
+        "sync.stall.detected",
+        "sync.recovery.completed",
+        "sync.catchup.result",
+        "sync.coalesce.batch",
+        "sync.backlog.sampled",
+        "sync.intent.outcome",
     ] {
         assert!(
             INVENTORY.iter().any(|spec| spec.name() == expected),
             "missing telemetry spec: {expected}"
+        );
+    }
+}
+
+#[test]
+fn sync_resilience_telemetry_emits_structured_json_and_tracks_counters() {
+    use morino_telemetry::sync::{
+        SyncTelemetryCounters, record_backlog_sampled, record_catchup_result,
+        record_coalesce_batch, record_intent_outcome, record_recovery_completed,
+        record_stall_detected,
+    };
+
+    let counters = SyncTelemetryCounters::new();
+    assert_eq!(counters.snapshot().catchup_hit_rate(), None);
+
+    let root = tempfile::tempdir().unwrap();
+    let guard = morino_logging::start(
+        LoggingOptions::new()
+            .with_directory(root.path())
+            .unwrap()
+            .with_filter("debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+
+    record_stall_detected(&counters, Some(&logger), "heartbeat", "suspect", 2, 0);
+    record_recovery_completed(&counters, Some(&logger), "system_wake", "recovered", 120, 1);
+    record_catchup_result(
+        &counters,
+        Some(&logger),
+        "live_baseline",
+        "hit",
+        "none",
+        4,
+        3,
+    );
+    record_catchup_result(
+        &counters,
+        Some(&logger),
+        "live_baseline",
+        "hit",
+        "none",
+        2,
+        2,
+    );
+    record_catchup_result(
+        &counters,
+        Some(&logger),
+        "history_after",
+        "hit",
+        "none",
+        10,
+        5,
+    );
+    record_catchup_result(
+        &counters,
+        Some(&logger),
+        "live_baseline",
+        "fallback",
+        "epoch_mismatch",
+        0,
+        4,
+    );
+    record_coalesce_batch(
+        &counters,
+        Some(&logger),
+        "session_detail",
+        "background",
+        "window",
+        7,
+        6,
+        1,
+        350,
+    );
+    record_backlog_sampled(
+        &counters,
+        Some(&logger),
+        "daemon_writer",
+        "background",
+        12,
+        524_288,
+        524_288,
+    );
+    record_intent_outcome(&counters, Some(&logger), "command", "admit", "fresh");
+    record_intent_outcome(
+        &counters,
+        Some(&logger),
+        "command",
+        "admit",
+        "dedup_replayed",
+    );
+    record_intent_outcome(&counters, Some(&logger), "git", "admit", "conflict");
+    record_intent_outcome(
+        &counters,
+        Some(&logger),
+        "file_access",
+        "lookup",
+        "completed",
+    );
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+
+    let snap = counters.snapshot();
+    assert_eq!(snap.stall_detections, 1);
+    assert_eq!(snap.recoveries_completed, 1);
+    assert_eq!(snap.recovery_duration_max_ms, 120);
+    assert_eq!(snap.catchup_hits, 3);
+    assert_eq!(snap.catchup_fallbacks, 1);
+    assert!((snap.catchup_hit_rate().unwrap() - 0.75).abs() < 1e-9);
+    assert_eq!(snap.coalesce_batches, 1);
+    assert_eq!(snap.coalesce_collapsed_events, 7);
+    assert_eq!(snap.coalesce_overwritten_dropped, 6);
+    assert_eq!(snap.backlog_high_watermark_bytes, 524_288);
+    assert_eq!(snap.intent_fresh, 1);
+    assert_eq!(snap.intent_dedup_hits, 1);
+    assert_eq!(snap.intent_conflicts, 1);
+    assert_eq!(snap.intent_lookups, 1);
+
+    let mut combined = String::new();
+    let mut stack = vec![root.path().to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|s| s.to_str()) == Some("jsonl")
+                || path.extension().and_then(|s| s.to_str()) == Some("log")
+            {
+                combined.push_str(&std::fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    for expected in [
+        "sync.stall.detected",
+        "sync.recovery.completed",
+        "sync.catchup.result",
+        "sync.coalesce.batch",
+        "sync.backlog.sampled",
+        "sync.intent.outcome",
+    ] {
+        assert!(
+            combined.contains(expected),
+            "expected {expected} in emitted log output, got: {combined}"
         );
     }
 }

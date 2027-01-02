@@ -99,7 +99,9 @@ pub(in crate::runtime) enum BackgroundLifecycle {
         deadline: ContinuousDeadline,
     },
     #[allow(dead_code)]
-    KeepAlive { generation: u64 },
+    KeepAlive {
+        generation: u64,
+    },
     Parked,
 }
 
@@ -158,6 +160,7 @@ struct Worker {
     away_since: Option<ClockSample>,
     last_revalidate: Option<ClockSample>,
     last_network: Option<(morino_ui_core::runtime::activity::NetworkKind, Instant)>,
+    recovery_started: Option<(Instant, &'static str, u64)>,
     primary_wake_verified_seq: u64,
     /// Open session keys preserved across link/observation loss for rehydration hints.
     retained_hints: Vec<SessionKey>,

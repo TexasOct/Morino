@@ -245,6 +245,7 @@ impl Connection {
                 away_since: None,
                 last_revalidate: None,
                 last_network: None,
+                recovery_started: None,
                 primary_wake_verified_seq: 0,
                 retained_hints: Vec::new(),
                 retained_service: None,
@@ -848,7 +849,10 @@ impl Worker {
         self.daemons.set_all_presence(presence);
     }
 
-    fn check_background_grace_expired(&mut self, sample: ui_core::runtime::clock::ClockSample) -> bool {
+    fn check_background_grace_expired(
+        &mut self,
+        sample: ui_core::runtime::clock::ClockSample,
+    ) -> bool {
         if let crate::runtime::BackgroundLifecycle::Grace { deadline, .. } = self.background_state
             && deadline.is_expired_at(sample)
         {
@@ -899,6 +903,7 @@ impl Worker {
         self.observation_retry.set_suspended(false);
         self.daemons.set_suspended(false);
         if was_parked {
+            self.recovery_started = Some((now, "unpark", 1));
             self.daemons.unpark_all_secondary(&self.backend);
             if !self.selected_is_secondary() {
                 if !self.model.connected
@@ -912,6 +917,18 @@ impl Worker {
                 }
             }
         } else {
+            let reason_label = match reason {
+                RevalidateReason::SystemWake { .. } => "system_wake",
+                RevalidateReason::NetworkChanged => "network_changed",
+                RevalidateReason::LongUnfocused { .. } => "long_unfocused",
+                RevalidateReason::LinkVerified => "reconnect",
+            };
+            self.recovery_started = match self.recovery_started {
+                Some((started, _, attempts)) => {
+                    Some((started, reason_label, attempts.saturating_add(1)))
+                }
+                None => Some((now, reason_label, 1)),
+            };
             let cancel_stale_dials = matches!(
                 reason,
                 RevalidateReason::SystemWake { .. } | RevalidateReason::NetworkChanged
@@ -964,10 +981,9 @@ impl Worker {
                             )
                         {
                             let generation = self.allocate_background_generation();
-                            let deadline =
-                                ui_core::runtime::clock::ContinuousDeadline::after_from(
-                                    sample, grace,
-                                );
+                            let deadline = ui_core::runtime::clock::ContinuousDeadline::after_from(
+                                sample, grace,
+                            );
                             self.background_state = crate::runtime::BackgroundLifecycle::Grace {
                                 generation,
                                 deadline,
@@ -975,28 +991,25 @@ impl Worker {
                             self.sync_background_readonly();
                         }
                     }
-                    ClientActivityMode::VisibleUnfocused => {
-                        match self.background_state {
-                            crate::runtime::BackgroundLifecycle::Parked => {
-                                let away = self
-                                    .away_since
-                                    .take()
-                                    .map(|s| sample.continuous.saturating_sub(s.continuous))
-                                    .unwrap_or_default();
-                                self.handle_power_woke(RevalidateReason::LongUnfocused { away });
-                            }
-                            crate::runtime::BackgroundLifecycle::Grace { .. }
-                            | crate::runtime::BackgroundLifecycle::KeepAlive { .. } => {
-                                self.background_state =
-                                    crate::runtime::BackgroundLifecycle::Foreground;
-                                self.sync_background_readonly();
-                                self.away_since.get_or_insert(sample);
-                            }
-                            crate::runtime::BackgroundLifecycle::Foreground => {
-                                self.away_since.get_or_insert(sample);
-                            }
+                    ClientActivityMode::VisibleUnfocused => match self.background_state {
+                        crate::runtime::BackgroundLifecycle::Parked => {
+                            let away = self
+                                .away_since
+                                .take()
+                                .map(|s| sample.continuous.saturating_sub(s.continuous))
+                                .unwrap_or_default();
+                            self.handle_power_woke(RevalidateReason::LongUnfocused { away });
                         }
-                    }
+                        crate::runtime::BackgroundLifecycle::Grace { .. }
+                        | crate::runtime::BackgroundLifecycle::KeepAlive { .. } => {
+                            self.background_state = crate::runtime::BackgroundLifecycle::Foreground;
+                            self.sync_background_readonly();
+                            self.away_since.get_or_insert(sample);
+                        }
+                        crate::runtime::BackgroundLifecycle::Foreground => {
+                            self.away_since.get_or_insert(sample);
+                        }
+                    },
                     ClientActivityMode::ForegroundActive => {
                         if matches!(
                             self.background_state,
@@ -1009,8 +1022,7 @@ impl Worker {
                                 .unwrap_or_default();
                             self.handle_power_woke(RevalidateReason::LongUnfocused { away });
                         } else {
-                            self.background_state =
-                                crate::runtime::BackgroundLifecycle::Foreground;
+                            self.background_state = crate::runtime::BackgroundLifecycle::Foreground;
                             self.sync_background_readonly();
                             if let Some(away) = self.away_since.take() {
                                 let elapsed = sample.continuous.saturating_sub(away.continuous);
@@ -1261,8 +1273,17 @@ impl Worker {
                         Duration::from_secs(2),
                         Duration::from_secs(5),
                     ) {
+                        let gap_dur = gap.sleep_duration.max(gap.continuous_elapsed);
+                        morino_telemetry::sync::record_stall_detected(
+                            morino_telemetry::sync::process_sync_counters(),
+                            crate::logging::logger().as_ref(),
+                            "sleep_gap",
+                            "unverified",
+                            0,
+                            gap_dur.as_millis() as u64,
+                        );
                         self.handle_power_woke(RevalidateReason::SystemWake {
-                            sleep_duration: gap.sleep_duration.max(gap.continuous_elapsed),
+                            sleep_duration: gap_dur,
                         });
                         changed = true;
                     }
@@ -1383,6 +1404,26 @@ impl Worker {
                 }
                 changed |= self.refresh_server_hostname();
                 changed |= self.poll_link_health_and_daemons(self.backend.link_health());
+                let healthy_now = if self.model.selected.is_some() {
+                    self.scope_healthy()
+                } else {
+                    self.model.connected
+                };
+                if healthy_now
+                    && let Some((started, reason, attempts)) = self.recovery_started.take()
+                {
+                    morino_telemetry::sync::record_recovery_completed(
+                        morino_telemetry::sync::process_sync_counters(),
+                        crate::logging::logger().as_ref(),
+                        reason,
+                        "recovered",
+                        self.clock
+                            .instant()
+                            .saturating_duration_since(started)
+                            .as_millis() as u64,
+                        attempts,
+                    );
+                }
                 self.sync_client_presence();
                 if changed && !stopping {
                     self.publish();

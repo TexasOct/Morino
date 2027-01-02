@@ -213,10 +213,26 @@ async fn run(
             }
         } else {
             let window = presence.coalesce_window();
+            let before = rev;
             tokio::select! {
                 () = writer.terminated() => break,
                 () = presence.notified() => {},
                 () = tokio::time::sleep(window) => {}
+            }
+            let after = state.surface.snapshot(form_factor).revision;
+            let collapsed = after.saturating_sub(before);
+            if collapsed > 1 {
+                morino_telemetry::sync::record_coalesce_batch(
+                    state.sync_telemetry(),
+                    crate::logging::logger(),
+                    "surface",
+                    "background",
+                    "latest_wins",
+                    collapsed - 1,
+                    collapsed - 1,
+                    1,
+                    window.as_millis() as u64,
+                );
             }
         }
     }

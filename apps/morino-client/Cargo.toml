@@ -47,6 +47,7 @@ morino-protocol.workspace     = true
 morino-quic.workspace         = true
 morino-relay.workspace        = true
 morino-sync.workspace         = true
+morino-telemetry.workspace    = true
 morino-transport.workspace    = true
 morino-ui-browser.workspace   = true
 morino-ui-core.workspace      = true

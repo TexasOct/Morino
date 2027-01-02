@@ -96,6 +96,7 @@ pub(in crate::runtime) fn worker_with_clock(clock: Arc<dyn RuntimeClock>) -> Wor
         away_since: None,
         last_revalidate: None,
         last_network: None,
+        recovery_started: None,
         primary_wake_verified_seq: 0,
         retained_hints: Vec::new(),
         retained_service: None,

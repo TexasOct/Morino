@@ -146,6 +146,7 @@ impl Heartbeat {
                 }
             };
             if expired {
+                let prev_health = self.snapshot.health;
                 self.snapshot.health = if probe.sent.is_none() {
                     LinkHealth::ControlCongested
                 } else if !self.wake_probe_active && self.last_received > probe.admitted {
@@ -155,6 +156,26 @@ impl Heartbeat {
                         self.snapshot.consecutive_misses.saturating_add(1);
                     LinkHealth::Suspect
                 };
+                if self.snapshot.health != prev_health
+                    && matches!(
+                        self.snapshot.health,
+                        LinkHealth::Suspect | LinkHealth::ControlCongested
+                    )
+                {
+                    let health_label = match self.snapshot.health {
+                        LinkHealth::Suspect => "suspect",
+                        LinkHealth::ControlCongested => "control_congested",
+                        _ => "unverified",
+                    };
+                    morino_telemetry::sync::record_stall_detected(
+                        morino_telemetry::sync::process_sync_counters(),
+                        None,
+                        "heartbeat",
+                        health_label,
+                        self.snapshot.consecutive_misses as u64,
+                        0,
+                    );
+                }
                 self.pending = None;
                 // Confirm suspected dead links quickly without increasing healthy idle traffic.
                 self.retry_at = now

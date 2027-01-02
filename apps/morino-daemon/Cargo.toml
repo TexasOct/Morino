@@ -33,6 +33,7 @@ morino-quic.workspace            = true
 morino-relay.workspace           = true
 morino-store.workspace           = true
 morino-sync.workspace            = true
+morino-telemetry.workspace       = true
 morino-terminal-agents.workspace = true
 morino-transport.workspace       = true
 morino-wire.workspace            = true

@@ -1,108 +1,91 @@
-//! Platform sleep, wake, display, and user-session observer registration.
+//! Cross-platform native sleep, wake, lifecycle, memory-warning, and network-change observers.
+//!
+//! All OS-specific bindings (`NSWorkspace`, UIKit `NSNotificationCenter`, Apple
+//! `NWPathMonitor`, Android JNI bridge, Win32 power/IP notifications, Linux
+//! Netlink + D-Bus `logind`) stay strictly inside this module and translate
+//! into `PlatformSignal` values for `PlatformSyncPolicy`.
 
 use morino_ui_core::runtime::activity::PlatformSignal;
 
-/// RAII registration guard; dropping it unsubscribes all OS notifications.
+pub(crate) mod codec;
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_network;
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[cfg(test)]
+mod tests;
+
+/// RAII registration guard; dropping it unsubscribes all OS observers and stops
+/// any platform monitor threads.
 pub(crate) struct PowerGuard {
     #[cfg(target_os = "macos")]
-    tokens: Vec<
-        objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
-    >,
+    _inner: macos::Guard,
+    #[cfg(target_os = "ios")]
+    _inner: ios::Guard,
+    #[cfg(target_os = "android")]
+    _inner: android::Guard,
+    #[cfg(target_os = "windows")]
+    _inner: windows::Guard,
+    #[cfg(target_os = "linux")]
+    _inner: linux::Guard,
 }
 
-#[cfg(target_os = "macos")]
-impl Drop for PowerGuard {
-    fn drop(&mut self) {
-        if self.tokens.is_empty() {
-            return;
-        }
-        let center = objc2_app_kit::NSWorkspace::sharedWorkspace().notificationCenter();
-        for token in self.tokens.drain(..) {
-            unsafe {
-                let observer =
-                    &*objc2::rc::Retained::as_ptr(&token).cast::<objc2::runtime::AnyObject>();
-                center.removeObserver(observer);
-            }
+/// Install platform-native lifecycle, power, memory, and network observers.
+///
+/// The emitter MUST be `Send + Sync + 'static` because native callbacks may
+/// fire on dispatch queues, JNI binder threads, Win32 worker threads, or the
+/// Linux Netlink/D-Bus monitor thread.
+pub(crate) fn install(emit: impl Fn(PlatformSignal) + Send + Sync + 'static) -> PowerGuard {
+    let emit = std::sync::Arc::new(emit);
+    #[cfg(target_os = "macos")]
+    {
+        PowerGuard {
+            _inner: macos::install(emit),
         }
     }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn install(emit: impl Fn(PlatformSignal) + 'static) -> PowerGuard {
-    use std::{ptr::NonNull, rc::Rc};
-
-    use block2::RcBlock;
-    use objc2_app_kit::{
-        NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification,
-        NSWorkspaceScreensDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification,
-        NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
-    };
-    use objc2_foundation::{NSNotification, NSOperationQueue};
-
-    // Headless NSH tests may mount off the main thread; skip AppKit workspace observers there.
-    if objc2::MainThreadMarker::new().is_none() {
-        return PowerGuard { tokens: Vec::new() };
-    }
-
-    let emit = Rc::new(emit);
-    let center = NSWorkspace::sharedWorkspace().notificationCenter();
-    let queue = NSOperationQueue::mainQueue();
-    let mut tokens = Vec::with_capacity(6);
-
-    use morino_ui_core::runtime::activity::ClientActivityMode;
-
-    unsafe {
-        let notifications = [
-            (
-                NSWorkspaceWillSleepNotification,
-                PlatformSignal::PowerSleeping,
-            ),
-            (
-                NSWorkspaceDidWakeNotification,
-                PlatformSignal::PowerWoke {
-                    sleep_duration: None,
-                },
-            ),
-            (
-                NSWorkspaceScreensDidSleepNotification,
-                PlatformSignal::PowerSleeping,
-            ),
-            (
-                NSWorkspaceScreensDidWakeNotification,
-                PlatformSignal::PowerWoke {
-                    sleep_duration: None,
-                },
-            ),
-            (
-                NSWorkspaceSessionDidResignActiveNotification,
-                PlatformSignal::Activity(ClientActivityMode::Background),
-            ),
-            (
-                NSWorkspaceSessionDidBecomeActiveNotification,
-                PlatformSignal::PowerWoke {
-                    sleep_duration: None,
-                },
-            ),
-        ];
-        for (name, signal) in notifications {
-            let emit = Rc::clone(&emit);
-            let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
-                emit(signal);
-            });
-            let token = center.addObserverForName_object_queue_usingBlock(
-                Some(name),
-                None,
-                Some(&queue),
-                &block,
-            );
-            tokens.push(token);
+    #[cfg(target_os = "ios")]
+    {
+        PowerGuard {
+            _inner: ios::install(emit),
         }
     }
-
-    PowerGuard { tokens }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn install(_emit: impl Fn(PlatformSignal) + 'static) -> PowerGuard {
-    PowerGuard {}
+    #[cfg(target_os = "android")]
+    {
+        PowerGuard {
+            _inner: android::install(emit),
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        PowerGuard {
+            _inner: windows::install(emit),
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        PowerGuard {
+            _inner: linux::install(emit),
+        }
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "windows",
+        target_os = "linux"
+    )))]
+    {
+        let _ = emit;
+        PowerGuard {}
+    }
 }

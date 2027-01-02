@@ -95,6 +95,7 @@ pub(in crate::runtime) fn worker_with_clock(clock: Arc<dyn RuntimeClock>) -> Wor
         sleep_detector: SleepGapDetector::with_sample(initial_sample),
         away_since: None,
         last_revalidate: None,
+        last_network: None,
         primary_wake_verified_seq: 0,
         retained_hints: Vec::new(),
         retained_service: None,

@@ -157,6 +157,7 @@ struct Worker {
     sleep_detector: SleepGapDetector,
     away_since: Option<ClockSample>,
     last_revalidate: Option<ClockSample>,
+    last_network: Option<(morino_ui_core::runtime::activity::NetworkKind, Instant)>,
     primary_wake_verified_seq: u64,
     /// Open session keys preserved across link/observation loss for rehydration hints.
     retained_hints: Vec<SessionKey>,

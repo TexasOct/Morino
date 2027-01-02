@@ -244,6 +244,7 @@ impl Connection {
                 sleep_detector: SleepGapDetector::with_sample(clock.sample()),
                 away_since: None,
                 last_revalidate: None,
+                last_network: None,
                 primary_wake_verified_seq: 0,
                 retained_hints: Vec::new(),
                 retained_service: None,
@@ -940,6 +941,14 @@ impl Worker {
         let sample = self.clock.sample();
         match signal {
             PlatformSignal::Activity(mode) => {
+                if mode == self.activity
+                    && !matches!(
+                        self.background_state,
+                        crate::runtime::BackgroundLifecycle::Parked
+                    )
+                {
+                    return;
+                }
                 if mode != ClientActivityMode::SystemSuspended {
                     self.last_ui_activity = mode;
                 }
@@ -1066,6 +1075,15 @@ impl Worker {
                 self.handle_power_woke(RevalidateReason::SystemWake { sleep_duration });
             }
             PlatformSignal::Network(change) => {
+                // Deduplicate overlapping NSH and native network callbacks for the
+                // same kind arriving within 250ms while preserving rapid flips.
+                if let Some((prev_kind, prev_at)) = self.last_network
+                    && prev_kind == change.kind
+                    && now.saturating_duration_since(prev_at) < Duration::from_millis(250)
+                {
+                    return;
+                }
+                self.last_network = Some((change.kind, now));
                 if change.interface_changed {
                     crate::daemon::dial::notify_network_transition();
                 }

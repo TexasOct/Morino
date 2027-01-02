@@ -1071,3 +1071,71 @@ fn pool_poll_detects_primary_closed_without_suspect_heartbeat() {
 
     let _ = primary_server.join();
 }
+
+#[test]
+fn overlapping_network_and_duplicate_activity_signals_deduplicate_cleanly() {
+    use crate::runtime::RuntimeClock as _;
+    use morino_ui_core::runtime::activity::{NetworkChange, NetworkKind};
+
+    let clock = std::sync::Arc::new(crate::runtime::tests::FakeClock::new(200, 200));
+    let mut worker = crate::runtime::tests::worker_with_clock(clock.clone());
+    worker.policy = PlatformSyncPolicy::android();
+    worker.model.connected = true;
+
+    // First Wifi change records timestamp and triggers revalidate.
+    let t0 = clock.instant();
+    worker.handle_platform_signal(PlatformSignal::Network(NetworkChange {
+        generation: 1,
+        kind: NetworkKind::Wifi,
+        interface_changed: true,
+    }));
+    assert_eq!(worker.last_network, Some((NetworkKind::Wifi, t0)));
+
+    // Overlapping Wifi signal 50ms later is suppressed without bumping timestamp.
+    clock.advance(Duration::from_millis(50), Duration::from_millis(50));
+    worker.handle_platform_signal(PlatformSignal::Network(NetworkChange {
+        generation: 2,
+        kind: NetworkKind::Wifi,
+        interface_changed: true,
+    }));
+    assert_eq!(worker.last_network, Some((NetworkKind::Wifi, t0)));
+
+    // Rapid interface flip Wifi -> Cellular within 250ms is accepted immediately.
+    clock.advance(Duration::from_millis(50), Duration::from_millis(50));
+    let t_cell = clock.instant();
+    worker.handle_platform_signal(PlatformSignal::Network(NetworkChange {
+        generation: 3,
+        kind: NetworkKind::Cellular,
+        interface_changed: true,
+    }));
+    assert_eq!(worker.last_network, Some((NetworkKind::Cellular, t_cell)));
+
+    // Same kind after >= 250ms is accepted again.
+    clock.advance(Duration::from_millis(300), Duration::from_millis(300));
+    let t_later = clock.instant();
+    worker.handle_platform_signal(PlatformSignal::Network(NetworkChange {
+        generation: 4,
+        kind: NetworkKind::Cellular,
+        interface_changed: true,
+    }));
+    assert_eq!(worker.last_network, Some((NetworkKind::Cellular, t_later)));
+
+    // Offline suspends reconnect and MemoryWarning does not panic or disconnect.
+    worker.handle_platform_signal(PlatformSignal::Network(NetworkChange {
+        generation: 5,
+        kind: NetworkKind::Offline,
+        interface_changed: true,
+    }));
+    assert!(worker.reconnect.suspended);
+    worker.handle_platform_signal(PlatformSignal::MemoryWarning);
+    assert!(worker.model.connected);
+
+    // Duplicate Background activity does not extend grace; unlock stays safe.
+    worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    let first_state = worker.background_state;
+    clock.advance(Duration::from_secs(5), Duration::from_secs(5));
+    worker.handle_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    assert_eq!(worker.background_state, first_state);
+    worker.handle_platform_signal(PlatformSignal::ProtectedDataAvailable);
+    assert_eq!(worker.activity, ClientActivityMode::Background);
+}

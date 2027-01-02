@@ -369,6 +369,25 @@ fn activity_tag(mode: ClientActivityMode) -> &'static str {
     }
 }
 
+fn encode_activity_atomic(mode: ClientActivityMode) -> u8 {
+    match mode {
+        ClientActivityMode::ForegroundActive => 0,
+        ClientActivityMode::VisibleUnfocused => 1,
+        ClientActivityMode::Background => 2,
+        ClientActivityMode::SystemSuspended => 3,
+    }
+}
+
+fn decode_activity_atomic(value: u8) -> Option<ClientActivityMode> {
+    match value {
+        0 => Some(ClientActivityMode::ForegroundActive),
+        1 => Some(ClientActivityMode::VisibleUnfocused),
+        2 => Some(ClientActivityMode::Background),
+        3 => Some(ClientActivityMode::SystemSuspended),
+        _ => None,
+    }
+}
+
 fn publish_activity(mode: Signal<String>, value: ClientActivityMode) {
     let tag = activity_tag(value).to_owned();
     if mode.get_untracked() != tag {
@@ -713,8 +732,15 @@ impl ClientCore {
         let last_activity = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
         let poll_activity = last_activity.clone();
         let poll_latest = latest.clone();
+        let native_activity =
+            Arc::new(std::sync::atomic::AtomicU8::new(u8::MAX));
+        let poll_native_activity = native_activity.clone();
         let poll = Rc::new(move || {
             batch(|| {
+                let raw = poll_native_activity.swap(u8::MAX, std::sync::atomic::Ordering::AcqRel);
+                if let Some(mode) = decode_activity_atomic(raw) {
+                    publish_activity(activity_mode, mode);
+                }
                 if let Some(next) = reader.take() {
                     poll_activity.set(std::time::Instant::now());
                     *poll_latest.borrow_mut() = next.clone();
@@ -770,18 +796,19 @@ impl ClientCore {
             display_workspace_scope,
         ));
         install_activity_policy(&host_ui, activity_mode, surface.clone(), connection.clone());
-        let power_guard = crate::platform::power::install({
-            let connection = connection.clone();
-            move |signal| {
-                match signal {
-                    PlatformSignal::Activity(mode) => publish_activity(activity_mode, mode),
-                    PlatformSignal::PowerSleeping => {
-                        publish_activity(activity_mode, ClientActivityMode::SystemSuspended)
-                    }
-                    _ => {}
+        let send_signal = connection.platform_signal_sender();
+        let power_guard = crate::platform::power::install(move |signal| {
+            let encoded = match signal {
+                PlatformSignal::Activity(mode) => encode_activity_atomic(mode),
+                PlatformSignal::PowerSleeping => {
+                    encode_activity_atomic(ClientActivityMode::SystemSuspended)
                 }
-                connection.send_platform_signal(signal);
+                _ => u8::MAX,
+            };
+            if encoded != u8::MAX {
+                native_activity.store(encoded, std::sync::atomic::Ordering::Release);
             }
+            send_signal(signal);
         });
         let core = Rc::new(Self {
             link: ClientLink {

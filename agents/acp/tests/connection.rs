@@ -500,7 +500,7 @@ fn shutdown_wakes_and_finishes_the_pending_receipt_before_closed() {
 
 #[test]
 fn capacity_failure_preserves_accepted_events_and_terminates_the_prompt() {
-    for mode in ["flood", "byte-flood", "oversized", "oversized-result"] {
+    for mode in ["flood", "byte-flood"] {
         let mut connection = open(mode);
         let id = prompt(&connection);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -517,6 +517,43 @@ fn capacity_failure_preserves_accepted_events_and_terminates_the_prompt() {
         assert!(events.len() <= 130);
         assert_eq!(events.iter().filter(|event| matches!(event, Event::PromptFinished { id: observed, result: Err(_) } if *observed == id)).count(), 1);
         assert!(events.iter().any(|event| matches!(event, Event::Update(_))));
+    }
+}
+
+#[test]
+fn large_updates_diffs_and_results_succeed_without_capacity_failure() {
+    for mode in ["oversized", "oversized-result", "large-diff", "huge-update"] {
+        let mut connection = open(mode);
+        let id = prompt(&connection);
+        let events = wait(&connection, |events| {
+            events.iter().any(|event| {
+                matches!(event, Event::PromptFinished { id: observed, .. } if *observed == id)
+                    || matches!(event, Event::Closed(_))
+            })
+        });
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::Closed(Err(_)))),
+            "{mode} unexpectedly closed with error"
+        );
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                Event::PromptFinished {
+                    id: observed,
+                    result: Ok(response)
+                } if *observed == id && response.stop_reason == StopReason::EndTurn
+            )),
+            "{mode} did not finish with EndTurn"
+        );
+        if mode != "oversized-result" {
+            assert!(
+                events.iter().any(|event| matches!(event, Event::Update(_))),
+                "{mode} did not deliver its large update"
+            );
+        }
+        connection.shutdown(Duration::from_secs(3)).unwrap();
     }
 }
 
@@ -725,14 +762,17 @@ fn pending_config_does_not_block_cancel_and_closes_exactly_once() {
 }
 
 #[test]
-fn oversized_configuration_result_terminates_with_unknown_outcome() {
+fn large_configuration_result_succeeds_without_closing() {
     let mut connection = open("config-oversized");
     let id = set_model(&connection).unwrap();
     let events = wait(&connection, |events| {
-        events.iter().any(|event| matches!(event, Event::Closed(_)))
+        events.iter().any(|event| {
+            matches!(event, Event::ConfigurationFinished { id: observed, .. } if *observed == id)
+                || matches!(event, Event::Closed(_))
+        })
     });
-    assert!(matches!(events.last(), Some(Event::Closed(Err(_)))));
-    assert_eq!(events.iter().filter(|event| matches!(event, Event::ConfigurationFinished { id: observed, result: Err(ConfigurationError::Unknown { .. }) } if *observed == id)).count(), 1);
+    assert!(!events.iter().any(|event| matches!(event, Event::Closed(Err(_)))));
+    assert_eq!(events.iter().filter(|event| matches!(event, Event::ConfigurationFinished { id: observed, result: Ok(_) } if *observed == id)).count(), 1);
     connection.shutdown(Duration::from_secs(3)).unwrap();
 }
 

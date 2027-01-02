@@ -26,14 +26,8 @@ use morino_ui_kit::{
 use morino_ui_settings::{surface::SettingsPlugin, view::panel::SettingsPanel};
 use morino_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
-    plugin::{
-        HostAgentsCache, HostSnapshot, LinkPhase, MemberSummariesCache, PluginRegistry,
-        start_workers,
-    },
+    plugin::{HostAgentsCache, HostSnapshot, LinkPhase, PluginRegistry, start_workers},
 };
-// DEPRECATED(notifications-legacy): fallback plugin notification handle.
-#[allow(deprecated)]
-use morino_ui_surface::plugin::SystemNotificationHandle;
 use morino_ui_workspace::{
     hosts::{HostConnectionPhase, selected_link_phase},
     snapshot::Snapshot,
@@ -532,10 +526,6 @@ impl ClientCore {
         let core_settings = settings.clone();
         let (mut host, rust_plugins) = AppHost::new(settings);
         host.register_service(Rc::new(HostAgentsCache::new()));
-        host.register_service(Rc::new(MemberSummariesCache::new()));
-        // DEPRECATED(notifications-legacy): register fallback handle for daemons without `notifications.v1`.
-        #[allow(deprecated)]
-        host.register_service(Rc::new(SystemNotificationHandle::new()));
         let occlusion = use_context::<Occlusion>();
         let wake = host_ui.wake;
         host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
@@ -1004,14 +994,6 @@ impl ClientCore {
             });
             let services = FrameServices::default();
             services.services.register(Rc::new(HostAgentsCache::new()));
-            services
-                .services
-                .register(Rc::new(MemberSummariesCache::new()));
-            // DEPRECATED(notifications-legacy): register fallback handle for daemons without `notifications.v1`.
-            #[allow(deprecated)]
-            services
-                .services
-                .register(Rc::new(SystemNotificationHandle::new()));
             let frame = Rc::new(RefCell::new(frame_from_parts(
                 registry, snapshot, services, [0.0; 4],
             )));

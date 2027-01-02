@@ -29,50 +29,50 @@ export function attachLiveNotificationCenter(
   liveCenter.set(accessor);
 }
 
-export function markNotificationRead(backend: string, id: string, read: boolean): boolean {
+export function markNotificationRead(backend: string, id: string, read: boolean): void {
   try {
-    return MorinoNotifications.markRead(backend, id, read);
+    MorinoNotifications.markRead(backend, id, read);
   } catch {
-    return false;
+    /* isolated tests */
   }
 }
 
-export function markAllNotificationsRead(): boolean {
+export function markAllNotificationsRead(): void {
   try {
-    return MorinoNotifications.markAllRead();
+    MorinoNotifications.markAllRead();
   } catch {
-    return false;
+    /* isolated tests */
   }
 }
 
-export function clearRecentNotifications(): boolean {
+export function clearRecentNotifications(): void {
   try {
-    return MorinoNotifications.clearRecent();
+    MorinoNotifications.clearRecent();
   } catch {
-    return false;
+    /* isolated tests */
   }
 }
 
-export function openNotificationItem(backend: string, id: string): boolean {
+export function openNotificationItem(backend: string, id: string): void {
   try {
-    return MorinoNotifications.openNotification(backend, id);
+    MorinoNotifications.openNotification(backend, id);
   } catch {
-    return false;
+    /* isolated tests */
   }
 }
 
-export function requestNotificationPermission(): boolean {
+export function requestNotificationPermission(): void {
   try {
-    return MorinoNotifications.requestPermission();
+    MorinoNotifications.requestPermission();
   } catch {
-    return false;
+    /* isolated tests */
   }
 }
 
-export function openNotificationSystemSettings(): boolean {
+export function openNotificationSystemSettings(): void {
   try {
-    return MorinoNotifications.openSystemSettings();
+    MorinoNotifications.openSystemSettings();
   } catch {
-    return false;
+    /* isolated tests */
   }
 }

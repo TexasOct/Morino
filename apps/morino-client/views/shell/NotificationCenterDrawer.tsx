@@ -369,8 +369,7 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
   const center = () => getNotificationCenter();
   const pendingItems = () => center().items.filter((item) => item.pending);
   const recentItems = () => center().items.filter((item) => !item.pending);
-  const hasClearableRecent = () =>
-    recentItems().some((item) => item.hostOnline || item.id.startsWith("legacy-"));
+  const hasClearableRecent = () => recentItems().some((item) => item.hostOnline);
   const iconButtonSize = () => (isFullscreen() ? "w-11 h-11" : "w-7 h-7");
 
   return (

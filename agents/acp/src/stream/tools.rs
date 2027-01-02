@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{StreamError, StreamProjection, content, terminal::Terminals};
-use crate::connection::EVENT_BYTES;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Tool {
@@ -23,7 +22,6 @@ pub(super) struct Tool {
     result_key: String,
     pub ended: bool,
     pub imported: bool,
-    pub bytes: usize,
     terminals: Terminals,
 }
 
@@ -79,9 +77,6 @@ impl StreamProjection {
             }
             .into()
         });
-        let bytes = serde_json::to_vec(&call)
-            .map_err(|_| StreamError::InvalidContent)?
-            .len();
         self.save_tool(
             &source_id,
             &Tool {
@@ -94,7 +89,6 @@ impl StreamProjection {
                 result_key,
                 ended: false,
                 imported: self.replaying,
-                bytes,
                 terminals: Default::default(),
             },
         )?;
@@ -288,13 +282,6 @@ impl StreamProjection {
             message.is_error = state == ActivityState::Failed;
             message.result_presentation = Some(presentation);
             events.push(self.entry(result_key, message));
-        }
-        tool.bytes = terminals.bytes()
-            + serde_json::to_vec(&call)
-                .map_err(|_| StreamError::InvalidContent)?
-                .len();
-        if tool.bytes > EVENT_BYTES {
-            return Err(StreamError::Capacity);
         }
         tool.call = call;
         tool.terminals = terminals;

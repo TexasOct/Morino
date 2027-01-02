@@ -2,16 +2,7 @@
 
 use std::{collections::VecDeque, sync::Mutex};
 
-use morino_api::WorkspaceKey;
 use morino_domain::notification::{NotificationDisposition, NotificationSeverity};
-use morino_i18n::message::UiText;
-use morino_ui_surface::plugin::ResourceKey;
-// DEPRECATED(notifications-legacy): fallback plugin notification bridge types.
-#[allow(deprecated)]
-use morino_ui_surface::plugin::{
-    NotificationKind, NotificationLevel, NotificationTarget, SystemNotificationHandle,
-    SystemNotificationIntent,
-};
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -88,65 +79,6 @@ pub fn publish(message: String, level: String) {
 /// Requests that the TSX host show and focus the main window after an OS notification click.
 pub fn publish_activation() {
     send_notice(BridgeNotice::Activate);
-}
-
-#[deprecated(
-    note = "DEPRECATED(notifications-legacy): fallback plugin bridge helper for daemons without notifications.v1"
-)]
-#[allow(deprecated)]
-fn parse_level(raw: &str) -> NotificationLevel {
-    match raw {
-        "success" => NotificationLevel::Success,
-        "warning" => NotificationLevel::Warning,
-        "error" => NotificationLevel::Error,
-        _ => NotificationLevel::Info,
-    }
-}
-
-#[deprecated(
-    note = "DEPRECATED(notifications-legacy): fallback plugin bridge helper for daemons without notifications.v1"
-)]
-#[allow(deprecated)]
-fn parse_kind(raw: &str) -> NotificationKind {
-    match raw {
-        "task" => NotificationKind::Task,
-        _ => NotificationKind::Event,
-    }
-}
-
-#[deprecated(
-    note = "DEPRECATED(notifications-legacy): fallback plugin bridge helper for daemons without notifications.v1"
-)]
-fn parse_resource_key(raw: &str) -> Option<ResourceKey> {
-    let (kind, key) = raw.split_once(':')?;
-    if kind.is_empty() || key.is_empty() {
-        return None;
-    }
-    let static_kind: &'static str = match kind {
-        "session" => "session",
-        "subagent" => "subagent",
-        "terminal" => "terminal",
-        "files" => "files",
-        "git" => "git",
-        _ => return None,
-    };
-    Some(ResourceKey::new(static_kind, key.to_owned()))
-}
-
-#[deprecated(
-    note = "DEPRECATED(notifications-legacy): fallback plugin bridge helper for daemons without notifications.v1"
-)]
-#[allow(deprecated)]
-fn system_handle() -> Option<SystemNotificationHandle> {
-    let core = ClientCore::current()?;
-    let frame = core.surface.frame.try_borrow().ok()?;
-    frame
-        .state()
-        .services()
-        .services
-        .service::<SystemNotificationHandle>()
-        .as_deref()
-        .cloned()
 }
 
 fn center_service() -> Option<std::rc::Rc<NotificationCenterService>> {
@@ -251,8 +183,8 @@ impl MorinoNotifications {
         let core = ClientCore::ensure_for_tsx();
         if let Some(service) = core.bridge.notification_center.borrow().clone() {
             let initial = service.view().with_untracked(|v| project_center(&service, v));
-            if state.get_untracked() != initial {
-                state.set(initial);
+            if state.with_untracked(|cur| cur != &initial) {
+                let _ = state.try_set(initial);
             }
             if !core.bridge.notifications_center_started.replace(true) {
                 let locale_signal = core.surface.frame.try_borrow().ok().map(|f| {
@@ -264,10 +196,14 @@ impl MorinoNotifications {
                     }
                     let next = service.view().with(|v| project_center(&service, v));
                     nsh_core::element::spawn(async move {
-                        if state.get_untracked() != next {
-                            state.set(next);
+                        if state.with_untracked(|cur| cur != &next) {
+                            let _ = state.try_set(next);
                         }
                     });
+                });
+                let cleanup_core = core.clone();
+                cleanup(move || {
+                    cleanup_core.bridge.notifications_center_started.set(false);
                 });
             }
         }
@@ -275,99 +211,50 @@ impl MorinoNotifications {
     }
 
     /// Marks one notification read or unread on its owning host (no replay).
-    pub fn mark_read(backend: String, id: String, read: bool) -> bool {
-        center_service().is_some_and(|svc| svc.mark_read(&backend, &id, read))
+    pub fn mark_read(backend: String, id: String, read: bool, _cx: &mut ModuleCx) {
+        if let Some(svc) = center_service() {
+            let _ = svc.mark_read(&backend, &id, read);
+        }
     }
 
     /// Marks all unread notifications read across online hosts (no replay).
-    pub fn mark_all_read() -> bool {
-        center_service().is_some_and(|svc| svc.mark_all_read())
+    pub fn mark_all_read(_cx: &mut ModuleCx) {
+        if let Some(svc) = center_service() {
+            let _ = svc.mark_all_read();
+        }
     }
 
     /// Clears non-pending recent notifications across online hosts (keeps active pending tasks).
-    pub fn clear_recent() -> bool {
-        center_service().is_some_and(|svc| svc.clear_recent())
+    pub fn clear_recent(_cx: &mut ModuleCx) {
+        if let Some(svc) = center_service() {
+            let _ = svc.clear_recent();
+        }
     }
 
     /// Routes to a notification's target workspace/resource and marks it read.
-    pub fn open_notification(backend: String, id: String) -> bool {
-        center_service().is_some_and(|svc| svc.open_notification(&backend, &id))
+    pub fn open_notification(backend: String, id: String, _cx: &mut ModuleCx) {
+        if let Some(svc) = center_service() {
+            let _ = svc.open_notification(&backend, &id);
+        }
     }
 
     /// Requests OS notification permission following an explicit user click.
-    pub fn request_permission() -> bool {
+    pub fn request_permission(_cx: &mut ModuleCx) {
         if let Some(svc) = center_service() {
             svc.request_permission();
-            true
-        } else {
-            false
         }
     }
 
     /// Opens the OS notification settings pane.
-    pub fn open_system_settings() -> bool {
+    pub fn open_system_settings(_cx: &mut ModuleCx) {
         if let Some(svc) = center_service() {
             svc.open_system_settings();
-            true
-        } else {
-            false
         }
     }
 
     /// Publishes a toast event from TSX or native code.
     pub fn publish(message: String, level: String) -> bool {
         publish(message, level);
-        true
-    }
-
-    /// Raises a system notification through the shared plugin notification handle.
-    ///
-    /// @deprecated DEPRECATED(notifications-legacy): fallback plugin notification bridge for daemons without notifications.v1 (currently zero callers); use daemon-authoritative notifications instead.
-    #[allow(clippy::too_many_arguments, deprecated)]
-    pub fn raise_system(
-        plugin_id: String,
-        dedupe_key: String,
-        title: String,
-        body: String,
-        level: String,
-        kind: String,
-        workspace_key_json: String,
-        resource_key: Option<String>,
-    ) -> bool {
-        let Ok(workspace) = serde_json::from_str::<WorkspaceKey>(&workspace_key_json) else {
-            return false;
-        };
-        let Some(handle) = system_handle() else {
-            return false;
-        };
-        let target = match resource_key.and_then(|raw| parse_resource_key(&raw)) {
-            Some(resource) => NotificationTarget::Panel {
-                workspace,
-                resource,
-            },
-            None => NotificationTarget::Workspace { workspace },
-        };
-        handle.raise(SystemNotificationIntent {
-            plugin_id,
-            dedupe_key,
-            title: UiText::verbatim(title),
-            body: UiText::verbatim(body),
-            level: parse_level(&level),
-            kind: parse_kind(&kind),
-            target,
-        });
-        true
-    }
-
-    /// Resolves and withdraws a previously raised plugin system notification.
-    ///
-    /// @deprecated DEPRECATED(notifications-legacy): fallback plugin notification bridge for daemons without notifications.v1 (currently zero callers); use daemon-authoritative notifications instead.
-    #[allow(deprecated)]
-    pub fn resolve_system(plugin_id: String, dedupe_key: String) -> bool {
-        let Some(handle) = system_handle() else {
-            return false;
-        };
-        handle.resolve(plugin_id, dedupe_key);
         true
     }
 }

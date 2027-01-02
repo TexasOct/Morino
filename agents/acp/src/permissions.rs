@@ -21,10 +21,7 @@ use morino_domain::{
     },
 };
 
-use crate::{
-    connection::{Event, MAX_UPDATE_BYTES},
-    driver::Shared,
-};
+use crate::{connection::Event, driver::Shared};
 
 pub(crate) const CAPACITY: usize = 16;
 pub(crate) const DEADLINE: Duration = Duration::from_secs(300);
@@ -72,7 +69,6 @@ impl PermissionResponder {
 struct Pending {
     responder: PermissionResponder,
     request: PermissionRequest,
-    bytes: usize,
     deadline: Instant,
     done: async_channel::Sender<()>,
     consumer: PermissionConsumer,
@@ -124,9 +120,8 @@ fn map_option_kind_v2(
     }
 }
 
-fn is_valid_request(request: &v1::RequestPermissionRequest, bytes: usize) -> bool {
-    bytes <= MAX_UPDATE_BYTES
-        && !request.options.is_empty()
+fn is_valid_request(request: &v1::RequestPermissionRequest) -> bool {
+    !request.options.is_empty()
         && request.options.len() <= 64
         && request.options.iter().all(|option| {
             !option.option_id.0.is_empty()
@@ -149,9 +144,8 @@ fn is_valid_request(request: &v1::RequestPermissionRequest, bytes: usize) -> boo
             .is_none_or(|title| title.len() <= 8192)
 }
 
-fn is_valid_request_v2(request: &v2::RequestPermissionRequest, bytes: usize) -> bool {
-    bytes <= MAX_UPDATE_BYTES
-        && !request.options.is_empty()
+fn is_valid_request_v2(request: &v2::RequestPermissionRequest) -> bool {
+    !request.options.is_empty()
         && request.options.len() <= 64
         && request.options.iter().all(|option| {
             !option.option_id.0.is_empty()
@@ -176,8 +170,7 @@ impl Permissions {
     pub(crate) fn auto_approve_option(
         request: &v1::RequestPermissionRequest,
     ) -> Option<v1::PermissionOptionId> {
-        let bytes = serde_json::to_vec(request).ok()?.len();
-        if !is_valid_request(request, bytes) {
+        if !is_valid_request(request) {
             return None;
         }
         select_auto_approve_in(&request.options, |option| map_option_kind(option.kind))
@@ -187,8 +180,7 @@ impl Permissions {
     pub(crate) fn auto_approve_option_v2(
         request: &v2::RequestPermissionRequest,
     ) -> Option<v2::PermissionOptionId> {
-        let bytes = serde_json::to_vec(request).ok()?.len();
-        if !is_valid_request_v2(request, bytes) {
+        if !is_valid_request_v2(request) {
             return None;
         }
         select_auto_approve_in(&request.options, |option| map_option_kind_v2(&option.kind))
@@ -198,7 +190,6 @@ impl Permissions {
     fn insert_inner(
         &self,
         responder: PermissionResponder,
-        bytes: usize,
         valid: bool,
         tool: String,
         title: String,
@@ -207,15 +198,7 @@ impl Permissions {
         shared: &Shared,
     ) -> Result<Option<Registered>, Error> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        if !valid
-            || entries.len() >= CAPACITY
-            || entries
-                .values()
-                .map(|p| p.bytes)
-                .sum::<usize>()
-                .saturating_add(bytes)
-                > MAX_UPDATE_BYTES
-        {
+        if !valid || entries.len() >= CAPACITY {
             drop(entries);
             responder.respond_cancelled()?;
             return Ok(None);
@@ -252,7 +235,6 @@ impl Permissions {
             Pending {
                 responder,
                 request: normalized.clone(),
-                bytes,
                 deadline,
                 done,
                 consumer,
@@ -274,14 +256,7 @@ impl Permissions {
         shared: &Shared,
     ) -> Result<Option<Registered>, Error> {
         let responder = PermissionResponder::V1(responder);
-        let bytes = match serde_json::to_vec(&request) {
-            Ok(bytes) => bytes.len(),
-            Err(error) => {
-                responder.respond_cancelled()?;
-                return Err(Error::into_internal_error(error));
-            }
-        };
-        let valid = is_valid_request(&request, bytes);
+        let valid = is_valid_request(&request);
         let options = if valid {
             request
                 .options
@@ -301,9 +276,7 @@ impl Permissions {
             .title
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| format!("Tool action · {tool}"));
-        self.insert_inner(
-            responder, bytes, valid, tool, title, options, consumer, shared,
-        )
+        self.insert_inner(responder, valid, tool, title, options, consumer, shared)
     }
 
     pub(crate) fn insert_v2(
@@ -314,14 +287,7 @@ impl Permissions {
         shared: &Shared,
     ) -> Result<Option<Registered>, Error> {
         let responder = PermissionResponder::V2(responder);
-        let bytes = match serde_json::to_vec(&request) {
-            Ok(bytes) => bytes.len(),
-            Err(error) => {
-                responder.respond_cancelled()?;
-                return Err(Error::into_internal_error(error));
-            }
-        };
-        let valid = is_valid_request_v2(&request, bytes);
+        let valid = is_valid_request_v2(&request);
         let options = if valid {
             request
                 .options
@@ -350,9 +316,7 @@ impl Permissions {
         } else {
             request.title
         };
-        self.insert_inner(
-            responder, bytes, valid, tool, title, options, consumer, shared,
-        )
+        self.insert_inner(responder, valid, tool, title, options, consumer, shared)
     }
 
     pub(crate) fn settle(
@@ -662,5 +626,85 @@ mod tests {
                 .map(|id| id.0.as_ref()),
             Some("once")
         );
+    }
+
+    #[test]
+    fn large_diff_permission_request_is_accepted_by_auto_approve_and_insert() {
+        let old_text = "a".repeat(540 * 1024);
+        let new_text = "b".repeat(540 * 1024);
+        let request: v1::RequestPermissionRequest = serde_json::from_value(json!({
+            "sessionId": "session",
+            "toolCall": {
+                "toolCallId": "edit-mount",
+                "title": "Edit mount.rs",
+                "content": [{
+                    "type": "diff",
+                    "path": "/tmp/mount.rs",
+                    "oldText": old_text,
+                    "newText": new_text
+                }]
+            },
+            "options": [
+                {"optionId": "once", "name": "Allow once", "kind": "allow_once"},
+                {"optionId": "deny", "name": "Deny", "kind": "reject_once"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            Permissions::auto_approve_option(&request)
+                .as_ref()
+                .map(|id| id.0.as_ref()),
+            Some("once")
+        );
+
+        let payload = serde_json::to_value(&request).unwrap();
+        futures_lite::future::block_on(async {
+            let shared = test_shared();
+            let registry = Permissions::default();
+            let consumer = PermissionConsumer::default();
+            let _guard = consumer.acquire();
+            let (transport, mut peer) = Channel::duplex();
+            Client
+                .v1()
+                .on_receive_request(
+                    async move |req: v1::RequestPermissionRequest,
+                                responder: Responder<v1::RequestPermissionResponse, V1>,
+                                _cx| {
+                        let registered = registry
+                            .insert(req, responder, consumer.clone(), &shared)?
+                            .expect("large diff permission request must be admitted");
+                        assert!(registry.settle(
+                            &registered.request.id,
+                            PermissionDecision::Select("once".into()),
+                            &shared,
+                        )?);
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(transport, async move |_cx| {
+                    peer.tx
+                        .unbounded_send(TransportFrame::Single(RawJsonRpcMessage::request(
+                            "session/request_permission".into(),
+                            payload,
+                            RawJsonRpcId::Number(3),
+                        )?))
+                        .unwrap();
+                    let Some(TransportFrame::Single(RawJsonRpcMessage::Response(
+                        RawJsonRpcResponse::Result { id, result },
+                    ))) = peer.rx.next().await
+                    else {
+                        panic!("expected permission response")
+                    };
+                    assert_eq!(id, RawJsonRpcId::Number(3));
+                    assert_eq!(
+                        result,
+                        json!({"outcome": {"outcome": "selected", "optionId": "once"}})
+                    );
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        });
     }
 }

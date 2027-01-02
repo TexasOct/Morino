@@ -241,6 +241,43 @@ impl TestStream {
             thread::sleep(Duration::from_millis(10));
         }
     }
+
+    fn next_pruned(&mut self, expected_ids: &[NotificationId]) -> NotificationBaseline {
+        let mut saw_pruned_delta = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            while let Some(frame) = self.stream.queue().pop() {
+                let SubscriptionFrame::Event(event) = frame else {
+                    panic!("unexpected non-event frame on notifications stream: {frame:?}");
+                };
+                let WireSubscriptionEventBody::NotificationObservation { observation } =
+                    event.event
+                else {
+                    panic!("unexpected event body on notifications stream");
+                };
+                if let WireDelivery::Change { value, .. } = &observation.delivery
+                    && let WireChange::Notifications(
+                        morino_wire::notifications::WireNotificationDelta::Pruned { ids },
+                    ) = value.as_ref()
+                    && expected_ids.iter().all(|id| ids.contains(id))
+                {
+                    saw_pruned_delta = true;
+                }
+                self.receiver.receive(*observation).unwrap();
+                if saw_pruned_delta
+                    && let (Status::Observing(_), Some(Baseline::Notifications(snapshot))) =
+                        (self.receiver.state().status(), self.receiver.value())
+                {
+                    return snapshot.clone();
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for Pruned delta containing {expected_ids:?}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 fn send_command(
@@ -398,7 +435,7 @@ fn notifications_reconcile_persist_reject_wrong_backend_and_broadcast_read_state
     // Restart daemon and verify persistence.
     fixture.restart();
     let (client_c, service_c) = fixture.connect("client-c");
-    let (_stream_c, baseline_c) = TestStream::open(client_c, &service_c);
+    let (mut stream_c, baseline_c) = TestStream::open(client_c.clone(), &service_c);
     assert_eq!(baseline_c.pending_count, 0);
     assert_eq!(baseline_c.unread_count, 0);
     let event_after = baseline_c
@@ -416,6 +453,27 @@ fn notifications_reconcile_persist_reject_wrong_backend_and_broadcast_read_state
         stale_after.resolution,
         Some(NotificationResolution::ReconciledStale)
     );
+
+    // ClearRecent removes both non-pending records, broadcasts Pruned to subscribers,
+    // and persists across daemon restart.
+    let (client_d, service_d) = fixture.connect("client-d");
+    assert_eq!(service_c, service_d);
+    let reply = send_command(&client_d, &service_d, WireNotificationCommand::ClearRecent).unwrap();
+    assert_eq!(reply.changed, 2);
+    let after_clear = stream_c.next_pruned(&[stale_task_id, event_id]);
+    assert!(after_clear.records.is_empty());
+    assert_eq!(after_clear.unread_count, 0);
+    assert_eq!(after_clear.pending_count, 0);
+    drop(stream_c);
+    drop(client_c);
+    drop(client_d);
+
+    fixture.restart();
+    let (client_e, service_e) = fixture.connect("client-e");
+    let (_stream_e, baseline_e) = TestStream::open(client_e, &service_e);
+    assert!(baseline_e.records.is_empty());
+    assert_eq!(baseline_e.unread_count, 0);
+    assert_eq!(baseline_e.pending_count, 0);
 }
 
 #[test]

@@ -578,7 +578,15 @@ for line in sys.stdin:
         if mode == "oversized-result":
             result(request_id, {"stopReason": "end_turn", "_meta": {"payload": "x" * (1024 * 1024 + 1)}})
             continue
-        if mode in ("flood", "byte-flood", "oversized"):
+        if mode == "large-diff":
+            update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id,
+                    "content": [{"type": "diff", "path": "/tmp/mount.rs",
+                                 "oldText": "a" * (540 * 1024),
+                                 "newText": "b" * (540 * 1024)}]})
+        elif mode == "huge-update":
+            update({"sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "x" * (9 * 1024 * 1024)}})
+        elif mode in ("flood", "byte-flood", "oversized"):
             size = {"flood": 1, "byte-flood": 70 * 1024, "oversized": 1024 * 1024 + 1}[mode]
             for _ in range(1 if mode == "oversized" else 300):
                 update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x" * size}})

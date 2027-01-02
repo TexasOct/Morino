@@ -38,7 +38,7 @@ use crate::{
 
 pub(crate) const EVENT_CAPACITY: usize = 128;
 pub(crate) const EVENT_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_UPDATE_BYTES: usize = 1024 * 1024;
+pub(crate) const COALESCE_UPDATE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_PROMPT_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_IN_FLIGHT_PROMPTS: usize = 8;
 
@@ -961,7 +961,7 @@ fn try_coalesce_text_chunk(prev: &mut ContentChunk, next: &ContentChunk) -> bool
 }
 
 /// Coalesces strictly adjacent text chunks belonging to the same explicit
-/// `message_id` within `MAX_UPDATE_BYTES` without crossing turns or tool boundaries.
+/// `message_id` within `COALESCE_UPDATE_BYTES` without crossing turns or tool boundaries.
 fn try_coalesce_update(
     prev: &mut SessionNotification,
     prev_bytes: &mut usize,
@@ -970,7 +970,7 @@ fn try_coalesce_update(
 ) -> bool {
     if prev.session_id != next.session_id
         || prev.meta != next.meta
-        || prev_bytes.saturating_add(next_bytes) > MAX_UPDATE_BYTES
+        || prev_bytes.saturating_add(next_bytes) > COALESCE_UPDATE_BYTES
     {
         return false;
     }
@@ -1156,7 +1156,7 @@ mod tests {
             1
         ));
 
-        // Different message_id or message/thought kind or over MAX_UPDATE_BYTES never coalesce.
+        // Different message_id or message/thought kind or over COALESCE_UPDATE_BYTES never coalesce.
         assert!(!try_coalesce_update(
             &mut prev,
             &mut prev_bytes,
@@ -1173,7 +1173,7 @@ mod tests {
             &mut prev,
             &mut prev_bytes,
             &make_chunk(Some("m-1"), "too big", false),
-            MAX_UPDATE_BYTES
+            COALESCE_UPDATE_BYTES
         ));
     }
 

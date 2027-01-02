@@ -35,8 +35,10 @@ owning process shutdown and reaping.
   prompt, and turn cancellation tracks `TurnCancelState` separately from local Abort
   acceptance while `DriverCleanup::drop` ensures `physical_exit` completion on worker panic.
 - Adjacent updates with the same non-empty `message_id` coalesce cleanly within
-  `MAX_UPDATE_BYTES` in causal FIFO order; capacity exhaustion marks `backpressure_exceeded`
-  and emits `acp_backpressure_exceeded` before `Exited`.
+  `COALESCE_UPDATE_BYTES` in causal FIFO order. Individual updates and results are
+  not rejected by a per-update byte cap; bounded queue backpressure
+  (`EVENT_CAPACITY` / `EVENT_BYTES` on multi-event backlog) marks
+  `backpressure_exceeded` and emits `acp_backpressure_exceeded` before `Exited`.
 - Neither the ACP server nor the underlying agent is installed by this crate.
 - Codex ACP: `codex-acp` on `PATH` or `MORINO_CODEX_ACP_PATH`.
 - Antigravity: `agy` on `PATH` or `MORINO_AGY_PATH`, launched as `agy acp` and

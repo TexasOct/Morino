@@ -23,7 +23,7 @@ use super::{
     },
 };
 use crate::{
-    connection::{EVENT_BYTES, Event, SessionOptions},
+    connection::{Event, SessionOptions},
     driver::{
         Cancellations, Command, Shared, StartupFailureKind, StartupResponse,
         classify_startup_error, configuration_error,
@@ -136,15 +136,9 @@ fn record_or_emit_update(
 ) -> impl std::future::Future<Output = Result<(), agent_client_protocol::Error>> + Send {
     let updates = updates.clone();
     let replay_result = (|| -> Result<Option<usize>, agent_client_protocol::Error> {
-        let bytes = serde_json::to_vec(&notification)
-            .map_err(|_| updates.fail("ACP v2 update cannot be serialized"))?
-            .len();
         if !replay_done.load(Ordering::Acquire) {
             let mut replay = replay_updates.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(history) = replay.as_mut() {
-                if bytes > EVENT_BYTES {
-                    return Err(updates.fail("ACP loaded history record exceeds capacity"));
-                }
                 history
                     .push(&notification)
                     .map_err(|detail| updates.fail(&detail))?;
@@ -153,6 +147,9 @@ fn record_or_emit_update(
                 return Ok(None);
             }
         }
+        let bytes = serde_json::to_vec(&notification)
+            .map_err(|_| updates.fail("ACP v2 update cannot be serialized"))?
+            .len();
         Ok(Some(bytes))
     })();
     async move {
@@ -276,12 +273,15 @@ impl ConnectTo<Agent> for V2SessionClient {
                             }
                             return Ok(());
                         }
-                        return notif_shared.emit(
-                            Event::ForeignSession {
-                                session: v1::SessionId::new(notif_session.to_owned()),
-                            },
-                            0,
-                        );
+                        return notif_shared
+                            .emit_async(
+                                Event::ForeignSession {
+                                    session: v1::SessionId::new(notif_session.to_owned()),
+                                },
+                                0,
+                                Duration::from_millis(500),
+                            )
+                            .await;
                     }
 
                     match notification.update {
@@ -407,7 +407,14 @@ impl ConnectTo<Agent> for V2SessionClient {
                         return Ok(());
                     };
                     let token = request.id.clone();
-                    if let Err(error) = perm_shared.emit(Event::PermissionRequested(request), 0) {
+                    if let Err(error) = perm_shared
+                        .emit_async(
+                            Event::PermissionRequested(request),
+                            0,
+                            Duration::from_millis(500),
+                        )
+                        .await
+                    {
                         let _ = perm_registry.settle(
                             &token,
                             PermissionDecision::Cancel,

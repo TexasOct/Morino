@@ -38,11 +38,10 @@
 - 客户端已有窗口前后台事实：`ClientActivityMode`、`ShellState::window_foreground`，
   以及跨主机切换能力（`WorkspaceKey` 携带 `BackendId`，由工作区选择流程切换主机）。
 
-[会话通知生产者](../plugins/sessions/src/notifications.rs)比较成员摘要和活动会话行，
-通过 `SystemNotificationHandle` 将变化交给[客户端通知中心](../apps/morino-client/src/core/client/system_notifications.rs)。
-中心在内存中维护记录，通过 NSH 处理授权、可见性抑制、横幅、徽标、撤回和点击导航。
-首次观察新的 backend epoch 时静默建立基线。离线期间的多次状态变化可能只剩最终快照，
-客户端递增序号也无法关联重启前后的投递。后续由 daemon 提供稳定记录，复用现有展示和导航。
+所有通知事件现已统一由 daemon 通过 `notifications.v1`（`observe.notifications` /
+`notifications.command`）权威维护；旧客户端本地推导路径（`SessionNotificationProducer` 与
+`SystemNotificationHandle`）已移除。[客户端通知中心](../apps/morino-client/src/core/client/system_notifications.rs)
+仅聚合并展示权威通知流，通过 NSH 处理授权、可见性抑制、横幅、徽标、撤回和点击导航。
 
 ## 3. 三条通道
 
@@ -459,16 +458,16 @@ P0–P2 描述通用能力和桌面交付范围。移动端按第 11.1 节推进
 按主机协商能力，支持通知流的主机停用对应客户端推导，旧 daemon 继续本地推导。
 切换来源时静默建立基线，避免新旧生产者双发。
 
-##### Legacy 兼容层退场清单
+##### Legacy 兼容层退场（已完成）
 
-所有旧客户端本地推导兼容代码均已统一标记 `DEPRECATED(notifications-legacy)`，后续不再需要兼容无 `notifications.v1` 的旧 daemon 时，可用 `rg "DEPRECATED\(notifications-legacy\)"` 一次定位并整条删除：
+旧客户端本地推导兼容层（`DEPRECATED(notifications-legacy)`）及专供其使用的成员摘要缓存/文案已全部删除，通知链路现为纯 daemon 权威（`notifications.v1`）：
 
-1. **能力切流开关**：`authoritative_notification_backends`（[pool.rs](../apps/morino-client/src/runtime/daemons/pool.rs)、[snapshot.rs](../ui/workspace/src/snapshot.rs)、[members.rs](../ui/surface/src/plugin/members.rs)）。
-2. **旧客户端推导生产者**：`SessionNotificationProducer`（[plugins/sessions/src/notifications.rs](../plugins/sessions/src/notifications.rs)、[worker.rs](../plugins/sessions/src/surface/worker.rs)）。
-3. **旧插件通知队列**：`SystemNotificationHandle`、`SystemNotificationCommand`、`SystemNotificationIntent`、`NotificationTarget`、`NotificationLevel`、`NotificationKind`（[ui/surface/src/plugin/notification.rs](../ui/surface/src/plugin/notification.rs) 与 [plugin.rs](../ui/surface/src/plugin.rs)）。
-4. **聚合器镜像状态**：`LegacyNotice` 及 `NotificationAggregator` 中 `legacy_*` 字段与方法（[model.rs](../apps/morino-client/src/notifications/model.rs)）。
-5. **路由与 OS 标识分支**：`route_legacy_target` / `legacy_resource_to_domain`（[router.rs](../apps/morino-client/src/notifications/router.rs)）及 `LEGACY_PREFIX` / `SystemNotificationId::legacy` / `ParsedSystemNotificationId::Legacy`（[platform/notifications.rs](../apps/morino-client/src/platform/notifications.rs)）。
-6. **协调器双轨逻辑与零调用桥接接口**：`system_notifications.rs` 中的 `legacy_*` 分支（[system_notifications.rs](../apps/morino-client/src/core/client/system_notifications.rs)）、`SystemNotificationHandle` 注册点（[core/client.rs](../apps/morino-client/src/core/client.rs)），以及当前无调用方的 `MorinoNotifications::raise_system` / `resolve_system`（[bridge/notifications.rs](../apps/morino-client/src/bridge/notifications.rs)）。
+1. 已删除能力切流开关 `authoritative_notification_backends`（`pool.rs`、`snapshot.rs`）。
+2. 已删除旧客户端推导生产者 `plugins/sessions/src/notifications.rs`、`SessionSystemNotice*` 翻译键及 `worker.rs` 中的调用。
+3. 已删除旧插件通知队列 `ui/surface/src/plugin/notification.rs` 与专供旧推导的 `ui/surface/src/plugin/members.rs` 及 `plugin.rs` 重导出。
+4. 已删除聚合器镜像状态 `LegacyNotice` 及 `NotificationAggregator` 中 `legacy_*` 字段与方法。
+5. 已删除路由与 OS 标识分支 `route_legacy_target` / `legacy_resource_to_domain`、`LEGACY_PREFIX` / `SystemNotificationId::legacy` / `ParsedSystemNotificationId::Legacy`。
+6. 已删除协调器双轨逻辑、`SystemNotificationHandle` / `MemberSummariesCache` 注册点及零调用桥接接口 `MorinoNotifications::raise_system` / `resolve_system`。
 
 #### 第四批：APNs / FCM 远程投递
 

@@ -1,29 +1,18 @@
 //! Multi-host notification aggregator keyed by `(BackendId, NotificationId)`.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use morino_api::{
     BackendId,
     notifications::{NotificationBaseline, NotificationDelta},
 };
-use morino_domain::notification::{
-    NotificationArgs, NotificationDisposition, NotificationId, NotificationKey,
-    NotificationProducer, NotificationRecord, NotificationResolution, NotificationResource,
-    NotificationSeverity, NotificationTarget, NotificationTemplate,
-};
-use morino_i18n::message::UiText;
-// DEPRECATED(notifications-legacy): fallback plugin intent types for daemons without `notifications.v1`.
-#[allow(deprecated)]
-use morino_ui_surface::plugin::{
-    NotificationKind, NotificationLevel, NotificationTarget as LegacyNotificationTarget,
-    SystemNotificationCommand, SystemNotificationIntent,
-};
+use morino_domain::notification::{NotificationId, NotificationRecord};
 use morino_ui_workspace::snapshot::Snapshot;
 use morino_wire::notifications::apply_delta;
 
-// DEPRECATED(notifications-legacy): fallback legacy ResourceKey decoder.
-#[allow(deprecated)]
-use super::router::legacy_resource_to_domain;
 use crate::platform::notifications::NotifierAvailability;
 
 /// Reason a notification activation fell back to the in-app Notification Center.
@@ -82,7 +71,7 @@ impl Default for NotificationCenterView {
     }
 }
 
-/// One deliverable event observed after baseline (or a legacy plugin intent).
+/// One deliverable event observed after baseline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum IncomingNotificationEvent {
     Upsert {
@@ -105,43 +94,20 @@ pub(crate) enum IncomingNotificationEvent {
     },
 }
 
-/// Fallback notification raised by legacy plugins for non-authoritative daemons.
-#[deprecated(
-    note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
-)]
-#[derive(Clone, Debug)]
-pub(crate) struct LegacyNotice {
-    pub(crate) id: u64,
-    pub(crate) title: UiText,
-    pub(crate) body: UiText,
-    pub(crate) severity: NotificationSeverity,
-    pub(crate) disposition: NotificationDisposition,
-    #[allow(deprecated)]
-    pub(crate) target: LegacyNotificationTarget,
-    pub(crate) read: bool,
-    pub(crate) resolved: bool,
-    pub(crate) updated_at_ms: u64,
-}
-
 #[derive(Default)]
 struct HostBucket {
     host_label: String,
     online: bool,
     baseline: Option<NotificationBaseline>,
+    synced_baseline: Option<Arc<NotificationBaseline>>,
 }
 
-/// Aggregates authoritative per-backend streams and legacy plugin fallback notices.
+/// Aggregates authoritative per-backend notification streams.
 #[derive(Default)]
 pub(crate) struct NotificationAggregator {
     hosts: HashMap<BackendId, HostBucket>,
     workspace_labels: HashMap<(BackendId, String), String>,
     last_processed_seq: u64,
-    // DEPRECATED(notifications-legacy): fallback aggregator state for daemons without `notifications.v1`.
-    next_legacy_id: u64,
-    #[allow(deprecated)]
-    legacy_records: Vec<LegacyNotice>,
-    legacy_index: HashMap<(String, String), u64>,
-    legacy_seq: u64,
     any_host_offline: bool,
     any_host_connecting: bool,
 }
@@ -222,6 +188,14 @@ impl NotificationAggregator {
                 .retain(|backend, _| present_backends.contains(backend));
         }
 
+        // Clear the synced pointer for hosts without a live baseline so
+        // reconnects always resync cleanly while retaining offline cached records.
+        for (backend, bucket) in &mut self.hosts {
+            if !snapshot.notification_baselines.contains_key(backend) {
+                bucket.synced_baseline = None;
+            }
+        }
+
         for (backend, baseline) in snapshot.notification_baselines.iter() {
             let bucket = self.hosts.entry(backend.clone()).or_default();
             if bucket.host_label.is_empty() {
@@ -229,7 +203,16 @@ impl NotificationAggregator {
             }
             bucket.online = true;
             // Reconnect/reset baselines never produce deliverable OS banners.
-            bucket.baseline = Some((**baseline).clone());
+            // Only replace local (possibly optimistically updated) state when
+            // the runtime publishes a new baseline `Arc`.
+            if !bucket
+                .synced_baseline
+                .as_ref()
+                .is_some_and(|prev| Arc::ptr_eq(prev, baseline))
+            {
+                bucket.synced_baseline = Some(Arc::clone(baseline));
+                bucket.baseline = Some((**baseline).clone());
+            }
         }
 
         for entry in snapshot.notification_deltas.iter() {
@@ -280,164 +263,6 @@ impl NotificationAggregator {
         events
     }
 
-    /// Applies one batch of legacy plugin intents (only non-authoritative daemons emit here).
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
-    )]
-    #[allow(deprecated)]
-    pub(crate) fn apply_legacy_commands(
-        &mut self,
-        commands: Vec<SystemNotificationCommand>,
-        now_ms: u64,
-    ) -> Vec<(LegacyNotice, bool)> {
-        let mut raised_or_resolved = Vec::new();
-        for command in commands {
-            match command {
-                SystemNotificationCommand::Raise(intent) => {
-                    if let Some(notice) = self.insert_legacy(intent, now_ms) {
-                        raised_or_resolved.push((notice, true));
-                    }
-                }
-                SystemNotificationCommand::Resolve {
-                    plugin_id,
-                    dedupe_key,
-                } => {
-                    let key = (plugin_id, dedupe_key);
-                    if let Some(&id) = self.legacy_index.get(&key)
-                        && let Some(record) = self.legacy_records.iter_mut().find(|r| r.id == id)
-                    {
-                        record.resolved = true;
-                        record.read = true;
-                        record.updated_at_ms = now_ms;
-                        raised_or_resolved.push((record.clone(), false));
-                    }
-                }
-            }
-        }
-        raised_or_resolved
-    }
-
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
-    )]
-    #[allow(deprecated)]
-    fn insert_legacy(
-        &mut self,
-        intent: SystemNotificationIntent,
-        now_ms: u64,
-    ) -> Option<LegacyNotice> {
-        let key = (intent.plugin_id.clone(), intent.dedupe_key.clone());
-        if self.legacy_index.contains_key(&key) {
-            return None;
-        }
-        self.next_legacy_id = self.next_legacy_id.wrapping_add(1).max(1);
-        let id = self.next_legacy_id;
-        let severity = match intent.level {
-            NotificationLevel::Info => NotificationSeverity::Info,
-            NotificationLevel::Success => NotificationSeverity::Success,
-            NotificationLevel::Warning => NotificationSeverity::Warning,
-            NotificationLevel::Error => NotificationSeverity::Error,
-        };
-        let disposition = match intent.kind {
-            NotificationKind::Event => NotificationDisposition::Event,
-            NotificationKind::Task => NotificationDisposition::Task,
-        };
-        let notice = LegacyNotice {
-            id,
-            title: intent.title,
-            body: intent.body,
-            severity,
-            disposition,
-            target: intent.target,
-            read: false,
-            resolved: false,
-            updated_at_ms: now_ms,
-        };
-        self.legacy_index.insert(key, id);
-        self.legacy_records.push(notice.clone());
-        self.legacy_seq = self.legacy_seq.wrapping_add(1);
-        if self.legacy_records.len() > 256 {
-            let mut removed = HashSet::new();
-            let excess = self.legacy_records.len() - 256;
-            let mut count = 0;
-            self.legacy_records.retain(|r| {
-                if count < excess && (r.resolved || r.read) {
-                    count += 1;
-                    removed.insert(r.id);
-                    false
-                } else {
-                    true
-                }
-            });
-            self.legacy_index.retain(|_, v| !removed.contains(v));
-        }
-        Some(notice)
-    }
-
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
-    )]
-    #[allow(deprecated)]
-    pub(crate) fn legacy_notice(&self, id: u64) -> Option<&LegacyNotice> {
-        self.legacy_records.iter().find(|r| r.id == id)
-    }
-
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
-    )]
-    #[allow(deprecated)]
-    pub(crate) fn mark_legacy_read(&mut self, id: u64, read: bool) -> bool {
-        if let Some(notice) = self.legacy_records.iter_mut().find(|r| r.id == id)
-            && notice.read != read
-        {
-            notice.read = read;
-            return true;
-        }
-        false
-    }
-
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
-    )]
-    #[allow(deprecated)]
-    pub(crate) fn mark_all_legacy_read(&mut self) -> usize {
-        let mut changed = 0;
-        for notice in &mut self.legacy_records {
-            if !notice.read && !notice.resolved {
-                notice.read = true;
-                changed += 1;
-            }
-        }
-        changed
-    }
-
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
-    )]
-    #[allow(deprecated)]
-    pub(crate) fn clear_legacy_recent(&mut self) -> Vec<u64> {
-        let mut removed = HashSet::new();
-        self.legacy_records.retain(|notice| {
-            let keep = notice.disposition == NotificationDisposition::Task && !notice.resolved;
-            if !keep {
-                removed.insert(notice.id);
-            }
-            keep
-        });
-        if !removed.is_empty() {
-            self.legacy_index.retain(|_, id| !removed.contains(id));
-        }
-        removed.into_iter().collect()
-    }
-
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): fallback notification record for daemons without notifications.v1"
-    )]
-    #[allow(dead_code, deprecated)]
-    pub(crate) fn legacy_notices(&self) -> &[LegacyNotice] {
-        &self.legacy_records
-    }
-
     pub(crate) fn find_record(
         &self,
         backend: &BackendId,
@@ -476,6 +301,30 @@ impl NotificationAggregator {
                 .filter(|r| !r.is_read() && !r.is_resolved())
                 .count();
         }
+    }
+
+    pub(crate) fn optimistic_mark_all_read(
+        &mut self,
+        backend: &BackendId,
+        now_ms: u64,
+    ) -> Vec<NotificationId> {
+        let Some(bucket) = self.hosts.get_mut(backend) else {
+            return Vec::new();
+        };
+        let Some(baseline) = &mut bucket.baseline else {
+            return Vec::new();
+        };
+        let mut marked = Vec::new();
+        for record in &mut baseline.records {
+            if !record.is_read() && !record.is_resolved() {
+                record.read_at_ms = Some(now_ms);
+                marked.push(record.id.clone());
+            }
+        }
+        if !marked.is_empty() {
+            baseline.unread_count = 0;
+        }
+        marked
     }
 
     pub(crate) fn optimistic_clear_recent(&mut self, backend: &BackendId) -> Vec<NotificationId> {
@@ -543,65 +392,6 @@ impl NotificationAggregator {
                     host_online: bucket.online,
                 });
             }
-        }
-        // DEPRECATED(notifications-legacy): project fallback legacy records as `legacy-{id}`.
-        #[allow(deprecated)]
-        for legacy in &self.legacy_records {
-            let workspace = legacy.target.workspace();
-            let ws_label = self
-                .workspace_labels
-                .get(&(
-                    workspace.backend.clone(),
-                    workspace.workspace.as_str().to_owned(),
-                ))
-                .cloned();
-            let resource = match &legacy.target {
-                LegacyNotificationTarget::Workspace { .. } => NotificationResource::Workspace,
-                LegacyNotificationTarget::Panel { resource, .. } => {
-                    legacy_resource_to_domain(resource)
-                }
-            };
-            let record = NotificationRecord {
-                id: NotificationId::parse(format!("legacy-{}", legacy.id))
-                    .expect("valid legacy id"),
-                key: NotificationKey::new(
-                    NotificationProducer::sessions(),
-                    format!("legacy:{}", legacy.id),
-                )
-                .expect("valid legacy key"),
-                template: NotificationTemplate::GenericNotice,
-                args: NotificationArgs {
-                    workspace_label: ws_label.clone(),
-                    session_label: None,
-                    summary: None,
-                    detail_code: None,
-                },
-                severity: legacy.severity,
-                disposition: legacy.disposition,
-                target: NotificationTarget {
-                    workspace_id: workspace.workspace.clone(),
-                    resource,
-                    focus: None,
-                },
-                service_epoch: 0,
-                created_at_ms: legacy.updated_at_ms,
-                updated_at_ms: legacy.updated_at_ms,
-                revision: 1,
-                read_at_ms: legacy.read.then_some(legacy.updated_at_ms),
-                resolved_at_ms: legacy.resolved.then_some(legacy.updated_at_ms),
-                resolution: legacy.resolved.then_some(NotificationResolution::SourceResolved),
-            };
-            items.push(AggregatedNotification {
-                backend: workspace.backend.clone(),
-                host_label: self
-                    .hosts
-                    .get(&workspace.backend)
-                    .map(|b| b.host_label.clone())
-                    .unwrap_or_else(|| workspace.backend.as_str().to_owned()),
-                workspace_label: ws_label,
-                record,
-                host_online: self.is_host_online(&workspace.backend),
-            });
         }
         items.sort_by(|a, b| {
             b.record

@@ -28,7 +28,7 @@ use tokio::runtime::Handle;
 
 use crate::{
     AcpConnection, ConnectionError, Event, EventWake, SessionOptions,
-    connection::{EVENT_BYTES, MAX_PROMPT_BYTES, MAX_UPDATE_BYTES},
+    connection::MAX_PROMPT_BYTES,
     driver::StartupFailureKind,
     storage::Store,
 };
@@ -105,7 +105,6 @@ struct Turn {
     in_flight: Vec<u64>,
     id: String,
     messages: BTreeMap<String, NormalizedMessage>,
-    approx_bytes: BTreeMap<String, usize>,
     evicted: Vec<(String, NormalizedMessage)>,
     order: Vec<String>,
     flushed_order_prefix: usize,
@@ -245,20 +244,6 @@ impl StreamProjection {
         json!([scope, self.session, parts]).to_string()
     }
 
-    fn reserve(&mut self, bytes: usize) -> Result<(), StreamError> {
-        // Bound each source record. Lifetime tool/history bytes live in the
-        // private spill store and are not in-flight transport pressure.
-        let limit = if self.replaying {
-            EVENT_BYTES
-        } else {
-            MAX_UPDATE_BYTES
-        };
-        if bytes > limit {
-            return Err(StreamError::Capacity);
-        }
-        Ok(())
-    }
-
     fn entry(&mut self, id: String, mut message: NormalizedMessage) -> SessionEvent {
         message.source_entry_id = Some(id.clone());
         let parent = if let Some(parent) = self.history_parents.get(&id) {
@@ -339,7 +324,6 @@ impl StreamProjection {
             in_flight: vec![receipt],
             id,
             messages: BTreeMap::new(),
-            approx_bytes: BTreeMap::new(),
             evicted: Vec::new(),
             order: Vec::new(),
             flushed_order_prefix: 0,
@@ -381,7 +365,6 @@ impl StreamProjection {
                 let removed = turn.messages.remove(&key);
                 let pre_steer = removed.or_else(|| self.tools.message(&key).ok().flatten());
                 if let Some(mut msg) = pre_steer {
-                    turn.approx_bytes.remove(&key);
                     msg.state = Some(ActivityState::Succeeded);
                     finalized.push((key, msg));
                 } else {
@@ -436,29 +419,6 @@ impl StreamProjection {
         &mut self,
         notification: &SessionNotification,
     ) -> Result<Vec<SessionEvent>, StreamError> {
-        let mapped = matches!(
-            &notification.update,
-            schema::SessionUpdate::AgentMessageChunk(_)
-                | schema::SessionUpdate::AgentThoughtChunk(_)
-                | schema::SessionUpdate::ToolCall(_)
-                | schema::SessionUpdate::ToolCallUpdate(_)
-                | schema::SessionUpdate::Plan(_)
-        );
-        let raw_bytes = if mapped {
-            serde_json::to_vec(notification)
-                .map_err(|_| StreamError::InvalidContent)?
-                .len()
-        } else {
-            0
-        };
-        self.notification_with_bytes(notification, raw_bytes)
-    }
-
-    pub(crate) fn notification_with_bytes(
-        &mut self,
-        notification: &SessionNotification,
-        raw_bytes: usize,
-    ) -> Result<Vec<SessionEvent>, StreamError> {
         if notification.session_id != self.session {
             return Err(StreamError::ForeignSession);
         }
@@ -491,7 +451,6 @@ impl StreamProjection {
         if !mapped {
             return Ok(Vec::new());
         }
-        self.reserve(raw_bytes)?;
         let mut prefix_events = Vec::new();
         if !self.replaying
             && matches!(
@@ -688,15 +647,10 @@ impl StreamProjection {
                 turn.evicted.push((oldest.clone(), message.clone()));
             }
             turn.messages.remove(&oldest);
-            turn.approx_bytes.remove(&oldest);
         }
         if !turn.messages.contains_key(&key)
             && let Some(message) = self.tools.message(&key).map_err(StreamError::Storage)?
         {
-            let initial_bytes = serde_json::to_vec(&crate::history::encode(&message))
-                .map_err(|_| StreamError::InvalidContent)?
-                .len();
-            turn.approx_bytes.insert(key.clone(), initial_bytes);
             turn.messages.insert(key.clone(), message);
             if !turn.order.iter().any(|known| known == &key) {
                 turn.order.push(key.clone());
@@ -716,7 +670,6 @@ impl StreamProjection {
             message.producer_message_id = Some(key.clone());
             // ACP content chunks do not report per-message lifecycle. The
             // prompt response settles these messages; tool status cannot.
-            turn.approx_bytes.insert(key.clone(), 256);
             turn.messages.insert(key.clone(), message);
             turn.order.push(key.clone());
         }
@@ -739,23 +692,6 @@ impl StreamProjection {
             turn.focus_message_id = chunk.message_id.as_ref().map(ToString::to_string);
             turn.steered_focus_alias = None;
         }
-        let approx_delta = match &normalized {
-            ContentBlock::Text(text) | ContentBlock::Thinking(text) => text
-                .bytes()
-                .map(|byte| {
-                    if byte < 0x20 || byte == b'"' || byte == b'\\' {
-                        6
-                    } else {
-                        1
-                    }
-                })
-                .sum::<usize>()
-                .saturating_add(32),
-            _ => serde_json::to_vec(&normalized)
-                .map_err(|_| StreamError::InvalidContent)?
-                .len()
-                .saturating_add(32),
-        };
         if let ContentBlock::Text(text) = normalized {
             let append = matches!(
                 (message.blocks.last(), thinking),
@@ -785,19 +721,6 @@ impl StreamProjection {
             events.push(SessionEvent::MessageStart {
                 message: message.clone(),
             });
-        }
-        // Per-message safety is distinct from lifetime conversation history.
-        // Only run exact full-message JSON encoding when approaching the byte cap.
-        let approx = turn.approx_bytes.entry(key).or_insert(256);
-        *approx = approx.saturating_add(approx_delta);
-        if *approx > EVENT_BYTES * 3 / 4 {
-            let exact = serde_json::to_vec(&crate::history::encode(message))
-                .map_err(|_| StreamError::InvalidContent)?
-                .len();
-            *approx = exact;
-            if exact > EVENT_BYTES {
-                return Err(StreamError::Capacity);
-            }
         }
         Ok(events)
     }
@@ -1065,7 +988,6 @@ pub struct AcpStream {
     // One connection snapshot at a time. Incremental consumers may stop under
     // output pressure without dropping later control/terminal evidence.
     sources: VecDeque<Event>,
-    source_bytes: VecDeque<usize>,
     batch_open: bool,
     wake: Option<EventWake>,
     poisoned: bool,
@@ -1164,7 +1086,6 @@ impl AcpStream {
             permission_tools: VecDeque::new(),
             pending: replay_events.into(),
             sources: VecDeque::new(),
-            source_bytes: VecDeque::new(),
             batch_open: false,
             wake: None,
             poisoned: false,
@@ -1351,10 +1272,7 @@ impl AcpStream {
 
     pub(crate) fn begin_batch(&mut self) {
         if !self.batch_open {
-            for (event, bytes) in self.connection.poll_with_bytes() {
-                self.sources.push_back(event);
-                self.source_bytes.push_back(bytes);
-            }
+            self.sources.extend(self.connection.poll());
             self.batch_open = true;
         }
     }
@@ -1383,13 +1301,8 @@ impl AcpStream {
     fn live_update(
         &mut self,
         update: &SessionNotification,
-        bytes: usize,
     ) -> Result<Vec<SessionEvent>, StreamError> {
-        let result = if bytes > 0 {
-            self.projection.notification_with_bytes(update, bytes)
-        } else {
-            self.projection.notification(update)
-        };
+        let result = self.projection.notification(update);
         let schema::SessionUpdate::ToolCallUpdate(patch) = &update.update else {
             return result;
         };
@@ -1473,7 +1386,6 @@ impl AcpStream {
             let Some(event) = self.sources.pop_front() else {
                 break;
             };
-            let bytes = self.source_bytes.pop_front().unwrap_or(0);
             if self.poisoned {
                 return Some(StreamEvent::Source(event));
             }
@@ -1513,7 +1425,7 @@ impl AcpStream {
             };
             let imported = provenance.as_ref().copied().unwrap_or(false);
             let mapped = provenance.and_then(|_| match &event {
-                Event::Update(update) => self.live_update(update, bytes),
+                Event::Update(update) => self.live_update(update),
                 Event::PermissionRequested(request) => {
                     self.remember_permission_tool(&request.tool, Some(&request.title));
                     Ok(Vec::new())

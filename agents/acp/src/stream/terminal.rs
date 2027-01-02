@@ -79,17 +79,4 @@ impl Terminals {
             .map(|buffer| buffer.output.as_str())
             .filter(|output| !output.is_empty())
     }
-    pub(super) fn bytes(&self) -> usize {
-        self.0
-            .iter()
-            .map(|(id, buffer)| {
-                id.len()
-                    + buffer.output.len()
-                    + buffer
-                        .exit
-                        .as_ref()
-                        .map_or(0, |exit| exit.to_string().len())
-            })
-            .sum()
-    }
 }

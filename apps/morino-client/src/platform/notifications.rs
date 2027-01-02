@@ -22,10 +22,6 @@ use nsh_core::{
 };
 
 const AUTHORITATIVE_PREFIX: &str = "morino:";
-#[deprecated(
-    note = "DEPRECATED(notifications-legacy): legacy OS notification id prefix for daemons without notifications.v1"
-)]
-const LEGACY_PREFIX: &str = "morino-notice-";
 
 /// Live OS notification availability reported by the platform adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,23 +67,11 @@ pub(crate) enum ParsedSystemNotificationId {
         backend: BackendId,
         id: NotificationId,
     },
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): legacy OS notification id for daemons without notifications.v1"
-    )]
-    Legacy(u64),
 }
 
 impl SystemNotificationId {
     pub(crate) fn authoritative(backend: &BackendId, id: &NotificationId) -> Self {
         Self(format!("{AUTHORITATIVE_PREFIX}{}:{id}", backend.as_str()))
-    }
-
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): legacy OS notification id for daemons without notifications.v1"
-    )]
-    #[allow(deprecated)]
-    pub(crate) fn legacy(id: u64) -> Self {
-        Self(format!("{LEGACY_PREFIX}{id}"))
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -99,17 +83,11 @@ impl SystemNotificationId {
     }
 
     pub(crate) fn parse(raw: &str) -> Option<ParsedSystemNotificationId> {
-        if let Some(rest) = raw.strip_prefix(AUTHORITATIVE_PREFIX) {
-            let (backend_str, id_str) = rest.split_once(':')?;
-            let backend = BackendId::parse(backend_str).ok()?;
-            let id = NotificationId::parse(id_str).ok()?;
-            return Some(ParsedSystemNotificationId::Authoritative { backend, id });
-        }
-        #[allow(deprecated)]
-        {
-            let legacy = raw.strip_prefix(LEGACY_PREFIX)?.parse::<u64>().ok()?;
-            Some(ParsedSystemNotificationId::Legacy(legacy))
-        }
+        let rest = raw.strip_prefix(AUTHORITATIVE_PREFIX)?;
+        let (backend_str, id_str) = rest.split_once(':')?;
+        let backend = BackendId::parse(backend_str).ok()?;
+        let id = NotificationId::parse(id_str).ok()?;
+        Some(ParsedSystemNotificationId::Authoritative { backend, id })
     }
 }
 
@@ -438,9 +416,8 @@ impl SystemNotifier {
 mod tests {
     use super::*;
 
-    #[allow(deprecated)]
     #[test]
-    fn system_notification_id_roundtrips_authoritative_and_legacy() {
+    fn system_notification_id_roundtrips_authoritative() {
         let backend = BackendId::parse("local-b1").unwrap();
         let nid = NotificationId::parse("n-42").unwrap();
         let auth_id = SystemNotificationId::authoritative(&backend, &nid);
@@ -452,13 +429,7 @@ mod tests {
                 id: nid,
             })
         );
-
-        let legacy_id = SystemNotificationId::legacy(7);
-        assert_eq!(legacy_id.as_str(), "morino-notice-7");
-        assert_eq!(
-            SystemNotificationId::parse(legacy_id.as_str()),
-            Some(ParsedSystemNotificationId::Legacy(7))
-        );
+        assert_eq!(SystemNotificationId::parse("morino-notice-7"), None);
         assert_eq!(SystemNotificationId::parse("unknown"), None);
     }
 

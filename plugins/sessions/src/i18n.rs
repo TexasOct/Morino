@@ -328,23 +328,6 @@ morino_plugin_sdk::i18n::plugin_messages! {
         SubagentsReadingGapAncestryRejected,
         SubagentsEvidenceCaptureProducer,
         SubagentsEvidencePluginProducer,
-        SessionSystemNoticeCompletedTitle,
-        SessionSystemNoticeCompletedSessionTitle,
-        SessionSystemNoticeCompletedWorkspaceTitle,
-        SessionSystemNoticeCompletedBody,
-        SessionSystemNoticeCompletedWorkspaceBody,
-        SessionSystemNoticeFailedTitle,
-        SessionSystemNoticeFailedBody,
-        SessionSystemNoticeFailedWorkspaceBody,
-        SessionSystemNoticeCrashedTitle,
-        SessionSystemNoticeCrashedBody,
-        SessionSystemNoticeCrashedWorkspaceBody,
-        SessionSystemNoticeApprovalTitle,
-        SessionSystemNoticeApprovalBody,
-        SessionSystemNoticeApprovalWorkspaceBody,
-        SessionSystemNoticeInputTitle,
-        SessionSystemNoticeInputBody,
-        SessionSystemNoticeInputWorkspaceBody,
     }
 }
 

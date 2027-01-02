@@ -461,6 +461,12 @@ fn approx_notification_bytes(notification: &SessionNotification) -> usize {
                     .iter()
                     .map(|c| match c {
                         ToolCallContent::Content(value) => approx_content_bytes(&value.content),
+                        ToolCallContent::Diff(diff) => {
+                            diff.path.as_os_str().len()
+                                + diff.old_text.as_deref().map_or(0, str::len)
+                                + diff.new_text.len()
+                                + 64
+                        }
                         _ => 128,
                     })
                     .sum::<usize>()
@@ -474,6 +480,12 @@ fn approx_notification_bytes(notification: &SessionNotification) -> usize {
                     .iter()
                     .map(|c| match c {
                         ToolCallContent::Content(value) => approx_content_bytes(&value.content),
+                        ToolCallContent::Diff(diff) => {
+                            diff.path.as_os_str().len()
+                                + diff.old_text.as_deref().map_or(0, str::len)
+                                + diff.new_text.len()
+                                + 64
+                        }
                         _ => 128,
                     })
                     .sum::<usize>()

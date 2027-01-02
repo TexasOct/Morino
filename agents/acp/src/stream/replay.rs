@@ -10,11 +10,7 @@ use morino_domain::session::{
 use serde_json::{Value, json};
 
 use super::{StreamError, StreamEvent, StreamProjection, Turn, content};
-use crate::{
-    Event,
-    connection::EVENT_BYTES,
-    storage::{ReplaySource, Store},
-};
+use crate::{Event, storage::{ReplaySource, Store}};
 
 pub(super) fn empty_history() -> HistoryBatch {
     HistoryBatch {
@@ -201,7 +197,6 @@ impl StreamProjection {
                             in_flight: Vec::new(),
                             id,
                             messages: BTreeMap::new(),
-                            approx_bytes: BTreeMap::new(),
                             evicted: Vec::new(),
                             order: Vec::new(),
                             flushed_order_prefix: 0,
@@ -255,7 +250,6 @@ impl StreamProjection {
                             in_flight: Vec::new(),
                             id,
                             messages: BTreeMap::new(),
-                            approx_bytes: BTreeMap::new(),
                             evicted: Vec::new(),
                             order: Vec::new(),
                             flushed_order_prefix: 0,
@@ -359,7 +353,6 @@ impl StreamProjection {
                 }
             }
             turn.messages.clear();
-            turn.approx_bytes.clear();
             turn.evicted.clear();
         }
         batch.leaf_id = parent.clone();
@@ -433,7 +426,6 @@ fn flush_turn(
         store(batch, positions, id, message)?;
     }
     turn.messages.clear();
-    turn.approx_bytes.clear();
     turn.evicted.clear();
     Ok(())
 }
@@ -446,13 +438,6 @@ fn store(
 ) -> Result<(), StreamError> {
     message.source_entry_id = Some(id.clone());
     let encoded = crate::history::encode(&message);
-    if serde_json::to_vec(&encoded)
-        .map_err(|_| StreamError::InvalidContent)?
-        .len()
-        > EVENT_BYTES
-    {
-        return Err(StreamError::Capacity);
-    }
     let entry = SessionEntry {
         meta: EntryMeta::new(Some(id.clone()), None, None, encoded),
         kind: SessionEntryKind::Message(message),
@@ -787,16 +772,81 @@ mod tests {
         }
 
         #[test]
-        fn one_imported_message_still_has_a_working_set_limit() {
+        fn large_imported_message_and_diffs_succeed_without_capacity_errors() {
             let values = (0..70)
                 .map(|_| text("user_message_chunk", &"x".repeat(128 * 1024)))
                 .collect();
             let mut projection =
-                StreamProjection::new(schema::SessionId::new("native"), "limit".into());
-            assert!(matches!(
-                projection.replay(updates(values), "authority".into()),
-                Err(StreamError::Capacity)
-            ));
+                StreamProjection::new(schema::SessionId::new("native"), "large-replay".into());
+            let (batch, _) = projection
+                .replay(updates(values), "authority".into())
+                .expect("replaying > 8 MiB message must succeed");
+            assert_eq!(batch.entries.len(), 1);
+            let SessionEntryKind::Message(message) = &batch.entries[0].kind else {
+                panic!("expected message entry");
+            };
+            assert_eq!(message.plain_text().len(), 70 * 128 * 1024);
+
+            // Live projection of > 1 MiB and > 8 MiB diffs must succeed.
+            let mut live =
+                StreamProjection::new(schema::SessionId::new("native"), "large-diff".into());
+            live.begin_prompt(
+                1,
+                &[schema::ContentBlock::Text(schema::TextContent::new(
+                    "edit",
+                ))],
+            )
+            .unwrap();
+            let one_mib_diff = json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "diff-1m",
+                "title": "Edit mount.rs",
+                "kind": "edit",
+                "status": "completed",
+                "content": [{
+                    "type": "diff",
+                    "path": "/tmp/mount.rs",
+                    "oldText": "a".repeat(540 * 1024),
+                    "newText": "b".repeat(540 * 1024)
+                }]
+            });
+            let events = live
+                .notification(&updates(vec![one_mib_diff.clone()]).remove(0))
+                .expect("live > 1 MiB diff must succeed");
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, SessionEvent::ToolEnd { .. }))
+            );
+            let nine_mib_diff = json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "diff-9m",
+                "title": "Edit giant.rs",
+                "kind": "edit",
+                "status": "completed",
+                "content": [{
+                    "type": "diff",
+                    "path": "/tmp/giant.rs",
+                    "oldText": "a".repeat(5 * 1024 * 1024),
+                    "newText": "b".repeat(5 * 1024 * 1024)
+                }]
+            });
+            let events = live
+                .notification(&updates(vec![nine_mib_diff.clone()]).remove(0))
+                .expect("live > 8 MiB diff must succeed");
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, SessionEvent::ToolEnd { .. }))
+            );
+
+            // Replay of > 1 MiB and > 8 MiB diffs must succeed too.
+            let mut replay =
+                StreamProjection::new(schema::SessionId::new("native"), "large-diff-replay".into());
+            let (batch, _) = replay
+                .replay(updates(vec![one_mib_diff, nine_mib_diff]), "authority".into())
+                .expect("replay of > 1 MiB and > 8 MiB diffs must succeed");
+            assert_eq!(batch.entries.len(), 4);
         }
 
         #[test]

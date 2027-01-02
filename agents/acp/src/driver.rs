@@ -16,7 +16,8 @@ use tokio::sync::Notify;
 
 use crate::{
     connection::{
-        ConfigurationError, EVENT_BYTES, Event, EventWake, MAX_UPDATE_BYTES, Queued, SessionOptions,
+        COALESCE_UPDATE_BYTES, ConfigurationError, EVENT_BYTES, Event, EventWake, Queued,
+        SessionOptions,
     },
     permissions::{CAPACITY, Permissions, Registered},
     process::Process,
@@ -85,9 +86,7 @@ impl Shared {
     pub(crate) fn fail(&self, message: &str) -> agent_client_protocol::Error {
         if matches!(
             message,
-            "ACP event queue is unavailable"
-                | "ACP event bytes exceed capacity"
-                | "ACP update exceeds capacity"
+            "ACP event queue is unavailable" | "ACP event bytes exceed capacity"
         ) {
             self.backpressure_exceeded.store(true, Ordering::Release);
         }
@@ -112,23 +111,12 @@ impl Shared {
         }
     }
 
-    pub(crate) fn emit(
+    fn measure_event(
         &self,
-        event: Event,
+        event: &Event,
         bytes: usize,
-    ) -> Result<(), agent_client_protocol::Error> {
-        let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let order = self.order.fetch_add(1, Ordering::Relaxed);
-        let permission_terminal = matches!(
-            &event,
-            Event::PermissionSettled { .. } | Event::PermissionDecisionFinished { .. }
-        );
-        if !permission_terminal && self.failed.load(Ordering::Acquire) {
-            return Err(
-                agent_client_protocol::Error::internal_error().data("ACP connection is closing")
-            );
-        }
-        let measured = match &event {
+    ) -> Result<usize, agent_client_protocol::Error> {
+        let measured = match event {
             Event::Update(_) => None,
             Event::SessionStarted(response) => Some(serde_json::to_vec(response)),
             Event::ConfigurationFinished { result, .. } => Some(match result {
@@ -168,18 +156,37 @@ impl Shared {
             Event::PermissionDecisionFinished { id, accepted } => {
                 Some(serde_json::to_vec(&(id, accepted)))
             }
-            Event::SubagentsChanged => return self.emit_subagents_changed(order),
+            Event::SubagentsChanged => return Ok(0),
             Event::Closed(result) => Some(serde_json::to_vec(result)),
         };
-        let bytes = match measured {
-            Some(result) => result
+        match measured {
+            Some(result) => Ok(result
                 .map_err(|_| self.fail("ACP event cannot be serialized"))?
-                .len(),
-            None => bytes,
-        };
-        if bytes > MAX_UPDATE_BYTES {
-            return Err(self.fail("ACP update exceeds capacity"));
+                .len()),
+            None => Ok(bytes),
         }
+    }
+
+    pub(crate) fn emit(
+        &self,
+        event: Event,
+        bytes: usize,
+    ) -> Result<(), agent_client_protocol::Error> {
+        let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let order = self.order.fetch_add(1, Ordering::Relaxed);
+        let permission_terminal = matches!(
+            &event,
+            Event::PermissionSettled { .. } | Event::PermissionDecisionFinished { .. }
+        );
+        if !permission_terminal && self.failed.load(Ordering::Acquire) {
+            return Err(
+                agent_client_protocol::Error::internal_error().data("ACP connection is closing")
+            );
+        }
+        if matches!(&event, Event::SubagentsChanged) {
+            return self.emit_subagents_changed(order);
+        }
+        let bytes = self.measure_event(&event, bytes)?;
         let finished_prompt = match &event {
             Event::PromptFinished { id, .. } => Some(*id),
             _ => None,
@@ -192,8 +199,7 @@ impl Shared {
             // Admission reserves sixteen permission settlements and decisions,
             // plus bounded in-flight prompt completions and one settings completion.
             // Those credits are released only by poll, so fast producers cannot
-            // grow this ledger. Each prompt/settings result has its own
-            // MAX_UPDATE_BYTES budget.
+            // grow this ledger.
             let mut terminal = self
                 .permission_terminal
                 .lock()
@@ -226,7 +232,7 @@ impl Shared {
             return Ok(());
         }
         let previous = self.bytes.fetch_add(bytes, Ordering::AcqRel);
-        if previous.saturating_add(bytes) > EVENT_BYTES {
+        if previous > 0 && previous.saturating_add(bytes) > EVENT_BYTES {
             self.bytes.fetch_sub(bytes, Ordering::AcqRel);
             return Err(self.fail("ACP event bytes exceed capacity"));
         }
@@ -278,9 +284,7 @@ impl Shared {
         bytes: usize,
         budget: Duration,
     ) -> Result<(), agent_client_protocol::Error> {
-        if bytes > MAX_UPDATE_BYTES {
-            return Err(self.fail("ACP update exceeds capacity"));
-        }
+        let bytes = self.measure_event(&event, bytes)?;
         let deadline = Instant::now() + budget;
         loop {
             let notified = self.space_notify.notified();
@@ -292,7 +296,7 @@ impl Shared {
                         .data("ACP connection is closing"));
                 }
                 let previous = self.bytes.load(Ordering::Acquire);
-                if previous.saturating_add(bytes) > EVENT_BYTES {
+                if previous > 0 && previous.saturating_add(bytes) > EVENT_BYTES {
                     notified.as_mut().enable();
                     drop(lock);
                     "ACP event bytes exceed capacity"
@@ -343,7 +347,7 @@ impl Shared {
                         .data("ACP connection is closing"));
                 }
                 let previous = self.bytes.load(Ordering::Acquire);
-                if previous.saturating_add(bytes) <= EVENT_BYTES {
+                if previous == 0 || previous.saturating_add(bytes) <= EVENT_BYTES {
                     let order = self.order.fetch_add(1, Ordering::Relaxed);
                     if self
                         .events
@@ -685,27 +689,27 @@ pub(crate) async fn run(
         .name("morino")
         .on_receive_notification(
             async move |update: SessionNotification, _cx| {
-                if let Some(expected) = observed.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-                    && update.session_id != *expected
-                {
-                    return updates.emit(
-                        Event::ForeignSession {
-                            session: update.session_id,
-                        },
-                        0,
-                    );
+                let is_foreign = observed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|expected| update.session_id != *expected);
+                if is_foreign {
+                    return updates
+                        .emit_async(
+                            Event::ForeignSession {
+                                session: update.session_id,
+                            },
+                            0,
+                            Duration::from_millis(500),
+                        )
+                        .await;
                 }
-                let bytes = serde_json::to_vec(&update)
-                    .map_err(|_| updates.fail("ACP update cannot be serialized"))?
-                    .len();
                 {
                     let mut replay = replay_updates.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(history) = replay.as_mut() {
-                        // Replay is stored on disk and can carry whole messages or
-                        // tool outputs that arrive in smaller pieces during a turn.
-                        if bytes > EVENT_BYTES {
-                            return Err(updates.fail("ACP loaded history record exceeds capacity"));
-                        }
+                        // Replay is stored on disk when large and can carry whole
+                        // messages or tool outputs without a single-record cap.
                         history
                             .push(&update)
                             .map_err(|detail| updates.fail(&detail))?;
@@ -714,6 +718,9 @@ pub(crate) async fn run(
                         return Ok(());
                     }
                 }
+                let bytes = serde_json::to_vec(&update)
+                    .map_err(|_| updates.fail("ACP update cannot be serialized"))?
+                    .len();
                 updates
                     .emit_async(
                         Event::Update(Box::new(update)),
@@ -741,10 +748,16 @@ pub(crate) async fn run(
                     && let Some(option_id) =
                         Permissions::auto_approve_option(&request)
                 {
-                    permission_events.emit(Event::AutoApprovedTool {
-                        id: request.tool_call.tool_call_id.to_string(),
-                        title: request.tool_call.fields.title,
-                    }, 0)?;
+                    permission_events
+                        .emit_async(
+                            Event::AutoApprovedTool {
+                                id: request.tool_call.tool_call_id.to_string(),
+                                title: request.tool_call.fields.title,
+                            },
+                            0,
+                            Duration::from_millis(500),
+                        )
+                        .await?;
                     return responder.respond(RequestPermissionResponse::new(
                         RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
                             option_id,
@@ -768,7 +781,14 @@ pub(crate) async fn run(
                     return Ok(());
                 };
                 let token = request.id.clone();
-                if let Err(error) = permission_events.emit(Event::PermissionRequested(request), 0) {
+                if let Err(error) = permission_events
+                    .emit_async(
+                        Event::PermissionRequested(request),
+                        0,
+                        Duration::from_millis(500),
+                    )
+                    .await
+                {
                     let _ = permission_requests.settle(
                         &token,
                         PermissionDecision::Cancel,
@@ -1395,8 +1415,12 @@ pub(crate) async fn run(
         result = Err(error);
     }
     result = result.map_err(|error| {
-        if error.len() > MAX_UPDATE_BYTES {
-            "ACP terminal failure exceeds capacity".into()
+        if error.len() > COALESCE_UPDATE_BYTES {
+            let mut end = COALESCE_UPDATE_BYTES;
+            while end > 0 && !error.is_char_boundary(end) {
+                end -= 1;
+            }
+            format!("{}... [truncated]", &error[..end])
         } else {
             error
         }

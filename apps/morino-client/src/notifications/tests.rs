@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -27,9 +27,6 @@ use super::{
     policy::{DeliveryTracker, desired_badge_count, evaluate_delivery},
     router::{ActivationAction, NotificationRouter, PENDING_ACTIVATION_TTL},
 };
-// DEPRECATED(notifications-legacy): test coverage for legacy resource decoding.
-#[allow(deprecated)]
-use super::router::legacy_resource_to_domain;
 use crate::platform::notifications::NotifierAvailability;
 
 fn make_record(
@@ -395,7 +392,6 @@ fn aggregator_isolates_multi_host_ids_preserves_offline_and_sorts_pending_first(
         }),
     );
     snap.notification_baselines = Arc::new(baselines);
-    snap.authoritative_notification_backends = Arc::new([b1.clone(), b2.clone()].into_iter().collect::<HashSet<_>>());
 
     let mut agg = NotificationAggregator::default();
     let events = agg.sync_snapshot(&snap);
@@ -610,56 +606,6 @@ fn router_handles_same_ws_cross_ws_cold_start_and_offline_fallback() {
     );
 }
 
-#[allow(deprecated)]
-#[test]
-fn legacy_session_resource_roundtrips_without_double_wrapping() {
-    let ws = WorkspaceKey {
-        backend: BackendId::parse("b1").unwrap(),
-        workspace: WorkspaceId::parse("ws-1").unwrap(),
-    };
-    let session_key = SessionKey {
-        workspace: ws.clone(),
-        session: SessionId::new("sess-42"),
-    };
-    let canonical = ResourceKey::new("session", serde_json::to_string(&session_key).unwrap());
-    let domain = legacy_resource_to_domain(&canonical);
-    assert_eq!(
-        domain,
-        NotificationResource::Session {
-            session_id: SessionId::new("sess-42"),
-        }
-    );
-
-    let mut router = NotificationRouter::default();
-    let actions = router.route_legacy_target(
-        ws.backend.clone(),
-        ws.workspace.clone(),
-        Some(domain),
-        Some(&ws),
-        Some(&ws),
-        Instant::now(),
-    );
-    assert_eq!(
-        actions,
-        vec![
-            ActivationAction::ActivateApp,
-            ActivationAction::OpenPanel {
-                kind: "session".to_owned(),
-                resource: canonical.to_string(),
-            },
-        ]
-    );
-
-    // Plain non-JSON legacy session ids remain supported as a fallback.
-    let plain = ResourceKey::new("session", "legacy-plain");
-    assert_eq!(
-        legacy_resource_to_domain(&plain),
-        NotificationResource::Session {
-            session_id: SessionId::new("legacy-plain"),
-        }
-    );
-}
-
 #[test]
 fn optimistic_clear_recent_keeps_pending_tasks_and_emits_pruned_events() {
     let b1 = BackendId::parse("b1").unwrap();
@@ -689,7 +635,6 @@ fn optimistic_clear_recent_keeps_pending_tasks_and_emits_pruned_events() {
 
     let mut snap = Snapshot::connecting(1);
     snap.daemons = vec![daemon_row("b1", true)];
-    snap.authoritative_notification_backends = Arc::new([b1.clone()].into_iter().collect());
     snap.notification_baselines = Arc::new(
         [(
             b1.clone(),
@@ -732,4 +677,108 @@ fn optimistic_clear_recent_keeps_pending_tasks_and_emits_pruned_events() {
         backend: b1,
         ids: vec![event.id],
     }));
+}
+
+#[test]
+fn optimistic_clear_recent_and_mark_all_read_survive_unchanged_snapshot_resyncs() {
+    let b1 = BackendId::parse("b1").unwrap();
+    let pending = make_record(
+        "p1",
+        NotificationDisposition::Task,
+        NotificationSeverity::Warning,
+        1,
+        10,
+    );
+    let mut resolved = make_record(
+        "r1",
+        NotificationDisposition::Task,
+        NotificationSeverity::Warning,
+        2,
+        20,
+    );
+    resolved.resolved_at_ms = Some(20);
+    resolved.resolution = Some(NotificationResolution::SourceResolved);
+    let event = make_record(
+        "e1",
+        NotificationDisposition::Event,
+        NotificationSeverity::Success,
+        1,
+        30,
+    );
+
+    let mut snap = Snapshot::connecting(1);
+    snap.daemons = vec![daemon_row("b1", true)];
+    snap.notification_baselines = Arc::new(
+        [(
+            b1.clone(),
+            Arc::new(NotificationBaseline {
+                backend: b1.clone(),
+                service_epoch: 1,
+                records: vec![pending.clone(), resolved.clone(), event.clone()],
+                unread_count: 2,
+                pending_count: 1,
+            }),
+        )]
+        .into_iter()
+        .collect(),
+    );
+
+    let mut agg = NotificationAggregator::default();
+    agg.sync_snapshot(&snap);
+
+    let removed = agg.optimistic_clear_recent(&b1);
+    assert_eq!(removed.len(), 2);
+    // Repeated sync with the exact same Arc baseline must not clobber optimistic clear.
+    agg.sync_snapshot(&snap);
+    let view = agg.build_view(NotifierAvailability::Authorized, None, None, 0);
+    assert_eq!(view.items.len(), 1);
+    assert_eq!(view.items[0].record.id, pending.id);
+    assert_eq!(view.unread_count, 1);
+
+    let marked = agg.optimistic_mark_all_read(&b1, 200);
+    assert_eq!(marked, vec![pending.id.clone()]);
+    // Repeated sync with the exact same Arc baseline must not clobber optimistic mark-all-read.
+    agg.sync_snapshot(&snap);
+    let view = agg.build_view(NotifierAvailability::Authorized, None, None, 0);
+    assert_eq!(view.unread_count, 0);
+
+    // A new baseline Arc replaces local state cleanly.
+    snap.notification_baselines = Arc::new(
+        [(
+            b1.clone(),
+            Arc::new(NotificationBaseline {
+                backend: b1.clone(),
+                service_epoch: 1,
+                records: vec![pending.clone(), event.clone()],
+                unread_count: 2,
+                pending_count: 1,
+            }),
+        )]
+        .into_iter()
+        .collect(),
+    );
+    agg.sync_snapshot(&snap);
+    let view = agg.build_view(NotifierAvailability::Authorized, None, None, 0);
+    assert_eq!(view.items.len(), 2);
+    assert_eq!(view.unread_count, 2);
+
+    // Dropping the baseline offline resets synced_baseline so reconnect resyncs cleanly.
+    let saved = snap.notification_baselines.clone();
+    snap.daemons = vec![daemon_row("b1", false)];
+    snap.notification_baselines = Arc::default();
+    agg.sync_snapshot(&snap);
+    let _ = agg.optimistic_clear_recent(&b1);
+    assert_eq!(
+        agg.build_view(NotifierAvailability::Authorized, None, None, 0)
+            .items
+            .len(),
+        1
+    );
+
+    snap.daemons = vec![daemon_row("b1", true)];
+    snap.notification_baselines = saved;
+    agg.sync_snapshot(&snap);
+    let view = agg.build_view(NotifierAvailability::Authorized, None, None, 0);
+    assert_eq!(view.items.len(), 2);
+    assert_eq!(view.unread_count, 2);
 }

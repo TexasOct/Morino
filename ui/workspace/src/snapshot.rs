@@ -190,9 +190,6 @@ pub struct Snapshot {
     pub host_agents_sync_backends: Arc<HashSet<BackendId>>,
     pub notification_baselines: Arc<HashMap<BackendId, Arc<NotificationBaseline>>>,
     pub notification_deltas: Arc<Vec<SequencedNotificationDelta>>,
-    /// DEPRECATED(notifications-legacy): capability cutover flag disabling
-    /// legacy client-side notification inference for daemons advertising `notifications.v1`.
-    pub authoritative_notification_backends: Arc<HashSet<BackendId>>,
     pub push_supported_backends: Arc<HashSet<BackendId>>,
     pub revalidate_seq: u64,
     pub route_sync_seq: u64,
@@ -275,7 +272,6 @@ impl Snapshot {
             host_agents_sync_backends: Default::default(),
             notification_baselines: Default::default(),
             notification_deltas: Default::default(),
-            authoritative_notification_backends: Default::default(),
             push_supported_backends: Default::default(),
             revalidate_seq: 0,
             route_sync_seq: 0,

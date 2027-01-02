@@ -6,7 +6,6 @@ use morino_api::{BackendId, SessionKey, WorkspaceKey};
 use morino_domain::{
     SessionId,
     notification::{NotificationId, NotificationResource, NotificationTarget},
-    workspace::WorkspaceId,
 };
 use morino_ui_surface::plugin::ResourceKey;
 
@@ -202,60 +201,6 @@ impl NotificationRouter {
     pub(crate) fn has_pending_for_test(&self) -> bool {
         self.pending.is_some()
     }
-
-    #[deprecated(
-        note = "DEPRECATED(notifications-legacy): fallback click routing for daemons without notifications.v1"
-    )]
-    pub(crate) fn route_legacy_target(
-        &mut self,
-        backend: BackendId,
-        workspace_id: WorkspaceId,
-        resource: Option<NotificationResource>,
-        active_workspace: Option<&WorkspaceKey>,
-        surface_workspace: Option<&WorkspaceKey>,
-        now: Instant,
-    ) -> Vec<ActivationAction> {
-        let mut actions = vec![ActivationAction::ActivateApp];
-        let workspace = WorkspaceKey {
-            backend: backend.clone(),
-            workspace: workspace_id.clone(),
-        };
-        if active_workspace == Some(&workspace) {
-            if let Some(res) = resource
-                && let Some(open) = open_panel_action(&workspace, &res)
-            {
-                if surface_workspace == Some(&workspace) {
-                    actions.push(open);
-                } else {
-                    self.pending = Some(PendingActivation {
-                        backend,
-                        id: NotificationId::parse("legacy-route").expect("valid id"),
-                        target: Some(NotificationTarget {
-                            workspace_id,
-                            resource: res,
-                            focus: None,
-                        }),
-                        created_at: now,
-                    });
-                }
-            }
-        } else if let Ok(key) = serde_json::to_string(&workspace) {
-            if let Some(res) = resource {
-                self.pending = Some(PendingActivation {
-                    backend,
-                    id: NotificationId::parse("legacy-route").expect("valid id"),
-                    target: Some(NotificationTarget {
-                        workspace_id,
-                        resource: res,
-                        focus: None,
-                    }),
-                    created_at: now,
-                });
-            }
-            actions.push(ActivationAction::SwitchWorkspace(key));
-        }
-        actions
-    }
 }
 
 /// Builds the canonical `session:{...}` surface resource key matching `plugins/sessions`.
@@ -271,25 +216,6 @@ pub(crate) fn session_resource_key(
         "session",
         serde_json::to_string(&key).expect("session identity is serializable"),
     )
-}
-
-/// Decodes a legacy plugin `ResourceKey` into a domain [`NotificationResource`]
-/// without double-wrapping JSON-encoded `SessionKey` payloads.
-#[deprecated(
-    note = "DEPRECATED(notifications-legacy): fallback click routing for daemons without notifications.v1"
-)]
-pub(crate) fn legacy_resource_to_domain(resource: &ResourceKey) -> NotificationResource {
-    if resource.kind == "session" {
-        let session_id = serde_json::from_str::<SessionKey>(&resource.key)
-            .map(|key| key.session)
-            .unwrap_or_else(|_| SessionId::new(resource.key.as_str()));
-        NotificationResource::Session { session_id }
-    } else {
-        NotificationResource::External {
-            resource_kind: resource.kind.to_owned(),
-            id: resource.key.clone(),
-        }
-    }
 }
 
 fn open_panel_action(

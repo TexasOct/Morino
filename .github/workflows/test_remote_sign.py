@@ -231,7 +231,7 @@ class R2AndHttpTests(unittest.TestCase):
             seen = []
 
             def fake_dispatch(client, *, client_payload, dest_zip, **kwargs):
-                seen.append((client_payload["platform"], client_payload["bundle_id"]))
+                seen.append(client_payload)
                 with zipfile.ZipFile(dest_zip, "w") as zf:
                     zf.writestr("placeholder", "ok")
                 return dest_zip, 1
@@ -259,10 +259,59 @@ class R2AndHttpTests(unittest.TestCase):
                 remote_sign.run_macos(unsigned_dir, root / "out")
                 remote_sign.run_ios(ios_dir)
 
+            self.assertEqual(len(seen), 2)
+            mac_payload, ios_payload = seen
+            self.assertLessEqual(len(mac_payload), remote_sign.MAX_DISPATCH_PAYLOAD_KEYS)
             self.assertEqual(
-                seen,
-                [("macos", "com.example.desk"), ("ios", "com.example.mob")],
+                set(mac_payload.keys()),
+                {
+                    "platform",
+                    "correlation_id",
+                    "source_repo",
+                    "version",
+                    "bundle_id",
+                    "team_id",
+                    "unsigned_url",
+                    "unsigned_sha256",
+                    "expected_artifact_name",
+                },
             )
+            self.assertEqual(mac_payload["platform"], "macos")
+            self.assertEqual(mac_payload["bundle_id"], "com.example.desk")
+            self.assertLessEqual(len(ios_payload), remote_sign.MAX_DISPATCH_PAYLOAD_KEYS)
+            self.assertEqual(
+                set(ios_payload.keys()),
+                {
+                    "platform",
+                    "correlation_id",
+                    "source_repo",
+                    "version",
+                    "bundle_id",
+                    "team_id",
+                    "unsigned_url",
+                    "unsigned_sha256",
+                    "expected_artifact_name",
+                    "ios",
+                },
+            )
+            self.assertEqual(ios_payload["platform"], "ios")
+            self.assertEqual(ios_payload["bundle_id"], "com.example.mob")
+            self.assertEqual(
+                ios_payload["ios"],
+                {
+                    "short_version": "0.1.0",
+                    "build_number": "202701020512",
+                    "upload_testflight": True,
+                },
+            )
+
+    def test_dispatch_rejects_more_than_ten_top_level_payload_keys(self):
+        client = remote_sign.GitHubClient("tok")
+        oversized = {f"k{i}": i for i in range(11)}
+        with patch.object(client, "_request") as mock_req:
+            with self.assertRaisesRegex(RuntimeError, "10 top-level properties"):
+                client.dispatch("alice/morino-signer", "sign-morino-release", oversized)
+            mock_req.assert_not_called()
 
     def test_redirect_handler_strips_auth_across_hosts_only(self):
         handler = remote_sign._StripAuthRedirectHandler()
@@ -626,6 +675,7 @@ class SignerTemplateContractTests(unittest.TestCase):
             "{evidence}-submit.json",
             '"notary-app"',
             '"notary"',
+            'p.get("ios")',
             "testflight-upload.json",
         ):
             self.assertIn(required, template)

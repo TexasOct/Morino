@@ -31,6 +31,7 @@ MIN_PRESIGN_TTL = 900
 MAX_PRESIGN_TTL = 7200
 DEFAULT_POLL_INTERVAL = 15
 DEFAULT_TIMEOUT_SECONDS = 2700
+MAX_DISPATCH_PAYLOAD_KEYS = 10
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 EVENT_TYPE_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
@@ -270,8 +271,19 @@ class GitHubClient:
             with self._opener.open(req, timeout=60) as resp:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as err:
+            detail = ""
+            try:
+                raw_err = err.read()
+                if raw_err:
+                    msg = json.loads(raw_err.decode("utf-8", errors="replace")).get("message")
+                    if isinstance(msg, str) and msg.strip():
+                        safe = re.sub(r"https?://\S+", "[redacted-url]", msg.strip())
+                        safe = " ".join(safe.split())[:200]
+                        detail = f": {safe}"
+            except Exception:
+                detail = ""
             raise RuntimeError(
-                f"GitHub API {method} {path} failed with HTTP {err.code}"
+                f"GitHub API {method} {path} failed with HTTP {err.code}{detail}"
             ) from None
         except urllib.error.URLError as err:
             raise RuntimeError(
@@ -281,6 +293,11 @@ class GitHubClient:
     def dispatch(self, repo: str, event_type: str, client_payload: dict) -> None:
         validate_repo(repo)
         validate_event_type(event_type)
+        if len(client_payload) > MAX_DISPATCH_PAYLOAD_KEYS:
+            raise RuntimeError(
+                f"repository_dispatch client_payload exceeds {MAX_DISPATCH_PAYLOAD_KEYS} "
+                f"top-level properties ({len(client_payload)} supplied)"
+            )
         status, _ = self._request(
             "POST",
             f"/repos/{repo}/dispatches",
@@ -772,15 +789,10 @@ def run_macos(unsigned_dir: Path, output_dir: Path) -> None:
             "platform": "macos",
             "correlation_id": cfg["correlation_id"],
             "source_repo": SOURCE_REPO,
-            "source_commit": cfg["commit"],
-            "release_tag": cfg["tag"],
-            "channel": cfg["channel"],
             "version": cfg["version"],
-            "identity": cfg["identity"],
             "bundle_id": bundle_id,
             "team_id": cfg["team_id"],
             "unsigned_url": presigned_url,
-            "unsigned_filename": archive_name,
             "unsigned_sha256": unsigned_sha,
             "expected_artifact_name": artifact_name,
         }
@@ -856,20 +868,17 @@ def run_ios(ios_dir: Path) -> None:
             "platform": "ios",
             "correlation_id": cfg["correlation_id"],
             "source_repo": SOURCE_REPO,
-            "source_commit": cfg["commit"],
-            "release_tag": cfg["tag"],
-            "channel": cfg["channel"],
-            "version": cfg["version"],
-            "identity": cfg["identity"],
+            "version": prov["version"],
             "bundle_id": bundle_id,
             "team_id": cfg["team_id"],
-            "ios_short_version": prov["version"],
-            "ios_build_number": ios_build_number,
-            "upload_testflight": upload_testflight,
             "unsigned_url": presigned_url,
-            "unsigned_filename": ipa_name,
             "unsigned_sha256": unsigned_sha,
             "expected_artifact_name": artifact_name,
+            "ios": {
+                "short_version": prov["version"],
+                "build_number": ios_build_number,
+                "upload_testflight": upload_testflight,
+            },
         }
         client = GitHubClient(cfg["signer_token"])
         with tempfile.TemporaryDirectory(prefix="morino-remote-ios-") as tmp:

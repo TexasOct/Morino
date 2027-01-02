@@ -289,8 +289,11 @@ jobs:
           assert re.fullmatch(r"[0-9a-f]{64}", str(p.get("unsigned_sha256", ""))), "invalid sha256"
           assert re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(p.get("correlation_id", ""))), "invalid correlation_id"
           assert re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(p.get("expected_artifact_name", ""))), "invalid artifact name"
-          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(p.get("ios_short_version", ""))), "invalid ios_short_version"
-          assert re.fullmatch(r"[0-9]+", str(p.get("ios_build_number", ""))), "invalid ios_build_number"
+          ios_cfg = p.get("ios") if isinstance(p.get("ios"), dict) else {}
+          short_ver = str(ios_cfg.get("short_version") or p.get("ios_short_version") or "")
+          build_num = str(ios_cfg.get("build_number") or p.get("ios_build_number") or "")
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", short_ver), "invalid ios_short_version"
+          assert re.fullmatch(r"[0-9]+", build_num), "invalid ios_build_number"
 
           url = str(p.get("unsigned_url", ""))
           parsed = urllib.parse.urlsplit(url)
@@ -366,9 +369,10 @@ jobs:
           team_id = os.environ["APPLE_TEAM_ID"].strip()
           identity = os.environ["IOS_SIGN_IDENTITY"].strip()
           bundle_id = p["bundle_id"]
-          short_ver = str(p["ios_short_version"])
-          build_num = str(p["ios_build_number"])
-          upload_tf = bool(p.get("upload_testflight", True))
+          ios_cfg = p.get("ios") if isinstance(p.get("ios"), dict) else {}
+          short_ver = str(ios_cfg.get("short_version") or p.get("ios_short_version") or p["version"])
+          build_num = str(ios_cfg.get("build_number") or p.get("ios_build_number") or "")
+          upload_tf = bool(ios_cfg.get("upload_testflight", p.get("upload_testflight", True)))
           ipa_name = f"Morino-{p['version']}-ios-arm64.ipa"
 
           work = Path(os.environ["RUNNER_TEMP"]) / "morino-sign-ios"

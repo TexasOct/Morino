@@ -294,6 +294,8 @@ class ReleaseGates(unittest.TestCase):
         validate_text = "\n".join(jobs["validate"])
         self.assertIn("remote_sign_macos:", validate_text)
         self.assertIn("remote_sign_ios:", validate_text)
+        self.assertIn("format('{0}', vars.MORINO_REMOTE_SIGN_IOS) != '0'", validate_text)
+        self.assertNotIn("vars.MORINO_REMOTE_SIGN_IOS != '0'", validate_text)
         self.assertIn("desktop_bundle_id:", validate_text)
         self.assertIn("ios_bundle_id:", validate_text)
         self.assertIn("android_bundle_id:", validate_text)

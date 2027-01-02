@@ -18,7 +18,7 @@ jobs:
       identity: ${{ steps.source.outputs.identity }}
       manual_nightly: ${{ vars.MORINO_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly' }}
       remote_sign_macos: ${{ vars.MORINO_REMOTE_SIGNER_REPO != '' && !(vars.MORINO_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly') }}
-      remote_sign_ios: ${{ vars.MORINO_REMOTE_SIGNER_REPO != '' && vars.MORINO_REMOTE_SIGN_IOS != '0' && !(vars.MORINO_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly') }}
+      remote_sign_ios: ${{ vars.MORINO_REMOTE_SIGNER_REPO != '' && format('{0}', vars.MORINO_REMOTE_SIGN_IOS) != '0' && !(vars.MORINO_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly') }}
       desktop_bundle_id: ${{ vars.MORINO_DESKTOP_BUNDLE_ID || vars.MORINO_BUNDLE_ID || 'app.morino.desktop' }}
       ios_bundle_id: ${{ vars.MORINO_IOS_BUNDLE_ID || vars.MORINO_MOBILE_BUNDLE_ID || 'app.morino.mobile' }}
       android_bundle_id: ${{ vars.MORINO_ANDROID_BUNDLE_ID || vars.MORINO_MOBILE_BUNDLE_ID || 'app.morino.mobile' }}

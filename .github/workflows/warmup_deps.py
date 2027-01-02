@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compile third-party dist dependencies in CI without compiling workspace code.
+"""Warm real macOS dist outputs and Linux third-party dependencies.
 
-Temporarily replaces workspace crate entrypoints with empty stubs while keeping
+Linux temporarily replaces workspace crate entrypoints with empty stubs while keeping
 all Cargo.toml manifests and Cargo.lock intact so Cargo resolves identical
 dependency graphs, feature unification, profiles, and build scripts.
 """
@@ -168,8 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.allow_dirty:
         ensure_clean_worktree(ROOT)
-    metadata = load_metadata(ROOT)
-    stubs = collect_stub_targets(metadata)
+    # R2 retains workspace artifacts. Never seed those profiles with stubs.
+    stubs = {} if args.scope.endswith("-nsh") else collect_stub_targets(load_metadata(ROOT))
     run_with_stubs(ROOT, stubs, PROFILES[args.scope])
     return 0
 

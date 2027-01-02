@@ -5,9 +5,8 @@ NSH generates separate Cargo workspaces under `apps/morino-client/.nsh/rust`
 and `apps/morino-client/.nsh/rust-describe` whose runner crates (for example
 `nsh-js`, `nsh-platform-android`, `nsh-ios-host`, and `quickjs-jit-sys`) are
 absent from the repository root `Cargo.lock`. Pruning against the union of
-the root workspace and generated NSH workspaces keeps all third-party runner
-artifacts while stripping workspace crates, wrapper binaries, and transient
-NSH session files.
+the root and generated workspaces keeps registry, workspace and NSH runner
+artifacts together. Generated sources remain under NSH control.
 """
 
 from __future__ import annotations
@@ -40,7 +39,7 @@ NSH_WORKSPACES = (
     Path("apps/morino-client/.nsh/rust-describe"),
 )
 TARGET_STRIP_ROOT_DIRS = frozenset({"distribution", "prebuilt", "standalone"})
-TARGET_KEEP_PROFILE_DIRS = frozenset({"build", ".fingerprint", "deps"})
+TARGET_KEEP_PROFILE_DIRS = frozenset({"build", ".fingerprint", "deps", "incremental"})
 NSH_TOOL_CACHE_TRANSIENT_DIRS = frozenset({"dev-sessions", "updates"})
 CACHE_PATHS_DELIMITER = "EOF_NSH_CACHE_PATHS"
 
@@ -108,8 +107,9 @@ def _compute_cache_paths(
         cargo_home / "registry",
         cargo_home / "git",
         repo_root / "target",
-        repo_root / NSH_WORKSPACES[0] / "Cargo.lock",
-        repo_root / NSH_WORKSPACES[1] / "Cargo.lock",
+        # Preserve the legacy actions/cache path version. r2.sh expands each
+        # generated workspace at save time, after NSH has populated it.
+        *(repo_root / ws / "Cargo.lock" for ws in NSH_WORKSPACES),
         home / ".nsh",
         _nsh_tool_cache_dir(home, os_name, env),
         _font_cache_dir(home, env),
@@ -140,6 +140,56 @@ def _collect_dep_files(repo_root: Path, metadata: dict) -> list[Path]:
                 files.add(manifest)
 
     return sorted(files, key=lambda p: p.relative_to(repo_root.resolve()).as_posix())
+
+
+SOURCE_TIMES = ".morino-rust-inputs.json"
+
+
+def rust_inputs(root: Path) -> dict[str, tuple[str, int]]:
+    """Only trust paths from this checkout, never paths supplied by an archive."""
+    patterns = (
+        "*.rs", "Cargo.toml", "*/Cargo.toml", "*.ftl", "*.mjs",
+        "assets/icons", "assets/syntax", "ui/kit/fonts.json",
+    )
+    files = subprocess.check_output(["git", "ls-files", "-z", "--", *patterns], cwd=root)
+    inputs = {}
+    for name in os.fsdecode(files).split("\0"):
+        path = root / name
+        if name and path.is_file() and not path.is_symlink():
+            inputs[name] = (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+    # ui/kit and ui/syntax also watch directory mtimes via rerun-if-changed.
+    # A rename, deletion or edit must invalidate the corresponding directory.
+    for folder in ("assets/icons/catppuccin/icons", "assets/syntax"):
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for directory, children, filenames in os.walk(base, topdown=False):
+            path = Path(directory)
+            names = sorted(children + filenames)
+            entries = [inputs.get((path / n).relative_to(root).as_posix()) for n in names]
+            if all(entries):
+                contents = [(n, item[0]) for n, item in zip(names, entries)]
+                digest = hashlib.sha256(json.dumps(contents).encode()).hexdigest()
+                inputs[path.relative_to(root).as_posix()] = (digest, path.stat().st_mtime_ns)
+    return inputs
+
+
+def prepare_sources(root: Path) -> int:
+    """Avoid touching changed files. Cargo compares source mtimes to dep-info."""
+    manifest = root / "target" / SOURCE_TIMES
+    previous = json.loads(manifest.read_text()) if manifest.is_file() else {}
+    inputs = rust_inputs(root)
+    count = 0
+    for name, (digest, mtime) in inputs.items():
+        old = previous.get(name)
+        if old and old[0] == digest and 0 < old[1] < mtime:
+            path = root / name
+            os.utime(path, ns=(path.stat().st_atime_ns, old[1]))
+            inputs[name] = (digest, old[1])
+            count += 1
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps(inputs))
+    return count
 
 
 def resolve_cache_config(
@@ -199,6 +249,9 @@ def resolve_cache_config(
         dep_chunks.append(b"\0")
         dep_chunks.append(path.read_bytes())
         dep_chunks.append(b"\0")
+    # New Rust sources refresh the rolling snapshot without losing fallback.
+    for name, (digest, _) in sorted(rust_inputs(repo_root).items()):
+        dep_chunks.extend((os.fsencode(name), b"\0", digest.encode()))
     deps_hash = _sha256_short(dep_chunks)
 
     restore_key = f"{prefix}-nsh2-{scope}-{resolved_os}-{resolved_arch}-{env_hash}-"
@@ -507,10 +560,9 @@ def collect_kept_packages(repo_root: Path, cargo_home: Path | None = None) -> li
         )
     )
     root_members = set(root_meta.get("workspace_members", ()))
-    root_member_names = {
-        str(pkg["name"])
-        for pkg in root_meta.get("packages", ())
-        if pkg.get("id") in root_members
+    local_targets = {
+        pkg["name"]: frozenset(target["name"] for target in pkg["targets"])
+        for pkg in root_meta["packages"] if pkg["id"] in root_members
     }
 
     registry_index = _index_registry_sources(resolved_cargo_home)
@@ -527,9 +579,12 @@ def collect_kept_packages(repo_root: Path, cargo_home: Path | None = None) -> li
             name = entry["name"]
             version = entry["version"]
             source = entry["source"]
-            if not name or not version or not source:
+            if not name or not version:
                 continue
-            if name in root_member_names or name.startswith("nsh-app-"):
+            if not source or source.startswith("path+"):
+                kept_by_key[(name, version)] = KeptPackage(
+                    name, version, local_targets.get(name, frozenset()), "", False
+                )
                 continue
 
             manifest: Path | None = None
@@ -545,7 +600,7 @@ def collect_kept_packages(repo_root: Path, cargo_home: Path | None = None) -> li
                     version=version,
                     target_names=target_names,
                     manifest_path=str(manifest),
-                    keep_src=name.endswith("-sys") or has_build_script,
+                    keep_src=name.startswith("nsh-") or name.endswith("-sys") or has_build_script,
                 )
             else:
                 item = KeptPackage(
@@ -580,7 +635,7 @@ def _remove_entry(path: Path) -> None:
 
 
 def _matches_keep(entry_name: str, keep: set[str]) -> bool:
-    if entry_name in keep:
+    if entry_name in keep or entry_name.partition(".")[0] in keep:
         return True
     if "-" in entry_name:
         stem = entry_name.rsplit("-", 1)[0]
@@ -590,7 +645,7 @@ def _matches_keep(entry_name: str, keep: set[str]) -> bool:
 
 
 def _rm_except(directory: Path, keep: set[str], *, use_keep_match: bool = False) -> None:
-    if not directory.is_dir():
+    if directory.is_symlink() or not directory.is_dir():
         return
     for entry in list(directory.iterdir()):
         matched = _matches_keep(entry.name, keep) if use_keep_match else (entry.name in keep)
@@ -607,14 +662,22 @@ def _clean_profile_dir(profile_dir: Path, keep_pkg: set[str], keep_deps: set[str
         _rm_except(profile_dir, {"target", "trybuild"})
         return
 
-    _rm_except(profile_dir, set(TARGET_KEEP_PROFILE_DIRS))
+    # Preserve Cargo's top-level hard links as well as the hashed files in deps.
+    outputs = {"libnsh.so", "libnsh.a"}
+    for name in keep_pkg:
+        if name.startswith("nsh-app-") or name in {"morino-daemon", "morino-supervisor"}:
+            outputs.update((name, name + ".d"))
+            if name.startswith("nsh-app-"):
+                lib = "lib" + name.replace("-", "_")
+                outputs.update((lib + ".so", lib + ".a", lib + ".dylib", lib + ".d"))
+    _rm_except(profile_dir, outputs.union(TARGET_KEEP_PROFILE_DIRS))
     _rm_except(profile_dir / "build", keep_pkg, use_keep_match=True)
     _rm_except(profile_dir / ".fingerprint", keep_pkg, use_keep_match=True)
     _rm_except(profile_dir / "deps", keep_deps, use_keep_match=True)
 
 
 def _is_profile_dir(directory: Path) -> bool:
-    return directory.name == "tests" or any(
+    return directory.name in {"debug", "release", "describe", "runner", "dist", "tests"} or any(
         (directory / marker).is_dir() for marker in TARGET_KEEP_PROFILE_DIRS
     )
 
@@ -633,7 +696,7 @@ def _clean_target_tree(
                 _clean_profile_dir(entry, keep_pkg, keep_deps)
             else:
                 _clean_target_tree(entry, keep_pkg, keep_deps, is_root=False)
-        elif entry.name != "CACHEDIR.TAG":
+        elif entry.name not in {"CACHEDIR.TAG", SOURCE_TIMES}:
             _remove_entry(entry)
 
 
@@ -749,7 +812,10 @@ def prune_caches(
         keep_deps.add(name)
         keep_deps.add(f"lib{name}")
 
-    _clean_target_tree(repo_root / "target", keep_pkg, keep_deps, is_root=True)
+    for workspace in (Path("."), *NSH_WORKSPACES):
+        target = repo_root / workspace / "target"
+        if not target.is_symlink():
+            _clean_target_tree(target, keep_pkg, keep_deps, is_root=True)
     _clean_registry(resolved_cargo_home, packages)
     _clean_git(resolved_cargo_home, packages)
     _clean_nsh_tool_cache(resolved_home, resolved_os, env)
@@ -763,6 +829,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    subparsers.add_parser("prepare-sources", help="Restore unchanged Rust input timestamps")
     resolve_parser = subparsers.add_parser("resolve", help="Compute NSH cache key and paths")
     resolve_parser.add_argument("--scope", required=True)
     resolve_parser.add_argument("--prefix", required=True)
@@ -780,6 +847,9 @@ def main(argv: list[str] | None = None) -> int:
     prune_parser.add_argument("--home", type=Path, default=None)
 
     args = parser.parse_args(argv)
+    if args.command == "prepare-sources":
+        print(f"Restored timestamps for {prepare_sources(DEFAULT_REPO_ROOT)} unchanged inputs")
+        return 0
     if args.command == "resolve":
         result = resolve_cache_config(
             scope=args.scope,

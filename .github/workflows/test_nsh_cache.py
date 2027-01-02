@@ -44,10 +44,17 @@ esac
             source = root / "work" / "target" / "deps" / "lib"
             source.parent.mkdir(parents=True)
             source.write_text("cached")
+            workspaces = [root / ws for ws in nsh_cache.NSH_WORKSPACES]
+            for ws in workspaces:
+                for item in ("Cargo.lock", "Cargo.toml", "describe/main.rs", "hack/lib.rs",
+                             "hack/Cargo.toml", ".built/stat-cache.json", "target/describe/build/lib",
+                             ".describe.lock", "description.json"):
+                    _write(ws / item, "generated")
+            cache_paths = [source.parent, *(ws / "Cargo.lock" for ws in workspaces)]
             env = dict(os.environ, HOME=tmp, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output),
                        PATH=tmp + os.pathsep + os.environ["PATH"], R2_BUCKET="test",
                        R2_ENDPOINT="https://example.invalid", CACHE_KEY="test-12345678",
-                       CACHE_PATHS=str(source.parent), GITHUB_REF="refs/heads/test")
+                       CACHE_PATHS="\n".join(map(str, cache_paths)), GITHUB_REF="refs/heads/test")
             cmd = ["bash", str(SCRIPT_PATH.with_name("r2.sh"))]
             subprocess.run(cmd + ["restore"], env=env, check=True)
             self.assertFalse(output.exists())
@@ -55,11 +62,19 @@ esac
             env["GITHUB_REF"] = "refs/heads/main"
             subprocess.run(cmd + ["save"], env=env, check=True)
             for key, exact in [("test-12345678", True), ("test-87654321", False)]:
+                for ws in workspaces:
+                    shutil.rmtree(ws)
                 source.unlink()
                 output.write_text("")
                 env["CACHE_KEY"] = key
                 subprocess.run(cmd + ["restore"], env=env, check=True)
                 self.assertEqual(source.read_text(), "cached")
+                for ws in workspaces:
+                    for item in ("Cargo.lock", "Cargo.toml", "describe/main.rs", "hack/lib.rs",
+                                 "hack/Cargo.toml", ".built/stat-cache.json", "target/describe/build/lib"):
+                        self.assertEqual((ws / item).read_text(), "generated")
+                    self.assertFalse((ws / ".describe.lock").exists())
+                    self.assertFalse((ws / "description.json").exists())
                 self.assertIn("matched=test-12345678", output.read_text())
                 self.assertEqual("hit=true" in output.read_text(), exact)
 
@@ -98,6 +113,9 @@ class NshCacheTests(unittest.TestCase):
             home = Path(tmp).resolve() / "home"
             cargo_home = home / ".cargo"
             meta = self._make_repo(root)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            source = _write(root / "src/lib.rs", "// old")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
 
             def resolve(nsh_version="0.11.1", os_name="Darwin", env=None):
                 def fake_stdout(cmd, cwd=None):
@@ -137,6 +155,13 @@ class NshCacheTests(unittest.TestCase):
             self.assertIn(str(cargo_home / "registry"), darwin_paths)
             self.assertIn(str(cargo_home / "git"), darwin_paths)
 
+            source.write_text("// new")
+            changed = resolve()
+            self.assertEqual(changed["restore_key"], base["restore_key"])
+            self.assertNotEqual(changed["cache_key"], base["cache_key"])
+            source.write_text("// old")
+            self.assertEqual(resolve()["cache_key"], base["cache_key"])
+
             linux = resolve(os_name="Linux", env={})
             self.assertIn(str(home / ".cache/nsh"), linux["cache_paths"])
             self.assertNotEqual(linux["restore_key"], base["restore_key"])
@@ -159,6 +184,41 @@ class NshCacheTests(unittest.TestCase):
 
             after_deploy = resolve(env={"MACOSX_DEPLOYMENT_TARGET": "14.0"})
             self.assertNotEqual(after_deploy["restore_key"], after_lock["restore_key"])
+
+    def test_prepare_sources_only_backdates_identical_tracked_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            same = _write(root / "src/lib.rs", "unchanged")
+            changed = _write(root / "src/main.rs", "old")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            for path in (same, changed):
+                os.utime(path, (100, 100))
+            self.assertEqual(nsh_cache.prepare_sources(root), 0)
+            changed.write_text("new")
+            for path in (same, changed):
+                os.utime(path, (200, 200))
+            self.assertEqual(nsh_cache.prepare_sources(root), 1)
+            self.assertEqual(same.stat().st_mtime, 100)
+            self.assertEqual(changed.stat().st_mtime, 200)
+
+    def test_resource_removal_invalidates_watched_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            folder = root / "assets/syntax/grammars"
+            keep = _write(folder / "keep.sublime-syntax", "keep")
+            removed = _write(folder / "old.sublime-syntax", "old")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            for path in (folder, keep):
+                os.utime(path, (100, 100))
+            nsh_cache.prepare_sources(root)
+            removed.unlink()
+            for path in (folder, keep):
+                os.utime(path, (200, 200))
+            nsh_cache.prepare_sources(root)
+            self.assertEqual(keep.stat().st_mtime, 100)
+            self.assertEqual(folder.stat().st_mtime, 200)
 
     def test_prune_keeps_union_of_root_and_nsh_runner_crates_and_strips_transients(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -193,6 +253,10 @@ class NshCacheTests(unittest.TestCase):
                 root / "Cargo.lock",
                 """# root lock
 version = 4
+
+[[package]]
+name = "morino-daemon"
+version = "0.1.0"
 
 [[package]]
 name = "morino-client"
@@ -301,6 +365,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
             target = root / "target"
             prof = target / "aarch64-linux-android/runner"
             keep_entries = [
+                prof / "libnsh.so",
+                target / "dist/morino-daemon",
+                target / "dist/.fingerprint/morino-daemon-123/bin",
+                prof / "deps/libnsh_app_morino_client_bb3cac70_android.so",
+                prof / "incremental/cache",
+                prof / "deps/libmorino_client-abcd1234.rlib",
+                prof / "deps/libmorino_ui_kit-abcd1234.rlib",
+                prof / "deps/libnsh_app_morino_client_bb3cac70_android-abcd1234.so",
+                prof / "build/morino-client-abcd1234/output",
+                prof / ".fingerprint/morino-ui-kit-abcd1234/invoked.timestamp",
+                root / "apps/morino-client/.nsh/rust/target/runner/deps/libnsh_js-123.rlib",
+                root / "apps/morino-client/.nsh/rust-describe/target/debug/deps/libmorino_client-123.rmeta",
+                prof / ".fingerprint/nsh-app-morino-client-bb3cac70-android-abcdef/lib",
+                prof / "nsh-app-morino-client-bb3cac70-android",
+                target / "describe/build/nsh-js/123/out/libnsh_js-123.rlib",
+                target / "describe/build/nsh-app-morino-client-bb3cac70-helper/123/fingerprint/lib",
+                target / nsh_cache.SOURCE_TIMES,
+                cargo_home / "registry/src/idx/nsh-js-0.11.1/src/lib.rs",
                 target / "CACHEDIR.TAG",
                 prof / "deps/libserde-abcd1234.rlib",
                 prof / "deps/libnsh_js-abcd1234.rlib",
@@ -334,14 +416,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
                 target / "distribution/morino-only/a.apk",
                 target / "prebuilt/darwin-arm64/morino-daemon",
                 target / "standalone/host/morino.tar.gz",
-                prof / "libnsh.so",
-                prof / "morino-daemon",
-                prof / "incremental/cache",
-                prof / "deps/libmorino_client-abcd1234.rlib",
-                prof / "deps/libmorino_ui_kit-abcd1234.rlib",
-                prof / "deps/libnsh_app_morino_client_bb3cac70_android-abcd1234.so",
-                prof / "build/morino-client-abcd1234/output",
-                prof / ".fingerprint/morino-ui-kit-abcd1234/invoked.timestamp",
+                prof / "deps/libremoved_crate-12345678.rlib",
+                prof / "Morino.app/Contents/MacOS/Morino",
+                root / "apps/morino-client/.nsh/rust/target/prebuilt/Morino.apk",
                 cargo_home / "credentials.toml",
                 cargo_home / "registry/src/idx/serde-1.0.0/lib.rs",
                 cargo_home / "registry/src/idx/stale-sys-9.9.9/lib.rs",
@@ -376,8 +453,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
                 )
 
             self.assertEqual(len(calls), 1)
-            self.assertEqual(summary["kept_packages"], 8)
-            self.assertEqual(summary["kept_src_packages"], 2)
+            self.assertEqual(summary["kept_packages"], 13)
+            self.assertEqual(summary["kept_src_packages"], 4)
             for path in keep_entries:
                 self.assertTrue(path.exists(), f"expected kept path to exist: {path}")
             for path in drop_entries:

@@ -74,6 +74,10 @@ runs:
         key: ${{ steps.resolve-nsh.outputs.cache-key }}
         restore-keys: ${{ steps.resolve-nsh.outputs.restore-key }}
         path: ${{ steps.resolve-nsh.outputs.cache-paths }}
+    - name: Prepare Rust inputs for Cargo freshness checks
+      if: ${{ endsWith(inputs.scope, '-nsh') }}
+      shell: bash
+      run: python3 -B "${{ github.action_path }}/nsh_cache.py" prepare-sources
     - name: Report NSH and Cargo cache restore
       if: ${{ endsWith(inputs.scope, '-nsh') }}
       shell: bash

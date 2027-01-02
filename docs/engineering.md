@@ -136,16 +136,20 @@ CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中�
 17.7min 里依赖构建已占 5.7min，跨次运行的依赖缓存由 `main` 上的
 `.github/workflows/cache-warmup.yml` 预热：
 
-- **写侧隔离**：仅 `main` 上的 `cache-warmup.yml`（依赖/工具链变更触发 + 每 5 天保活，
+- **写侧隔离**：仅 `main` 上的 `cache-warmup.yml`（Rust 源码、依赖或工具链变更触发 + 每 5 天保活，
   预热任务只读、无发布凭据）与 `agent-contracts.yml` 写入缓存；`release.yml`、
   `app-artifacts.yml`、`daemon-artifacts.yml` 统一经 `.github/actions/rust-dist-cache`
   以 `save: 'false'` 只读消费，避免 Tag/PR 缓存挤占 10 GB 配额或污染 `main` 作用域。
-- **依赖预热方式**：`.github/workflows/warmup_deps.py` 临时将 workspace 成员入口替换为
-  空 stub 后执行与打包一致的 `cargo build --profile dist --locked`（Linux 覆盖全量三件套，
-  macOS 覆盖 `morino-daemon` / `morino-supervisor`）；`cache-warmup.yml` 在 macOS、
+- **依赖预热方式**：`.github/workflows/warmup_deps.py` 在 Linux 上用空 stub 预热第三方依赖。
+  macOS 用真实源码执行 `cargo build --profile dist --locked`，保留 daemon 和 supervisor 的构建结果。
+  `cache-warmup.yml` 在 macOS、
   Android（`aarch64-linux-android`）与 iOS（`aarch64-apple-ios`）上还会复用根
   `CARGO_TARGET_DIR`、`CARGO_PROFILE_RUNNER_LTO=thin` 和
-  `CARGO_PROFILE_RUNNER_CODEGEN_UNITS=4` 预热 `nsh package` runner 三方依赖。结束后由
+  `CARGO_PROFILE_RUNNER_CODEGEN_UNITS=4` 预热 `nsh package`。根目录和两个 NSH 生成工作区的
+  `target` 都保留 workspace、NSH SDK、生成的 Runner 和 describe crate 编译结果、指纹及构建脚本输出。
+  R2 另保留生成工作区的 Cargo 清单、Rust 入口和 `.built` 状态，跳过会话锁与描述输出。
+  Rust 源码变化时复用上一份快照，按内容校验恢复未变更的 Rust 文件、清单和内嵌资源的时间戳。
+  Cargo 判断哪些目标需要重建。安装包、签名和发布目录不参与复用。结束后由
   `r2.sh` 将裁剪后的 NSH 和 Cargo 缓存写入私有桶 `morino-ci-build-cache`，每个工具链环境覆盖一份快照。
   仓库变量 `MORINO_R2_CACHE_BUCKET`、`MORINO_R2_CACHE_ENDPOINT` 指定桶和端点，
   `MORINO_R2_CACHE_ACCESS_KEY_ID`、`MORINO_R2_CACHE_SECRET_ACCESS_KEY` 为共用的读写 Secrets。

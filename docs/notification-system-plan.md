@@ -415,7 +415,7 @@ P0–P2 描述通用能力和桌面交付范围。移动端按第 11.1 节推进
 - 在 [PlatformSyncPolicy](../ui/core/src/runtime/activity.rs) 将移动端统一的 8 秒拆为
   可配置的平台策略，建议 iOS 25 秒、Android 90 秒。两者都是目标上限，系统可能提前挂起。
 - 保留 `ClientActivityMode` 表示平台活动，在[连接生命周期](../apps/morino-client/src/runtime/lifecycle.rs)
-  单独管理下表状态。沿用[同步韧性方案](sync-resilience-plan.md)的时钟、断流检测和恢复路径。
+  单独管理下表状态。沿用[运行时与生命周期（失败与恢复）](architecture/runtime.md#失败与恢复)的时钟、断流检测和恢复路径。
 
 | 状态与输入 | 行为 |
 | --- | --- |

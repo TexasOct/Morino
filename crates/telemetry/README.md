@@ -11,6 +11,7 @@ owners. No raw result or error formatting crosses this seam.
 - State sets are closed and lowercased (`dormant`, `starting`, `idle`, `running`,
   `retrying`, `compacting`, `waiting_for_input`, `stopping`, `crashed`, `unknown`).
 - `service_context` produces the logging context; callers do not build ad-hoc fields.
+- `src/sync.rs` registers closed-label `sync.*` specs in `INVENTORY` and provides lock-free `SyncTelemetryCounters` for sync-resilience observability without user prose, paths, or raw `client_intent_id` values.
 - Error text is not evidence. Emit a code plus structured facts.
 
 ## Verify

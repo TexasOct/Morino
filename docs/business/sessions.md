@@ -160,6 +160,16 @@ pending/live 尾部：这些行没有已确认分页源可回填（例如 ACP tu
 baseline/change 通道，游标、view 或 revision 不匹配时返回 `ResyncRequired` 重新获取
 基线，合法页不再按 `timeline_limit` 总额拒绝。
 
+**活跃会话恢复与移动端冷启动检查点**：协商 `sync.live_baseline.v1` 后，`Open.resume`
+携带 `SessionResumeCursor`（`MAX_RESUME_ACTIVITY_IDS = 64`）请求 `Delivery::LiveBaseline`
+增量恢复；客户端在有界 LRU `ResumeBases`（最多 `16` 条 / `16 MiB`）中维护基线，
+收到 `MemoryWarning` 时收敛至当前可见会话键。当 schema、incarnation、epoch、锚点、
+窗口上限、未确认边界或活动 ID 数量不匹配时，服务端安全回退为全量基线并清理陈旧游标，
+避免重复消息与全量历史重载。移动端进入 `Background` / `SystemSuspended` / `Parked` 时
+立即刷盘阅读书签与视口检查点（`viewport_cache::flush_now`），冷启动经
+`resume_if_pristine` 在新 `ServiceId` 世代上恢复阅读检查点、滚动位置与正在生成中的
+`StreamingMessage`。
+
 ## 权限
 
 ```

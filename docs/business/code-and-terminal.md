@@ -53,6 +53,10 @@ observe.git_overview                    （概览观察通道）
 `GitMutationReceipt { service, workspace, repository, revision }` 标记这次变更属于哪次
 service 生命周期，并推进 revision（旧观察因此失效，成功后需单独刷新）。丢弃回执不等于回滚。
 
+`git.run` 的 `Init`/`Mutate` 操作在协商 `sync.client_intent_id.v1` 后支持可选
+`client_intent_id`（指纹排除临时 `job` ID），断链后可通过 `request.intent_outcome`
+跨连接查询既有意图结果；失败写操作仍严禁盲目自动重放。
+
 客户端侧在独立的 `ui/git/`（`morino-ui-git`）：`port`（由 client 适配到 Git lane）、
 `reader`（一次只保留最新读取）、`setup`（无仓库根目录的初始化草稿），视图在
 `view/` 并只渲染快照，不自行推断仓库状态。共享组件与配色来自
@@ -77,6 +81,9 @@ pty.lookup / pty.list.v1 / pty.mapping
 | `PTY_LOOKUP` | 按已保存的逻辑身份解析，**不授予**启动权限；只读附着/恢复路径（`attach_existing` / `lookup_existing`）严禁跌落到 `pty.open` 或 `pty.resume` |
 | `pty.list.v1` | 列出当前工作区存活 PTY 摘要，用于对账并自动退休已关闭终端标签 |
 | `pty.binary_output.v1` | 二进制输出的能力特性位 |
+
+`pty.write` 与交互式终端输入/输出流属于有状态且非幂等通道，显式排除在
+`client_intent_id` 去重之外；重连仅重发幂等 `resize`，绝不自动重放输入字节。
 
 同步终端标签统一使用 `WorkspaceTerminalId` 作为规范资源键（旧数字键仅兼容本地测试），daemon 侧将 PTY 的创建、关闭、自然退出（`Exited { code }`）与净化后的 OSC 0/2 标题通过 `observe.surface` 广播给所有客户端。
 

@@ -29,6 +29,7 @@ import {
   type NotificationItemView,
 } from "morino-client/native";
 import { dispatch } from "@/host/actions";
+import { sidebarTooltip } from "@/shell/sidebar/SidebarControls";
 import {
   clearRecentNotifications,
   getNotificationCenter,
@@ -203,9 +204,9 @@ function NotificationRow(props: { item: () => NotificationItemView }) {
           accessibilityLabel={
             item().read ? t("notifications-mark-unread") : t("notifications-mark-read")
           }
-          tooltip={
-            item().read ? t("notifications-mark-unread") : t("notifications-mark-read")
-          }
+          tooltip={sidebarTooltip(() =>
+            item().read ? t("notifications-mark-unread") : t("notifications-mark-read"),
+          )}
           disabled={blocked() || !item().hostOnline}
           disabledStyle={{ opacity: !item().hostOnline ? 0.45 : 1 }}
           onFocusIn={() => actionFocused.set(true)}
@@ -540,7 +541,7 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
               <BaseButton
                 testID="notifications-open-settings"
                 accessibilityLabel={t("notifications-open-settings")}
-                tooltip={t("notifications-open-settings")}
+                tooltip={sidebarTooltip(() => t("notifications-open-settings"))}
                 disabled={isSurfaceBlocked()}
                 disabledStyle={{ opacity: 1 }}
                 onPress={() => {
@@ -561,7 +562,7 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
               <BaseButton
                 testID="notifications-close"
                 accessibilityLabel={t("notifications-close")}
-                tooltip={t("notifications-close")}
+                tooltip={sidebarTooltip(() => t("notifications-close"))}
                 onPress={closeNotificationCenter}
                 class={`flex-row items-center justify-center rounded-full hover:bg-glass-fill-hover ${MOTION_CLASS.iconButton} ${iconButtonSize()}`}
               >
@@ -707,7 +708,7 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
                     <BaseButton
                       testID="notifications-clear-recent"
                       accessibilityLabel={t("notifications-clear-recent-label")}
-                      tooltip={t("notifications-clear-recent-label")}
+                      tooltip={sidebarTooltip(() => t("notifications-clear-recent-label"))}
                       disabled={isSurfaceBlocked() || !hasClearableRecent()}
                       disabledStyle={{ opacity: !hasClearableRecent() ? 0.45 : 1 }}
                       onPress={() => clearRecentNotifications()}

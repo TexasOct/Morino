@@ -1,5 +1,5 @@
 //! DTOs for typed observation; not registered as served operations by this crate.
-use std::num::NonZeroU64;
+use std::{num::NonZeroU64, sync::Arc};
 
 use morino_api::{
     SessionKey,
@@ -30,8 +30,13 @@ use crate::{
     session::{WireSessionSnapshot, WireSessionUpdate},
 };
 
+mod live_baseline;
 mod resources;
 mod summary;
+pub use live_baseline::{
+    FEATURE_LIVE_BASELINE, LiveBaselineFallbackReason, WireLiveBaseline, WireSessionResumeCursor,
+    build_resume_cursor,
+};
 pub use resources::{WireDirectory, WireDirectoryEntry, WireDirectoryPatch, WireGitOverview};
 pub use summary::{WireInventory, WireMemberSummary, WireWorkspaceChange, WireWorkspaceMembers};
 
@@ -202,6 +207,8 @@ pub enum WireControl {
         request: WireRequestId,
         stream: WireStreamId,
         interest: WireInterest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume: Option<WireSessionResumeCursor>,
     },
     Close {
         request: WireRequestId,
@@ -220,6 +227,7 @@ impl TryFrom<&Control> for WireControl {
                     request: (&open.request).into(),
                     stream: (&open.stream).into(),
                     interest: (&open.interest).try_into()?,
+                    resume: open.resume.as_ref().map(WireSessionResumeCursor::from),
                 }
             }
             Control::Close(close) => {
@@ -242,11 +250,13 @@ impl TryFrom<WireControl> for Control {
                 request,
                 stream,
                 interest,
+                resume,
             } => {
                 let open = Open {
                     request: request.to_api()?,
                     stream: stream.to_api()?,
                     interest: interest.to_api()?,
+                    resume: resume.map(|cursor| cursor.to_api()).transpose()?,
                 };
                 open.validate().map_err(invalid)?;
                 Self::Open(open)
@@ -283,6 +293,11 @@ pub enum WireDelivery {
         opened: WireRequestId,
         cursor: Cursor,
         value: Box<WireBaseline>,
+    },
+    LiveBaseline {
+        opened: WireRequestId,
+        cursor: Cursor,
+        value: Box<WireLiveBaseline>,
     },
     Change {
         base: Cursor,
@@ -332,13 +347,24 @@ pub enum WireChange {
 pub struct Receiver {
     state: StreamState,
     value: Option<Baseline>,
+    resume_base: Option<Arc<SessionSnapshot>>,
+    used_live_baseline: bool,
 }
 
 impl Receiver {
     pub fn new(open: Open) -> Result<Self, WireBackendError> {
+        Self::new_with_resume(open, None)
+    }
+
+    pub fn new_with_resume(
+        open: Open,
+        resume_base: Option<Arc<SessionSnapshot>>,
+    ) -> Result<Self, WireBackendError> {
         Ok(Self {
             state: StreamState::new(open).map_err(invalid)?,
             value: None,
+            resume_base,
+            used_live_baseline: false,
         })
     }
 
@@ -348,12 +374,16 @@ impl Receiver {
     pub fn value(&self) -> Option<&Baseline> {
         self.value.as_ref()
     }
+    pub fn used_live_baseline(&self) -> bool {
+        self.used_live_baseline
+    }
 
     pub fn receive(&mut self, event: WireEvent) -> Result<(), WireBackendError> {
         let stream = event.stream.to_api()?;
         let interest = event.interest.to_api()?;
         let delivery = match &event.delivery {
             WireDelivery::Baseline { cursor, .. } => Delivery::Baseline(*cursor),
+            WireDelivery::LiveBaseline { cursor, .. } => Delivery::LiveBaseline(*cursor),
             WireDelivery::Change { base, cursor, .. } => Delivery::Change {
                 base: *base,
                 cursor: *cursor,
@@ -362,6 +392,9 @@ impl Receiver {
             WireDelivery::Closed { reason } => Delivery::Closed(*reason),
         };
         let current = self.value.as_ref();
+        let resume_base = self.resume_base.as_deref();
+        let mut applied_live_baseline = false;
+        let mut adopted_baseline = false;
         self.value = self
             .state
             .advance_with(&stream, &interest, delivery, |open| {
@@ -372,7 +405,34 @@ impl Receiver {
                                 "baseline answers a different Open",
                             ));
                         }
+                        adopted_baseline = true;
                         Some(value.decode(&stream, &interest)?)
+                    }
+                    WireDelivery::LiveBaseline { opened, value, .. } => {
+                        if opened.to_api()? != open.request {
+                            return Err(WireBackendError::invalid(
+                                "live baseline answers a different Open",
+                            ));
+                        }
+                        let Interest::SessionDetail {
+                            session,
+                            timeline_limit,
+                        } = &interest
+                        else {
+                            return Err(WireBackendError::invalid(
+                                "live baseline applies only to session detail streams",
+                            ));
+                        };
+                        let base = resume_base.ok_or_else(|| {
+                            WireBackendError::invalid(
+                                "live baseline received without a local resume base",
+                            )
+                        })?;
+                        let snapshot = value.apply(base)?;
+                        validate_session(&snapshot, &stream, session, *timeline_limit)?;
+                        applied_live_baseline = true;
+                        adopted_baseline = true;
+                        Some(Baseline::SessionDetail(Box::new(snapshot)))
                     }
                     WireDelivery::Change {
                         base,
@@ -382,6 +442,12 @@ impl Receiver {
                     WireDelivery::Resync { .. } | WireDelivery::Closed { .. } => None,
                 })
             })?;
+        if applied_live_baseline {
+            self.used_live_baseline = true;
+        }
+        if adopted_baseline {
+            self.resume_base = None;
+        }
         Ok(())
     }
 
@@ -393,6 +459,7 @@ impl Receiver {
             .advance(&open.stream, &open.interest, Delivery::Resync(reason))
             .map_err(invalid)?;
         self.value = None;
+        self.resume_base = None;
         Ok(())
     }
 }

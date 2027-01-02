@@ -127,11 +127,48 @@ impl StreamId {
     }
 }
 
+/// Optional resume anchor sent only on `SessionDetail` opens when both peers
+/// advertise `sync.live_baseline.v1`. Allows the daemon to answer with a
+/// `LiveBaseline` delta instead of resending the already-held confirmed prefix.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionResumeCursor {
+    pub opening_incarnation: Option<u64>,
+    pub history_epoch: u64,
+    pub history_through_seq: u64,
+    pub live_revision: morino_domain::LiveRevision,
+    pub generation: Option<u64>,
+    pub last_confirmed_entry_id: String,
+    pub confirmed_prefix_len: u64,
+    pub active_activity_ids: Vec<String>,
+}
+
+pub const MAX_RESUME_ACTIVITY_IDS: usize = 64;
+pub const MAX_RESUME_ENTRY_ID_BYTES: usize = 1024;
+
+impl SessionResumeCursor {
+    pub fn validate(&self) -> Result<(), ObservationError> {
+        if self.history_epoch == 0
+            || self.last_confirmed_entry_id.is_empty()
+            || self.last_confirmed_entry_id.len() > MAX_RESUME_ENTRY_ID_BYTES
+            || self.confirmed_prefix_len == 0
+            || self.active_activity_ids.len() > MAX_RESUME_ACTIVITY_IDS
+            || self
+                .active_activity_ids
+                .iter()
+                .any(|id| id.is_empty() || id.len() > MAX_RESUME_ENTRY_ID_BYTES)
+        {
+            return Err(ObservationError::InvalidInterest);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Open {
     pub request: RequestId,
     pub stream: StreamId,
     pub interest: Interest,
+    pub resume: Option<SessionResumeCursor>,
 }
 
 impl Open {
@@ -145,6 +182,12 @@ impl Open {
         connection: ConnectionGeneration,
     ) -> Result<(), ObservationError> {
         self.stream.validate(&self.interest)?;
+        if let Some(resume) = &self.resume {
+            if !matches!(self.interest, Interest::SessionDetail { .. }) {
+                return Err(ObservationError::InvalidInterest);
+            }
+            resume.validate()?;
+        }
         if self.request.sequence == 0
             || self.request.service != *service
             || self.stream.service != *service
@@ -189,6 +232,7 @@ pub enum Status {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Delivery {
     Baseline(Cursor),
+    LiveBaseline(Cursor),
     Change { base: Cursor, cursor: Cursor },
     Resync(ResyncReason),
     Closed(CloseReason),
@@ -259,7 +303,10 @@ impl StreamState {
     ) -> Result<Status, ObservationError> {
         self.check_identity(stream, interest)?;
         match (self.status, delivery) {
-            (Status::AwaitingBaseline, Delivery::Baseline(cursor)) => Ok(Status::Observing(cursor)),
+            (
+                Status::AwaitingBaseline,
+                Delivery::Baseline(cursor) | Delivery::LiveBaseline(cursor),
+            ) => Ok(Status::Observing(cursor)),
             (Status::Observing(delivered), Delivery::Change { base, cursor }) => {
                 if base != delivered || cursor <= base {
                     return Err(ObservationError::CursorMismatch);

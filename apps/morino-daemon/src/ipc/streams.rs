@@ -123,7 +123,7 @@ impl StreamRegistry {
                 None
             }
             OPERATION_OBSERVE_SESSION_DETAIL => {
-                session_detail::open(state, origin, request, writer, self);
+                session_detail::open(state, origin, request, writer, self, wire_schema);
                 None
             }
             OPERATION_OBSERVE_MEMBERS => {

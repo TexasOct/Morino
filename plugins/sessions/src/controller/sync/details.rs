@@ -49,17 +49,28 @@ impl DetailWorkspace<'_> {
         timeline_limit: NonZeroU64,
         waker: &Waker,
     ) -> Result<SessionDetail, RequestError> {
+        self.observe_session_detail_with_resume_woken(key, timeline_limit, None, waker)
+    }
+
+    fn observe_session_detail_with_resume_woken(
+        &self,
+        key: SessionKey,
+        timeline_limit: NonZeroU64,
+        resume_base: Option<Arc<SessionSnapshot>>,
+        waker: &Waker,
+    ) -> Result<SessionDetail, RequestError> {
         if &key.workspace != self.key {
             return Err(RequestError::Operation(BackendError::new(
                 ErrorCode::Denied,
                 "session does not belong to this workspace",
             )));
         }
-        SessionDetail::open(
+        SessionDetail::open_with_resume(
             self.requests.clone(),
             self.service,
             key,
             timeline_limit,
+            resume_base,
             Some(waker),
         )
     }
@@ -92,7 +103,128 @@ const PREVIEW_MOUNT_BUDGET: Duration = Duration::from_millis(160);
 const PREVIEW_LIFETIME: Duration = Duration::from_secs(1);
 const MAX_WARM_READINGS: usize = 16;
 const WARM_READINGS_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RESUME_BASES: usize = 16;
+const RESUME_BASES_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 pub const INITIAL_DETAIL_TIMELINE_LIMIT: u64 = 120;
+
+#[derive(Clone)]
+struct ResumeBaseEntry {
+    detail: Arc<SessionSnapshot>,
+    bytes: usize,
+    last_used: Instant,
+    last_used_seq: u64,
+}
+
+/// Bounded LRU store of normalized session snapshots retained across link drops,
+/// graceful parks, and resyncs so `SessionDetail` reopens can request an
+/// incremental `LiveBaseline`.
+pub struct ResumeBases {
+    entries: HashMap<(ServiceId, SessionKey), ResumeBaseEntry>,
+    total_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+    seq: u64,
+}
+
+impl Default for ResumeBases {
+    fn default() -> Self {
+        Self::with_budget(MAX_RESUME_BASES, RESUME_BASES_BUDGET_BYTES)
+    }
+}
+
+impl ResumeBases {
+    pub fn with_budget(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            total_bytes: 0,
+            max_entries: max_entries.max(1),
+            max_bytes,
+            seq: 0,
+        }
+    }
+
+    pub fn remember(
+        &mut self,
+        service: ServiceId,
+        key: SessionKey,
+        detail: Arc<SessionSnapshot>,
+        now: Instant,
+    ) {
+        if history_loading(&detail) || detail.conversation.durable_view.epoch == 0 {
+            return;
+        }
+        let entry_key = (service, key);
+        let bytes = estimate_snapshot_bytes(&detail);
+        if let Some(previous) = self.entries.remove(&entry_key) {
+            self.total_bytes = self.total_bytes.saturating_sub(previous.bytes);
+        }
+        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq;
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.entries.insert(
+            entry_key.clone(),
+            ResumeBaseEntry {
+                detail,
+                bytes,
+                last_used: now,
+                last_used_seq: seq,
+            },
+        );
+        while (self.entries.len() > self.max_entries || self.total_bytes > self.max_bytes)
+            && self.entries.len() > 1
+        {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .filter(|(k, _)| *k != &entry_key)
+                .min_by_key(|(_, value)| (value.last_used, value.last_used_seq))
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+            }
+        }
+    }
+
+    pub fn get(&mut self, service: &ServiceId, key: &SessionKey, now: Instant) -> Option<Arc<SessionSnapshot>> {
+        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq;
+        let entry = self.entries.get_mut(&(service.clone(), key.clone()))?;
+        entry.last_used = now;
+        entry.last_used_seq = seq;
+        Some(Arc::clone(&entry.detail))
+    }
+
+    pub fn remove(&mut self, service: &ServiceId, key: &SessionKey) {
+        if let Some(removed) = self.entries.remove(&(service.clone(), key.clone())) {
+            self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+        }
+    }
+
+    pub fn retain_sessions(&mut self, keep: &HashSet<SessionKey>) {
+        let mut total = 0usize;
+        self.entries.retain(|(_, key), entry| {
+            let kept = keep.contains(key);
+            if kept {
+                total = total.saturating_add(entry.bytes);
+            }
+            kept
+        });
+        self.total_bytes = total;
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.total_bytes = 0;
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
 
 pub(crate) fn estimate_snapshot_bytes(snapshot: &SessionSnapshot) -> usize {
     use morino_domain::TimelineItem;
@@ -813,6 +945,7 @@ pub struct DetailProjection<'a> {
     pub published_previews: &'a mut viewport_cache::Previews,
     pub pending_handoffs: &'a mut viewport_cache::Previews,
     pub warm_readings: &'a mut WarmReadings,
+    pub resume_bases: &'a mut ResumeBases,
     pub viewport_cache: &'a viewport_cache::Cache,
     pub bookmarks: &'a viewport_cache::Cache,
 }
@@ -843,6 +976,7 @@ impl SessionInbox {
             published_previews,
             pending_handoffs,
             warm_readings,
+            resume_bases,
             viewport_cache,
             bookmarks,
         } = projection;
@@ -901,11 +1035,15 @@ impl SessionInbox {
                 lane.shown = None;
             }
             if lane.stream.is_none() && lane.retry_at.is_none_or(|retry| now >= retry) {
+                let resume_base = resume_bases
+                    .get(observation_service, key, now)
+                    .filter(|base| same_opening(control, base));
                 // Initial lightweight tail for fast multi-pane rendering; older
                 // history pages load seamlessly via SessionHistoryPage.
-                match workspace.observe_session_detail_woken(
+                match workspace.observe_session_detail_with_resume_woken(
                     key.clone(),
                     NonZeroU64::new(INITIAL_DETAIL_TIMELINE_LIMIT).unwrap(),
+                    resume_base,
                     waker,
                 ) {
                     Ok(stream) => {
@@ -930,9 +1068,15 @@ impl SessionInbox {
                     ) || matches!(&update, Err(RequestError::Operation(error)) if error.code == ErrorCode::Denied)
                     {
                         warm_readings.remove(observation_service, key);
+                        resume_bases.remove(observation_service, key);
                         self.forget_detail_reading(key);
                         changed = true;
                     } else {
+                        // Drop the resume anchor if a resumed stream failed before
+                        // adopting its baseline so the retry falls back cleanly.
+                        if stream.used_resume() && !lane.stream_projected {
+                            resume_bases.remove(observation_service, key);
+                        }
                         changed |= self.update_detail_reading(key.clone(), None);
                     }
                     // Revocation terminates this stream, not future admission of the key.
@@ -957,6 +1101,12 @@ impl SessionInbox {
                             if let Some(shown) = lane.shown.take() {
                                 handoffs.push((key.clone(), shown.preview));
                             }
+                            resume_bases.remember(
+                                observation_service.clone(),
+                                key.clone(),
+                                Arc::clone(view),
+                                now,
+                            );
                         }
                         if !history_loading(view)
                             && let Some(source) = source.clone()
@@ -1310,5 +1460,52 @@ mod tests {
             warm.get(&service, &ke, now + Duration::from_millis(7))
                 .is_some()
         );
+    }
+
+    #[test]
+    fn resume_bases_enforces_entry_budget_and_skips_loading_or_zero_epoch() {
+        let service = ServiceId {
+            backend: BackendId::parse("resume-budget").unwrap(),
+            epoch: 1,
+        };
+        let workspace = WorkspaceKey {
+            backend: service.backend.clone(),
+            workspace: WorkspaceId::parse("workspace").unwrap(),
+        };
+        let make = |name: &str, epoch: u64, loading: bool| -> (SessionKey, Arc<SessionSnapshot>) {
+            let key = SessionKey {
+                workspace: workspace.clone(),
+                session: SessionId::new(name),
+            };
+            let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
+            snapshot.conversation.durable_view.epoch = epoch;
+            snapshot.opening = Some(morino_api::snapshots::OpeningSnapshot {
+                incarnation: 1,
+                history_loading: loading,
+                history_error: None,
+                source_revision: 1,
+            });
+            (key, Arc::new(snapshot))
+        };
+        let now = Instant::now();
+        let mut bases = ResumeBases::with_budget(2, 1024 * 1024);
+        let (k0, s0) = make("zero", 0, false);
+        let (kl, sl) = make("loading", 1, true);
+        bases.remember(service.clone(), k0.clone(), s0, now);
+        bases.remember(service.clone(), kl.clone(), sl, now);
+        assert_eq!(bases.len(), 0);
+
+        let (ka, sa) = make("a", 1, false);
+        let (kb, sb) = make("b", 1, false);
+        let (kc, sc) = make("c", 1, false);
+        bases.remember(service.clone(), ka.clone(), sa, now);
+        bases.remember(service.clone(), kb.clone(), sb, now + Duration::from_millis(1));
+        assert!(bases.get(&service, &ka, now + Duration::from_millis(2)).is_some());
+        bases.remember(service.clone(), kc.clone(), sc, now + Duration::from_millis(3));
+        assert!(bases.get(&service, &kb, now + Duration::from_millis(4)).is_none());
+        assert!(bases.get(&service, &ka, now + Duration::from_millis(4)).is_some());
+        assert!(bases.get(&service, &kc, now + Duration::from_millis(4)).is_some());
+        bases.retain_sessions(&HashSet::from([kc.clone()]));
+        assert_eq!(bases.len(), 1);
     }
 }

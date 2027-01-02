@@ -542,6 +542,7 @@ mod tests {
             interest: Interest::MemberSummaries {
                 backend: service.backend.clone(),
             },
+            resume: None,
         };
         OperationRequest {
             id: RequestId::new(

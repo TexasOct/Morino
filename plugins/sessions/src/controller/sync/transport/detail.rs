@@ -19,7 +19,7 @@ use morino_ui_core::ipc::{
 };
 use morino_wire::{
     lifecycle::WireSubscriptionEventBody,
-    observe::{OPERATION_OBSERVE_SESSION_DETAIL, Receiver, WireDelivery},
+    observe::{OPERATION_OBSERVE_SESSION_DETAIL, Receiver, WireDelivery, build_resume_cursor},
 };
 
 mod viewport;
@@ -34,6 +34,7 @@ pub struct SessionDetail {
     baseline_deadline: Instant,
     publication: Option<NonZeroU64>,
     cached_snapshot: Option<Arc<SessionSnapshot>>,
+    used_resume: bool,
 }
 
 impl SessionDetail {
@@ -44,7 +45,25 @@ impl SessionDetail {
         timeline_limit: NonZeroU64,
         waker: Option<&Waker>,
     ) -> Result<Self, RequestError> {
-        let open = PreparedOpen::new(
+        Self::open_with_resume(requests, service, key, timeline_limit, None, waker)
+    }
+
+    pub fn open_with_resume(
+        requests: Arc<Requests>,
+        service: &ServiceId,
+        key: SessionKey,
+        timeline_limit: NonZeroU64,
+        resume_base: Option<Arc<SessionSnapshot>>,
+        waker: Option<&Waker>,
+    ) -> Result<Self, RequestError> {
+        let resume = if requests.supports_live_baseline() {
+            resume_base.as_deref().and_then(build_resume_cursor)
+        } else {
+            None
+        };
+        let used_resume = resume.is_some();
+        let base_for_open = used_resume.then_some(resume_base).flatten();
+        let open = PreparedOpen::new_with_resume(
             &requests,
             service,
             Interest::SessionDetail {
@@ -52,6 +71,8 @@ impl SessionDetail {
                 timeline_limit,
             },
             OPERATION_OBSERVE_SESSION_DETAIL,
+            resume,
+            base_for_open,
         )?;
         let stream = BoundSubscription::register(requests.clone(), open.subscription(), waker);
         let (receiver, pending) = open.send(None)?;
@@ -65,7 +86,17 @@ impl SessionDetail {
             baseline_deadline: Instant::now() + Duration::from_secs(10),
             publication: None,
             cached_snapshot: None,
+            used_resume,
         })
+    }
+
+    pub fn used_resume(&self) -> bool {
+        self.used_resume
+    }
+
+    #[allow(dead_code)]
+    pub fn used_live_baseline(&self) -> bool {
+        self.receiver.used_live_baseline()
     }
 
     pub fn id(&self) -> &StreamId {
@@ -167,7 +198,8 @@ impl SessionDetail {
                 ));
             };
             if match &observation.delivery {
-                WireDelivery::Baseline { cursor, .. } => {
+                WireDelivery::Baseline { cursor, .. }
+                | WireDelivery::LiveBaseline { cursor, .. } => {
                     cursor.0 != event.revision
                         || publication.is_none_or(|stamp| stamp.get() > cursor.0)
                 }

@@ -20,7 +20,8 @@ use morino_wire::{
     error::{WireBackendError, WireErrorCode},
     lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
     observe::{
-        WireBaseline, WireChange, WireControl, WireDelivery, WireEvent, WireVerifyViewportSource,
+        WireBaseline, WireChange, WireControl, WireDelivery, WireEvent, WireLiveBaseline,
+        WireVerifyViewportSource,
     },
     session::{WireSessionSnapshot, WireSessionUpdate},
 };
@@ -112,6 +113,7 @@ pub(super) fn open(
     request: OperationRequest,
     writer: &Writer,
     streams: &StreamRegistry,
+    wire_schema: u32,
 ) {
     let id = request.id;
     if id.backend != state.info().backend_id || id.epoch != state.info().epoch {
@@ -209,6 +211,7 @@ pub(super) fn open(
         wake,
         slots: streams.clone(),
         presence: state.origin_presence(origin),
+        wire_schema,
     });
     let slots = streams.downgrade();
     // Started only after the positive reply is queued: a lost reply must not
@@ -278,6 +281,7 @@ struct Observation {
     wake: Arc<Notify>,
     slots: StreamRegistry,
     presence: OriginPresenceHandle,
+    wire_schema: u32,
 }
 
 impl Observation {
@@ -350,16 +354,33 @@ impl Observation {
         // Normalize once into the observer window without round-tripping through wire DTOs.
         let view = WireSessionSnapshot::normalize_observer_window(&next, self.limit);
         let Some(before) = before else {
-            let wire = WireSessionSnapshot::from_observer_window(&view).ok()?;
-            let event = self.event(
-                next_revision,
-                Some(publication),
+            let delivery = if self.wire_schema >= morino_wire::WIRE_SCHEMA_SYNC_P2
+                && let Some(resume) = self.open.resume.as_ref()
+            {
+                match WireLiveBaseline::between(&view, resume, self.limit) {
+                    Ok(live) => WireDelivery::LiveBaseline {
+                        opened: (&self.open.request).into(),
+                        cursor: Cursor(next_revision),
+                        value: Box::new(live),
+                    },
+                    Err(_reason) => {
+                        let wire = WireSessionSnapshot::from_observer_window(&view).ok()?;
+                        WireDelivery::Baseline {
+                            opened: (&self.open.request).into(),
+                            cursor: Cursor(next_revision),
+                            value: Box::new(WireBaseline::SessionDetail(Box::new(wire))),
+                        }
+                    }
+                }
+            } else {
+                let wire = WireSessionSnapshot::from_observer_window(&view).ok()?;
                 WireDelivery::Baseline {
                     opened: (&self.open.request).into(),
                     cursor: Cursor(next_revision),
                     value: Box::new(WireBaseline::SessionDetail(Box::new(wire))),
-                },
-            );
+                }
+            };
+            let event = self.event(next_revision, Some(publication), delivery);
             let payload = self.writer.prepare_payload(FrameKind::Event, &event).ok()?;
             return Some((Arc::new(view), payload));
         };

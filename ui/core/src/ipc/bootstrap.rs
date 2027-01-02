@@ -75,6 +75,7 @@ impl ConnectedLane {
                 detail: "backend bootstrap was refused".into(),
             });
         })?;
+        requests.set_sync_features(&bootstrap.capabilities.features);
         Ok((
             Self {
                 session,

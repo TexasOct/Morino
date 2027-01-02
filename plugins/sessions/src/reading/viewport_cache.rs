@@ -181,6 +181,13 @@ impl Cache {
         }
     }
 
+    pub fn flush_now(&mut self, runtime: &Handle) {
+        if !self.pending.is_empty() {
+            self.flush_at = None;
+        }
+        self.flush(runtime, Instant::now());
+    }
+
     pub fn flush(&mut self, runtime: &Handle, now: Instant) {
         if let Some(writing) = &self.writing {
             match writing.try_recv() {

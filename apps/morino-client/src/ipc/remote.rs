@@ -194,7 +194,9 @@ impl SyncCapabilities {
             client_presence: features
                 .iter()
                 .any(|f| f == morino_wire::lifecycle::FEATURE_CLIENT_PRESENCE),
-            live_baseline: false,
+            live_baseline: features
+                .iter()
+                .any(|f| f == morino_wire::observe::FEATURE_LIVE_BASELINE),
             client_intent_id: false,
         }
     }

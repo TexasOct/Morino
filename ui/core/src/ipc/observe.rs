@@ -1,11 +1,13 @@
 //! Open a resource stream and correlate its acknowledgement on the original lane.
-use std::{num::NonZeroU64, task::Waker, thread::Thread};
+use std::{num::NonZeroU64, sync::Arc, task::Waker, thread::Thread};
 
 use morino_api::{
     RequestId, ServiceId,
     observe::{
-        ConnectionGeneration, Control, Interest, InterestGeneration, Open, StreamId, SubscriptionId,
+        ConnectionGeneration, Control, Interest, InterestGeneration, Open, SessionResumeCursor,
+        StreamId, SubscriptionId,
     },
+    snapshots::SessionSnapshot,
 };
 use morino_wire::observe::{Receiver, WireControl};
 use serde_json::Value;
@@ -57,9 +59,28 @@ impl<'a> PreparedOpen<'a> {
         interest: Interest,
         operation: &'static str,
     ) -> Result<Self, RequestError> {
+        Self::new_with_resume(requests, service, interest, operation, None, None)
+    }
+
+    pub fn new_with_resume(
+        requests: &'a Requests,
+        service: &ServiceId,
+        interest: Interest,
+        operation: &'static str,
+        resume: Option<SessionResumeCursor>,
+        resume_base: Option<Arc<SessionSnapshot>>,
+    ) -> Result<Self, RequestError> {
         let subscription = NonZeroU64::new(requests.lane().reserve_subscription_id())
             .expect("subscription IDs start at one");
         let sequence = requests.reserve_request()?.sequence;
+        let (resume, resume_base) = if requests.supports_live_baseline()
+            && resume.is_some()
+            && resume_base.is_some()
+        {
+            (resume, resume_base)
+        } else {
+            (None, None)
+        };
         // The embedded service owns the resource. The outer command sends
         // this sequence on the authenticated daemon's backend and epoch.
         let open = Open {
@@ -74,12 +95,13 @@ impl<'a> PreparedOpen<'a> {
                 interest_generation: InterestGeneration(subscription),
             },
             interest,
+            resume,
         };
         let wire = WireControl::try_from(&Control::Open(open.clone()))
             .map_err(|error| RequestError::Operation(error.to_api()))?;
         let arguments = serde_json::to_value(wire)?;
-        let receiver =
-            Receiver::new(open).map_err(|error| RequestError::Operation(error.to_api()))?;
+        let receiver = Receiver::new_with_resume(open, resume_base)
+            .map_err(|error| RequestError::Operation(error.to_api()))?;
         Ok(Self {
             requests,
             operation,

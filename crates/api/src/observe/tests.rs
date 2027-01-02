@@ -31,6 +31,7 @@ fn open() -> Open {
             interest_generation: InterestGeneration(nz(4)),
         },
         interest: Interest::MemberSummaries { backend },
+        resume: None,
     }
 }
 

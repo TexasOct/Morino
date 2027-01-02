@@ -17,6 +17,7 @@ use morino_wire::{
     host_agents::{FEATURE_HOST_AGENTS_SYNC, FEATURE_HOST_NAMING},
     ids::WireBackendId,
     lifecycle::FEATURE_CLIENT_PRESENCE,
+    observe::FEATURE_LIVE_BASELINE,
     notifications::{FEATURE_NOTIFICATIONS, FEATURE_NOTIFICATIONS_PUSH},
     pty::FEATURE_PTY_BINARY_OUTPUT,
     surface::FEATURE_WORKSPACE_SURFACE_SYNC,
@@ -117,6 +118,9 @@ impl Host {
         capabilities
             .features
             .push(FEATURE_CLIENT_PRESENCE.to_owned());
+        capabilities
+            .features
+            .push(FEATURE_LIVE_BASELINE.to_owned());
         let served = capabilities.api_capabilities();
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),

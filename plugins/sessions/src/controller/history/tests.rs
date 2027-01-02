@@ -1281,3 +1281,128 @@ fn detached_full_resync_before_paging_resets_seeded_entries_to_new_tail_anchor()
     );
     assert!(lane.has_older());
 }
+
+#[test]
+fn cold_start_bookmark_restores_scroll_and_streaming_message_without_page_read() {
+    use crate::{
+        message::transcripts::{CapturedViewport, ProseLocation},
+        reading::viewport_cache::Cache,
+    };
+    use morino_api::snapshots::ViewportSource;
+    use morino_domain::session::projection::StreamingMessage;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (service_1, key) = identity();
+    let mut snapshot = crate::controller::input::drafts::composer::test_snapshot(&key);
+    let e1 = entry("e1", None);
+    let e2 = entry("e2", Some("e1"));
+    let SessionEntryKind::Message(m1) = e1.kind.clone() else {
+        unreachable!();
+    };
+    let SessionEntryKind::Message(m2) = e2.kind.clone() else {
+        unreachable!();
+    };
+    snapshot.conversation.timeline = vec![
+        domain::TimelineItem::HistoryMessage(m1),
+        domain::TimelineItem::HistoryMessage(m2),
+    ];
+    snapshot.conversation.history_entries = vec![e1.meta.clone(), e2.meta.clone()];
+    snapshot.conversation.history_entries[0].canonical_kind = CanonicalEntryKind::Message;
+    snapshot.conversation.history_entries[1].canonical_kind = CanonicalEntryKind::Message;
+    snapshot.conversation.leaf_id = Some("e2".into());
+    snapshot.conversation.durable_view.epoch = 1;
+    let marker = morino_api::MessageKey {
+        session: key.clone(),
+        source_epoch: 1,
+        native_session: SessionId("native-cold".into()),
+        entry_id: "e1".into(),
+    };
+    snapshot.read_state.latest = Some(morino_api::MessageKey {
+        entry_id: "e2".into(),
+        ..marker.clone()
+    });
+    let capture = CapturedViewport {
+        following: Some(false),
+        bookmark: Some(marker),
+        rows: vec![],
+        anchor: ProseLocation {
+            entry_id: "e1".into(),
+            block_index: 0,
+        },
+        intra: 18.5,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut writer_cache = Cache::open_bookmarks(temp.path().to_path_buf());
+    writer_cache.capture(
+        &key,
+        &capture,
+        &ViewportSource {
+            service: service_1.clone(),
+            publication: std::num::NonZeroU64::new(1).unwrap(),
+        },
+    );
+    writer_cache.flush_now(rt.handle());
+    writer_cache.finish(rt.handle());
+
+    // Simulate mobile cold restart with a fresh daemon ServiceId epoch and
+    // an active in-progress StreamingMessage arriving on the session detail.
+    let service_2 = ServiceId {
+        epoch: 2,
+        ..service_1
+    };
+    let mut streaming = StreamingMessage::default();
+    streaming
+        .blocks
+        .insert(0, ContentBlock::Text("streaming tail...".into()));
+    snapshot.conversation.streaming = Some(streaming);
+
+    let reader_cache = Cache::open_bookmarks(temp.path().to_path_buf());
+    let persisted = reader_cache
+        .get(&key)
+        .expect("bookmark persisted across cold restart");
+    assert_eq!(persisted.capture.following, Some(false));
+    assert_eq!(persisted.capture.intra, 18.5);
+    assert_eq!(persisted.capture.anchor.entry_id.as_ref(), "e1");
+
+    let mut pager = HistoryPager::default();
+    let (rows, _ns) = pager.project(&key, &service_2, &snapshot).unwrap();
+    assert!(
+        pager.resume_if_pristine(&key, &persisted.capture, &snapshot),
+        "cold bookmark must restore paused anchor without issuing page reads"
+    );
+    let nav = &pager.sessions[&key].navigation;
+    assert!(!nav.following);
+    assert!(nav.anchor.is_some());
+    assert_eq!(pager.sessions[&key].pages, 0);
+    // Confirm the active streaming tail is projected alongside the confirmed entries
+    // with no duplicate confirmed message entries.
+    let e1_count = rows
+        .iter()
+        .filter(|row| row.sections.iter().any(|section| !section.streaming && section.text.as_ref() == "e1"))
+        .count();
+    let e2_count = rows
+        .iter()
+        .filter(|row| row.sections.iter().any(|section| !section.streaming && section.text.as_ref() == "e2"))
+        .count();
+    let has_streaming = rows.iter().any(|row| {
+        row.sections
+            .iter()
+            .any(|section| section.streaming && section.text.contains("streaming tail..."))
+    });
+    assert!(has_streaming, "in-progress streaming message must survive cold restore");
+    assert_eq!(e1_count, 1, "confirmed entry e1 must not duplicate on cold restore");
+    assert_eq!(e2_count, 1, "confirmed entry e2 must not duplicate on cold restore");
+
+    // Also verify live-following cold restore surfaces streaming draft cleanly.
+    let mut follow_pager = HistoryPager::default();
+    let (follow_rows, _) = follow_pager.project(&key, &service_2, &snapshot).unwrap();
+    assert!(follow_pager.sessions[&key].navigation.following);
+    assert!(follow_rows.iter().any(|row| {
+        row.sections
+            .iter()
+            .any(|section| section.streaming && section.text.contains("streaming tail..."))
+    }));
+}

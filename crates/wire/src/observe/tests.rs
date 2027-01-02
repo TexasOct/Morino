@@ -52,6 +52,7 @@ fn open(interest: Interest) -> Open {
             interest_generation: InterestGeneration(nz(6)),
         },
         interest,
+        resume: None,
     }
 }
 fn event(open: &Open, delivery: WireDelivery) -> WireEvent {
@@ -917,4 +918,278 @@ fn session_detail_accepts_windowed_oversized_pending_history_update_tail() {
         CanonicalEntryKind::Unknown
     );
     assert!(validate_session(&windowed, &open.stream, &session, nz(3)).is_ok());
+}
+
+fn live_baseline_snapshot(
+    session: &SessionKey,
+    epoch: u64,
+    through_seq: u64,
+    entries: &[(&str, &str)],
+    incarnation: u64,
+) -> SessionSnapshot {
+    let mut snapshot = base_detail_snapshot(session);
+    snapshot.opening = Some(morino_api::snapshots::OpeningSnapshot {
+        incarnation,
+        history_loading: false,
+        history_error: None,
+        source_revision: through_seq,
+    });
+    snapshot.generation = Some(1);
+    snapshot.conversation.durable_view = morino_domain::HistoryView {
+        epoch,
+        source_epoch: 1,
+        native_session: Some("native-1".into()),
+        leaf_id: entries.last().map(|(id, _)| (*id).to_owned()),
+        first_seq: 1,
+        through_seq,
+        truncated: false,
+    };
+    for (idx, (id, text)) in entries.iter().enumerate() {
+        let (entry, item) = history_message_entry(id, text, CanonicalEntryKind::Message);
+        snapshot.conversation.history_entries.push(entry.meta);
+        snapshot.conversation.timeline.push(item);
+        snapshot.conversation.timeline_sequences.push(Some(idx as u64 + 1));
+    }
+    snapshot
+}
+
+#[test]
+fn wire_control_open_omits_resume_when_none_for_schema_compat() {
+    let session = SessionKey {
+        workspace: workspace(),
+        session: SessionId::new("legacy-open"),
+    };
+    let open = open(Interest::SessionDetail {
+        session,
+        timeline_limit: nz(10),
+    });
+    let dto = WireControl::try_from(&Control::Open(open)).unwrap();
+    let json = serde_json::to_value(&dto).unwrap();
+    assert!(
+        json.get("resume").is_none(),
+        "resume field must be omitted when None so schema 30/31 peers accept Open: {json}"
+    );
+}
+
+#[test]
+fn live_baseline_catches_up_slides_settles_activity_and_accepts_subsequent_patch() {
+    use morino_domain::session::activity::{ActivityItem, ActivityKind, ActivityState};
+
+    let session = SessionKey {
+        workspace: workspace(),
+        session: SessionId::new("live-baseline"),
+    };
+    let mut base_raw = live_baseline_snapshot(
+        &session,
+        3,
+        3,
+        &[("e1", "one"), ("e2", "two"), ("e3", "three")],
+        7,
+    );
+    if let TimelineItem::HistoryMessage(message) = &mut base_raw.conversation.timeline[2] {
+        message.blocks.push(ContentBlock::ToolCall {
+            id: "tool-1".into(),
+            name: "read".into(),
+            arguments: serde_json::json!({}).into(),
+            argument_buffer: String::new(),
+        });
+    }
+    base_raw.conversation.activities.insert(
+        "tool-1".into(),
+        ActivityItem::new(
+            "tool-1".into(),
+            "read".into(),
+            ActivityKind::Tool,
+            ActivityState::Running,
+            None,
+        ),
+    );
+    let base_view: SessionSnapshot = WireSessionSnapshot::windowed(&base_raw, 3)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let resume = build_resume_cursor(&base_view).expect("resume cursor from confirmed base");
+    assert_eq!(resume.last_confirmed_entry_id, "e3");
+    assert_eq!(resume.confirmed_prefix_len, 3);
+    assert_eq!(resume.active_activity_ids, vec!["tool-1".to_owned()]);
+
+    // 1) Zero new confirmed entries + active streaming draft.
+    let mut streaming_raw = base_raw.clone();
+    let mut stream = StreamingMessage::default();
+    stream
+        .blocks
+        .insert(0, ContentBlock::Text("partial".into()));
+    streaming_raw.conversation.streaming = Some(stream);
+    let streaming_view = WireSessionSnapshot::normalize_observer_window(&streaming_raw, 3);
+    let delta = WireLiveBaseline::between(&streaming_view, &resume, 3).unwrap();
+    assert!(delta.snapshot.conversation.timeline.is_empty());
+    let applied = roundtrip(&delta).apply(&base_view).unwrap();
+    assert_eq!(applied.conversation.timeline, streaming_view.conversation.timeline);
+    assert_eq!(applied.conversation.streaming, streaming_view.conversation.streaming);
+
+    // 2) Window slide with 2 new confirmed messages + tool completion.
+    let mut next_raw = live_baseline_snapshot(
+        &session,
+        3,
+        5,
+        &[
+            ("e1", "one"),
+            ("e2", "two"),
+            ("e3", "three"),
+            ("e4", "four"),
+            ("e5", "five"),
+        ],
+        7,
+    );
+    if let TimelineItem::HistoryMessage(message) = &mut next_raw.conversation.timeline[2] {
+        message.blocks.push(ContentBlock::ToolCall {
+            id: "tool-1".into(),
+            name: "read".into(),
+            arguments: serde_json::json!({}).into(),
+            argument_buffer: String::new(),
+        });
+    }
+    next_raw.revision = 2;
+    let mut finished_tool = ActivityItem::new(
+        "tool-1".into(),
+        "read".into(),
+        ActivityKind::Tool,
+        ActivityState::Succeeded,
+        None,
+    );
+    finished_tool.output = Some(vec![ContentBlock::Text("done".into())]);
+    next_raw
+        .conversation
+        .activities
+        .insert("tool-1".into(), finished_tool);
+    let next_view = WireSessionSnapshot::normalize_observer_window(&next_raw, 3);
+    let delta = WireLiveBaseline::between(&next_view, &resume, 3).unwrap();
+    assert_eq!(delta.retained_prefix_len, 1);
+    assert_eq!(delta.snapshot.conversation.timeline.len(), 2);
+    assert!(delta.snapshot.conversation.activities.contains_key("tool-1"));
+
+    // Verify full round-trip through Receiver::new_with_resume + subsequent Change patch.
+    let mut open_with_resume = open(Interest::SessionDetail {
+        session: session.clone(),
+        timeline_limit: nz(3),
+    });
+    open_with_resume.resume = Some(resume);
+    let mut rx =
+        Receiver::new_with_resume(open_with_resume.clone(), Some(Arc::new(base_view))).unwrap();
+    let ev = roundtrip(&event(
+        &open_with_resume,
+        WireDelivery::LiveBaseline {
+            opened: (&open_with_resume.request).into(),
+            cursor: Cursor(2),
+            value: Box::new(delta),
+        },
+    ));
+    rx.receive(ev).unwrap();
+    assert!(rx.used_live_baseline());
+    let Some(Baseline::SessionDetail(adopted)) = rx.value() else {
+        panic!("expected SessionDetail baseline");
+    };
+    assert_eq!(adopted.conversation.timeline, next_view.conversation.timeline);
+    assert_eq!(
+        adopted.conversation.timeline_sequences,
+        next_view.conversation.timeline_sequences
+    );
+    assert_eq!(
+        adopted.conversation.activities["tool-1"].state,
+        ActivityState::Succeeded
+    );
+
+    // Follow-up incremental Change patch applies cleanly against reconstructed view.
+    let mut after_raw = next_raw;
+    after_raw.revision = 3;
+    let (e6, item6) = history_message_entry("e6", "six", CanonicalEntryKind::Message);
+    after_raw.conversation.history_entries.push(e6.meta);
+    after_raw.conversation.timeline.push(item6);
+    after_raw.conversation.timeline_sequences.push(Some(6));
+    after_raw.conversation.durable_view.through_seq = 6;
+    let after_view = WireSessionSnapshot::normalize_observer_window(&after_raw, 3);
+    let patch = WireSessionUpdate::between_with_stream_delta(&next_view, &after_view, 2, Some(3))
+        .unwrap();
+    rx.receive(roundtrip(&event(
+        &open_with_resume,
+        WireDelivery::Change {
+            base: Cursor(2),
+            cursor: Cursor(3),
+            value: Box::new(WireChange::SessionDetail(Box::new(patch))),
+        },
+    )))
+    .unwrap();
+    assert_eq!(rx.state().status(), Status::Observing(Cursor(3)));
+}
+
+#[test]
+fn live_baseline_returns_typed_fallback_reasons_and_rejects_duplicates() {
+    let session = SessionKey {
+        workspace: workspace(),
+        session: SessionId::new("live-fallback"),
+    };
+    let base_view = WireSessionSnapshot::normalize_observer_window(
+        &live_baseline_snapshot(&session, 3, 2, &[("e1", "one"), ("e2", "two")], 10),
+        4,
+    );
+    let resume = build_resume_cursor(&base_view).unwrap();
+
+    let incarnation_changed = WireSessionSnapshot::normalize_observer_window(
+        &live_baseline_snapshot(&session, 3, 2, &[("e1", "one"), ("e2", "two")], 11),
+        4,
+    );
+    assert_eq!(
+        WireLiveBaseline::between(&incarnation_changed, &resume, 4),
+        Err(LiveBaselineFallbackReason::IncarnationChanged)
+    );
+
+    let epoch_mismatch = WireSessionSnapshot::normalize_observer_window(
+        &live_baseline_snapshot(&session, 4, 2, &[("e1", "one"), ("e2", "two")], 10),
+        4,
+    );
+    assert_eq!(
+        WireLiveBaseline::between(&epoch_mismatch, &resume, 4),
+        Err(LiveBaselineFallbackReason::EpochMismatch)
+    );
+
+    let rewound = WireSessionSnapshot::normalize_observer_window(
+        &live_baseline_snapshot(&session, 3, 1, &[("e1", "one")], 10),
+        4,
+    );
+    assert_eq!(
+        WireLiveBaseline::between(&rewound, &resume, 4),
+        Err(LiveBaselineFallbackReason::Rewind)
+    );
+
+    let window_exceeded = WireSessionSnapshot::normalize_observer_window(
+        &live_baseline_snapshot(
+            &session,
+            3,
+            8,
+            &[("e5", "5"), ("e6", "6"), ("e7", "7"), ("e8", "8")],
+            10,
+        ),
+        4,
+    );
+    assert_eq!(
+        WireLiveBaseline::between(&window_exceeded, &resume, 4),
+        Err(LiveBaselineFallbackReason::WindowExceeded)
+    );
+
+    let anchor_missing = WireSessionSnapshot::normalize_observer_window(
+        &live_baseline_snapshot(&session, 3, 3, &[("x1", "1"), ("x2", "2")], 10),
+        4,
+    );
+    assert_eq!(
+        WireLiveBaseline::between(&anchor_missing, &resume, 4),
+        Err(LiveBaselineFallbackReason::AnchorMissing)
+    );
+
+    // Negative: duplicate confirmed entry across splice boundary fails closed.
+    let mut bad = WireLiveBaseline::between(&base_view, &resume, 4).unwrap();
+    let (dup_entry, dup_item) = history_message_entry("e2", "dup", CanonicalEntryKind::Message);
+    bad.snapshot.conversation.history_entries.push((&dup_entry.meta).into());
+    bad.snapshot.conversation.timeline.push(dup_item);
+    bad.snapshot.conversation.timeline_sequences.push(Some(2));
+    assert!(bad.apply(&base_view).is_err());
 }

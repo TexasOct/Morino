@@ -1,7 +1,11 @@
 //! Correlated request and reply handling on one authenticated control connection.
 use std::{
     fmt::{Display, Formatter},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+        mpsc,
+    },
     task::{Context, Poll, Waker},
     thread,
     time::{Duration, Instant},
@@ -96,11 +100,16 @@ impl From<serde_json::Error> for RequestError {
     }
 }
 
+const CAP_CLIENT_PRESENCE: u8 = 1 << 0;
+const CAP_LIVE_BASELINE: u8 = 1 << 1;
+const CAP_CLIENT_INTENT_ID: u8 = 1 << 2;
+
 pub struct Requests {
     control_lane: Arc<ControlLane>,
     outbound: Arc<Outbound>,
     server: ServerIdentity,
     request_counter: RequestCounter,
+    sync_caps: AtomicU8,
 }
 
 pub type WorkspaceRequestLookup = Arc<dyn Fn(&WorkspaceKey) -> Option<Arc<Requests>> + Send + Sync>;
@@ -134,7 +143,33 @@ impl Requests {
             outbound,
             server,
             request_counter: RequestCounter::default(),
+            sync_caps: AtomicU8::new(0),
         }
+    }
+
+    /// Record optional sync-resilience features advertised by the daemon during bootstrap.
+    pub fn set_sync_features(&self, features: &[String]) {
+        let mut bits = 0u8;
+        for feature in features {
+            match feature.as_str() {
+                morino_wire::lifecycle::FEATURE_CLIENT_PRESENCE => bits |= CAP_CLIENT_PRESENCE,
+                morino_wire::observe::FEATURE_LIVE_BASELINE => bits |= CAP_LIVE_BASELINE,
+                _ => {}
+            }
+        }
+        self.sync_caps.store(bits, Ordering::Release);
+    }
+
+    pub fn supports_client_presence(&self) -> bool {
+        self.sync_caps.load(Ordering::Acquire) & CAP_CLIENT_PRESENCE != 0
+    }
+
+    pub fn supports_live_baseline(&self) -> bool {
+        self.sync_caps.load(Ordering::Acquire) & CAP_LIVE_BASELINE != 0
+    }
+
+    pub fn supports_client_intent_id(&self) -> bool {
+        self.sync_caps.load(Ordering::Acquire) & CAP_CLIENT_INTENT_ID != 0
     }
 
     pub fn lane(&self) -> &ControlLane {

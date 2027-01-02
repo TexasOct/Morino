@@ -19,7 +19,6 @@ use morino_api::{
     snapshots::SessionSnapshot,
 };
 use morino_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
-#[cfg(feature = "test-support")]
 use morino_sync::PoisonExt;
 use morino_ui_core::{
     self as ui_core,
@@ -45,7 +44,7 @@ use crate::{
     controller::{
         DraftFactory, SessionController, SessionHandle, closing,
         creation::{CreationUpdate, Creations},
-        details::{DemandSlot, DetailProjection, DetailRestore, Details},
+        details::{DemandSlot, DetailProjection, DetailRestore, Details, ResumeBases},
         mailbox::{self, Admission, Outcome, Projection, SessionInbox},
         naming::{self, SessionCapture, SessionTicket},
     },
@@ -108,6 +107,7 @@ pub struct SessionsFeature<O> {
     pub(super) viewport_cache: viewport_cache::Cache,
     pub(super) bookmarks: viewport_cache::Cache,
     viewport_handoffs: viewport_cache::Previews,
+    resume_bases: ResumeBases,
     creations: Creations,
     session_renames: naming::Renames,
     session_closes: closing::Closes,
@@ -174,6 +174,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             viewport_cache,
             bookmarks,
             viewport_handoffs: Default::default(),
+            resume_bases: ResumeBases::default(),
             creations: Default::default(),
             session_renames: Default::default(),
             session_closes: Default::default(),
@@ -665,6 +666,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 published_previews: &mut self.state.viewport_previews,
                 pending_handoffs: &mut self.viewport_handoffs,
                 warm_readings: self.prewarms.warm_readings_mut(),
+                resume_bases: &mut self.resume_bases,
                 viewport_cache: &self.viewport_cache,
                 bookmarks: &self.bookmarks,
             },
@@ -1056,6 +1058,9 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 return Ok(());
             }
             DetachReason::LinkLost | DetachReason::Parked => {
+                if matches!(reason, DetachReason::Parked) {
+                    self.bookmarks.flush_now(&self.runtime);
+                }
                 if self.retained_service.is_none() {
                     self.retained_service = self.published_service.clone();
                 }
@@ -1092,6 +1097,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 self.publish(ctx.active_request);
             }
             DetachReason::Navigate => {
+                self.resume_bases.clear();
                 self.retained_service = None;
                 self.retain_content = false;
                 self.session_closes.revoke_authorities();
@@ -1111,6 +1117,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 let publish_request = ctx.current_request.load(Ordering::Acquire);
                 self.active_request = publish_request;
                 self.prewarms.clear_warm_readings();
+                self.resume_bases.clear();
                 self.retained_service = None;
                 self.retain_content = false;
                 self.session_closes.revoke_authorities();
@@ -1131,6 +1138,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             }
             DetachReason::Released => {
                 self.prewarms.clear_warm_readings();
+                self.resume_bases.clear();
                 self.retained_service = None;
                 self.retain_content = false;
                 self.session_closes.revoke_authorities();
@@ -1416,6 +1424,9 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
             }
             WorkerEvent::ActivityChanged(mode) => {
                 self.activity_mode = mode;
+                if mode.is_background_or_suspended() {
+                    self.bookmarks.flush_now(&self.runtime);
+                }
             }
             WorkerEvent::BackgroundReadOnlyChanged(readonly) => {
                 self.background_readonly = readonly;
@@ -1441,6 +1452,19 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
             }
             WorkerEvent::MemoryWarning => {
                 self.prewarms.clear_warm_readings();
+                let visible: HashSet<SessionKey> = self
+                    .reading_demand
+                    .lock_or_recover()
+                    .as_ref()
+                    .zip(self.published_service.as_ref())
+                    .map(|(demand, service)| {
+                        demand
+                            .visible_keys(self.active_request, Some(service))
+                            .into_iter()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.resume_bases.retain_sessions(&visible);
             }
             WorkerEvent::PrewarmPoll { workspace, service } => {
                 let mut cx = worker_cx(host, self.env.request.clone(), now);

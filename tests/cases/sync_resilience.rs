@@ -1420,3 +1420,111 @@ fn multi_client_background_presence_isolates_foreground_and_delivers_critical_ev
     bg_conn.stop();
     fg_conn.stop();
 }
+
+#[test]
+fn live_baseline_capability_advertised_and_legacy_open_stays_compatible() {
+    use morino_api::observe::{
+        ConnectionGeneration, Control, Interest, InterestGeneration, Open, SessionResumeCursor,
+        StreamId, SubscriptionId,
+    };
+    use morino_wire::observe::{
+        FEATURE_LIVE_BASELINE, OPERATION_OBSERVE_SESSION_DETAIL, WireControl,
+    };
+
+    let dir = tempfile::Builder::new()
+        .prefix("sync-live-baseline-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let repo = dir.path().join("repo-lb");
+    init_git_repo(&repo, "initial\n");
+    let (daemon, _socket, _client_dir, conn) = setup_local_primary(dir.path());
+    let ws = register_git_workspace(&daemon, &repo, "ws-lb", "LiveBaseline WS");
+    wait_model(
+        &conn,
+        Duration::from_secs(20),
+        "connected",
+        |m| m.connected && m.workspaces.iter().any(|w| w.key == ws),
+    );
+    let bootstrap = daemon.control().bootstrap();
+    assert!(
+        bootstrap
+            .capabilities
+            .features
+            .iter()
+            .any(|f| f == FEATURE_LIVE_BASELINE),
+        "daemon must advertise sync.live_baseline.v1"
+    );
+    assert_eq!(daemon.control().client().schema(), morino_wire::WIRE_SCHEMA_VERSION);
+
+    // Open a session detail observation WITHOUT resume (legacy schema 30/31 shape)
+    // and verify the daemon accepts it cleanly (or returns NotFound before session exists)
+    // without rejecting the missing `resume` field.
+    let service = daemon.control().client().acquire_workspace(&(&ws).into()).unwrap();
+    let seq1 = daemon.control().client().reserve_request().unwrap().sequence;
+    let nonce1 = std::num::NonZeroU64::new(1).unwrap();
+    let open = Open {
+        request: morino_api::RequestId {
+            service: service.clone(),
+            sequence: seq1,
+        },
+        stream: StreamId {
+            service: service.clone(),
+            connection: ConnectionGeneration(nonce1),
+            subscription: SubscriptionId(nonce1),
+            interest_generation: InterestGeneration(nonce1),
+        },
+        interest: Interest::SessionDetail {
+            session: morino_api::SessionKey {
+                workspace: ws.clone(),
+                session: morino_domain::SessionId::new("nonexistent-session"),
+            },
+            timeline_limit: std::num::NonZeroU64::new(10).unwrap(),
+        },
+        resume: None,
+    };
+    let wire_json = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone())).unwrap()).unwrap();
+    assert!(wire_json.get("resume").is_none());
+    let err = daemon
+        .control()
+        .client()
+        .call_at::<u64>(seq1, OPERATION_OBSERVE_SESSION_DETAIL, wire_json)
+        .unwrap_err();
+    // Request parsed & routed cleanly; only failed because the session does not exist.
+    assert!(
+        err.to_string().contains("not an active member") || err.to_string().contains("not found"),
+        "unexpected error for legacy session_detail open: {err}"
+    );
+
+    // Also verify the daemon parses a WireControl::Open WITH resume: Some(...) cleanly
+    // and reaches session lookup rather than failing JSON/control decode.
+    let seq2 = daemon.control().client().reserve_request().unwrap().sequence;
+    let nonce2 = std::num::NonZeroU64::new(2).unwrap();
+    let mut resumed_open = open;
+    resumed_open.request.sequence = seq2;
+    resumed_open.stream.connection = ConnectionGeneration(nonce2);
+    resumed_open.stream.subscription = SubscriptionId(nonce2);
+    resumed_open.stream.interest_generation = InterestGeneration(nonce2);
+    resumed_open.resume = Some(SessionResumeCursor {
+        opening_incarnation: Some(1),
+        history_epoch: 1,
+        history_through_seq: 1,
+        live_revision: morino_domain::LiveRevision::default(),
+        generation: Some(1),
+        last_confirmed_entry_id: "e1".into(),
+        confirmed_prefix_len: 1,
+        active_activity_ids: Vec::new(),
+    });
+    let resumed_json = serde_json::to_value(WireControl::try_from(&Control::Open(resumed_open)).unwrap()).unwrap();
+    assert!(resumed_json.get("resume").is_some());
+    let resumed_err = daemon
+        .control()
+        .client()
+        .call_at::<u64>(seq2, OPERATION_OBSERVE_SESSION_DETAIL, resumed_json)
+        .unwrap_err();
+    assert!(
+        resumed_err.to_string().contains("not an active member")
+            || resumed_err.to_string().contains("not found"),
+        "unexpected error for resumed session_detail open: {resumed_err}"
+    );
+    conn.stop();
+}

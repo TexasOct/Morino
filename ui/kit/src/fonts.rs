@@ -2,7 +2,7 @@
 //! compatibility rule.
 //!
 //! Persistence, validation and per-target resolution live in
-//! [`morino_domain::settings::fonts`]. Morino fetches and verifies its six
+//! [`morino_domain::settings::fonts`]. Morino fetches and verifies its nine
 //! bundled fonts at compile time from `ui/kit/fonts.json` via `ui/kit/build.rs`
 //! and registers them through NSH's `Registry::assets` pipeline before frame 1
 //! on all platforms.
@@ -12,14 +12,17 @@ include!(concat!(env!("OUT_DIR"), "/bundled_fonts.rs"));
 /// The virtual system-UI family name, not an installed font.
 pub const SYSTEM_UI_DEFAULT: &str = ".SystemUIFont";
 
-/// Family name of Morino's bundled UI Latin variable font (`InterVariable.woff2`).
+/// Family name of Morino's bundled UI Latin variable fonts (`InterVariable.woff2` and `InterVariable-Italic.woff2`).
 pub const BUNDLED_UI_LATIN_FAMILY: &str = "Inter Variable";
 
 /// Family name of Morino's bundled UI and CJK fallback variable font (`NotoSansSC-VF.ttf`).
 pub const BUNDLED_UI_CJK_FAMILY: &str = "Noto Sans SC";
 
-/// Family name of Morino's bundled default monospace font (`MapleMonoNL-CN-{Regular,Bold}.ttf`).
-pub const BUNDLED_MONO_FAMILY: &str = "Maple Mono NL CN";
+/// Family name of Morino's bundled default monospace variable fonts (`MapleMonoNL-VF.ttf` and `MapleMonoNL-Italic-VF.ttf`).
+pub const BUNDLED_MONO_FAMILY: &str = "Maple Mono NL";
+
+/// Family name of Morino's bundled 2:1 CJK monospace fallback fonts (`MapleMonoNL-CN-{Regular,Bold}.ttf`).
+pub const BUNDLED_MONO_CJK_FAMILY: &str = "Maple Mono NL CN";
 
 /// Family name of Morino's bundled 1-cell monospace Nerd Font (`HackNerdFontMono-{Regular,Bold}.ttf`).
 pub const EMBEDDED_NERD_MONO_FAMILY: &str = "Hack Nerd Font Mono";
@@ -28,10 +31,11 @@ pub const EMBEDDED_NERD_MONO_FAMILY: &str = "Hack Nerd Font Mono";
 pub const DEFAULT_UI_FONT_STACK: &str =
     "\"Inter Variable\", \"Noto Sans SC\", system-ui, sans-serif";
 
-/// Default cross-platform CSS monospace font-family stack pairing Maple Mono NL CN
-/// with Hack Nerd Font Mono icons and Noto Sans SC CJK fallback.
+/// Default cross-platform CSS monospace font-family stack pairing Maple Mono NL
+/// (variable upright + true italic) with Maple Mono NL CN CJK, Hack Nerd Font Mono
+/// icons, and Noto Sans SC fallback.
 pub const DEFAULT_MONO_FONT_STACK: &str =
-    "\"Maple Mono NL CN\", \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace";
+    "\"Maple Mono NL\", \"Maple Mono NL CN\", \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace";
 
 /// CSS font-family stack pairing bundled monospace faces with Nerd Font icons.
 pub const EMBEDDED_NERD_MONO_STACK: &str = DEFAULT_MONO_FONT_STACK;
@@ -59,7 +63,11 @@ pub fn mono_font_stack(custom: Option<&str>) -> String {
     let Some(raw) = custom.map(str::trim).filter(|s| !s.is_empty()) else {
         return DEFAULT_MONO_FONT_STACK.to_owned();
     };
-    if raw.eq_ignore_ascii_case("monospace") {
+    if raw.eq_ignore_ascii_case("monospace")
+        || strip_outer_quotes(raw)
+            .trim()
+            .eq_ignore_ascii_case(BUNDLED_MONO_FAMILY)
+    {
         return DEFAULT_MONO_FONT_STACK.to_owned();
     }
     build_stack(
@@ -222,6 +230,14 @@ mod tests {
         assert_eq!(mono_font_stack(Some("   ")), DEFAULT_MONO_FONT_STACK);
         assert_eq!(mono_font_stack(Some("monospace")), DEFAULT_MONO_FONT_STACK);
         assert_eq!(
+            mono_font_stack(Some("Maple Mono NL")),
+            DEFAULT_MONO_FONT_STACK
+        );
+        assert_eq!(
+            mono_font_stack(Some("\"Maple Mono NL\"")),
+            DEFAULT_MONO_FONT_STACK
+        );
+        assert_eq!(
             mono_font_stack(Some("Fira Code, Menlo, monospace")),
             "\"Fira Code\", Menlo, \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace"
         );
@@ -233,13 +249,16 @@ mod tests {
 
     #[test]
     fn bundled_fonts_decode_to_expected_families() {
-        assert_eq!(BUNDLED_FONT_FILES.len(), 6);
-        assert_eq!(BUNDLED_FONT_ASSETS.len(), 6);
+        assert_eq!(BUNDLED_FONT_FILES.len(), 9);
+        assert_eq!(BUNDLED_FONT_ASSETS.len(), 9);
         let expected_families = [
+            BUNDLED_UI_LATIN_FAMILY,
             BUNDLED_UI_LATIN_FAMILY,
             BUNDLED_UI_CJK_FAMILY,
             BUNDLED_MONO_FAMILY,
             BUNDLED_MONO_FAMILY,
+            BUNDLED_MONO_CJK_FAMILY,
+            BUNDLED_MONO_CJK_FAMILY,
             EMBEDDED_NERD_MONO_FAMILY,
             EMBEDDED_NERD_MONO_FAMILY,
         ];

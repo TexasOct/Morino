@@ -9,11 +9,34 @@
       "url": "https://raw.githubusercontent.com/rsms/inter/v4.1/docs/font-files/InterVariable.woff2"
     },
     {
+      "file": "InterVariable-Italic.woff2",
+      "family": "Inter Variable",
+      "size": 387976,
+      "sha256": "e564f652916db6c139570fefb9524a77c4d48f30c92928de9db19b6b5c7a262a",
+      "url": "https://raw.githubusercontent.com/rsms/inter/v4.1/docs/font-files/InterVariable-Italic.woff2"
+    },
+    {
       "file": "NotoSansSC-VF.ttf",
       "family": "Noto Sans SC",
       "size": 17773132,
       "sha256": "d68bafcb48a2707749396aa12bbbd833cb70401f3a9a689fd2902c7e0d295964",
       "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf"
+    },
+    {
+      "file": "MapleMonoNL-VF.ttf",
+      "family": "Maple Mono NL",
+      "size": 403060,
+      "sha256": "2b61f443cace8ceea2287004ddc832c7563045456dc92b1277cd4bf45833c47a",
+      "url": "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMonoNL-Variable.zip",
+      "zip_entry": "MapleMonoNL[wght].ttf"
+    },
+    {
+      "file": "MapleMonoNL-Italic-VF.ttf",
+      "family": "Maple Mono NL",
+      "size": 450424,
+      "sha256": "25ea63c445554acfe00f73fabdd405b8b92902fbeff2f90a24753ad547a8180e",
+      "url": "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMonoNL-Variable.zip",
+      "zip_entry": "MapleMonoNL-Italic[wght].ttf"
     },
     {
       "file": "MapleMonoNL-CN-Regular.ttf",

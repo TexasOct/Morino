@@ -2,7 +2,8 @@
   "cssVars": {
     "theme": {
       "font-sans": "\"Inter Variable\", \"Noto Sans SC\", system-ui, sans-serif",
-      "font-mono": "\"Maple Mono NL CN\", \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace"
+      "font-mono": "\"Maple Mono NL\", \"Maple Mono NL CN\", \"Hack Nerd Font Mono\", \"Noto Sans SC\", monospace",
+      "syntax-comment-italic": 0
     },
     "light": {
       "radius": "8px",

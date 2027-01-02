@@ -560,6 +560,7 @@ pub fn tokens_for_preset_with_intensity(
         );
     }
     theme.set_number("radius", shape::CONTROL);
+    theme.set_number("syntax-comment-italic", 0.0);
     theme.into_tokens()
 }
 

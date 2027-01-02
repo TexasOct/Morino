@@ -683,6 +683,14 @@ mod tests {
         }
         let light = parsed["cssVars"]["light"].as_object().unwrap();
         let dark = parsed["cssVars"]["dark"].as_object().unwrap();
+        assert_eq!(
+            parsed["cssVars"]["theme"]["font-mono"].as_str(),
+            Some(morino_ui_kit::fonts::DEFAULT_MONO_FONT_STACK)
+        );
+        assert_eq!(
+            parsed["cssVars"]["theme"]["syntax-comment-italic"].as_i64(),
+            Some(0)
+        );
         assert_eq!(light.len(), expected_light.len());
         assert_eq!(dark.len(), expected_dark.len());
         for (name, value) in &expected_light {

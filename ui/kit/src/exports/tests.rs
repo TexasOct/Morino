@@ -229,8 +229,8 @@ fn kit_exports_match_design_presets_and_icon_registry() {
         .collect();
     assert_eq!(
         bundled_fonts.len(),
-        6,
-        "morino-ui-kit registry must bundle all 6 build-fetched fonts"
+        9,
+        "morino-ui-kit registry must bundle all 9 build-fetched fonts"
     );
 }
 

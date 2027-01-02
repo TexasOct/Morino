@@ -25,7 +25,7 @@ declare module "morino-ui-kit/native" {
     uiLatin: string;
     /** Bundled UI and CJK fallback variable font family name (`Noto Sans SC`). */
     uiCjk: string;
-    /** Bundled default monospace font family name (`Maple Mono NL CN`). */
+    /** Bundled default monospace font family name (`Maple Mono NL`). */
     monoPrimary: string;
     /** Bundled 1-cell Nerd Font icon monospace family name (`Hack Nerd Font Mono`). */
     nerdMono: string;

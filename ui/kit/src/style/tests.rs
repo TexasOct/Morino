@@ -1563,3 +1563,17 @@ fn context_chips_use_glass_pill_geometry() {
         );
     }
 }
+
+#[test]
+fn syntax_comment_italic_is_disabled_for_every_preset() {
+    use morino_domain::settings::appearance::{ThemeIntensity, ThemePreset};
+
+    for preset in ThemePreset::ALL {
+        let tokens = tokens_for_preset_with_intensity(Some(preset), ThemeIntensity::default());
+        assert_eq!(
+            tokens.number("syntax-comment-italic"),
+            Some(0.0),
+            "{preset:?} must disable comment italics"
+        );
+    }
+}

@@ -153,12 +153,13 @@ export function applyRustTheme(next: PreferencesSnapshot) {
     light[color.name] = color.light;
     dark[color.name] = color.dark;
   }
-  const theme: Record<string, string> = {
+  const theme: Record<string, string | number> = {
     "font-ui": uiStack,
     "font-file": fileStack,
     "font-terminal": terminalStack,
     "font-sans": uiStack,
     "font-mono": terminalStack,
+    "syntax-comment-italic": 0,
   };
   setTheme({ cssVars: { theme, light, dark } });
   appliedThemeKey = key;

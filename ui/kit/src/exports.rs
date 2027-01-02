@@ -700,7 +700,7 @@ pub struct FontTokens {
     pub ui_latin: String,
     /// Bundled UI and CJK fallback variable font family name (`Noto Sans SC`).
     pub ui_cjk: String,
-    /// Bundled default monospace font family name (`Maple Mono NL CN`).
+    /// Bundled default monospace font family name (`Maple Mono NL`).
     pub mono_primary: String,
     /// Bundled 1-cell Nerd Font icon monospace family name (`Hack Nerd Font Mono`).
     pub nerd_mono: String,

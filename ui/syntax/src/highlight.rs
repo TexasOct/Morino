@@ -4,9 +4,12 @@
 //! reaches the parser.
 //!
 //! [`parsing::ScopeDocument`]: super::parsing::ScopeDocument
-use std::ops::Range;
+use std::{ops::Range, sync::OnceLock};
 
-use syntect::highlighting::{FontStyle, Highlighter, Style};
+use syntect::{
+    highlighting::{FontStyle, Highlighter, Style},
+    parsing::Scope,
+};
 
 use super::{parsing::ScopeDocument, registry::Snapshot};
 
@@ -64,7 +67,10 @@ pub fn project(
         let style = match resolved.iter().find(|(scopes, _)| *scopes == run.scopes) {
             Some((_, style)) => *style,
             None => {
-                let style = text_style(highlighter.style_for_stack(&run.scopes));
+                let style = text_style(
+                    highlighter.style_for_stack(&run.scopes),
+                    is_comment_scope(&run.scopes),
+                );
                 resolved.push((run.scopes.clone(), style));
                 style
             }
@@ -77,7 +83,24 @@ pub fn project(
     Highlight { spans, diagnostic }
 }
 
-fn text_style(style: Style) -> TextStyle {
+fn comment_scopes() -> &'static [Scope; 2] {
+    static SCOPES: OnceLock<[Scope; 2]> = OnceLock::new();
+    SCOPES.get_or_init(|| {
+        [
+            Scope::new("comment").expect("comment scope"),
+            Scope::new("punctuation.definition.comment").expect("comment punctuation scope"),
+        ]
+    })
+}
+
+fn is_comment_scope(scopes: &[Scope]) -> bool {
+    let prefixes = comment_scopes();
+    scopes
+        .iter()
+        .any(|scope| prefixes.iter().any(|prefix| prefix.is_prefix_of(*scope)))
+}
+
+fn text_style(style: Style, is_comment: bool) -> TextStyle {
     let color = style.foreground;
     TextStyle {
         color: Rgba {
@@ -87,7 +110,110 @@ fn text_style(style: Style) -> TextStyle {
             a: color.a,
         },
         bold: style.font_style.contains(FontStyle::BOLD),
-        italic: style.font_style.contains(FontStyle::ITALIC),
+        italic: !is_comment && style.font_style.contains(FontStyle::ITALIC),
         underline: style.font_style.contains(FontStyle::UNDERLINE),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{parsing::SourceText, parsing::parse, registry::ResourceRegistry};
+
+    #[test]
+    fn comment_runs_stay_upright_while_keeping_theme_color() {
+        let registry = ResourceRegistry::bundled().unwrap();
+        let snapshot = registry.snapshot();
+        for (lang, source, comment_slice) in [
+            ("source.rust", "// comment\nlet x = 1;\n", "// comment"),
+            ("source.yaml", "# comment\nname: morino\n", "# comment"),
+        ] {
+            let parsed = parse(
+                SourceText::from(source),
+                lang.into(),
+                snapshot.clone(),
+                None,
+                || true,
+            )
+            .unwrap()
+            .unwrap();
+            let comment_end = comment_slice.len();
+            for theme_id in ["builtin:Catppuccin Latte", "builtin:InspiredGitHub"] {
+                let (theme, diagnostic) = snapshot.theme(false, Some(theme_id));
+                assert!(diagnostic.is_none(), "{theme_id}: {diagnostic:?}");
+                let highlighter = Highlighter::new(&theme);
+                let highlighted = project(
+                    &parsed.display,
+                    &snapshot,
+                    false,
+                    Some(theme_id),
+                    &(0..source.len()),
+                );
+                let comment_spans: Vec<_> = highlighted
+                    .spans
+                    .iter()
+                    .filter(|span| span.range.start < comment_end)
+                    .collect();
+                assert!(!comment_spans.is_empty(), "{lang} {theme_id}");
+                for span in comment_spans {
+                    assert!(
+                        !span.style.italic,
+                        "{lang} {theme_id} comment span {:?} must not be italic",
+                        &source[span.range.clone()]
+                    );
+                    let raw = parsed
+                        .display
+                        .runs(&span.range)
+                        .into_iter()
+                        .next()
+                        .unwrap();
+                    let expected = highlighter.style_for_stack(&raw.scopes).foreground;
+                    assert_eq!(
+                        span.style.color,
+                        Rgba {
+                            r: expected.r,
+                            g: expected.g,
+                            b: expected.b,
+                            a: expected.a,
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn non_comment_italic_spans_remain_italic() {
+        let registry = ResourceRegistry::bundled().unwrap();
+        let snapshot = registry.snapshot();
+        let source = "Plain *emphasis* text\n";
+        let parsed = parse(
+            SourceText::from(source),
+            "text.html.markdown".into(),
+            snapshot.clone(),
+            None,
+            || true,
+        )
+        .unwrap()
+        .unwrap();
+        let highlighted = project(
+            &parsed.display,
+            &snapshot,
+            false,
+            Some("builtin:Catppuccin Latte"),
+            &(0..source.len()),
+        );
+        let em_start = source.find("emphasis").unwrap();
+        let em_end = em_start + "emphasis".len();
+        let em_spans: Vec<_> = highlighted
+            .spans
+            .iter()
+            .filter(|span| span.range.start < em_end && span.range.end > em_start)
+            .collect();
+        assert!(!em_spans.is_empty());
+        assert!(
+            em_spans.iter().all(|span| span.style.italic),
+            "non-comment emphasis must stay italic: {em_spans:?}"
+        );
     }
 }

@@ -317,7 +317,7 @@ macOS 实现要点：
   `NSUserNotification`。在客户端启动、主线程上安装并长期持有 delegate；注册固定类别
   （至少一个“打开”动作），类别标题随当前语言更新。
 - 应用必须运行在带 `CFBundleIdentifier` 的 `.app` 包内（当前打包身份为
-  `app.morino.client`）。开发用的裸二进制没有 bundle 身份时返回 `NeedsBundle`/不可用，
+  `app.morino.desktop`）。开发用的裸二进制没有 bundle 身份时返回 `NeedsBundle`/不可用，
   不能崩溃或抛异常；应用内通知中心仍工作。
 - 不在启动时强制弹权限框。设置在用户首次开启“系统通知”时请求授权；未授权时保留应用内
   通知中心，并显示去系统设置开启的入口。
@@ -487,8 +487,8 @@ P0–P2 描述通用能力和桌面交付范围。移动端按第 11.1 节推进
 - **M5b（已完成）**：`crates/relay/src/push.rs` 与 `apps/morino-relay/src/push.rs` 内置 Push Gateway（`/v1/push/register` `POST`/`DELETE`、`/v1/push/send` `POST`、分片 SQLite Durable Object `PushRegistry`、能力令牌 SHA-256 存储、60/min 限流、通用锁屏摘要、`PUSH_DRY_RUN=true`、可选 `PUSH_REQUIRE_RELAY_AUTH=true`、ES256 APNs JWT / RS256 FCM OAuth2 签名缓存）。
 - **M5c（已完成）**：客户端 `push_supported_backends` 能力探测、桌面/移动端全量 `ReportPresence` 上报、私有 `0o600` 凭据存储（`secrets/client/push-credentials/registrations.json`）、Push Gateway 注册/刷新/`401`/`404`/`410` 回退重注册与注销、多主机 `RegisterPush`/`UnregisterPush` 同步、移动端后台 `Task` 远程推送去重、APNs/FCM 点击载荷解析与冷启动路由、iOS APNs delegate 与 `UIBackgroundModes: ["remote-notification"]`、Android FCM foreign handler 与 Java/JNI 桥接（[android/README.md](../apps/morino-client/android/README.md)）。
 - **真机上线待配置凭证**：
-  1. Apple Developer 启用 Push Notifications capability，配置 APNs `.p8` Auth Key（`APNS_TEAM_ID`、`APNS_KEY_ID`、`APNS_PRIVATE_KEY_PEM`、`APNS_BUNDLE_ID=app.morino.client`）。
-  2. Firebase 创建项目并获取 `google-services` XML 资源与 Service Account JSON（`FCM_PROJECT_ID`、`FCM_CLIENT_EMAIL`、`FCM_PRIVATE_KEY_PEM`），按 [android/README.md](../apps/morino-client/android/README.md) 打包 `firebase-messaging` AAR。
+  1. Apple Developer 启用 Push Notifications capability，配置 APNs `.p8` Auth Key（`APNS_TEAM_ID`、`APNS_KEY_ID`、`APNS_KEY_P8`、`APNS_TOPIC=app.morino.mobile`）。
+  2. Firebase 创建项目并获取 `google-services` XML 资源与 Service Account JSON（`FCM_PROJECT_ID`、`FCM_CLIENT_EMAIL`、`FCM_PRIVATE_KEY`），按 [android/README.md](../apps/morino-client/android/README.md) 打包 `firebase-messaging` AAR。
   3. 在 `apps/morino-relay` 使用 `wrangler secret put` 写入上述密钥并部署 Worker（自托管可在 `morino-relay-server` 不启用 `push_gateway` 返回 `503`）。
   4. **M5d（暂缓）**：Android 可选前台服务 `BackgroundKeepAlive`。
 

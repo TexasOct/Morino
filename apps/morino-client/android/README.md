@@ -3,8 +3,10 @@
 This directory holds the minimal Java bridge matching the JNI entrypoint exported by
 [`apps/morino-client/src/platform/push.rs`](../src/platform/push.rs):
 
-- `java/app/morino/client/MorinoPushBridge.java` — exposes `nativeOnFcmToken(String)` and caches the latest token if it arrives before `libnsh.so` finishes loading.
-- `java/app/morino/client/MorinoFirebaseMessagingService.java` — forwards `FirebaseMessagingService.onNewToken(String)` into `MorinoPushBridge`.
+- `java/app/morino/mobile/MorinoPushBridge.java` — exposes `nativeOnFcmToken(String)` and caches the latest token if it arrives before `libnsh.so` finishes loading.
+- `java/app/morino/mobile/MorinoFirebaseMessagingService.java` — forwards `FirebaseMessagingService.onNewToken(String)` into `MorinoPushBridge`.
+
+`package app.morino.mobile` is the internal JNI bridge class namespace and remains fixed even when Android's `applicationId` is overridden via `MORINO_ANDROID_BUNDLE_ID` or `MORINO_MOBILE_BUNDLE_ID`.
 
 ## Packaging with Firebase
 
@@ -16,7 +18,7 @@ This directory holds the minimal Java bridge matching the JNI entrypoint exporte
 
 ```xml
 <service
-    android:name="app.morino.client.MorinoFirebaseMessagingService"
+    android:name="app.morino.mobile.MorinoFirebaseMessagingService"
     android:exported="false">
     <intent-filter>
         <action android:name="com.google.firebase.MESSAGING_EVENT" />

@@ -1,4 +1,4 @@
-package app.morino.client;
+package app.morino.mobile;
 
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;

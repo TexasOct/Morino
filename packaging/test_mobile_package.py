@@ -44,7 +44,7 @@ class AndroidPackageTests(unittest.TestCase):
             provenance = android_pkg.package_android(
                 out_dir=out_dir,
                 abi="arm64-v8a",
-                bundle_id="app.morino.client",
+                bundle_id="app.morino.mobile",
                 version="0.2.0",
                 env={"GITHUB_SHA": "a" * 40},
                 nsh_bin="/usr/bin/nsh",
@@ -80,7 +80,7 @@ class AndroidPackageTests(unittest.TestCase):
             original_text = json.dumps(
                 {
                     "name": "Morino",
-                    "id": "app.morino.client",
+                    "id": "app.morino.mobile",
                     "version": "0.1.0",
                     "updater": {"github": "TexasOct/Morino"},
                 },
@@ -184,7 +184,7 @@ class IosPackageTests(unittest.TestCase):
                 with (app / "Info.plist").open("wb") as stream:
                     plistlib.dump(
                         {
-                            "CFBundleIdentifier": "app.morino.client",
+                            "CFBundleIdentifier": "app.morino.mobile",
                             "CFBundleExecutable": "Morino",
                             "CFBundleIconFile": "LegacyIcon",
                         },
@@ -207,7 +207,7 @@ class IosPackageTests(unittest.TestCase):
 
             provenance = ios_pkg.package_ios(
                 out_dir=out_dir,
-                bundle_id="app.morino.client",
+                bundle_id="app.morino.mobile",
                 version="0.2.0",
                 env={"GITHUB_SHA": "c" * 40},
                 nsh_bin="/usr/bin/nsh",
@@ -322,7 +322,7 @@ class IosPackageTests(unittest.TestCase):
             original_text = json.dumps(
                 {
                     "name": "Morino",
-                    "id": "app.morino.client",
+                    "id": "app.morino.mobile",
                     "version": "0.1.0",
                     "updater": {"github": "TexasOct/Morino"},
                 },

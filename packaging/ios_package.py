@@ -23,11 +23,12 @@ import tomllib
 import zipfile
 
 import apple_icons
+import bundle_ids
 from release_plugins import release_tsx_catalog_scope
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "target/distribution/morino-only/ios-arm64"
-DEFAULT_BUNDLE_ID = "app.morino.client"
+DEFAULT_BUNDLE_ID = bundle_ids.DEFAULT_MOBILE_BUNDLE_ID
 GITHUB_REPO = "TexasOct/Morino"
 NIGHTLY_MANIFEST_URL = (
     f"https://github.com/{GITHUB_REPO}/releases/download/nightly/latest.json"
@@ -292,8 +293,8 @@ def package_ios(
     icon_run=None,
 ) -> dict:
     environ = dict(os.environ if env is None else env)
-    resolved_bundle_id = (
-        (bundle_id or environ.get("MORINO_BUNDLE_ID", "")).strip() or DEFAULT_BUNDLE_ID
+    resolved_bundle_id = bundle_ids.resolve_mobile_bundle_id(
+        "ios", override=bundle_id, env=environ
     )
     updater_version = environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or version
     signing_cfg = resolve_ios_signing_config(environ)
@@ -320,6 +321,8 @@ def package_ios(
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
         nsh_env.pop("MORINO_OTA_NIGHTLY_IDENTITY", None)
         nsh_env["NSH_RUSTC_CACHE"] = "0"
+        nsh_env["MORINO_IOS_BUNDLE_ID"] = resolved_bundle_id
+        nsh_env["MORINO_BUNDLE_ID"] = resolved_bundle_id
 
         keychain_path: Path | None = None
         previous_keychains: list[str] = []

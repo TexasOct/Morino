@@ -28,6 +28,11 @@ on:
 permissions:
   contents: read
 
+env:
+  MORINO_DESKTOP_BUNDLE_ID: ${{ vars.MORINO_DESKTOP_BUNDLE_ID || vars.MORINO_BUNDLE_ID || 'app.morino.desktop' }}
+  MORINO_IOS_BUNDLE_ID: ${{ vars.MORINO_IOS_BUNDLE_ID || vars.MORINO_MOBILE_BUNDLE_ID || 'app.morino.mobile' }}
+  MORINO_ANDROID_BUNDLE_ID: ${{ vars.MORINO_ANDROID_BUNDLE_ID || vars.MORINO_MOBILE_BUNDLE_ID || 'app.morino.mobile' }}
+
 jobs:
   linux-x64:
     runs-on: ubuntu-24.04
@@ -67,7 +72,6 @@ jobs:
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Native build and package (no release publication)
         env:
-          MORINO_BUNDLE_ID: app.morino.ui
           MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
           MORINO_OTA_NIGHTLY_BUILD: ${{ github.run_number }}
           MORINO_OTA_NIGHTLY_IDENTITY: ''
@@ -135,7 +139,6 @@ jobs:
           python3 scripts/sync_client_plugins.py --check
       - name: Native build and package (no release publication)
         env:
-          MORINO_BUNDLE_ID: app.morino.ui
           MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
           MORINO_OTA_NIGHTLY_BUILD: ${{ github.run_number }}
           MORINO_OTA_NIGHTLY_IDENTITY: ''
@@ -188,8 +191,6 @@ jobs:
       - name: Packaging tests
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Package Android APK (no release publication)
-        env:
-          MORINO_BUNDLE_ID: app.morino.client
         run: python3 packaging/android_package.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -227,8 +228,6 @@ jobs:
       - name: Packaging tests
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Package iOS app (unsigned device IPA without signing secrets)
-        env:
-          MORINO_BUNDLE_ID: app.morino.client
         run: python3 packaging/ios_package.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

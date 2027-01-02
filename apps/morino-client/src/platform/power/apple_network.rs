@@ -44,7 +44,7 @@ unsafe impl Send for AppleNetworkMonitor {}
 
 impl AppleNetworkMonitor {
     pub(super) fn start(emit: Arc<dyn Fn(PlatformSignal) + Send + Sync>) -> Option<Self> {
-        let label = CStr::from_bytes_with_nul(b"app.morino.client.nw-path\0").ok()?;
+        let label = CStr::from_bytes_with_nul(b"app.morino.nw-path\0").ok()?;
         let queue = unsafe { dispatch_queue_create(label.as_ptr(), std::ptr::null()) };
         if queue.is_null() {
             return None;

@@ -262,7 +262,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_app_morino_client_MorinoPushBridge_nativeOnFcmToken(
+    pub extern "system" fn Java_app_morino_mobile_MorinoPushBridge_nativeOnFcmToken(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         token: JString<'_>,

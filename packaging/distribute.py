@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 
 import apple_icons
+import bundle_ids
 import prebuilt
 from release_plugins import release_tsx_catalog_scope
 
@@ -33,7 +34,7 @@ GITHUB_REPO = "TexasOct/Morino"
 NIGHTLY_MANIFEST_URL = (
     f"https://github.com/{GITHUB_REPO}/releases/download/nightly/latest.json"
 )
-DEFAULT_BUNDLE_ID = "app.morino.client"
+DEFAULT_BUNDLE_ID = bundle_ids.DEFAULT_DESKTOP_BUNDLE_ID
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
     "version"
 ]
@@ -174,6 +175,10 @@ def release_config():
         "MORINO_NOTARY_PROFILE",
     )
     config = {name: os.environ.get(name, "").strip() for name in names}
+    if not config["MORINO_BUNDLE_ID"]:
+        config["MORINO_BUNDLE_ID"] = os.environ.get("MORINO_DESKTOP_BUNDLE_ID", "").strip()
+    elif os.environ.get("MORINO_DESKTOP_BUNDLE_ID", "").strip():
+        config["MORINO_BUNDLE_ID"] = os.environ["MORINO_DESKTOP_BUNDLE_ID"].strip()
     missing = [name for name, value in config.items() if not value]
     if missing:
         raise RuntimeError("Formal release requires " + ", ".join(missing))
@@ -415,7 +420,7 @@ def macos(stage, daemon, supervisor, release=None, *,
     bundle_id = (
         release["MORINO_BUNDLE_ID"]
         if release
-        else os.environ.get("MORINO_BUNDLE_ID", "").strip() or DEFAULT_BUNDLE_ID
+        else bundle_ids.resolve_desktop_bundle_id()
     )
     updater_version = identity or os.environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or VERSION
 
@@ -641,7 +646,7 @@ def linux(stage, binary, daemon, supervisor, *, identity=None):
     shutil.copy2(supervisor, lib / "morino-supervisor")
     for name in LINUX_BINARIES:
         (lib / name).chmod(0o755)
-    bundle_id = os.environ.get("MORINO_BUNDLE_ID", "").strip() or DEFAULT_BUNDLE_ID
+    bundle_id = bundle_ids.resolve_desktop_bundle_id()
     updater_version = identity or os.environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or VERSION
     write_updater_config(
         lib / "nsh-updater.json",
@@ -955,7 +960,7 @@ def assemble_unsigned_macos(args, stage):
     )
     resolved = manifest["resolved"]
     commit = manifest["source_commit"]
-    bundle_id = os.environ.get("MORINO_BUNDLE_ID", "").strip() or DEFAULT_BUNDLE_ID
+    bundle_id = bundle_ids.resolve_desktop_bundle_id()
     identity = nightly_identity(commit, requested=args.nightly)
     updater_version = identity or VERSION
 

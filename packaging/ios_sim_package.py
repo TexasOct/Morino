@@ -28,13 +28,15 @@ from pathlib import Path
 import apple_icons
 import bundled_fonts
 
+import bundle_ids
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/morino-client-ios-sim"
 APP = OUT / "Morino.app"
 PACKAGE = "morino-client"
 BIN = "morino"
 TRIPLE = "aarch64-apple-ios-sim"
-BUNDLE_ID = "app.morino.client"
+BUNDLE_ID = bundle_ids.resolve_mobile_bundle_id("ios")
 EXECUTABLE = "Morino"
 IOS_ICON_DIR = ROOT / "assets/icons/morino/platforms/ios-icons"
 IOS_ICON_FILES = (
@@ -91,6 +93,8 @@ def build(release):
     # needs.
     env = dict(os.environ)
     env["SDKROOT"] = run("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
+    env["MORINO_IOS_BUNDLE_ID"] = BUNDLE_ID
+    env["MORINO_BUNDLE_ID"] = BUNDLE_ID
     print(f"$ {' '.join(kwargs)}")
     subprocess.run([str(a) for a in kwargs], cwd=ROOT, check=True, env=env)
     profile = "release" if release else "debug"
@@ -267,8 +271,9 @@ def screenshot(udid):
 
 
 def main():
-    global SCREENSHOT
+    global BUNDLE_ID, SCREENSHOT
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle-id", default=None, help="explicit iOS bundle ID (default: MORINO_IOS_BUNDLE_ID / MORINO_MOBILE_BUNDLE_ID / app.morino.mobile)")
     parser.add_argument("--release", action="store_true", help="build the optimized runner")
     parser.add_argument("--no-launch", action="store_true", help="only build and sign the app")
     parser.add_argument(
@@ -291,6 +296,7 @@ def main():
     args = parser.parse_args()
 
     SCREENSHOT = Path(args.screenshot)
+    BUNDLE_ID = bundle_ids.resolve_mobile_bundle_id("ios", override=args.bundle_id)
 
     udid = device(args.device)
     binary = build(args.release)

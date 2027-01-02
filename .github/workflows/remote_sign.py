@@ -746,7 +746,11 @@ def _common_remote_config(platform_name: str) -> dict:
 
 def run_macos(unsigned_dir: Path, output_dir: Path) -> None:
     cfg = _common_remote_config("macos")
-    bundle_id = validate_bundle_id(_required_env("MORINO_BUNDLE_ID"), "MORINO_BUNDLE_ID")
+    raw_bundle_id = (
+        os.environ.get("MORINO_DESKTOP_BUNDLE_ID", "").strip()
+        or _required_env("MORINO_BUNDLE_ID")
+    )
+    bundle_id = validate_bundle_id(raw_bundle_id, "MORINO_DESKTOP_BUNDLE_ID")
     unsigned_prov = json.loads((unsigned_dir / "unsigned-provenance.json").read_text(encoding="utf-8"))
     archive_name = unsigned_prov["unsigned_archive"]
     archive_path = unsigned_dir / archive_name
@@ -818,7 +822,12 @@ def run_macos(unsigned_dir: Path, output_dir: Path) -> None:
 
 def run_ios(ios_dir: Path) -> None:
     cfg = _common_remote_config("ios")
-    bundle_id = validate_bundle_id(_required_env("MORINO_IOS_BUNDLE_ID"), "MORINO_IOS_BUNDLE_ID")
+    raw_bundle_id = (
+        os.environ.get("MORINO_IOS_BUNDLE_ID", "").strip()
+        or os.environ.get("MORINO_MOBILE_BUNDLE_ID", "").strip()
+        or _required_env("MORINO_BUNDLE_ID")
+    )
+    bundle_id = validate_bundle_id(raw_bundle_id, "MORINO_IOS_BUNDLE_ID")
     upload_tf_raw = os.environ.get("MORINO_IOS_UPLOAD_TESTFLIGHT", "true").strip().lower()
     upload_testflight = upload_tf_raw not in ("0", "false", "no")
     ios_build_number = compute_ios_build_number(

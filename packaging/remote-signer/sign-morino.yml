@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 45
     env:
       ALLOWED_SOURCE_REPO: ${{ vars.ALLOWED_SOURCE_REPO || 'TexasOct/Morino' }}
-      ALLOWED_MACOS_BUNDLE_ID: ${{ vars.ALLOWED_MACOS_BUNDLE_ID || 'app.morino.ui' }}
+      ALLOWED_MACOS_BUNDLE_ID: ${{ vars.ALLOWED_MACOS_BUNDLE_ID || 'app.morino.desktop' }}
       ALLOWED_UNSIGNED_HOST: ${{ vars.ALLOWED_UNSIGNED_HOST || '' }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
@@ -265,7 +265,7 @@ jobs:
     timeout-minutes: 45
     env:
       ALLOWED_SOURCE_REPO: ${{ vars.ALLOWED_SOURCE_REPO || 'TexasOct/Morino' }}
-      ALLOWED_IOS_BUNDLE_ID: ${{ vars.ALLOWED_IOS_BUNDLE_ID || 'app.morino.client' }}
+      ALLOWED_IOS_BUNDLE_ID: ${{ vars.ALLOWED_IOS_BUNDLE_ID || 'app.morino.mobile' }}
       ALLOWED_UNSIGNED_HOST: ${{ vars.ALLOWED_UNSIGNED_HOST || '' }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:

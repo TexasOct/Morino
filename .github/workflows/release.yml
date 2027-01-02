@@ -19,6 +19,9 @@ jobs:
       manual_nightly: ${{ vars.MORINO_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly' }}
       remote_sign_macos: ${{ vars.MORINO_REMOTE_SIGNER_REPO != '' && !(vars.MORINO_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly') }}
       remote_sign_ios: ${{ vars.MORINO_REMOTE_SIGNER_REPO != '' && vars.MORINO_REMOTE_SIGN_IOS != '0' && !(vars.MORINO_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly') }}
+      desktop_bundle_id: ${{ vars.MORINO_DESKTOP_BUNDLE_ID || vars.MORINO_BUNDLE_ID || 'app.morino.desktop' }}
+      ios_bundle_id: ${{ vars.MORINO_IOS_BUNDLE_ID || vars.MORINO_MOBILE_BUNDLE_ID || 'app.morino.mobile' }}
+      android_bundle_id: ${{ vars.MORINO_ANDROID_BUNDLE_ID || vars.MORINO_MOBILE_BUNDLE_ID || 'app.morino.mobile' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +46,7 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
       MORINO_SIGN_IDENTITY: ${{ vars.MORINO_SIGN_IDENTITY }}
       MORINO_EXPECTED_TEAM_ID: ${{ vars.MORINO_EXPECTED_TEAM_ID }}
-      MORINO_BUNDLE_ID: ${{ vars.MORINO_BUNDLE_ID }}
+      MORINO_BUNDLE_ID: ${{ vars.MORINO_DESKTOP_BUNDLE_ID || vars.MORINO_BUNDLE_ID || needs.validate.outputs.desktop_bundle_id }}
       MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
       MORINO_OTA_NIGHTLY_BUILD: ${{ needs.validate.outputs.channel == 'nightly' && github.run_id || '' }}
       MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
@@ -155,7 +158,7 @@ jobs:
           MORINO_REMOTE_SIGNER_EVENT: ${{ vars.MORINO_REMOTE_SIGNER_EVENT || 'sign-morino-release' }}
           MORINO_REMOTE_SIGNER_TOKEN: ${{ secrets.MORINO_REMOTE_SIGNER_TOKEN }}
           MORINO_EXPECTED_TEAM_ID: ${{ vars.MORINO_EXPECTED_TEAM_ID }}
-          MORINO_BUNDLE_ID: ${{ vars.MORINO_BUNDLE_ID }}
+          MORINO_BUNDLE_ID: ${{ vars.MORINO_DESKTOP_BUNDLE_ID || vars.MORINO_BUNDLE_ID || needs.validate.outputs.desktop_bundle_id }}
           MORINO_R2_CACHE_BUCKET: ${{ vars.MORINO_R2_CACHE_BUCKET }}
           MORINO_R2_CACHE_ENDPOINT: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
           AWS_ACCESS_KEY_ID: ${{ secrets.MORINO_R2_CACHE_ACCESS_KEY_ID }}
@@ -330,7 +333,7 @@ jobs:
       - name: 'Phase 4: Assemble Linux app packages (no release publication)'
         if: matrix.build_app
         env:
-          MORINO_BUNDLE_ID: app.morino.ui
+          MORINO_BUNDLE_ID: ${{ vars.MORINO_DESKTOP_BUNDLE_ID || vars.MORINO_BUNDLE_ID || needs.validate.outputs.desktop_bundle_id }}
           MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
           MORINO_OTA_NIGHTLY_BUILD: ''
           MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
@@ -406,7 +409,7 @@ jobs:
       # Phase 2: Mobile App (android-arm64)
       - name: 'Phase 2: Build and package Android APK'
         env:
-          MORINO_BUNDLE_ID: app.morino.client
+          MORINO_BUNDLE_ID: ${{ needs.validate.outputs.android_bundle_id }}
           MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
           MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
           MORINO_ANDROID_KEYSTORE_BASE64: ${{ secrets.MORINO_ANDROID_KEYSTORE_BASE64 }}
@@ -460,7 +463,7 @@ jobs:
       # Phase 2: Mobile App (ios-arm64)
       - name: 'Phase 2: Build and package iOS app'
         env:
-          MORINO_BUNDLE_ID: ${{ vars.MORINO_IOS_BUNDLE_ID || 'app.morino.client' }}
+          MORINO_BUNDLE_ID: ${{ needs.validate.outputs.ios_bundle_id }}
           MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
           MORINO_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
           MORINO_IOS_SIGN_IDENTITY: ${{ vars.MORINO_IOS_SIGN_IDENTITY }}
@@ -475,7 +478,7 @@ jobs:
           MORINO_REMOTE_SIGNER_EVENT: ${{ vars.MORINO_REMOTE_SIGNER_EVENT || 'sign-morino-release' }}
           MORINO_REMOTE_SIGNER_TOKEN: ${{ secrets.MORINO_REMOTE_SIGNER_TOKEN }}
           MORINO_EXPECTED_TEAM_ID: ${{ vars.MORINO_EXPECTED_TEAM_ID }}
-          MORINO_IOS_BUNDLE_ID: ${{ vars.MORINO_IOS_BUNDLE_ID || 'app.morino.client' }}
+          MORINO_IOS_BUNDLE_ID: ${{ needs.validate.outputs.ios_bundle_id }}
           MORINO_IOS_UPLOAD_TESTFLIGHT: ${{ vars.MORINO_IOS_UPLOAD_TESTFLIGHT || 'true' }}
           MORINO_R2_CACHE_BUCKET: ${{ vars.MORINO_R2_CACHE_BUCKET }}
           MORINO_R2_CACHE_ENDPOINT: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
@@ -548,7 +551,7 @@ jobs:
           RELEASE_CHANNEL: ${{ needs.validate.outputs.channel }}
           RELEASE_IDENTITY: ${{ needs.validate.outputs.identity }}
           RELEASE_MANUAL_NIGHTLY: ${{ needs.validate.outputs.manual_nightly }}
-          MORINO_BUNDLE_ID: ${{ vars.MORINO_BUNDLE_ID }}
+          MORINO_BUNDLE_ID: ${{ vars.MORINO_DESKTOP_BUNDLE_ID || vars.MORINO_BUNDLE_ID || needs.validate.outputs.desktop_bundle_id }}
           MORINO_SELF_SIGNED_FINGERPRINT: ${{ vars.MORINO_SELF_SIGNED_FINGERPRINT }}
           MORINO_OTA_PUBLIC_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
           MORINO_NIGHTLY_MANIFEST_KEY: ${{ secrets.MORINO_NIGHTLY_MANIFEST_KEY || secrets.OCTARIUM_NIGHTLY_MANIFEST_KEY }}

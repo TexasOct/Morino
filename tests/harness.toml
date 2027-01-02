@@ -1816,6 +1816,12 @@ surfaces = ["client-native"]
 targets = ["L0/workspace/architecture", "L1/client/lib"]
 
 [[rules]]
+globs    = ["apps/morino-client/android/**"]
+name     = "app-client-android-bridge"
+surfaces = ["platform-packaging", "client-native"]
+targets  = ["L1/packaging/python-tests", "L1/client/lib"]
+
+[[rules]]
 globs    = ["apps/morino-client/tests/gpui_native_edit/**"]
 name     = "app-client-gpui-native-edit"
 surfaces = ["client-native"]

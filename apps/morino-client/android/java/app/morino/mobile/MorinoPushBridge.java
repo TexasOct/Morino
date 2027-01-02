@@ -1,4 +1,4 @@
-package app.morino.client;
+package app.morino.mobile;
 
 /**
  * JNI bridge forwarding FCM device registration tokens from Android Java code

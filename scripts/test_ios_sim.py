@@ -31,10 +31,13 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "packaging"))
+import bundle_ids  # noqa: E402
+
 DEFAULT_DEVICE_NAME = "iPhone 18 Pro"
 DEFAULT_DEVICE_UDID = "F354D35A-FCF1-458B-BBBA-AA63D32622FE"
 TRIPLE = "aarch64-apple-ios-sim"
-BUNDLE_ID = "app.morino.client"
+BUNDLE_ID = bundle_ids.resolve_mobile_bundle_id("ios")
 EXECUTABLE = "Morino"
 
 

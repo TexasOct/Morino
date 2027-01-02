@@ -1,4 +1,4 @@
-//! Android JNI bridge (`app.morino.client.MorinoLifecycleBridge`) for
+//! Android JNI bridge (`app.morino.mobile.MorinoLifecycleBridge`) for
 //! foreground/background, power, network, trim-memory, unlock, and keep-alive signals.
 
 use std::{
@@ -75,7 +75,7 @@ pub(super) fn install(emit: Arc<dyn Fn(PlatformSignal) + Send + Sync>) -> Guard 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnActivityState(
+pub extern "system" fn Java_app_morino_mobile_MorinoLifecycleBridge_nativeOnActivityState(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
     state: jint,
@@ -86,7 +86,7 @@ pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnActi
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnPowerState(
+pub extern "system" fn Java_app_morino_mobile_MorinoLifecycleBridge_nativeOnPowerState(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
     code: jint,
@@ -98,7 +98,7 @@ pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnPowe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnNetworkChanged(
+pub extern "system" fn Java_app_morino_mobile_MorinoLifecycleBridge_nativeOnNetworkChanged(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
     kind_code: jint,
@@ -116,7 +116,7 @@ pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnNetw
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnTrimMemory(
+pub extern "system" fn Java_app_morino_mobile_MorinoLifecycleBridge_nativeOnTrimMemory(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
     level: jint,
@@ -127,7 +127,7 @@ pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnTrim
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnUserUnlocked(
+pub extern "system" fn Java_app_morino_mobile_MorinoLifecycleBridge_nativeOnUserUnlocked(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
 ) {
@@ -135,7 +135,7 @@ pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnUser
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_morino_client_MorinoLifecycleBridge_nativeOnBackgroundKeepAlive(
+pub extern "system" fn Java_app_morino_mobile_MorinoLifecycleBridge_nativeOnBackgroundKeepAlive(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
     active: jboolean,

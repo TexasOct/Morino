@@ -14,11 +14,12 @@ import tempfile
 import time
 import tomllib
 
+import bundle_ids
 from release_plugins import release_tsx_catalog_scope
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "target/distribution/morino-only/android-arm64"
-DEFAULT_BUNDLE_ID = "app.morino.client"
+DEFAULT_BUNDLE_ID = bundle_ids.DEFAULT_MOBILE_BUNDLE_ID
 DEFAULT_ABI = "arm64-v8a"
 GITHUB_REPO = "TexasOct/Morino"
 NIGHTLY_MANIFEST_URL = (
@@ -198,8 +199,8 @@ def package_android(
     run_cmd=None,
 ) -> dict:
     environ = dict(os.environ if env is None else env)
-    resolved_bundle_id = (
-        (bundle_id or environ.get("MORINO_BUNDLE_ID", "")).strip() or DEFAULT_BUNDLE_ID
+    resolved_bundle_id = bundle_ids.resolve_mobile_bundle_id(
+        "android", override=bundle_id, env=environ
     )
     updater_version = environ.get("MORINO_OTA_NIGHTLY_IDENTITY", "").strip() or version
     version_code = resolve_version_code(environ)
@@ -228,6 +229,8 @@ def package_android(
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
         nsh_env.pop("MORINO_OTA_NIGHTLY_IDENTITY", None)
+        nsh_env["MORINO_ANDROID_BUNDLE_ID"] = resolved_bundle_id
+        nsh_env["MORINO_BUNDLE_ID"] = resolved_bundle_id
         if keystore_cfg is not None:
             keystore_path = tmp_path / "release.keystore"
             write_private_file(

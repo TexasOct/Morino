@@ -1,6 +1,6 @@
 {
   "name": "Morino",
-  "id": "app.morino.client",
+  "id": "app.morino.desktop",
   "version": "0.1.0",
   "nsh": ">=0.12.0",
   "singleInstance": true,

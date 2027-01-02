@@ -45,7 +45,7 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(remote_sign.validate_repo("alice/morino-signer"), "alice/morino-signer")
         self.assertEqual(remote_sign.validate_event_type("sign-morino-release"), "sign-morino-release")
         self.assertEqual(remote_sign.validate_team_id("ABCDE12345"), "ABCDE12345")
-        self.assertEqual(remote_sign.validate_bundle_id("app.morino.ui"), "app.morino.ui")
+        self.assertEqual(remote_sign.validate_bundle_id("app.morino.desktop"), "app.morino.desktop")
         self.assertEqual(remote_sign.validate_sha256("a" * 64), "a" * 64)
 
         for fn, bad in (
@@ -148,7 +148,7 @@ class R2AndHttpTests(unittest.TestCase):
                 "MORINO_REMOTE_SIGNER_REPO": "alice/morino-signer",
                 "MORINO_REMOTE_SIGNER_TOKEN": "tok",
                 "MORINO_EXPECTED_TEAM_ID": "ABCDE12345",
-                "MORINO_BUNDLE_ID": "app.morino.ui",
+                "MORINO_BUNDLE_ID": "app.morino.desktop",
                 "MORINO_R2_CACHE_BUCKET": "bucket",
                 "MORINO_R2_CACHE_ENDPOINT": "https://acct.r2.cloudflarestorage.com",
                 "AWS_ACCESS_KEY_ID": "ak",
@@ -176,6 +176,93 @@ class R2AndHttpTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "boom"):
                     remote_sign.run_macos(unsigned_dir, root / "out")
             delete_mock.assert_called_once()
+
+    def test_run_macos_and_ios_resolve_bundle_id_env_precedence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unsigned_dir = root / "unsigned"
+            unsigned_dir.mkdir()
+            archive = unsigned_dir / "Morino-0.1.0-macos-arm64-unsigned-app.tar.gz"
+            archive.write_bytes(b"unsigned")
+            mac_sha = sha256_bytes(b"unsigned")
+            (unsigned_dir / "unsigned-provenance.json").write_text(
+                json.dumps(
+                    {
+                        "source_commit": "abcdef1234567890",
+                        "source_dirty": False,
+                        "target": "darwin-arm64",
+                        "version": "0.1.0",
+                        "unsigned_archive": archive.name,
+                        "unsigned_sha256": mac_sha,
+                    }
+                )
+            )
+            ios_dir = root / "ios"
+            ios_dir.mkdir()
+            ipa = ios_dir / "Morino-0.1.0-ios-arm64.ipa"
+            ipa.write_bytes(b"unsigned-ipa")
+            ios_sha = sha256_bytes(b"unsigned-ipa")
+            (ios_dir / "build-provenance.json").write_text(
+                json.dumps(
+                    {
+                        "source_commit": "abcdef1234567890",
+                        "target": "ios-arm64",
+                        "version": "0.1.0",
+                        "artifacts": {ipa.name: ios_sha},
+                    }
+                )
+            )
+            base_env = {
+                "MORINO_REMOTE_SIGNER_REPO": "alice/morino-signer",
+                "MORINO_REMOTE_SIGNER_TOKEN": "tok",
+                "MORINO_EXPECTED_TEAM_ID": "ABCDE12345",
+                "MORINO_R2_CACHE_BUCKET": "bucket",
+                "MORINO_R2_CACHE_ENDPOINT": "https://acct.r2.cloudflarestorage.com",
+                "AWS_ACCESS_KEY_ID": "ak",
+                "AWS_SECRET_ACCESS_KEY": "sk",
+                "RELEASE_COMMIT": "abcdef1234567890",
+                "RELEASE_VERSION": "0.1.0",
+                "RELEASE_CHANNEL": "nightly",
+                "RELEASE_IDENTITY": "0.1.0-nightly.202701020512",
+                "RELEASE_TAG": "nightly-202701020512-abcdef123456",
+                "GITHUB_RUN_ID": "99",
+                "GITHUB_RUN_ATTEMPT": "1",
+            }
+            seen = []
+
+            def fake_dispatch(client, *, client_payload, dest_zip, **kwargs):
+                seen.append((client_payload["platform"], client_payload["bundle_id"]))
+                with zipfile.ZipFile(dest_zip, "w") as zf:
+                    zf.writestr("placeholder", "ok")
+                return dest_zip, 1
+
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        **base_env,
+                        "MORINO_DESKTOP_BUNDLE_ID": "com.example.desk",
+                        "MORINO_MOBILE_BUNDLE_ID": "com.example.mob",
+                    },
+                    clear=True,
+                ),
+                patch.object(
+                    remote_sign,
+                    "stage_to_r2",
+                    return_value=("remote-sign/v1/cid/x", "https://acct.r2.cloudflarestorage.com/x"),
+                ),
+                patch.object(remote_sign, "dispatch_and_download", side_effect=fake_dispatch),
+                patch.object(remote_sign, "verify_and_stage_macos", return_value={}),
+                patch.object(remote_sign, "verify_and_stage_ios", return_value={}),
+                patch.object(remote_sign, "delete_from_r2"),
+            ):
+                remote_sign.run_macos(unsigned_dir, root / "out")
+                remote_sign.run_ios(ios_dir)
+
+            self.assertEqual(
+                seen,
+                [("macos", "com.example.desk"), ("ios", "com.example.mob")],
+            )
 
     def test_redirect_handler_strips_auth_across_hosts_only(self):
         handler = remote_sign._StripAuthRedirectHandler()
@@ -298,7 +385,7 @@ class DispatchAndArchiveTests(unittest.TestCase):
 
 
 class VerifyAndStageTests(unittest.TestCase):
-    def _build_macos_extracted(self, root: Path, *, team="ABCDE12345", bundle="app.morino.ui", status="Accepted"):
+    def _build_macos_extracted(self, root: Path, *, team="ABCDE12345", bundle="app.morino.desktop", status="Accepted"):
         extracted = root / "extracted"
         extracted.mkdir()
         dmg_name = "Morino-0.1.0-macos-arm64.dmg"
@@ -370,7 +457,7 @@ class VerifyAndStageTests(unittest.TestCase):
                 out_dir,
                 unsigned_provenance=unsigned_prov,
                 expected_team_id="ABCDE12345",
-                expected_bundle_id="app.morino.ui",
+                expected_bundle_id="app.morino.desktop",
                 expected_correlation_id="morino-macos-1-1-abcdef123456",
                 expected_unsigned_sha256="1" * 64,
                 signer_repo="alice/morino-signer",
@@ -415,7 +502,7 @@ class VerifyAndStageTests(unittest.TestCase):
                         root / "out",
                         unsigned_provenance=unsigned_prov,
                         expected_team_id="ABCDE12345",
-                        expected_bundle_id="app.morino.ui",
+                        expected_bundle_id="app.morino.desktop",
                         expected_correlation_id="morino-macos-1-1-abcdef123456",
                         expected_unsigned_sha256="1" * 64,
                         signer_repo="alice/morino-signer",
@@ -453,7 +540,7 @@ class VerifyAndStageTests(unittest.TestCase):
                         "correlation_id": "morino-ios-1-1-abcdef123456",
                         "unsigned_sha256": orig_sha,
                         "team_id": "ABCDE12345",
-                        "bundle_id": "app.morino.client",
+                        "bundle_id": "app.morino.mobile",
                         "ios_short_version": "0.1.0",
                         "ios_build_number": "202701020512",
                         "testflight_uploaded": True,
@@ -465,7 +552,7 @@ class VerifyAndStageTests(unittest.TestCase):
                 extracted,
                 ios_dir,
                 expected_team_id="ABCDE12345",
-                expected_bundle_id="app.morino.client",
+                expected_bundle_id="app.morino.mobile",
                 expected_correlation_id="morino-ios-1-1-abcdef123456",
                 expected_unsigned_sha256=orig_sha,
                 expected_short_version="0.1.0",
@@ -483,7 +570,7 @@ class VerifyAndStageTests(unittest.TestCase):
             with zipfile.ZipFile(adhoc_path, "w") as zf:
                 zf.writestr(
                     "Payload/Morino.app/Info.plist",
-                    plistlib.dumps({"CFBundleIdentifier": "app.morino.client"}),
+                    plistlib.dumps({"CFBundleIdentifier": "app.morino.mobile"}),
                 )
             adhoc_sha = remote_sign.sha256_file(adhoc_path)
             (extracted / "SHA256SUMS").write_text(f"{adhoc_sha}  {ipa_name}\n")
@@ -502,7 +589,7 @@ class VerifyAndStageTests(unittest.TestCase):
                 extracted,
                 ios_dir,
                 expected_team_id="ABCDE12345",
-                expected_bundle_id="app.morino.client",
+                expected_bundle_id="app.morino.mobile",
                 expected_correlation_id="morino-ios-1-1-abcdef123456",
                 expected_unsigned_sha256=orig_sha,
                 expected_short_version="0.1.0",

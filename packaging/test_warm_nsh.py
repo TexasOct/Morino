@@ -27,7 +27,8 @@ class WarmNshTests(unittest.TestCase):
                     self.assertTrue(check)
                     self.assertNotIn("CARGO_LOG", env)
                     self.assertEqual(cmd[cmd.index("--target") + 1], platform)
-                    self.assertEqual(cmd[cmd.index("--id") + 1], "app.morino.client")
+                    expected_id = "app.morino.desktop" if platform == "macos" else "app.morino.mobile"
+                    self.assertEqual(cmd[cmd.index("--id") + 1], expected_id)
                     self.assertNotIn("MORINO_OTA_NIGHTLY_IDENTITY", env)
                     self.assertEqual(env.get("NSH_RUSTC_CACHE"), None if platform == "android" else "0")
                     versions.add(cmd[cmd.index("--app-version") + 1])
@@ -36,7 +37,7 @@ class WarmNshTests(unittest.TestCase):
                     if platform == "macos":
                         self.assertEqual(config.read_bytes(), b"{}\n")
                     else:
-                        self.assertEqual(env["MORINO_BUNDLE_ID"], "app.morino.client")
+                        self.assertEqual(env["MORINO_BUNDLE_ID"], "app.morino.mobile")
                         self.assertEqual(json.loads(config.read_text())["updater"]["publicKey"], "test-key")
                         self.assertIn("--abi" if platform == "android" else "--icon", cmd)
                     builds.append(Path(cmd[cmd.index("--out") + 1]))

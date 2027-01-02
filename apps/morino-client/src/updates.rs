@@ -1037,10 +1037,7 @@ fn build_runtime_config() -> Option<RuntimeConfig> {
     } else {
         let primary = compiled_keys.first()?.clone();
         let mut cfg = nsh_updater::Config::default();
-        cfg.id = option_env!("MORINO_BUNDLE_ID")
-            .filter(|id| !id.is_empty())
-            .unwrap_or("app.morino.client")
-            .to_owned();
+        cfg.id = env!("MORINO_EFFECTIVE_BUNDLE_ID").to_owned();
         cfg.version = env!("CARGO_PKG_VERSION").to_owned();
         cfg.name = Some("Morino".into());
         cfg.github = Some(GITHUB_REPO.into());

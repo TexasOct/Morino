@@ -40,13 +40,28 @@ fn prewarm_picker_frameworks() {
 
 pub(crate) fn register_components(_components: &nsh_platform_ios::Components) {}
 
+/// Reads the runtime bundle identifier from `Info.plist` via `NSBundle`,
+/// falling back to the compile-time `MORINO_EFFECTIVE_BUNDLE_ID`.
+fn effective_ios_bundle_id() -> String {
+    objc2_foundation::NSBundle::mainBundle()
+        .bundleIdentifier()
+        .map(|id| id.to_string())
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| env!("MORINO_EFFECTIVE_BUNDLE_ID").to_owned())
+}
+
 /// The app's root (`nsh.json` `"root"` `App`), with its id and metadata.
 fn app_root() -> nsh_platform_ios::Root {
+    let bundle_id = effective_ios_bundle_id();
+    let app_info = serde_json::json!({
+        "id": &bundle_id,
+        "name": "Morino",
+        "version": env!("CARGO_PKG_VERSION"),
+        "build": serde_json::Value::Null,
+        "development": false,
+    })
+    .to_string();
     nsh_core::element::Root::of::<App>()
-        .app_id("app.morino.client")
-        .app_info_json(concat!(
-            "{\"id\":\"app.morino.client\",\"name\":\"Morino\",\"version\":\"",
-            env!("CARGO_PKG_VERSION"),
-            "\",\"build\":null,\"development\":false}"
-        ))
+        .app_id(bundle_id)
+        .app_info_json(&app_info)
 }

@@ -813,13 +813,13 @@ class FormalReleaseTests(unittest.TestCase):
             (app_dir / "Contents/MacOS").mkdir(parents=True)
             (app_dir / "Contents/Resources/nsh").mkdir(parents=True)
             (app_dir / "Contents/Resources/nsh/app.json").write_text(
-                json.dumps({"id": "app.morino.client", "version": "0.1.0"}) + "\n"
+                json.dumps({"id": "app.morino.prebuilt", "version": "0.1.0"}) + "\n"
             )
             with (app_dir / "Contents/Info.plist").open("wb") as info:
                 plistlib.dump(
                     {
                         "CFBundleExecutable": "Morino",
-                        "CFBundleIdentifier": "app.morino.client",
+                        "CFBundleIdentifier": "app.morino.prebuilt",
                         "CFBundleShortVersionString": "0.1.0",
                     },
                     info,
@@ -888,7 +888,7 @@ class FormalReleaseTests(unittest.TestCase):
                 patch.dict(
                     os.environ,
                     {
-                        "MORINO_BUNDLE_ID": "app.morino.ui",
+                        "MORINO_BUNDLE_ID": "app.morino.desktop",
                         "MORINO_OTA_PUBLIC_KEYS": "keyA",
                         "MORINO_OTA_NIGHTLY_IDENTITY": "0.1.0-nightly.202701021200",
                     },
@@ -921,7 +921,7 @@ class FormalReleaseTests(unittest.TestCase):
             for forbidden in ("codesign", "notarytool", "stapler", "spctl", "hdiutil"):
                 self.assertFalse(any(forbidden in [str(x) for x in a] for a in calls))
             prov = json.loads((stage / "unsigned-provenance.json").read_text())
-            self.assertEqual(prov["bundle_id"], "app.morino.ui")
+            self.assertEqual(prov["bundle_id"], "app.morino.desktop")
             self.assertEqual(prov["unsigned_archive"], archive.name)
             self.assertEqual(prov["unsigned_sha256"], distribute.sha(archive))
             self.assertEqual(
@@ -934,15 +934,15 @@ class FormalReleaseTests(unittest.TestCase):
             app = stage / "Morino.app"
             with (app / "Contents/Info.plist").open("rb") as info_stream:
                 info = plistlib.load(info_stream)
-            self.assertEqual(info["CFBundleIdentifier"], "app.morino.ui")
+            self.assertEqual(info["CFBundleIdentifier"], "app.morino.desktop")
             app_json = json.loads(
                 (app / "Contents/Resources/nsh/app.json").read_text()
             )
-            self.assertEqual(app_json["id"], "app.morino.ui")
+            self.assertEqual(app_json["id"], "app.morino.desktop")
             updater = json.loads(
                 (app / "Contents/Resources/nsh/assets/nsh-updater.json").read_text()
             )
-            self.assertEqual(updater["id"], "app.morino.ui")
+            self.assertEqual(updater["id"], "app.morino.desktop")
             self.assertEqual(updater["publicKey"], "keyA")
             self.assertEqual(updater["version"], "0.1.0-nightly.202701021200")
             self.assertTrue((app / "Contents/MacOS/morino-daemon").is_file())

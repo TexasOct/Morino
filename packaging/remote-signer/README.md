@@ -37,8 +37,8 @@ TexasOct/Morino (release.yml)
 | `MACOS_SIGN_IDENTITY` | `Developer ID Application: <Name> (<TeamID>)` |
 | `IOS_SIGN_IDENTITY` | `Apple Distribution: <Name> (<TeamID>)` |
 | `ALLOWED_SOURCE_REPO` | 默认 `TexasOct/Morino` |
-| `ALLOWED_MACOS_BUNDLE_ID` | 默认 `app.morino.ui` |
-| `ALLOWED_IOS_BUNDLE_ID` | 默认 `app.morino.client`（如被旧账号占坑则替换为新 ID） |
+| `ALLOWED_MACOS_BUNDLE_ID` | 默认 `app.morino.desktop` |
+| `ALLOWED_IOS_BUNDLE_ID` | 默认 `app.morino.mobile`（如被旧账号占坑则替换为新 ID） |
 | `ALLOWED_UNSIGNED_HOST` | 可选；R2 端点域名（默认允许 `*.r2.cloudflarestorage.com`） |
 
 ### 2. Repository Secrets
@@ -78,8 +78,10 @@ TexasOct/Morino (release.yml)
 | Variable | `MORINO_REMOTE_SIGNER_REPO` | 对方签名仓库（`<owner>/<repo>`）；非空即自动启用远程签名 |
 | Variable | `MORINO_REMOTE_SIGNER_EVENT` | 可选；默认 `sign-morino-release` |
 | Variable | `MORINO_EXPECTED_TEAM_ID` | 对方 10 位 Apple Team ID（macOS 与 iOS 校验共用） |
-| Variable | `MORINO_BUNDLE_ID` | macOS Bundle ID（如 `app.morino.ui`；现有 `macos-nightly-release` 已配，建议同时确认 Repo 级） |
-| Variable | `MORINO_IOS_BUNDLE_ID` | 可选；默认 `app.morino.client` |
+| Variable | `MORINO_DESKTOP_BUNDLE_ID` | 可选；桌面端（macOS/Linux）Bundle ID（默认回退 `MORINO_BUNDLE_ID` → `app.morino.desktop`） |
+| Variable | `MORINO_MOBILE_BUNDLE_ID` | 可选；移动端（iOS/Android）统一 Bundle ID（默认 `app.morino.mobile`） |
+| Variable | `MORINO_IOS_BUNDLE_ID` | 可选；仅覆盖 iOS Bundle ID（优先级高于 `MORINO_MOBILE_BUNDLE_ID`） |
+| Variable | `MORINO_ANDROID_BUNDLE_ID` | 可选；仅覆盖 Android 包名（优先级高于 `MORINO_MOBILE_BUNDLE_ID`） |
 | Variable | `MORINO_REMOTE_SIGN_IOS` | 可选；设为 `0` 可单独关闭 iOS 远程签名 |
 | Variable | `MORINO_IOS_UPLOAD_TESTFLIGHT` | 可选；设为 `false` 可跳过 TestFlight 上传 |
 | Variable | `MORINO_REMOTE_SIGN_TIMEOUT_SECONDS` | 可选；默认 `2700`（45 分钟） |

@@ -16,7 +16,7 @@ python3 scripts/test_ios_sim.py --paths-only         # only Stage 1 morino-paths
 ```
 
 - Artifact: `target/distribution/morino-client-ios-sim/Morino.app`, with
-  `CFBundleIdentifier = app.morino.client`, `CFBundleExecutable = Morino`,
+  `CFBundleIdentifier = app.morino.mobile`, `CFBundleExecutable = Morino`,
   `UIDeviceFamily = [1, 2]` and `NSAppTransportSecurity.NSAllowsLocalNetworking`
   for the daemon connection that comes later.
 - Runner: the client's `morino` binary, built from the same

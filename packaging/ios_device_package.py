@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import apple_icons
+import bundle_ids
 import bundled_fonts
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +39,7 @@ ENTITLEMENTS = OUT / "Morino.entitlements"
 PACKAGE = "morino-client"
 BIN = "morino"
 TRIPLE = "aarch64-apple-ios"
-BUNDLE_ID = "app.morino.client"
+BUNDLE_ID = bundle_ids.resolve_mobile_bundle_id("ios")
 EXECUTABLE = "Morino"
 DEFAULT_DEVICE = "iPhone-texas"
 PROVISIONING_DIRS = (
@@ -240,6 +241,8 @@ def build(profile_name: str, sdk_path: str):
     env = dict(os.environ)
     env["SDKROOT"] = sdk_path
     env.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "17.0")
+    env["MORINO_IOS_BUNDLE_ID"] = BUNDLE_ID
+    env["MORINO_BUNDLE_ID"] = BUNDLE_ID
     print(f"$ {' '.join(cmd)}")
     subprocess.run(cmd, cwd=ROOT, check=True, env=env)
     target_sub = "debug" if profile_name == "dev" else profile_name
@@ -389,8 +392,10 @@ def install_and_launch(device_id: str, should_launch: bool):
 
 
 def main():
+    global BUNDLE_ID
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default=DEFAULT_DEVICE, help=f"device name or UDID (default: {DEFAULT_DEVICE})")
+    parser.add_argument("--bundle-id", default=None, help="explicit iOS bundle ID (default: MORINO_IOS_BUNDLE_ID / MORINO_MOBILE_BUNDLE_ID / app.morino.mobile)")
     parser.add_argument("--profile", default="dist", choices=("dev", "release", "dist"), help="Cargo profile (default: dist)")
     parser.add_argument("--profile-file", type=Path, default=None, help="explicit .mobileprovision path")
     parser.add_argument("--sign", default=None, help="explicit signing identity SHA1 or name")
@@ -398,6 +403,7 @@ def main():
     parser.add_argument("--no-install", action="store_true", help="only build, sign, and write Morino.ipa")
     parser.add_argument("--no-launch", action="store_true", help="install without launching")
     args = parser.parse_args()
+    BUNDLE_ID = bundle_ids.resolve_mobile_bundle_id("ios", override=args.bundle_id)
 
     sdk_version, sdk_build, sdk_path = sdk_info()
     _, device_id, udid = resolve_device(args.device)

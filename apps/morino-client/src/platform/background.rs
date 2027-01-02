@@ -107,7 +107,7 @@ impl BackgroundTaskController {
         let ended = Arc::new(AtomicBool::new(false));
         let ended_for_block = Arc::clone(&ended);
 
-        let name = NSString::from_str("app.morino.client.background-grace");
+        let name = NSString::from_str(concat!(env!("MORINO_EFFECTIVE_BUNDLE_ID"), ".background-grace"));
         let handler = RcBlock::new(move || {
             if !ended_for_block.swap(true, Ordering::AcqRel) {
                 let raw = active_task.lock().ok().and_then(|mut slot| {

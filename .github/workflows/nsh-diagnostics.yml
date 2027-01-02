@@ -1,0 +1,73 @@
+name: Diagnose NSH Cargo fingerprints
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  describe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos, ios]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Match Apple warmup toolchain
+        run: |
+          if [[ "${{ matrix.platform }}" == macos ]]; then
+            echo 'MACOSX_DEPLOYMENT_TARGET=13.0' >> "$GITHUB_ENV"
+          else
+            rustup target add aarch64-apple-ios
+          fi
+          rustc -Vv
+          cargo -V
+      - name: Restore snapshot without saving
+        id: cache
+        uses: ./.github/actions/rust-dist-cache
+        with:
+          scope: dist-${{ matrix.platform }}-arm64-nsh
+          save: 'false'
+          r2-bucket: ${{ vars.MORINO_R2_CACHE_BUCKET }}
+          r2-endpoint: ${{ vars.MORINO_R2_CACHE_ENDPOINT }}
+          r2-access-key: ${{ secrets.MORINO_R2_CACHE_ACCESS_KEY_ID }}
+          r2-secret-key: ${{ secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY }}
+      - name: Require the same build inputs
+        run: test "${{ steps.cache.outputs.r2-hit }}" = true
+      - name: Compare restored, repeat and nightly Describe builds
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CARGO_PROFILE_RUNNER_LTO: thin
+          CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '4'
+          CARGO_LOG: cargo::compiler::fingerprint=info
+          OTA_KEYS: ${{ vars.MORINO_INTERNAL_OTA_PUBLIC_KEYS }}
+        run: |
+          if [[ "${{ matrix.platform }}" == ios ]]; then
+            export MORINO_OTA_PUBLIC_KEYS="$OTA_KEYS"
+          fi
+          ws=apps/morino-client/.nsh/rust-describe
+          package=$(awk -F'"' '/^name = / {print $2; exit}' "$ws/describe/Cargo.toml")
+          [[ "$package" == nsh-app-*-describe ]]
+          for pass in restored repeat nightly; do
+            echo "=== $pass ==="
+            if [[ "$pass" == nightly ]]; then
+              stamp=$(date -u +%Y%m%d%H%M)
+              export MORINO_OTA_NIGHTLY_IDENTITY="0.1.0-nightly.$stamp"
+            fi
+            python3 - <<'PY'
+          from pathlib import Path
+          for stamp in Path("target/describe/build/morino-ui-syntax").glob("*/run/stdout"):
+              mtime = stamp.stat().st_mtime_ns
+              for path in Path("assets/syntax").rglob("*"):
+                  if path.stat().st_mtime_ns > mtime:
+                      print("Newer than syntax build script", path, path.stat().st_mtime_ns, mtime)
+          PY
+            # Keep verbose compiler invocations and environment values out of Actions logs.
+            cargo build --locked -vv --manifest-path "$ws/Cargo.toml" -p "$package" --profile describe 2>&1 |
+              awk '/^ *(Dirty |Compiling |Finished |error:|error\[)/ {print}
+                   /cargo::compiler::fingerprint: stale: / {sub(/^.*fingerprint: /,""); print}'
+          done

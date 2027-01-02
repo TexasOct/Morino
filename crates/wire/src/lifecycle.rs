@@ -56,6 +56,32 @@ pub const OPERATION_PROJECT_SETTINGS: &str = "project.settings";
 pub const OPERATION_PROJECT_SELECT_AGENT: &str = "project.select_agent";
 pub const OPERATION_SUBSCRIBE: &str = "backend.subscribe";
 pub const OPERATION_UNSUBSCRIBE: &str = "backend.unsubscribe";
+pub const OPERATION_CLIENT_PRESENCE: &str = "client.presence";
+pub const FEATURE_CLIENT_PRESENCE: &str = "sync.client_presence.v1";
+
+/// Coarse connection-scoped activity hint sent to the daemon so backgrounded
+/// connections can coalesce non-critical streaming deltas without affecting
+/// active foreground peers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireClientPresence {
+    #[default]
+    Active,
+    Background,
+    Parked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireClientPresenceRequest {
+    pub schema: u32,
+    pub presence: WireClientPresence,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireClientPresenceReply {
+    pub presence: WireClientPresence,
+    pub coalesce_window_ms: u64,
+}
 
 /// A control request carries the schema itself so a peer refuses an unknown
 /// version before interpreting the payload.
@@ -533,6 +559,7 @@ schema_checked!(
     WireRecoveryReleaseRequest,
     WireSubscribeRequest,
     WireUnsubscribeRequest,
+    WireClientPresenceRequest,
 );
 
 /// Project settings mirror. It is a read model only; session settings commands

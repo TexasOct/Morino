@@ -129,6 +129,7 @@ pub struct DaemonState {
     origin_capabilities: Mutex<HashMap<u64, (bool, bool)>>,
     origin_wire_schemas: Mutex<HashMap<u64, u32>>,
     origin_devices: Mutex<HashMap<u64, String>>,
+    origin_presences: Mutex<HashMap<u64, crate::ipc::streams::presence::OriginPresenceHandle>>,
     // An IPC job may still be in a blocking phase at the shutdown deadline.
     // Keep the store locked for as long as that job owns daemon state.
     store_lock: Option<StoreLock>,
@@ -276,6 +277,7 @@ impl DaemonState {
             origin_capabilities: Mutex::new(HashMap::new()),
             origin_wire_schemas: Mutex::new(HashMap::new()),
             origin_devices: Mutex::new(HashMap::new()),
+            origin_presences: Mutex::new(HashMap::new()),
             store_lock: None,
             process_host: None,
         }
@@ -450,6 +452,43 @@ impl DaemonState {
 
     pub(crate) fn paired_device_id(&self, origin: u64) -> Option<String> {
         self.origin_devices.lock_or_recover().get(&origin).cloned()
+    }
+
+    pub(crate) fn register_origin_presence(
+        &self,
+        origin: u64,
+    ) -> crate::ipc::streams::presence::OriginPresenceHandle {
+        let handle = crate::ipc::streams::presence::OriginPresenceHandle::new_active();
+        self.origin_presences
+            .lock_or_recover()
+            .insert(origin, handle.clone());
+        handle
+    }
+
+    pub(crate) fn origin_presence(
+        &self,
+        origin: u64,
+    ) -> crate::ipc::streams::presence::OriginPresenceHandle {
+        self.origin_presences
+            .lock_or_recover()
+            .get(&origin)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_origin_presence(
+        &self,
+        origin: u64,
+        presence: morino_wire::lifecycle::WireClientPresence,
+    ) -> Duration {
+        let handle = self
+            .origin_presences
+            .lock_or_recover()
+            .entry(origin)
+            .or_default()
+            .clone();
+        handle.set(presence);
+        handle.coalesce_window()
     }
 
     pub(crate) fn bootstrap_for_origin(&self, origin: u64) -> WireBootstrap {
@@ -1508,6 +1547,7 @@ impl DaemonState {
         self.origin_capabilities.lock_or_recover().remove(&origin);
         self.origin_wire_schemas.lock_or_recover().remove(&origin);
         self.origin_devices.lock_or_recover().remove(&origin);
+        self.origin_presences.lock_or_recover().remove(&origin);
         self.pty.release_origin(origin);
         if let Some(remote_tls) = &self.remote_tls {
             remote_tls.release_origin(origin);

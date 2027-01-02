@@ -22,6 +22,28 @@ impl ClientActivityMode {
     }
 }
 
+/// Connection-level presence hint reported to a daemon for dynamic coalescing
+/// and multi-client isolation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum ClientPresence {
+    #[default]
+    Active,
+    Background,
+    Parked,
+}
+
+impl ClientPresence {
+    pub fn from_activity(mode: ClientActivityMode, parked: bool) -> Self {
+        if parked {
+            Self::Parked
+        } else if mode.is_background_or_suspended() {
+            Self::Background
+        } else {
+            Self::Active
+        }
+    }
+}
+
 /// Why a read-only domain revalidation pass was requested.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevalidateReason {
@@ -158,6 +180,30 @@ mod tests {
         assert!(!ClientActivityMode::VisibleUnfocused.is_background_or_suspended());
         assert!(ClientActivityMode::Background.is_background_or_suspended());
         assert!(ClientActivityMode::SystemSuspended.is_background_or_suspended());
+    }
+
+    #[test]
+    fn client_presence_maps_from_activity_and_parked_state() {
+        assert_eq!(
+            ClientPresence::from_activity(ClientActivityMode::ForegroundActive, false),
+            ClientPresence::Active
+        );
+        assert_eq!(
+            ClientPresence::from_activity(ClientActivityMode::VisibleUnfocused, false),
+            ClientPresence::Active
+        );
+        assert_eq!(
+            ClientPresence::from_activity(ClientActivityMode::Background, false),
+            ClientPresence::Background
+        );
+        assert_eq!(
+            ClientPresence::from_activity(ClientActivityMode::SystemSuspended, false),
+            ClientPresence::Background
+        );
+        assert_eq!(
+            ClientPresence::from_activity(ClientActivityMode::ForegroundActive, true),
+            ClientPresence::Parked
+        );
     }
 
     #[test]

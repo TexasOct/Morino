@@ -50,6 +50,9 @@ use error::{WireBackendError, WireErrorCode};
 
 /// Lowest payload schema this build can decode.
 ///
+/// Schema 32 adds optional P2 sync-resilience features (`client.presence`,
+/// `LiveBaseline`, and `client_intent_id`). Schema 30/31 peers continue
+/// negotiating cleanly and degrade to baseline behavior.
 /// Schema 31 adds optional `outcome_preview` on `WireMemberSummary`; schema 30
 /// peers continue negotiating cleanly and never receive that field.
 /// Schema 20 additionally requires captured service/opening session rename fences,
@@ -63,6 +66,8 @@ pub const MIN_WIRE_SCHEMA_VERSION: u32 = 30;
 
 /// Highest payload schema this build can decode.
 ///
+/// Version 32 adds optional P2 sync-resilience capabilities (`client.presence`,
+/// `LiveBaseline`, and `client_intent_id`).
 /// Version 31 adds optional `outcome_preview` to `WireMemberSummary`.
 /// Version 21 streams count-bounded history pages without an object byte cap.
 /// Version 20 adds the fenced pre-runtime session Agent switch.
@@ -81,10 +86,14 @@ pub const MIN_WIRE_SCHEMA_VERSION: u32 = 30;
 /// v26 adds the strict source-bound SessionHistoryAround query.
 /// v27 replaces the whole-draft streaming field with `WireStreamDelta` suffixes
 /// whenever the exact active-stream identity and layout still hold.
-pub const WIRE_SCHEMA_VERSION: u32 = 31;
+pub const WIRE_SCHEMA_VERSION: u32 = 32;
 
 /// First schema version supporting optional `outcome_preview` on `WireMemberSummary`.
 pub const WIRE_SCHEMA_MEMBER_OUTCOME_PREVIEW: u32 = 31;
+
+/// First schema version supporting P2 sync resilience (`client.presence`,
+/// `LiveBaseline`, and `client_intent_id`).
+pub const WIRE_SCHEMA_SYNC_P2: u32 = 32;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {
@@ -151,7 +160,7 @@ mod tests {
 
     #[test]
     fn schema_window_refuses_older_peers() {
-        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (30, 31));
+        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (30, 32));
         for previous in [
             14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
         ] {
@@ -162,6 +171,7 @@ mod tests {
         }
         assert!(check_schema(30).is_ok());
         assert!(check_schema(31).is_ok());
+        assert!(check_schema(32).is_ok());
     }
 
     #[test]
@@ -174,5 +184,37 @@ mod tests {
         let decoded: WireCapabilities =
             serde_json::from_value(value).expect("deserialize capabilities");
         assert_eq!(decoded, capabilities);
+    }
+
+    #[test]
+    fn client_presence_request_and_reply_round_trip() {
+        use crate::lifecycle::{
+            WireClientPresence, WireClientPresenceReply, WireClientPresenceRequest,
+        };
+
+        for presence in [
+            WireClientPresence::Active,
+            WireClientPresence::Background,
+            WireClientPresence::Parked,
+        ] {
+            let req = WireClientPresenceRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                presence,
+            };
+            req.check_schema().expect("schema valid");
+            let json = serde_json::to_value(&req).expect("serialize");
+            let decoded: WireClientPresenceRequest =
+                serde_json::from_value(json).expect("deserialize");
+            assert_eq!(decoded, req);
+
+            let reply = WireClientPresenceReply {
+                presence,
+                coalesce_window_ms: 350,
+            };
+            let reply_json = serde_json::to_value(&reply).expect("serialize reply");
+            let decoded_reply: WireClientPresenceReply =
+                serde_json::from_value(reply_json).expect("deserialize reply");
+            assert_eq!(decoded_reply, reply);
+        }
     }
 }

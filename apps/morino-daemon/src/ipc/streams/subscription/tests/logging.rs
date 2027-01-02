@@ -231,6 +231,7 @@ fn control_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_r
         &writer,
         &subscriptions,
         wake,
+        crate::ipc::streams::presence::OriginPresenceHandle::new_active(),
     );
     drop(entered);
     let frame = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
@@ -315,6 +316,7 @@ fn failed_control_bootstrap_registers_no_poller_and_releases_the_listener() {
         &writer,
         &subscriptions,
         wake,
+        crate::ipc::streams::presence::OriginPresenceHandle::new_active(),
     );
     assert!(subscriptions.is_empty());
     assert_eq!(
@@ -366,6 +368,7 @@ fn hub_lag_logs_one_barrier_without_masking_the_resync() {
                 writer,
                 vec![WireSubscriptionResource::QueueRecoveries],
                 SubscriptionPatchState::default(),
+                crate::ipc::streams::presence::OriginPresenceHandle::new_active(),
             );
             finished.send(()).expect("completion observer");
         })
@@ -543,6 +546,7 @@ fn delivered_update_is_logged_without_a_resync() {
                 writer,
                 vec![WireSubscriptionResource::QueueRecoveries],
                 SubscriptionPatchState::default(),
+                crate::ipc::streams::presence::OriginPresenceHandle::new_active(),
             );
         })
     };

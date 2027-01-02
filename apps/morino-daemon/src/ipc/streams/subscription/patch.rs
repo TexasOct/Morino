@@ -20,6 +20,9 @@ pub(super) struct SubscriptionPatchState {
 }
 
 impl SubscriptionPatchState {
+    pub(super) fn session(&self, key: &SessionKey) -> Option<&SessionSnapshot> {
+        self.sessions.get(key).map(Arc::as_ref)
+    }
     pub(super) fn new(snapshot: &BackendSnapshot) -> Self {
         Self {
             revision: snapshot.cursor.revision,

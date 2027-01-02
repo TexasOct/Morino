@@ -823,6 +823,30 @@ impl Worker {
         }
     }
 
+    pub(in crate::runtime) fn current_client_presence(
+        &self,
+    ) -> ui_core::runtime::activity::ClientPresence {
+        let parked = matches!(
+            self.background_state,
+            crate::runtime::BackgroundLifecycle::Parked
+        );
+        ui_core::runtime::activity::ClientPresence::from_activity(self.activity, parked)
+    }
+
+    pub(in crate::runtime) fn sync_client_presence(&self) {
+        self.sync_client_presence_as(self.current_client_presence());
+    }
+
+    fn sync_client_presence_as(&self, presence: ui_core::runtime::activity::ClientPresence) {
+        if let Ok(control) = self.backend.control() {
+            control.client().set_presence(presence);
+        }
+        if let Some(obs) = &self.observation {
+            obs.workspace.client().set_presence(presence);
+        }
+        self.daemons.set_all_presence(presence);
+    }
+
     fn check_background_grace_expired(&mut self, sample: ui_core::runtime::clock::ClockSample) -> bool {
         if let crate::runtime::BackgroundLifecycle::Grace { deadline, .. } = self.background_state
             && deadline.is_expired_at(sample)
@@ -908,6 +932,7 @@ impl Worker {
             }
         }
         self.maybe_emit_revalidate(reason);
+        self.sync_client_presence();
     }
 
     pub(in crate::runtime) fn handle_platform_signal(&mut self, signal: PlatformSignal) {
@@ -1132,6 +1157,7 @@ impl Worker {
                 self.dispatch_worker_event(WorkerEvent::MemoryWarning);
             }
         }
+        self.sync_client_presence();
     }
 
     pub(in crate::runtime) fn enter_graceful_park(&mut self) {
@@ -1141,6 +1167,7 @@ impl Worker {
         ) {
             return;
         }
+        self.sync_client_presence_as(ui_core::runtime::activity::ClientPresence::Parked);
         self.background_state = crate::runtime::BackgroundLifecycle::Parked;
         self.sync_background_readonly();
         self.capture_retained_hints();
@@ -1338,6 +1365,7 @@ impl Worker {
                 }
                 changed |= self.refresh_server_hostname();
                 changed |= self.poll_link_health_and_daemons(self.backend.link_health());
+                self.sync_client_presence();
                 if changed && !stopping {
                     self.publish();
                 }

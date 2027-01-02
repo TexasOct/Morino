@@ -24,7 +24,11 @@ use tokio::{
     sync::{Notify, oneshot},
 };
 
-use super::{StreamRegistry, task};
+use super::{
+    StreamRegistry,
+    presence::{OriginPresenceHandle, wait_with_presence},
+    task,
+};
 use crate::{
     backend::{
         git::overview::{Hold, Source},
@@ -122,6 +126,7 @@ pub(super) fn open(
         open,
         stop,
         wake,
+        presence: state.origin_presence(origin),
     });
     // No event may precede the Completed reply that hands out the subscription.
     let (start, accepted) = oneshot::channel();
@@ -147,6 +152,7 @@ struct Producer {
     open: Open,
     stop: Arc<AtomicBool>,
     wake: Arc<Notify>,
+    presence: OriginPresenceHandle,
 }
 
 impl Producer {
@@ -310,6 +316,8 @@ async fn observe_source(
     revision: &mut u64,
     source: &Arc<Source>,
 ) -> Result<(), WireBackendError> {
+    use morino_wire::lifecycle::WireClientPresence;
+
     // Install the receiver before sampling: a native change racing the first
     // sample or a slow write stays visible to this subscriber.
     let mut changes = source.changes();
@@ -317,10 +325,43 @@ async fn observe_source(
     let mut refresh_due = Some(Instant::now());
     while !producer.stopped() {
         producer.check_current()?;
+        let mode = producer.presence.get();
+        if sent.is_some() && mode == WireClientPresence::Parked {
+            if !wait_with_presence(
+                &producer.stop,
+                &producer.writer,
+                &producer.wake,
+                &producer.presence,
+                Some(LEASE_RECHECK),
+            )
+            .await
+            {
+                break;
+            }
+            continue;
+        }
         if changes.has_changed().unwrap_or(false)
             || refresh_due.is_some_and(|at| at <= Instant::now())
         {
-            changes.borrow_and_update();
+            if sent.is_some() && mode == WireClientPresence::Background {
+                changes.borrow_and_update();
+                let window = producer.presence.coalesce_window();
+                if !wait_with_presence(
+                    &producer.stop,
+                    &producer.writer,
+                    &producer.wake,
+                    &producer.presence,
+                    Some(window),
+                )
+                .await
+                {
+                    break;
+                }
+                producer.check_current()?;
+                changes.borrow_and_update();
+            } else {
+                changes.borrow_and_update();
+            }
             let sample = source.clone();
             let (sampled, deadline) = task::blocking(move || sample.sample_with_deadline())
                 .await
@@ -350,6 +391,7 @@ async fn observe_source(
                 // due; source-side debounce still governs actual Git reads.
                 refresh_due = Some(Instant::now());
             }
+            () = producer.presence.notified() => {}
             running = task::wait(&producer.stop, &producer.writer, &producer.wake, Some(wait)) => {
                 if !running { break; }
             }

@@ -30,10 +30,20 @@ impl LiveStreamCoalescer {
         Self::default()
     }
 
-    /// Record a pure streaming delta for `id`. Returns `true` if the session
-    /// should publish immediately (leading edge), or `false` if it was coalesced
-    /// into a trailing flush deadline.
+    /// Record a pure streaming delta for `id` using the default 50ms window.
+    /// Returns `true` if the session should publish immediately (leading edge),
+    /// or `false` if it was coalesced into a trailing flush deadline.
     pub(in crate::backend) fn record_delta(&mut self, id: &SessionId, now: Instant) -> bool {
+        self.record_delta_with_window(id, now, LIVE_COALESCE_WINDOW)
+    }
+
+    /// Record a pure streaming delta for `id` using an explicit coalescing window.
+    pub(in crate::backend) fn record_delta_with_window(
+        &mut self,
+        id: &SessionId,
+        now: Instant,
+        window: Duration,
+    ) -> bool {
         let entry = self.sessions.entry(id.clone()).or_default();
         match entry.last_published {
             None => {
@@ -41,14 +51,14 @@ impl LiveStreamCoalescer {
                 entry.pending_due = None;
                 true
             }
-            Some(last) if now.saturating_duration_since(last) >= LIVE_COALESCE_WINDOW => {
+            Some(last) if now.saturating_duration_since(last) >= window => {
                 entry.last_published = Some(now);
                 entry.pending_due = None;
                 true
             }
             Some(last) => {
                 if entry.pending_due.is_none() {
-                    entry.pending_due = Some(last + LIVE_COALESCE_WINDOW);
+                    entry.pending_due = Some(last + window);
                 }
                 false
             }
@@ -147,5 +157,20 @@ mod tests {
 
         coalescer.remove(&s);
         assert!(coalescer.record_delta(&s, t0 + Duration::from_millis(15)));
+    }
+
+    #[test]
+    fn explicit_background_window_coalesces_for_350ms() {
+        let mut coalescer = LiveStreamCoalescer::new();
+        let s = SessionId::new("s-bg");
+        let t0 = Instant::now();
+        let bg = Duration::from_millis(350);
+
+        assert!(coalescer.record_delta_with_window(&s, t0, bg));
+        assert!(!coalescer.record_delta_with_window(&s, t0 + Duration::from_millis(80), bg));
+        assert!(!coalescer.record_delta_with_window(&s, t0 + Duration::from_millis(200), bg));
+        assert_eq!(coalescer.next_flush_deadline(), Some(t0 + bg));
+        assert!(coalescer.take_due(t0 + Duration::from_millis(349)).is_empty());
+        assert_eq!(coalescer.take_due(t0 + bg), vec![s]);
     }
 }

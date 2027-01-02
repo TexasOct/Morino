@@ -51,7 +51,8 @@ pub(crate) async fn serve(
     mut stop: watch::Receiver<bool>,
 ) -> Result<()> {
     let origin = NEXT_ORIGIN.fetch_add(1, Ordering::Relaxed);
-    let (writer, mut send) = Writer::start(output, cancel, session.limits);
+    let presence = state.register_origin_presence(origin);
+    let (writer, mut send) = Writer::start_with_presence(output, cancel, session.limits, presence);
     let origin = Arc::new(Origin {
         state,
         streams: StreamRegistry::new(),

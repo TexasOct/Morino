@@ -32,7 +32,13 @@ use self::{
     patch::SubscriptionPatchState,
     resync::resync_or_close,
 };
-use super::{MAX_SUBSCRIPTIONS, ReserveError, StreamRegistry, task};
+use super::{
+    MAX_SUBSCRIPTIONS, ReserveError, StreamRegistry,
+    presence::{
+        CoalesceStats, OriginPresenceHandle, is_critical_session_transition, wait_with_presence,
+    },
+    task,
+};
 use crate::{
     backend::state::DaemonState,
     ipc::{
@@ -122,12 +128,16 @@ pub(super) fn subscribe(
         origin,
         payload.subscription,
     );
-    start_subscription(subscribed, payload, id, observer, writer, streams, wake);
+    let presence = state.origin_presence(origin);
+    start_subscription(
+        subscribed, payload, id, observer, writer, streams, wake, presence,
+    );
 }
 
 /// Deliver an acquired bootstrap before registering its observation task. Keeping
 /// this boundary separate from workspace acquisition lets transport failures
 /// release the original listener without admitting an unseen subscription.
+#[allow(clippy::too_many_arguments)]
 fn start_subscription(
     subscribed: SnapshotSubscription,
     payload: WireSubscribeRequest,
@@ -136,6 +146,7 @@ fn start_subscription(
     writer: &Writer,
     streams: &StreamRegistry,
     wake: Arc<Notify>,
+    presence: OriginPresenceHandle,
 ) {
     let filter_resources = payload.resources.clone();
     subscribed
@@ -194,6 +205,7 @@ fn start_subscription(
             resources,
             updates,
             Some(&slots),
+            presence,
         )
         .await;
         // The slot remains reserved until the peer acknowledges loss by
@@ -247,6 +259,7 @@ pub(crate) fn poll_subscription(
         writer,
         resources,
         SubscriptionPatchState::default(),
+        OriginPresenceHandle::new_active(),
     );
 }
 
@@ -266,6 +279,7 @@ fn run_poller_for_test(
     writer: Writer,
     resources: Vec<WireSubscriptionResource>,
     updates: SubscriptionPatchState,
+    presence: OriginPresenceHandle,
 ) {
     test_runtime().block_on(poll_subscription_updates(
         subscription,
@@ -277,6 +291,7 @@ fn run_poller_for_test(
         Arc::from(resources),
         updates,
         None,
+        presence,
     ));
 }
 
@@ -298,6 +313,217 @@ enum Delivery {
     Lost,
 }
 
+/// Bounded Latest-Wins buffer holding overwritable non-critical events while
+/// a connection is `Background` or `Parked`.
+#[derive(Default)]
+struct PendingCoalesce {
+    sessions: std::collections::HashMap<morino_api::SessionKey, (u64, BackendEvent)>,
+    registry: Option<(u64, BackendEvent)>,
+    terminal_agents: Option<(u64, BackendEvent)>,
+    queue_recoveries: Option<(u64, BackendEvent)>,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl PendingCoalesce {
+    fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
+            && self.registry.is_none()
+            && self.terminal_agents.is_none()
+            && self.queue_recoveries.is_none()
+    }
+
+    fn note_deadline(&mut self, window: Duration) {
+        if self.deadline.is_none() {
+            self.deadline = Some(tokio::time::Instant::now() + window);
+        }
+    }
+
+    fn insert_session(
+        &mut self,
+        key: morino_api::SessionKey,
+        revision: u64,
+        event: BackendEvent,
+        window: Duration,
+        stats: &mut CoalesceStats,
+    ) {
+        if self.sessions.insert(key, (revision, event)).is_some() {
+            stats.collapsed_events = stats.collapsed_events.saturating_add(1);
+            stats.overwritten_dropped = stats.overwritten_dropped.saturating_add(1);
+        }
+        self.note_deadline(window);
+    }
+
+    fn insert_registry(
+        &mut self,
+        revision: u64,
+        event: BackendEvent,
+        window: Duration,
+        stats: &mut CoalesceStats,
+    ) {
+        if self.registry.replace((revision, event)).is_some() {
+            stats.collapsed_events = stats.collapsed_events.saturating_add(1);
+            stats.overwritten_dropped = stats.overwritten_dropped.saturating_add(1);
+        }
+        self.note_deadline(window);
+    }
+
+    fn insert_terminal_agents(
+        &mut self,
+        revision: u64,
+        event: BackendEvent,
+        window: Duration,
+        stats: &mut CoalesceStats,
+    ) {
+        if self.terminal_agents.replace((revision, event)).is_some() {
+            stats.collapsed_events = stats.collapsed_events.saturating_add(1);
+            stats.overwritten_dropped = stats.overwritten_dropped.saturating_add(1);
+        }
+        self.note_deadline(window);
+    }
+
+    fn insert_queue_recoveries(
+        &mut self,
+        revision: u64,
+        event: BackendEvent,
+        window: Duration,
+        stats: &mut CoalesceStats,
+    ) {
+        if self.queue_recoveries.replace((revision, event)).is_some() {
+            stats.collapsed_events = stats.collapsed_events.saturating_add(1);
+            stats.overwritten_dropped = stats.overwritten_dropped.saturating_add(1);
+        }
+        self.note_deadline(window);
+    }
+
+    fn drain_ordered(&mut self) -> Vec<(u64, BackendEvent)> {
+        self.deadline = None;
+        let mut out = Vec::with_capacity(
+            self.sessions.len()
+                + usize::from(self.registry.is_some())
+                + usize::from(self.terminal_agents.is_some())
+                + usize::from(self.queue_recoveries.is_some()),
+        );
+        if let Some(item) = self.registry.take() {
+            out.push(item);
+        }
+        if let Some(item) = self.terminal_agents.take() {
+            out.push(item);
+        }
+        if let Some(item) = self.queue_recoveries.take() {
+            out.push(item);
+        }
+        for (_, item) in self.sessions.drain() {
+            out.push(item);
+        }
+        out.sort_unstable_by_key(|(rev, _)| *rev);
+        out
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn deliver_subscription_event(
+    sender: &task::Delivery<'_>,
+    id: u64,
+    writer: &Writer,
+    resources: &Arc<[WireSubscriptionResource]>,
+    mut updates: SubscriptionPatchState,
+    observer: &mut SubscriptionLog,
+    last_delivered: &mut u64,
+    revision: u64,
+    value: BackendEvent,
+    enqueue: &mut impl FnMut(&mut Option<Vec<u8>>) -> Result<(), WireBackendError>,
+) -> Option<SubscriptionPatchState> {
+    let step = {
+        let writer = writer.clone();
+        let resources = resources.clone();
+        move || {
+            let body = match updates.encode(&value, revision) {
+                Ok(body) => body,
+                Err(_) => return (updates, value, Delivery::Unrepresentable),
+            };
+            if !event_requested(&resources, &body) {
+                return (updates, value, Delivery::Filtered);
+            }
+            let kind = UpdateKind::of(&body);
+            let wire = WireSubscriptionEvent {
+                subscription: id,
+                revision,
+                event: body,
+            };
+            let delivery = match writer.prepare_payload(FrameKind::Event, wire) {
+                Ok(payload) => Delivery::Prepared(kind, payload),
+                Err(_) => Delivery::Lost,
+            };
+            (updates, value, delivery)
+        }
+    };
+    let Some((moved, value, delivery)) = task::blocking(step).await else {
+        resync_or_close(
+            sender,
+            id,
+            *last_delivered,
+            ResyncReason::DeliveryLost,
+            "subscription delivery lost; caller must resnapshot",
+            observer,
+            enqueue,
+        )
+        .await;
+        return None;
+    };
+    updates = moved;
+    let delivery = match delivery {
+        Delivery::Prepared(kind, payload) => {
+            let sent = sender
+                .event(
+                    id,
+                    payload,
+                    Duration::from_millis(20),
+                    task::ChunkFailure::CloseLane,
+                    &mut *enqueue,
+                )
+                .await;
+            if sent.is_ok() {
+                updates.commit(value, revision);
+                *last_delivered = revision;
+                observer.update_delivered(revision, kind);
+                return Some(updates);
+            }
+            Delivery::Lost
+        }
+        other => other,
+    };
+    match delivery {
+        Delivery::Prepared(..) => unreachable!(),
+        Delivery::Filtered => Some(updates),
+        Delivery::Unrepresentable => {
+            resync_or_close(
+                sender,
+                id,
+                *last_delivered,
+                ResyncReason::UpdateUnrepresentable,
+                "session update cannot be represented",
+                observer,
+                enqueue,
+            )
+            .await;
+            None
+        }
+        Delivery::Lost => {
+            resync_or_close(
+                sender,
+                id,
+                *last_delivered,
+                ResyncReason::DeliveryLost,
+                "subscription delivery lost; caller must resnapshot",
+                observer,
+                enqueue,
+            )
+            .await;
+            None
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn poll_subscription_updates(
     subscription: Subscription<BackendEvent>,
@@ -309,13 +535,16 @@ async fn poll_subscription_updates(
     resources: Arc<[WireSubscriptionResource]>,
     mut updates: SubscriptionPatchState,
     slots: Option<&StreamRegistry>,
+    presence: OriginPresenceHandle,
 ) {
+    use morino_wire::lifecycle::WireClientPresence;
+
     let sender = task::Delivery {
         writer: &writer,
         stop: &stop,
         wake: &wake,
     };
-    let enqueue = |pending: &mut Option<Vec<u8>>| {
+    let mut enqueue = |pending: &mut Option<Vec<u8>>| {
         if let Some(slots) = slots {
             slots
                 .with_matching(id, &stop, || task::queue(&writer, pending))
@@ -326,7 +555,39 @@ async fn poll_subscription_updates(
         }
     };
     let mut last_delivered = updates.revision();
+    let mut coalesced = PendingCoalesce::default();
+    let mut stats = CoalesceStats::default();
     while !stop.load(Ordering::Acquire) {
+        let mode = presence.get();
+        let should_flush_pending = !coalesced.is_empty()
+            && (mode == WireClientPresence::Active
+                || (mode == WireClientPresence::Background
+                    && coalesced
+                        .deadline
+                        .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)));
+        if should_flush_pending {
+            for (rev, value) in coalesced.drain_ordered() {
+                let Some(next) = deliver_subscription_event(
+                    &sender,
+                    id,
+                    &writer,
+                    &resources,
+                    updates,
+                    &mut observer,
+                    &mut last_delivered,
+                    rev,
+                    value,
+                    &mut enqueue,
+                )
+                .await
+                else {
+                    return;
+                };
+                updates = next;
+                stats.delivered_frames = stats.delivered_frames.saturating_add(1);
+            }
+            continue;
+        }
         if observer.queue_observation_due()
             && let Ok(stats) = subscription.try_queue_stats()
         {
@@ -338,7 +599,7 @@ async fn poll_subscription_updates(
                 // Listener observation uses a non-blocking lock. Contention is
                 // backpressure, not loss: retry without disturbing the lag
                 // barrier or ending a healthy subscription.
-                if !task::wait(&stop, &writer, &wake, Some(BUSY_RETRY)).await {
+                if !wait_with_presence(&stop, &writer, &wake, &presence, Some(BUSY_RETRY)).await {
                     return;
                 }
                 continue;
@@ -355,7 +616,7 @@ async fn poll_subscription_updates(
                     ResyncReason::PollFailed,
                     &reason,
                     &observer,
-                    enqueue,
+                    &mut enqueue,
                 )
                 .await;
                 return;
@@ -363,10 +624,13 @@ async fn poll_subscription_updates(
         };
         match polled {
             SubscriptionPoll::Empty => {
-                // The hub wakes this task after every committed event that
-                // passes the resource filter, so an idle subscription parks on
-                // the source instead of sampling it.
-                if !task::wait(&stop, &writer, &wake, None).await {
+                let retry = match (mode, coalesced.deadline) {
+                    (WireClientPresence::Background, Some(deadline)) => {
+                        Some(deadline.saturating_duration_since(tokio::time::Instant::now()))
+                    }
+                    _ => None,
+                };
+                if !wait_with_presence(&stop, &writer, &wake, &presence, retry).await {
                     return;
                 }
             }
@@ -376,103 +640,116 @@ async fn poll_subscription_updates(
                 if !updates.observes(&event.value) {
                     continue;
                 }
-                // Patch encoding uses the blocking budget; waiting for the
-                // writer to drain does not.
-                let step = {
-                    let writer = writer.clone();
-                    let resources = resources.clone();
-                    let value = event.value;
-                    move || {
-                        let body = match updates.encode(&value, revision) {
-                            Ok(body) => body,
-                            Err(_) => return (updates, value, Delivery::Unrepresentable),
-                        };
-                        if !event_requested(&resources, &body) {
-                            return (updates, value, Delivery::Filtered);
-                        }
-                        let kind = UpdateKind::of(&body);
-                        let wire = WireSubscriptionEvent {
-                            subscription: id,
-                            revision,
-                            event: body,
-                        };
-                        let delivery = match writer.prepare_payload(FrameKind::Event, wire) {
-                            Ok(payload) => Delivery::Prepared(kind, payload),
-                            Err(_) => Delivery::Lost,
-                        };
-                        (updates, value, delivery)
-                    }
-                };
-                let Some((moved, value, delivery)) = task::blocking(step).await else {
-                    // The step ended without reporting its delivery, so the
-                    // writer may hold a partial transfer; recover through a
-                    // barrier instead of resuming the delta stream.
-                    resync_or_close(
-                        &sender,
-                        id,
-                        last_delivered,
-                        ResyncReason::DeliveryLost,
-                        "subscription delivery lost; caller must resnapshot",
-                        &observer,
-                        enqueue,
-                    )
-                    .await;
-                    return;
-                };
-                updates = moved;
-                let delivery = match delivery {
-                    Delivery::Prepared(kind, payload) => {
-                        let sent = sender
-                            .event(
-                                id,
-                                payload,
-                                Duration::from_millis(20),
-                                task::ChunkFailure::CloseLane,
-                                enqueue,
-                            )
-                            .await;
-                        if sent.is_ok() {
-                            updates.commit(value, revision);
-                            last_delivered = revision;
-                            observer.update_delivered(revision, kind);
+                if mode != WireClientPresence::Active {
+                    let window = presence.coalesce_window();
+                    match &event.value {
+                        BackendEvent::SessionChanged(next)
+                            if !is_critical_session_transition(
+                                updates.session(&next.key),
+                                next,
+                            ) =>
+                        {
+                            coalesced.insert_session(
+                                next.key.clone(),
+                                revision,
+                                event.value,
+                                window,
+                                &mut stats,
+                            );
                             continue;
                         }
-                        Delivery::Lost
-                    }
-                    other => other,
-                };
-                match delivery {
-                    Delivery::Prepared(..) => unreachable!(),
-                    Delivery::Filtered => {}
-                    Delivery::Unrepresentable => {
-                        // Never patch across an unrepresentable state.
-                        resync_or_close(
-                            &sender,
-                            id,
-                            last_delivered,
-                            ResyncReason::UpdateUnrepresentable,
-                            "session update cannot be represented",
-                            &observer,
-                            enqueue,
-                        )
-                        .await;
-                        return;
-                    }
-                    Delivery::Lost => {
-                        // Never resume a delta stream across a dropped event.
-                        resync_or_close(
-                            &sender,
-                            id,
-                            last_delivered,
-                            ResyncReason::DeliveryLost,
-                            "subscription delivery lost; caller must resnapshot",
-                            &observer,
-                            enqueue,
-                        )
-                        .await;
-                        return;
+                        BackendEvent::RegistryChanged(_) => {
+                            coalesced.insert_registry(revision, event.value, window, &mut stats);
+                            continue;
+                        }
+                        BackendEvent::TerminalAgentsChanged(_) => {
+                            coalesced.insert_terminal_agents(
+                                revision,
+                                event.value,
+                                window,
+                                &mut stats,
+                            );
+                            continue;
+                        }
+                        BackendEvent::QueueRecoveriesChanged => {
+                            coalesced.insert_queue_recoveries(
+                                revision,
+                                event.value,
+                                window,
+                                &mut stats,
+                            );
+                            continue;
+                        }
+                        _ => {
+                            // Critical event (permission, control, message-end, tool-end,
+                            // runtime/phase change, removal, release): drop any superseded
+                            // non-critical slot for the same session, flush remaining
+                            // coalesced events in revision order, and deliver immediately.
+                            match &event.value {
+                                BackendEvent::SessionChanged(next)
+                                    if coalesced.sessions.remove(&next.key).is_some() =>
+                                {
+                                    stats.collapsed_events =
+                                        stats.collapsed_events.saturating_add(1);
+                                    stats.overwritten_dropped =
+                                        stats.overwritten_dropped.saturating_add(1);
+                                }
+                                BackendEvent::SessionRemoved(key)
+                                    if coalesced.sessions.remove(key).is_some() =>
+                                {
+                                    stats.collapsed_events =
+                                        stats.collapsed_events.saturating_add(1);
+                                    stats.overwritten_dropped =
+                                        stats.overwritten_dropped.saturating_add(1);
+                                }
+                                _ => {}
+                            }
+                            stats.critical_flushes = stats.critical_flushes.saturating_add(1);
+                            let mut batch = coalesced.drain_ordered();
+                            batch.push((revision, event.value));
+                            batch.sort_unstable_by_key(|(rev, _)| *rev);
+                            for (rev, value) in batch {
+                                let Some(next) = deliver_subscription_event(
+                                    &sender,
+                                    id,
+                                    &writer,
+                                    &resources,
+                                    updates,
+                                    &mut observer,
+                                    &mut last_delivered,
+                                    rev,
+                                    value,
+                                    &mut enqueue,
+                                )
+                                .await
+                                else {
+                                    return;
+                                };
+                                updates = next;
+                                stats.delivered_frames = stats.delivered_frames.saturating_add(1);
+                            }
+                            continue;
+                        }
                     }
                 }
+                let Some(next) = deliver_subscription_event(
+                    &sender,
+                    id,
+                    &writer,
+                    &resources,
+                    updates,
+                    &mut observer,
+                    &mut last_delivered,
+                    revision,
+                    event.value,
+                    &mut enqueue,
+                )
+                .await
+                else {
+                    return;
+                };
+                updates = next;
+                stats.delivered_frames = stats.delivered_frames.saturating_add(1);
             }
             SubscriptionPoll::ResyncRequired { cursor } => {
                 // Capture a short-lived overflow even if the periodic sample
@@ -489,7 +766,7 @@ async fn poll_subscription_updates(
                     ResyncReason::HubLagged,
                     "the daemon subscription lagged; caller must resnapshot",
                     &observer,
-                    enqueue,
+                    &mut enqueue,
                 )
                 .await;
                 // Hub overflow is sticky: this subscription cannot deliver

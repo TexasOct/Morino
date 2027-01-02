@@ -93,6 +93,7 @@ pub(crate) struct Writer {
     shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
     queued_bytes: Arc<AtomicUsize>,
     next_transfer: Arc<AtomicU64>,
+    presence: crate::ipc::streams::presence::OriginPresenceHandle,
     /// History pages currently streaming, keyed by request sequence. A write
     /// timeout has only the frame bytes, so this map supplies the request id
     /// needed to fail that page without closing the connection.
@@ -256,10 +257,25 @@ fn frame_kind_label(frame: &[u8]) -> &'static str {
 
 impl Writer {
     /// One FIFO and two priority reserves, drained by a single socket task.
+    #[cfg(test)]
     pub(super) fn start(
         lane: UnixHalf,
         shutdown_lane: Box<dyn Transport>,
         limits: Limits,
+    ) -> (Self, tokio::task::JoinHandle<()>) {
+        Self::start_with_presence(
+            lane,
+            shutdown_lane,
+            limits,
+            crate::ipc::streams::presence::OriginPresenceHandle::new_active(),
+        )
+    }
+
+    pub(super) fn start_with_presence(
+        lane: UnixHalf,
+        shutdown_lane: Box<dyn Transport>,
+        limits: Limits,
+        presence: crate::ipc::streams::presence::OriginPresenceHandle,
     ) -> (Self, tokio::task::JoinHandle<()>) {
         let (sender, receiver) = mpsc::channel(WRITER_QUEUE);
         let writer = Self {
@@ -275,6 +291,7 @@ impl Writer {
             shutdown: Arc::new(Mutex::new(Some(shutdown_lane))),
             queued_bytes: Arc::default(),
             next_transfer: Arc::new(AtomicU64::new(1)),
+            presence,
             history_targets: Arc::default(),
         };
         let driver = writer.clone();
@@ -328,11 +345,15 @@ impl Writer {
                 }
             };
             let class = frame_class(&frame);
+            let write_timeout = match class {
+                WriteClass::Event => self.presence.event_write_timeout(),
+                other => other.timeout(),
+            };
             let started = Instant::now();
             tokio::select! {
                 biased;
                 () = self.terminated() => return,
-                result = lane.send(&frame, class.timeout()) => {
+                result = lane.send(&frame, write_timeout) => {
                     if result.is_ok()
                         && class == WriteClass::Bulk
                         && let Ok((header, payload)) = decode_payload(&frame, &self.limits)
@@ -393,6 +414,7 @@ impl Writer {
             shutdown: Arc::new(Mutex::new(None)),
             queued_bytes: Arc::new(AtomicUsize::new(queued_bytes)),
             next_transfer: Arc::new(AtomicU64::new(1)),
+            presence: crate::ipc::streams::presence::OriginPresenceHandle::new_active(),
             history_targets: Arc::default(),
         }
     }

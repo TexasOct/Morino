@@ -30,7 +30,11 @@ use morino_wire::{
 };
 use tokio::sync::{Notify, oneshot};
 
-use super::{StreamRegistry, task};
+use super::{
+    StreamRegistry,
+    presence::{OriginPresenceHandle, wait_with_presence},
+    task,
+};
 use crate::{
     backend::state::DaemonState,
     ipc::{
@@ -47,6 +51,7 @@ const MAX_ROWS: usize = 4096;
 
 pub(super) fn open(
     state: &Arc<DaemonState>,
+    origin: u64,
     request: OperationRequest,
     writer: &Writer,
     streams: &StreamRegistry,
@@ -97,6 +102,7 @@ pub(super) fn open(
         );
     }
     let notify = Arc::new(Notify::new());
+    let presence = state.origin_presence(origin);
     // Unsubscribe and connection teardown latch this slot's stop flag and wake
     // the task; a stale observer can never inherit its replacement's slot.
     streams.wake_on_stop(subscription, &stop, notify.clone());
@@ -117,6 +123,7 @@ pub(super) fn open(
                     notify,
                     &slots,
                     wire_schema,
+                    presence,
                 )
                 .await;
             }
@@ -133,6 +140,7 @@ struct Source {
     feed: ResidentSubscription,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run(
     state: Arc<DaemonState>,
     open: Open,
@@ -141,7 +149,10 @@ async fn run(
     notify: Arc<Notify>,
     slots: &StreamRegistry,
     wire_schema: u32,
+    presence: OriginPresenceHandle,
 ) {
+    use morino_wire::lifecycle::WireClientPresence;
+
     let subscription = open.stream.subscription.0.get();
     let sender = task::Delivery {
         writer: &writer,
@@ -158,7 +169,15 @@ async fn run(
     let mut previous = None;
     let mut cursor = Cursor(0);
     let mut contended_since = None;
+    let mut last_sent_at: Option<tokio::time::Instant> = None;
     while !stop.load(Ordering::Acquire) && !writer.is_closed() {
+        let mode = presence.get();
+        if previous.is_some() && mode == WireClientPresence::Parked {
+            if !wait_with_presence(&stop, &writer, &notify, &presence, None).await {
+                break;
+            }
+            continue;
+        }
         // The registry read and every resident poll are synchronous and may
         // contend with an owner, so they never run on the reactor thread.
         let captured = task::blocking({
@@ -192,6 +211,12 @@ async fn run(
             }
             _ => break,
         };
+        let poll_wait = match mode {
+            WireClientPresence::Active => POLL,
+            WireClientPresence::Background | WireClientPresence::Parked => {
+                presence.coalesce_window()
+            }
+        };
         let (next, delivery) = match &previous {
             None => (
                 cursor,
@@ -206,10 +231,34 @@ async fn run(
             Some(before) => {
                 let changes = changes(before, &inventory);
                 if changes.is_empty() {
-                    if !task::wait(&stop, &writer, &notify, Some(POLL)).await {
+                    if !wait_with_presence(&stop, &writer, &notify, &presence, Some(poll_wait))
+                        .await
+                    {
                         break;
                     }
                     continue;
+                }
+                let urgent = has_urgent_member_change(&changes);
+                if mode == WireClientPresence::Background
+                    && !urgent
+                    && let Some(last) = last_sent_at
+                {
+                    let due = last + presence.coalesce_window();
+                    let now = tokio::time::Instant::now();
+                    if now < due {
+                        if !wait_with_presence(
+                            &stop,
+                            &writer,
+                            &notify,
+                            &presence,
+                            Some(due.saturating_duration_since(now)),
+                        )
+                        .await
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                 }
                 let Some(next) = cursor.0.checked_add(1).map(Cursor) else {
                     break;
@@ -271,7 +320,8 @@ async fn run(
         }
         cursor = next;
         previous = Some(inventory);
-        if !task::wait(&stop, &writer, &notify, Some(POLL)).await {
+        last_sent_at = Some(tokio::time::Instant::now());
+        if !wait_with_presence(&stop, &writer, &notify, &presence, Some(poll_wait)).await {
             break;
         }
     }
@@ -293,6 +343,29 @@ async fn run(
     if lost {
         writer.close(CloseReason::SubscriptionLoss);
     }
+}
+
+fn has_urgent_member_change(changes: &[morino_api::observe::summary::WorkspaceChange]) -> bool {
+    use morino_api::observe::summary::{MemberSummary, TaskEvidence, Work, WorkspaceChange};
+
+    let member_urgent = |member: &MemberSummary| {
+        member.attention.permission
+            || member.attention.input
+            || matches!(
+                member.work,
+                Work::Task {
+                    evidence: TaskEvidence::Succeeded | TaskEvidence::Failed,
+                    ..
+                }
+            )
+    };
+    changes.iter().any(|change| match change {
+        WorkspaceChange::Upsert(ws) => ws.members.iter().any(member_urgent),
+        WorkspaceChange::Update {
+            upserts, removals, ..
+        } => !removals.is_empty() || upserts.iter().any(member_urgent),
+        WorkspaceChange::Remove(_) => true,
+    })
 }
 
 fn capture(

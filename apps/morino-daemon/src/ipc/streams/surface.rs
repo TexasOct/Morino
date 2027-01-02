@@ -19,7 +19,11 @@ use morino_wire::{
 };
 use tokio::sync::{Notify, oneshot};
 
-use super::{StreamRegistry, task};
+use super::{
+    StreamRegistry,
+    presence::{OriginPresenceHandle, wait_with_presence},
+    task,
+};
 use crate::{
     backend::state::DaemonState,
     ipc::{
@@ -32,6 +36,7 @@ const COALESCE_WINDOW: Duration = Duration::from_millis(50);
 
 pub(super) fn open(
     state: &Arc<DaemonState>,
+    origin: u64,
     request: OperationRequest,
     writer: &Writer,
     streams: &StreamRegistry,
@@ -90,6 +95,7 @@ pub(super) fn open(
         );
     }
     let notify = state.surface.notifier();
+    let presence = state.origin_presence(origin);
     streams.wake_on_stop(subscription, &stop, notify.clone());
     let (start, started) = oneshot::channel();
     let _observer = tokio::spawn({
@@ -106,6 +112,7 @@ pub(super) fn open(
                     stop.clone(),
                     notify,
                     &slots,
+                    presence,
                 )
                 .await;
             }
@@ -117,6 +124,7 @@ pub(super) fn open(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run(
     state: Arc<DaemonState>,
     open: Open,
@@ -125,7 +133,10 @@ async fn run(
     stop: Arc<AtomicBool>,
     notify: Arc<Notify>,
     slots: &StreamRegistry,
+    presence: OriginPresenceHandle,
 ) {
+    use morino_wire::lifecycle::WireClientPresence;
+
     let subscription = open.stream.subscription.0.get();
     let sender = task::Delivery {
         writer: &writer,
@@ -141,10 +152,17 @@ async fn run(
     let mut last_sent_revision: Option<u64> = None;
 
     while !stop.load(Ordering::Acquire) && !writer.is_closed() {
+        let mode = presence.get();
+        if last_sent_revision.is_some() && mode == WireClientPresence::Parked {
+            if !wait_with_presence(&stop, &writer, &notify, &presence, None).await {
+                break;
+            }
+            continue;
+        }
         let snap = state.surface.snapshot(form_factor);
         let rev = snap.revision;
         if last_sent_revision == Some(rev) {
-            if !task::wait(&stop, &writer, &notify, None).await {
+            if !wait_with_presence(&stop, &writer, &notify, &presence, None).await {
                 break;
             }
             continue;
@@ -182,13 +200,24 @@ async fn run(
         seq = next_seq;
         last_sent_revision = Some(rev);
 
-        // Coalesce burst mutations with a short Latest-Wins window.
-        if !task::wait(&stop, &writer, &notify, None).await {
+        // Coalesce burst mutations with a short Latest-Wins window (relaxed in background).
+        if !wait_with_presence(&stop, &writer, &notify, &presence, None).await {
             break;
         }
-        tokio::select! {
-            () = writer.terminated() => break,
-            () = tokio::time::sleep(COALESCE_WINDOW) => {}
+        if presence.get() == WireClientPresence::Active {
+            let window = COALESCE_WINDOW;
+            tokio::select! {
+                () = writer.terminated() => break,
+                () = presence.notified() => {},
+                () = tokio::time::sleep(window) => {}
+            }
+        } else {
+            let window = presence.coalesce_window();
+            tokio::select! {
+                () = writer.terminated() => break,
+                () = presence.notified() => {},
+                () = tokio::time::sleep(window) => {}
+            }
         }
     }
     if stop.load(Ordering::Acquire) || writer.is_closed() {

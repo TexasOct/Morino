@@ -187,6 +187,8 @@ fn test_client_with_lane(
         session,
         requests,
         control_lane,
+        sync_caps: SyncCapabilities::default(),
+        reported_presence: AtomicU8::new(PRESENCE_UNSET),
     }
 }
 

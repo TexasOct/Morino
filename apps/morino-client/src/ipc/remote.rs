@@ -10,7 +10,10 @@ use std::{
     collections::HashMap,
     fmt::{Display, Formatter},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -176,6 +179,53 @@ impl RemoteReceipt {
     }
 }
 
+/// Negotiated optional P2 sync-resilience capabilities for one connection.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct SyncCapabilities {
+    pub client_presence: bool,
+    pub live_baseline: bool,
+    pub client_intent_id: bool,
+}
+
+impl SyncCapabilities {
+    fn from_bootstrap(bootstrap: &WireBootstrap) -> Self {
+        let features = &bootstrap.capabilities.features;
+        Self {
+            client_presence: features
+                .iter()
+                .any(|f| f == morino_wire::lifecycle::FEATURE_CLIENT_PRESENCE),
+            live_baseline: false,
+            client_intent_id: false,
+        }
+    }
+}
+
+const PRESENCE_ACTIVE: u8 = 0;
+const PRESENCE_BACKGROUND: u8 = 1;
+const PRESENCE_PARKED: u8 = 2;
+const PRESENCE_UNSET: u8 = u8::MAX;
+
+fn encode_presence(presence: morino_ui_core::runtime::activity::ClientPresence) -> u8 {
+    use morino_ui_core::runtime::activity::ClientPresence;
+    match presence {
+        ClientPresence::Active => PRESENCE_ACTIVE,
+        ClientPresence::Background => PRESENCE_BACKGROUND,
+        ClientPresence::Parked => PRESENCE_PARKED,
+    }
+}
+
+fn to_wire_presence(
+    presence: morino_ui_core::runtime::activity::ClientPresence,
+) -> morino_wire::lifecycle::WireClientPresence {
+    use morino_ui_core::runtime::activity::ClientPresence;
+    use morino_wire::lifecycle::WireClientPresence;
+    match presence {
+        ClientPresence::Active => WireClientPresence::Active,
+        ClientPresence::Background => WireClientPresence::Background,
+        ClientPresence::Parked => WireClientPresence::Parked,
+    }
+}
+
 /// One live connection to a daemon, shared by every remote backend it serves.
 pub struct RemoteClient {
     outbound: Arc<Outbound>,
@@ -185,6 +235,8 @@ pub struct RemoteClient {
     session: Session,
     pub(super) requests: Arc<Requests>,
     control_lane: Arc<ControlLane>,
+    sync_caps: SyncCapabilities,
+    reported_presence: AtomicU8,
 }
 
 impl RemoteClient {
@@ -240,6 +292,7 @@ impl RemoteClient {
             },
         )
         .map_err(RemoteError::from)?;
+        let sync_caps = SyncCapabilities::from_bootstrap(&bootstrap);
         let client = Arc::new(Self {
             outbound: lane.outbound,
             output_scopes,
@@ -248,8 +301,62 @@ impl RemoteClient {
             session: lane.session,
             requests: lane.requests,
             control_lane: lane.control_lane,
+            sync_caps,
+            reported_presence: AtomicU8::new(PRESENCE_UNSET),
         });
         Ok((client, bootstrap))
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn sync_capabilities(&self) -> SyncCapabilities {
+        self.sync_caps
+    }
+
+    /// Report connection presence to the daemon without blocking the worker loop
+    /// for `Active`/`Background` updates. `Parked` sends with a short bounded
+    /// budget before socket teardown. No-op when the daemon does not advertise
+    /// `sync.client_presence.v1`.
+    pub(crate) fn set_presence(
+        &self,
+        presence: morino_ui_core::runtime::activity::ClientPresence,
+    ) {
+        if !self.sync_caps.client_presence || self.closed_reason().is_some() {
+            return;
+        }
+        let encoded = encode_presence(presence);
+        let prev = self.reported_presence.swap(encoded, Ordering::AcqRel);
+        if prev == encoded {
+            return;
+        }
+        // Avoid sending an initial redundant `Active` RPC on every fresh connection.
+        if prev == PRESENCE_UNSET && encoded == PRESENCE_ACTIVE {
+            return;
+        }
+        let wire = to_wire_presence(presence);
+        let requests = Arc::clone(&self.requests);
+        if matches!(
+            presence,
+            morino_ui_core::runtime::activity::ClientPresence::Parked
+        ) {
+            let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+            crate::async_runtime::spawn(async move {
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(250),
+                    requests.report_client_presence_async(wire),
+                )
+                .await;
+                let _ = done_tx.send(());
+            });
+            let _ = done_rx.recv_timeout(Duration::from_millis(250));
+            return;
+        }
+        crate::async_runtime::spawn(async move {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                requests.report_client_presence_async(wire),
+            )
+            .await;
+        });
     }
 
     pub fn session(&self) -> &Session {

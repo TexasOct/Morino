@@ -949,6 +949,19 @@ impl DaemonPool {
         self.dirty = true;
     }
 
+    pub(in crate::runtime) fn set_all_presence(
+        &self,
+        presence: morino_ui_core::runtime::activity::ClientPresence,
+    ) {
+        for sec in &self.secondary {
+            if let Some(owner) = sec.owner.as_ref()
+                && let Ok(control) = owner.control()
+            {
+                control.client().set_presence(presence);
+            }
+        }
+    }
+
     pub(in crate::runtime) fn set_suspended(&mut self, suspended: bool) {
         if suspended {
             for dial in &mut self.dials {

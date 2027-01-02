@@ -34,9 +34,10 @@ use morino_wire::{
         OPERATION_HOST_CREATE_DIRECTORY,
     },
     lifecycle::{
-        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
-        OPERATION_PROJECT_SETTINGS, OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE,
-        OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
+        OPERATION_CLIENT_PRESENCE, OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE,
+        OPERATION_PROJECT_SELECT_AGENT, OPERATION_PROJECT_SETTINGS, OPERATION_RECOVERY_ACQUIRE,
+        OPERATION_RECOVERY_RELEASE, OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL,
+        OPERATION_REQUEST_OUTCOME, WireClientPresenceReply, WireClientPresenceRequest,
     },
     local_tls::{OPERATION_LOCAL_TLS_ENROLL, OPERATION_LOCAL_TLS_SETTINGS},
     notifications::OPERATION_NOTIFICATIONS_COMMAND,
@@ -203,6 +204,25 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         OPERATION_PROJECT_SELECT_AGENT => registry::select_project_agent(state, request),
         OPERATION_REQUEST_OUTCOME => retained::request_outcome(state, origin, request),
         OPERATION_REQUEST_CANCEL => retained::request_cancel(state, origin, request),
+        OPERATION_CLIENT_PRESENCE => {
+            let payload: WireClientPresenceRequest =
+                match serde_json::from_value(request.arguments.clone()) {
+                    Ok(payload) => payload,
+                    Err(error) => {
+                        return failed(WireBackendError::invalid(format!(
+                            "client.presence request: {error}"
+                        )));
+                    }
+                };
+            if let Err(error) = payload.check_schema() {
+                return failed(error);
+            }
+            let window = state.set_origin_presence(origin, payload.presence);
+            completed(&WireClientPresenceReply {
+                presence: payload.presence,
+                coalesce_window_ms: u64::try_from(window.as_millis()).unwrap_or(u64::MAX),
+            })
+        }
         OPERATION_PERMISSION_ACQUIRE => grants::permission_acquire(state, origin, request),
         OPERATION_PERMISSION_RELEASE => grants::permission_release(state, origin, request),
         OPERATION_RECOVERY_ACQUIRE => grants::recovery_acquire(state, origin, request),

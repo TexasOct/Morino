@@ -15,7 +15,8 @@ use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
     lifecycle::{
-        OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME, WireCancelReply,
+        OPERATION_CLIENT_PRESENCE, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
+        WireCancelReply, WireClientPresence, WireClientPresenceReply, WireClientPresenceRequest,
         WireRequestCancelRequest, WireRequestOutcomeRequest, WireRetainedOutcome,
     },
 };
@@ -189,6 +190,30 @@ impl Requests {
     /// Inspect the retained outcome on the original lane without replaying the operation.
     pub fn retained_outcome(&self, sequence: u64) -> Result<WireRetainedOutcome, RequestError> {
         self.call(OPERATION_REQUEST_OUTCOME, outcome_arguments(sequence)?)
+    }
+
+    /// Report connection-scoped presence (`Active` / `Background` / `Parked`) to
+    /// adjust per-connection stream coalescing without affecting sibling clients.
+    pub fn report_client_presence(
+        &self,
+        presence: WireClientPresence,
+    ) -> Result<WireClientPresenceReply, RequestError> {
+        let args = serde_json::to_value(WireClientPresenceRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            presence,
+        })?;
+        self.call(OPERATION_CLIENT_PRESENCE, args)
+    }
+
+    pub async fn report_client_presence_async(
+        &self,
+        presence: WireClientPresence,
+    ) -> Result<WireClientPresenceReply, RequestError> {
+        let args = serde_json::to_value(WireClientPresenceRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            presence,
+        })?;
+        self.call_async(OPERATION_CLIENT_PRESENCE, args).await
     }
 
     pub async fn retained_outcome_async(

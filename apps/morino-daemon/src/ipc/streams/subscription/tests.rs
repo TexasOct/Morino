@@ -56,6 +56,7 @@ fn spawn_poller(
             writer,
             vec![WireSubscriptionResource::QueueRecoveries],
             SubscriptionPatchState::default(),
+            crate::ipc::streams::presence::OriginPresenceHandle::new_active(),
         )
     })
 }
@@ -368,4 +369,244 @@ fn a_diagnostic_reaches_only_subscriptions_whose_scope_contains_its_resource() {
             },
         }
     ));
+}
+
+#[test]
+fn background_coalescing_collapses_delta_burst_and_bypasses_critical_and_active_wake() {
+    use std::time::Instant;
+
+    use morino_api::{
+        SessionKey, WorkspaceKey,
+        snapshots::{BackendSnapshot, SessionSnapshot},
+    };
+    use morino_domain::{
+        ConversationState, RuntimeState, SessionId, SessionSummary,
+        session::{
+            conversation::ConversationPhase,
+            message::{ContentBlock, MessageRole, NormalizedMessage},
+            projection::StreamingMessage,
+        },
+        workspace::WorkspaceId,
+    };
+    use morino_wire::lifecycle::{WireClientPresence, WireSubscriptionEvent};
+    use serde_json::json;
+
+    let service = ServiceId {
+        backend: BackendId::parse("coalesce-test").unwrap(),
+        epoch: 1,
+    };
+    let workspace = WorkspaceKey {
+        backend: service.backend.clone(),
+        workspace: WorkspaceId::new(),
+    };
+    let key = SessionKey {
+        workspace: workspace.clone(),
+        session: SessionId::new("s-bg"),
+    };
+    let make_snap = |rev: u64, text: &str, runtime: RuntimeState, phase: ConversationPhase| {
+        let mut msg = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("assistant".into())],
+            json!({}),
+        );
+        msg.observation_sequence = Some(1);
+        let mut draft = StreamingMessage {
+            message: Some(msg),
+            ..Default::default()
+        };
+        draft.blocks.insert(0, ContentBlock::Text(text.into()));
+        let mut conv: morino_domain::ConversationSnapshot = (&ConversationState::default()).into();
+        conv.phase = phase;
+        conv.streaming = Some(draft);
+        SessionSnapshot {
+            reading_window: None,
+            read_state: Default::default(),
+            summary: SessionSummary {
+                id: key.session.clone(),
+                session_file: None,
+                workspace_root: "/tmp/coalesce".into(),
+                name: None,
+                name_display: None,
+                first_message: None,
+                last_activity: 0,
+                runtime_state: runtime.clone(),
+                unread_activity: false,
+            },
+            key: key.clone(),
+            opening: None,
+            generation: Some(1),
+            input_capabilities: None,
+            permissions: vec![],
+            permission_timeout: None,
+            commands: None,
+            transition_prepared: false,
+            extension_request_version: None,
+            editor_text: None,
+            revision: rev,
+            transcript: morino_domain::session::provenance::TranscriptSnapshot {
+                stream: rev,
+                ..Default::default()
+            },
+            conversation: conv,
+            settings: Default::default(),
+            runtime,
+            queue: vec![],
+            queue_state: None,
+        }
+    };
+
+    // Case 1: 10 pure streaming delta bursts under Background followed by 1 critical transition.
+    let base = make_snap(1, "t0", RuntimeState::Running, ConversationPhase::Streaming);
+    let hub = EventHub::<(), BackendEvent>::new(service.clone(), ());
+    let (notify, wake) = source_wake();
+    let subscribed = hub
+        .snapshot_subscribe(NonZeroUsize::new(64).unwrap(), Some(wake))
+        .unwrap();
+    let patches = SubscriptionPatchState::new(&BackendSnapshot {
+        cursor: morino_api::identity::EventCursor {
+            service: service.clone(),
+            revision: 1,
+        },
+        registry: Default::default(),
+        sessions: vec![Arc::new(base)],
+        terminal_agents: vec![],
+        queue_recoveries: vec![],
+    });
+    let presence = crate::ipc::streams::presence::OriginPresenceHandle::new_active();
+    presence.set(WireClientPresence::Background);
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let writer = Writer::for_test(sender, Limits::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let poller = {
+        let notify = notify.clone();
+        let stop = stop.clone();
+        let writer = writer.clone();
+        let presence = presence.clone();
+        let workspace = workspace.clone();
+        thread::spawn(move || {
+            run_poller_for_test(
+                subscribed.subscription,
+                7,
+                SubscriptionLog::disabled(),
+                stop,
+                notify,
+                writer,
+                vec![WireSubscriptionResource::Workspace(
+                    WireWorkspaceKey::from(&workspace),
+                )],
+                patches,
+                presence,
+            );
+        })
+    };
+
+    for i in 1..=10u64 {
+        hub.publish(|_| {
+            BackendEvent::SessionChanged(Arc::new(make_snap(
+                1 + i,
+                &format!("token-{i}"),
+                RuntimeState::Running,
+                ConversationPhase::Streaming,
+            )))
+        })
+        .unwrap();
+    }
+    let started = Instant::now();
+    hub.publish(|_| {
+        BackendEvent::SessionChanged(Arc::new(make_snap(
+            12,
+            "token-final",
+            RuntimeState::Idle,
+            ConversationPhase::Settled,
+        )))
+    })
+    .unwrap();
+
+    let frame = receiver.recv_timeout(Duration::from_millis(200)).unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "critical transition must bypass 350ms background window, took {elapsed:?}"
+    );
+    let (_, body) = morino_protocol::decode_payload(&frame, &Limits::default()).unwrap();
+    let event: WireSubscriptionEvent = serde_json::from_slice(body).unwrap();
+    assert_eq!(event.revision, 11);
+    assert!(
+        receiver.recv_timeout(Duration::from_millis(40)).is_err(),
+        "superseded pure deltas for the same session must collapse instead of emitting separately"
+    );
+    stop.store(true, Ordering::Release);
+    notify.notify_one();
+    poller.join().unwrap();
+
+    // Case 2: Background burst flushes immediately when switching back to Active.
+    let base = make_snap(1, "t0", RuntimeState::Running, ConversationPhase::Streaming);
+    let hub = EventHub::<(), BackendEvent>::new(service.clone(), ());
+    let (notify, wake) = source_wake();
+    let subscribed = hub
+        .snapshot_subscribe(NonZeroUsize::new(64).unwrap(), Some(wake))
+        .unwrap();
+    let patches = SubscriptionPatchState::new(&BackendSnapshot {
+        cursor: morino_api::identity::EventCursor {
+            service,
+            revision: 1,
+        },
+        registry: Default::default(),
+        sessions: vec![Arc::new(base)],
+        terminal_agents: vec![],
+        queue_recoveries: vec![],
+    });
+    let presence = crate::ipc::streams::presence::OriginPresenceHandle::new_active();
+    presence.set(WireClientPresence::Background);
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let writer = Writer::for_test(sender, Limits::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let poller = {
+        let notify = notify.clone();
+        let stop = stop.clone();
+        let writer = writer.clone();
+        let presence = presence.clone();
+        thread::spawn(move || {
+            run_poller_for_test(
+                subscribed.subscription,
+                8,
+                SubscriptionLog::disabled(),
+                stop,
+                notify,
+                writer,
+                vec![WireSubscriptionResource::Workspace(
+                    WireWorkspaceKey::from(&workspace),
+                )],
+                patches,
+                presence,
+            );
+        })
+    };
+
+    for i in 1..=5u64 {
+        hub.publish(|_| {
+            BackendEvent::SessionChanged(Arc::new(make_snap(
+                1 + i,
+                &format!("bg-{i}"),
+                RuntimeState::Running,
+                ConversationPhase::Streaming,
+            )))
+        })
+        .unwrap();
+    }
+    assert!(receiver.recv_timeout(Duration::from_millis(60)).is_err());
+    let t_resume = Instant::now();
+    presence.set(WireClientPresence::Active);
+    let frame = receiver.recv_timeout(Duration::from_millis(120)).unwrap();
+    assert!(
+        t_resume.elapsed() < Duration::from_millis(120),
+        "switching Background -> Active must flush immediately"
+    );
+    let (_, body) = morino_protocol::decode_payload(&frame, &Limits::default()).unwrap();
+    let event: WireSubscriptionEvent = serde_json::from_slice(body).unwrap();
+    assert_eq!(event.revision, 5);
+    assert!(receiver.recv_timeout(Duration::from_millis(40)).is_err());
+    stop.store(true, Ordering::Release);
+    notify.notify_one();
+    poller.join().unwrap();
 }

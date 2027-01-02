@@ -33,6 +33,7 @@ mod host_agents;
 mod host_update;
 mod members;
 mod notifications;
+pub(crate) mod presence;
 mod session_detail;
 mod subscription;
 mod surface;
@@ -126,7 +127,7 @@ impl StreamRegistry {
                 None
             }
             OPERATION_OBSERVE_MEMBERS => {
-                members::open(state, request, writer, self, wire_schema);
+                members::open(state, origin, request, writer, self, wire_schema);
                 None
             }
             OPERATION_OBSERVE_NOTIFICATIONS => {
@@ -138,7 +139,7 @@ impl StreamRegistry {
                 None
             }
             OPERATION_OBSERVE_SURFACE => {
-                surface::open(state, request, writer, self);
+                surface::open(state, origin, request, writer, self);
                 None
             }
             OPERATION_FILES_TREE => {

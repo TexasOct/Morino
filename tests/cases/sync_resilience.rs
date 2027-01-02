@@ -1302,3 +1302,121 @@ fn paired_tls_network_switch_bypasses_dead_sticky_endpoint_and_recovers_workspac
     );
     connection.stop();
 }
+
+#[test]
+fn multi_client_background_presence_isolates_foreground_and_delivers_critical_events() {
+    use morino_wire::lifecycle::{
+        OPERATION_CLIENT_PRESENCE, WireClientPresence, WireClientPresenceReply,
+        WireClientPresenceRequest,
+    };
+
+    let dir = tempfile::Builder::new()
+        .prefix("sync-presence-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let repo = dir.path().join("repo-presence");
+    init_git_repo(&repo, "initial\n");
+
+    let (daemon, socket, client_dir, fg_conn) = setup_local_primary(dir.path());
+    let ws = register_git_workspace(&daemon, &repo, "ws-presence", "Presence WS");
+    wait_model(
+        &fg_conn,
+        Duration::from_secs(20),
+        "fg connected",
+        |m| m.connected && m.workspaces.iter().any(|w| w.key == ws),
+    );
+    let fg_select = fg_conn.select(ws.clone()).unwrap();
+    wait_model(&fg_conn, Duration::from_secs(20), "fg observing", |m| {
+        m.request == fg_select && m.status == Status::Observing
+    });
+
+    // Attach a second independent client connection and mark it Background via client.presence.
+    let bg_client_dir = dir.path().join("client-bg");
+    std::fs::create_dir_all(&bg_client_dir).unwrap();
+    let bg_conn = Connection::start_in_with(
+        LocalProfile::attach(socket.clone()),
+        bg_client_dir,
+        Arc::new(AtomicBool::new(true)),
+        install_features(),
+    )
+    .unwrap();
+    wait_model(
+        &bg_conn,
+        Duration::from_secs(20),
+        "bg connected",
+        |m| m.connected && m.workspaces.iter().any(|w| w.key == ws),
+    );
+    let bg_select = bg_conn.select(ws.clone()).unwrap();
+    wait_model(&bg_conn, Duration::from_secs(20), "bg observing", |m| {
+        m.request == bg_select && m.status == Status::Observing
+    });
+
+    // Verify wire negotiation directly via daemon control socket: Background returns 350ms, Active returns 0ms.
+    let bg_control = daemon.control();
+    let req_bg = serde_json::to_value(WireClientPresenceRequest {
+        schema: morino_wire::WIRE_SCHEMA_VERSION,
+        presence: WireClientPresence::Background,
+    })
+    .unwrap();
+    let reply_bg: WireClientPresenceReply = bg_control
+        .client()
+        .call(OPERATION_CLIENT_PRESENCE, req_bg)
+        .expect("client.presence Background reply");
+    assert_eq!(reply_bg.presence, WireClientPresence::Background);
+    assert!((250..=500).contains(&reply_bg.coalesce_window_ms));
+
+    let req_parked = serde_json::to_value(WireClientPresenceRequest {
+        schema: morino_wire::WIRE_SCHEMA_VERSION,
+        presence: WireClientPresence::Parked,
+    })
+    .unwrap();
+    let reply_parked: WireClientPresenceReply = bg_control
+        .client()
+        .call(OPERATION_CLIENT_PRESENCE, req_parked)
+        .expect("client.presence Parked reply");
+    assert_eq!(reply_parked.presence, WireClientPresence::Parked);
+    assert!((250..=500).contains(&reply_parked.coalesce_window_ms));
+
+    // Also drive the second client into real Background mode so its connection reports Background.
+    bg_conn.send_platform_signal(PlatformSignal::Activity(ClientActivityMode::Background));
+    let t_critical = Instant::now();
+    // Critical workspace mutation: registering a second workspace must reach foreground immediately
+    // AND reach background client without stalling foreground.
+    let ws2 = register_git_workspace(&daemon, &repo, "ws-presence-crit", "Presence Critical WS");
+    wait_model(
+        &fg_conn,
+        Duration::from_secs(10),
+        "foreground saw ws2 promptly",
+        |m| m.workspaces.iter().any(|w| w.key == ws2),
+    );
+    let fg_elapsed = t_critical.elapsed();
+
+    // Switching bg back to Active flushes immediately and surfaces ws2.
+    bg_conn.send_platform_signal(PlatformSignal::Activity(ClientActivityMode::ForegroundActive));
+    wait_model(
+        &bg_conn,
+        Duration::from_secs(10),
+        "background flushed and saw ws2 on resume",
+        |m| m.workspaces.iter().any(|w| w.key == ws2),
+    );
+    let req_active = serde_json::to_value(WireClientPresenceRequest {
+        schema: morino_wire::WIRE_SCHEMA_VERSION,
+        presence: WireClientPresence::Active,
+    })
+    .unwrap();
+    let reply_active: WireClientPresenceReply = bg_control
+        .client()
+        .call(OPERATION_CLIENT_PRESENCE, req_active)
+        .expect("client.presence Active reply");
+    assert_eq!(reply_active.presence, WireClientPresence::Active);
+    assert_eq!(reply_active.coalesce_window_ms, 0);
+
+    println!(
+        "[scenario 6] multi-client presence: bg_window={}ms, fg_critical_delivery={}ms",
+        reply_bg.coalesce_window_ms,
+        fg_elapsed.as_millis()
+    );
+    let _ = client_dir;
+    bg_conn.stop();
+    fg_conn.stop();
+}

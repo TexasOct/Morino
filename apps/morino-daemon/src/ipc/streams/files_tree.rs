@@ -26,7 +26,11 @@ use morino_wire::{
 };
 use tokio::sync::Notify;
 
-use super::{StreamRegistry, task};
+use super::{
+    StreamRegistry,
+    presence::{OriginPresenceHandle, wait_with_presence},
+    task,
+};
 use crate::{
     backend::state::DaemonState,
     ipc::control::writer::{CloseReason, PreparedPayload, Writer},
@@ -187,6 +191,7 @@ pub(super) fn route(
                 mailbox,
                 writer: writer.clone(),
                 stop: stop.clone(),
+                presence: state.origin_presence(origin),
             };
             let slots = streams.clone();
             if !writer.deliver_completed(id, subscription) {
@@ -237,6 +242,7 @@ struct Producer {
     mailbox: InterestMailbox,
     writer: Writer,
     stop: Arc<AtomicBool>,
+    presence: OriginPresenceHandle,
 }
 impl Producer {
     fn current(&self) -> bool {
@@ -370,7 +376,23 @@ impl Producer {
                     }
                 }
             }
-            let Some(path) = dirty.pop_first() else {
+            if !sent.is_empty()
+                && self.presence.get() == morino_wire::lifecycle::WireClientPresence::Parked
+            {
+                if !wait_with_presence(
+                    &self.stop,
+                    &self.writer,
+                    &self.mailbox.notify,
+                    &self.presence,
+                    Some(IDLE_RECHECK),
+                )
+                .await
+                {
+                    break;
+                }
+                continue;
+            }
+            let Some(mut path) = dirty.pop_first() else {
                 // Only recheck lease lifetime; no filesystem reads or network
                 // requests occur while the subscription is idle.
                 if !self.wait_for_wake(IDLE_RECHECK).await {
@@ -378,6 +400,45 @@ impl Producer {
                 }
                 continue;
             };
+            if !sent.is_empty()
+                && self.presence.get() == morino_wire::lifecycle::WireClientPresence::Background
+            {
+                // Keep coalescing dirty directory updates inside the background window.
+                dirty.insert(path);
+                let window = self.presence.coalesce_window();
+                if !wait_with_presence(
+                    &self.stop,
+                    &self.writer,
+                    &self.mailbox.notify,
+                    &self.presence,
+                    Some(window),
+                )
+                .await
+                {
+                    break;
+                }
+                if !self.current() {
+                    break;
+                }
+                if let Some(change) = watch.take_changes() {
+                    if let Some(error) = change.failure() {
+                        return Err(error.to_owned());
+                    }
+                    dirty.extend(
+                        interest
+                            .keys()
+                            .filter(|p| {
+                                change.is_full()
+                                    || change.directories().any(|changed| changed == p.as_path())
+                            })
+                            .cloned(),
+                    );
+                }
+                let Some(next_path) = dirty.pop_first() else {
+                    continue;
+                };
+                path = next_path;
+            }
             let listed = {
                 let service = service.clone();
                 let target = path.clone();

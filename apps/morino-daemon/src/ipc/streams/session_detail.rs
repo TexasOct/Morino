@@ -26,7 +26,13 @@ use morino_wire::{
 };
 use tokio::sync::Notify;
 
-use super::{StreamRegistry, task};
+use super::{
+    StreamRegistry,
+    presence::{
+        CoalesceStats, OriginPresenceHandle, is_critical_session_transition, wait_with_presence,
+    },
+    task,
+};
 use crate::{
     backend::state::DaemonState,
     ipc::control::writer::{CloseReason, PreparedPayload, Writer},
@@ -39,6 +45,7 @@ use crate::{
 /// stream keeps a timer at all.
 const REVALIDATE: Duration = Duration::from_millis(15);
 const DETAIL_QUEUE_WAIT: Duration = Duration::from_secs(2);
+const MAX_DRAIN_PER_PASS: usize = 256;
 
 const DETAIL_TIMELINE_ITEMS: usize = 300;
 
@@ -201,6 +208,7 @@ pub(super) fn open(
         stop: stop.clone(),
         wake,
         slots: streams.clone(),
+        presence: state.origin_presence(origin),
     });
     let slots = streams.downgrade();
     // Started only after the positive reply is queued: a lost reply must not
@@ -269,6 +277,7 @@ struct Observation {
     stop: Arc<AtomicBool>,
     wake: Arc<Notify>,
     slots: StreamRegistry,
+    presence: OriginPresenceHandle,
 }
 
 impl Observation {
@@ -422,20 +431,41 @@ impl Observation {
     }
 
     async fn observe(self: &Arc<Self>, feed: SessionDetailSubscription) -> (u64, WireDelivery) {
+        use morino_wire::lifecycle::WireClientPresence;
+
         let mut revision = feed.cursor.revision;
         let mut sent: Option<Arc<SessionSnapshot>> = None;
         let mut pending = Some((revision, feed.publication, feed.snapshot));
+        let mut saw_critical = true;
+        let mut last_sent_at: Option<tokio::time::Instant> = None;
+        let mut stats = CoalesceStats::default();
         let resync = |revision, reason| (revision, WireDelivery::Resync { reason });
         let closed = |revision, reason| (revision, WireDelivery::Closed { reason });
         while self.running() {
-            if pending.is_none() {
+            // Bounded Latest-Wins drain: collapse queued SessionChanged bursts
+            // while breaking immediately on terminal or critical transitions.
+            for _ in 0..MAX_DRAIN_PER_PASS {
+                if saw_critical && pending.is_some() && sent.is_some() {
+                    break;
+                }
                 match feed.subscription.try_poll() {
                     Ok(SubscriptionPoll::Event(event)) => match event.value {
                         BackendEvent::SessionChanged(next) => {
                             let Some(publication) = event.viewport_publication else {
                                 return resync(revision, ResyncReason::SourceReset);
                             };
-                            pending = Some((event.cursor.revision, publication, next))
+                            if pending.is_some() {
+                                stats.collapsed_events = stats.collapsed_events.saturating_add(1);
+                                stats.overwritten_dropped =
+                                    stats.overwritten_dropped.saturating_add(1);
+                            }
+                            if is_critical_session_transition(sent.as_deref(), &next) {
+                                saw_critical = true;
+                            }
+                            pending = Some((event.cursor.revision, publication, next));
+                            if self.presence.get() == WireClientPresence::Active || saw_critical {
+                                break;
+                            }
                         }
                         // Runtime release is distinct from losing observation. The
                         // canonical snapshot publishes runtime/lease changes.
@@ -451,12 +481,53 @@ impl Observation {
                     Ok(SubscriptionPoll::Closed) => {
                         return closed(revision, observe::CloseReason::Unavailable);
                     }
-                    Ok(SubscriptionPoll::Empty) => {}
-                    Err(error) if error.code == ErrorCode::Busy => {}
+                    Ok(SubscriptionPoll::Empty) => break,
+                    Err(error) if error.code == ErrorCode::Busy => break,
                     Err(_) => return resync(revision, ResyncReason::SourceReset),
                 }
             }
+
+            let presence = self.presence.get();
+            let defer_wait = if pending.is_some() && !saw_critical {
+                match presence {
+                    WireClientPresence::Active => None,
+                    WireClientPresence::Parked => Some(REVALIDATE),
+                    WireClientPresence::Background => {
+                        let window = self.presence.coalesce_window();
+                        last_sent_at.and_then(|last| {
+                            let due = last + window;
+                            let now = tokio::time::Instant::now();
+                            (now < due).then_some(due.saturating_duration_since(now).min(REVALIDATE))
+                        })
+                    }
+                }
+            } else {
+                None
+            };
+
+            if let Some(delay) = defer_wait {
+                match self.scope.with_current(&self.state, self.key(), || Ok(())) {
+                    Ok(()) => {}
+                    Err(error) if error.code == WireErrorCode::Busy => {}
+                    Err(_) => return closed(revision, observe::CloseReason::Revoked),
+                }
+                if !wait_with_presence(
+                    &self.stop,
+                    &self.writer,
+                    &self.wake,
+                    &self.presence,
+                    Some(delay),
+                )
+                .await
+                {
+                    return closed(revision, observe::CloseReason::Released);
+                }
+                continue;
+            }
+
             if let Some((next_revision, publication, next)) = pending.take() {
+                let was_critical = saw_critical;
+                saw_critical = false;
                 let step = {
                     let channel = Arc::clone(self);
                     let before = sent.clone();
@@ -481,6 +552,11 @@ impl Observation {
                 }
                 revision = next_revision;
                 sent = Some(view);
+                last_sent_at = Some(tokio::time::Instant::now());
+                stats.delivered_frames = stats.delivered_frames.saturating_add(1);
+                if was_critical {
+                    stats.critical_flushes = stats.critical_flushes.saturating_add(1);
+                }
             } else {
                 // Revalidate the lease, grant and membership before waiting:
                 // none of them is published on this session's detail feed.
@@ -489,7 +565,15 @@ impl Observation {
                     Err(error) if error.code == WireErrorCode::Busy => {}
                     Err(_) => return closed(revision, observe::CloseReason::Revoked),
                 }
-                if !task::wait(&self.stop, &self.writer, &self.wake, Some(REVALIDATE)).await {
+                if !wait_with_presence(
+                    &self.stop,
+                    &self.writer,
+                    &self.wake,
+                    &self.presence,
+                    Some(REVALIDATE),
+                )
+                .await
+                {
                     return closed(revision, observe::CloseReason::Released);
                 }
             }

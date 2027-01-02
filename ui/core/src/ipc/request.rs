@@ -19,9 +19,11 @@ use morino_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
     lifecycle::{
-        OPERATION_CLIENT_PRESENCE, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
-        WireCancelReply, WireClientPresence, WireClientPresenceReply, WireClientPresenceRequest,
-        WireRequestCancelRequest, WireRequestOutcomeRequest, WireRetainedOutcome,
+        OPERATION_CLIENT_PRESENCE, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_INTENT_OUTCOME,
+        OPERATION_REQUEST_OUTCOME, WireCancelReply, WireClientPresence, WireClientPresenceReply,
+        WireClientPresenceRequest, WireIntentOperationKind, WireIntentOutcomeReply,
+        WireIntentOutcomeRequest, WireRequestCancelRequest, WireRequestOutcomeRequest,
+        WireRetainedOutcome,
     },
 };
 use serde_json::Value;
@@ -153,6 +155,9 @@ impl Requests {
         for feature in features {
             match feature.as_str() {
                 morino_wire::lifecycle::FEATURE_CLIENT_PRESENCE => bits |= CAP_CLIENT_PRESENCE,
+                morino_wire::lifecycle::FEATURE_CROSS_CONNECTION_INTENT => {
+                    bits |= CAP_CLIENT_INTENT_ID
+                }
                 morino_wire::observe::FEATURE_LIVE_BASELINE => bits |= CAP_LIVE_BASELINE,
                 _ => {}
             }
@@ -225,6 +230,39 @@ impl Requests {
     /// Inspect the retained outcome on the original lane without replaying the operation.
     pub fn retained_outcome(&self, sequence: u64) -> Result<WireRetainedOutcome, RequestError> {
         self.call(OPERATION_REQUEST_OUTCOME, outcome_arguments(sequence)?)
+    }
+
+    /// Read-only cross-connection lookup for an operation submitted with
+    /// `client_intent_id`. Never executes or replays the operation.
+    pub fn intent_outcome(
+        &self,
+        workspace: &WorkspaceKey,
+        kind: WireIntentOperationKind,
+        client_intent_id: &str,
+    ) -> Result<WireIntentOutcomeReply, RequestError> {
+        let args = serde_json::to_value(WireIntentOutcomeRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: workspace.into(),
+            kind,
+            client_intent_id: client_intent_id.to_owned(),
+        })?;
+        self.call(OPERATION_REQUEST_INTENT_OUTCOME, args)
+    }
+
+    pub async fn intent_outcome_async(
+        &self,
+        workspace: &WorkspaceKey,
+        kind: WireIntentOperationKind,
+        client_intent_id: &str,
+    ) -> Result<WireIntentOutcomeReply, RequestError> {
+        let args = serde_json::to_value(WireIntentOutcomeRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: workspace.into(),
+            kind,
+            client_intent_id: client_intent_id.to_owned(),
+        })?;
+        self.call_async(OPERATION_REQUEST_INTENT_OUTCOME, args)
+            .await
     }
 
     /// Report connection-scoped presence (`Active` / `Background` / `Parked`) to
@@ -378,6 +416,19 @@ impl Requests {
         let prepared = self.outbound.prepare(&request)?;
         self.outbound.send(prepared).map_err(RequestError::from)
     }
+}
+
+/// Generate a 128-bit random lowercase-hex `client_intent_id` for
+/// cross-connection write deduplication and outcome reconciliation.
+pub fn generate_client_intent_id() -> String {
+    let mut bytes = [0u8; 16];
+    let _ = getrandom::fill(&mut bytes);
+    let mut out = String::with_capacity(32);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
 }
 
 /// An original call already written to this connection. Dropping the receipt

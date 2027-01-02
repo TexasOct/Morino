@@ -2,6 +2,7 @@
 use std::sync::atomic::AtomicU64;
 
 mod command;
+pub(crate) mod intent_ledger;
 pub(crate) mod ledger;
 mod query;
 pub(crate) mod serve;

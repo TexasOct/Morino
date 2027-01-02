@@ -93,6 +93,12 @@ pub(super) fn execute(
                 .map_err(|e: WireBackendError| e.to_api())?,
         },
     };
+    let is_mutation = matches!(
+        operation,
+        WireGitOperation::Init { .. } | WireGitOperation::Mutate { .. }
+    );
+    let client_intent_id = (is_mutation && lane.supports_client_intent_id())
+        .then(morino_ui_core::ipc::request::generate_client_intent_id);
     const BUSY_BACKOFF_MS: [u64; 5] = [40, 80, 150, 250, 400];
     let mut attempt = 0usize;
     let result: WireGitResult = loop {
@@ -135,10 +141,15 @@ pub(super) fn execute(
                     "Daemon does not support the requested Git inspection option",
                 )));
             }
-            lane.call(
-                OPERATION_GIT_RUN,
-                serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation}),
-            )
+            let mut payload = serde_json::json!({
+                "schema": WIRE_SCHEMA_VERSION,
+                "job": reservation.job,
+                "operation": operation,
+            });
+            if let Some(intent_id) = &client_intent_id {
+                payload["client_intent_id"] = serde_json::Value::String(intent_id.clone());
+            }
+            lane.call(OPERATION_GIT_RUN, payload)
         })();
         match step {
             Err(RequestError::Operation(error))

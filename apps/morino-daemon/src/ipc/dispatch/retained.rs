@@ -4,8 +4,9 @@ use morino_wire::{
     catalog::{WireCommandResult, WireQueryResult},
     error::{WireBackendError, WireErrorCode},
     lifecycle::{
-        WireCancelReply, WireCancellation, WireCommandOutcome, WireOutcomeKind, WireQueryOutcome,
-        WireRequestCancelRequest, WireRequestOutcomeRequest, WireRetainedOutcome,
+        WireCancelReply, WireCancellation, WireCommandOutcome, WireIntentOutcomeRequest,
+        WireOutcomeKind, WireQueryOutcome, WireRequestCancelRequest, WireRequestOutcomeRequest,
+        WireRetainedOutcome, is_valid_client_intent_id,
     },
 };
 use serde_json::Value;
@@ -14,10 +15,46 @@ use super::schema_mismatch;
 use crate::{
     backend::state::DaemonState,
     ipc::{
-        control::ledger::{Retained, WorkKind},
+        control::{
+            intent_ledger::IntentKey,
+            ledger::{Retained, WorkKind},
+        },
         outcome::{completed, failed},
     },
 };
+
+pub(super) fn request_intent_outcome(
+    state: &DaemonState,
+    origin: u64,
+    request: &OperationRequest,
+) -> Outcome {
+    let payload: WireIntentOutcomeRequest = match serde_json::from_value(request.arguments.clone())
+    {
+        Ok(payload) => payload,
+        Err(error) => {
+            return failed(WireBackendError::invalid(format!(
+                "request.intent_outcome request: {error}"
+            )));
+        }
+    };
+    if !morino_wire::schema_is_supported(payload.schema) {
+        return schema_mismatch(payload.schema);
+    }
+    if !is_valid_client_intent_id(&payload.client_intent_id) {
+        return failed(WireBackendError::invalid("invalid client_intent_id"));
+    }
+    let workspace = match payload.workspace.to_api() {
+        Ok(workspace) => workspace,
+        Err(error) => return failed(error),
+    };
+    let key = IntentKey {
+        principal: state.origin_principal(origin),
+        workspace,
+        kind: payload.kind,
+        intent_id: payload.client_intent_id,
+    };
+    completed(&state.intent_ledger().lookup(&key))
+}
 
 pub(super) fn request_outcome(
     state: &DaemonState,

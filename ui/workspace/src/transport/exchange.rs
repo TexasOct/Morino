@@ -4,7 +4,7 @@ use std::{future::poll_fn, task::Waker, time::Instant};
 use morino_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult, WorkspaceKey,
 };
-use morino_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use morino_ui_core::ipc::request::{Receipt, RequestError, Requests, generate_client_intent_id};
 use morino_wire::{
     catalog::{
         OPERATION_COMMAND, OPERATION_QUERY, WireCommand, WireCommandRequest, WireCommandResult,
@@ -56,7 +56,10 @@ pub async fn query(
 }
 
 #[must_use]
-pub struct CommandReceipt(Receipt);
+pub struct CommandReceipt {
+    receipt: Receipt,
+    client_intent_id: Option<String>,
+}
 
 impl CommandReceipt {
     /// Send once on the admitted sequence. The app drives the receipt from its
@@ -74,21 +77,33 @@ impl CommandReceipt {
         let mut payload = WireCommandRequest::new(WireWorkspaceKey::from(workspace), command);
         payload.permission_grant = permission_grant;
         payload.recovery_grant = recovery_grant;
+        let client_intent_id = requests
+            .supports_client_intent_id()
+            .then(generate_client_intent_id);
+        payload.client_intent_id = client_intent_id.clone();
         let receipt =
             requests.start_call_at(sequence, OPERATION_COMMAND, encode(payload)?, None)?;
-        Ok(Self(receipt))
+        Ok(Self {
+            receipt,
+            client_intent_id,
+        })
+    }
+
+    #[allow(dead_code)]
+    pub fn client_intent_id(&self) -> Option<&str> {
+        self.client_intent_id.as_deref()
     }
 
     pub fn deadline(&self) -> Instant {
-        self.0.deadline()
+        self.receipt.deadline()
     }
 
     pub fn register_waker(&self, waker: &Waker) {
-        self.0.register_waker(waker);
+        self.receipt.register_waker(waker);
     }
 
     pub fn try_result(&self, requests: &Requests) -> Result<Option<CommandResult>, ExchangeError> {
-        self.0
+        self.receipt
             .try_result::<WireCommandResult>(requests)?
             .map(|reply| {
                 reply

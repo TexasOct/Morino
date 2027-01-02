@@ -1528,3 +1528,198 @@ fn live_baseline_capability_advertised_and_legacy_open_stays_compatible() {
     );
     conn.stop();
 }
+
+#[test]
+fn cross_connection_client_intent_id_deduplicates_writes_and_excludes_pty() {
+    use morino_wire::{
+        WIRE_SCHEMA_VERSION,
+        catalog::{OPERATION_COMMAND, WireCommand, WireCommandRequest, WireCommandResult},
+        files::{
+            WireFileAccess, WireFileOperation, WireFileReply, WireFileValue, WireLineEnding,
+            WireSaveTarget, OPERATION_FILE_ACCESS,
+        },
+        git::{
+            OPERATION_GIT_BEGIN, OPERATION_GIT_RUN, WireGitBegin, WireGitInitRequest, WireGitJob,
+            WireGitOperation, WireGitRequest, WireGitResult,
+        },
+        ids::{WirePath, WireWorkspaceKey},
+        lifecycle::{
+            FEATURE_CROSS_CONNECTION_INTENT, OPERATION_REQUEST_INTENT_OUTCOME,
+            WireIntentOperationKind, WireIntentOutcomeReply, WireIntentOutcomeRequest,
+        },
+    };
+
+    let dir = tempfile::Builder::new()
+        .prefix("sync-intent-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let repo = dir.path().join("repo-intent");
+    std::fs::create_dir_all(&repo).unwrap();
+    let non_git = dir.path().join("plain-dir");
+    std::fs::create_dir_all(&non_git).unwrap();
+
+    let (daemon, socket, _client_dir, conn1) = setup_local_primary(dir.path());
+    let ws = register_git_workspace(&daemon, &repo, "ws-intent", "Intent WS");
+    let ws_plain = register_git_workspace(&daemon, &non_git, "ws-plain-git", "Plain Git WS");
+    wait_model(&conn1, Duration::from_secs(20), "conn1 connected", |m| {
+        m.connected && m.workspaces.iter().any(|w| w.key == ws)
+    });
+
+    let bootstrap = daemon.control().bootstrap();
+    assert!(
+        bootstrap
+            .capabilities
+            .features
+            .iter()
+            .any(|f| f == FEATURE_CROSS_CONNECTION_INTENT),
+        "daemon must advertise sync.client_intent_id.v1"
+    );
+
+    // Open two distinct authenticated control connections with the same local principal.
+    let client_a = daemon.control().client();
+    let control_b = morino_client::ClientControl::connect_socket(
+        &socket,
+        "intent-second",
+        "test",
+    )
+    .expect("second control connection");
+    let client_b = control_b.client();
+    client_a.acquire_workspace(&WireWorkspaceKey::from(&ws)).unwrap();
+    client_b.acquire_workspace(&WireWorkspaceKey::from(&ws)).unwrap();
+    client_a
+        .acquire_workspace(&WireWorkspaceKey::from(&ws_plain))
+        .unwrap();
+    client_b
+        .acquire_workspace(&WireWorkspaceKey::from(&ws_plain))
+        .unwrap();
+
+    // 1) backend.command deduplication across connection A -> connection B.
+    let cmd_intent = "cmd-intent-create-001";
+    let cmd_req = WireCommandRequest {
+        schema: WIRE_SCHEMA_VERSION,
+        workspace: WireWorkspaceKey::from(&ws),
+        command: WireCommand::CreateSession {
+            workspace: WireWorkspaceKey::from(&ws),
+        },
+        permission_grant: None,
+        recovery_grant: None,
+        client_intent_id: Some(cmd_intent.into()),
+    };
+    let created_a: WireCommandResult = client_a
+        .call(OPERATION_COMMAND, serde_json::to_value(&cmd_req).unwrap())
+        .expect("first command executes");
+    let created_b: WireCommandResult = client_b
+        .call(OPERATION_COMMAND, serde_json::to_value(&cmd_req).unwrap())
+        .expect("duplicate command replays across connection");
+    assert_eq!(created_a, created_b, "cross-connection command replay must match");
+
+    let lookup: WireIntentOutcomeReply = client_b
+        .call(
+            OPERATION_REQUEST_INTENT_OUTCOME,
+            serde_json::to_value(WireIntentOutcomeRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: WireWorkspaceKey::from(&ws),
+                kind: WireIntentOperationKind::Command,
+                client_intent_id: cmd_intent.into(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(lookup, WireIntentOutcomeReply::Completed { .. }));
+
+    // Reusing the same intent ID with altered arguments returns Conflict.
+    let mut conflicting = cmd_req;
+    conflicting.command = WireCommand::FlushPersistence;
+    let err = client_b
+        .call::<WireCommandResult>(OPERATION_COMMAND, serde_json::to_value(&conflicting).unwrap())
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("Conflict") || err.to_string().contains("different"),
+        "expected Conflict error, got: {err}"
+    );
+
+    // 2) files.access Save deduplication across connection A -> connection B.
+    let file_intent = "file-intent-save-001";
+    let save_req = WireFileAccess {
+        schema: WIRE_SCHEMA_VERSION,
+        workspace: WireWorkspaceKey::from(&ws),
+        operation: WireFileOperation::Save {
+            path: WirePath::from_path(Path::new("notes.txt")).unwrap(),
+            text: "hello once\n".into(),
+            line_ending: WireLineEnding::Lf,
+            target: WireSaveTarget::RecreateConfirmed,
+        },
+        client_intent_id: Some(file_intent.into()),
+    };
+    let save_a: WireFileReply = client_a
+        .call(OPERATION_FILE_ACCESS, serde_json::to_value(&save_req).unwrap())
+        .unwrap();
+    let save_b: WireFileReply = client_b
+        .call(OPERATION_FILE_ACCESS, serde_json::to_value(&save_req).unwrap())
+        .unwrap();
+    assert!(matches!(save_a.outcome, Ok(WireFileValue::Fingerprint { .. })));
+    assert!(matches!(save_b.outcome, Ok(WireFileValue::Fingerprint { .. })));
+    assert_eq!(std::fs::read_to_string(repo.join("notes.txt")).unwrap(), "hello once\n");
+
+    // 3) git.run Init deduplication across connection A -> connection B (different job IDs!).
+    let git_intent = "git-intent-init-001";
+    let job_a: WireGitJob = client_a
+        .call(
+            OPERATION_GIT_BEGIN,
+            serde_json::to_value(WireGitBegin {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: WireWorkspaceKey::from(&ws_plain),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    let job_b: WireGitJob = client_b
+        .call(
+            OPERATION_GIT_BEGIN,
+            serde_json::to_value(WireGitBegin {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: WireWorkspaceKey::from(&ws_plain),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    let git_op = WireGitOperation::Init {
+        request: WireGitInitRequest {
+            initial_branch: "main".into(),
+            identity: None,
+        },
+    };
+    let git_a: WireGitResult = client_a
+        .call(
+            OPERATION_GIT_RUN,
+            serde_json::to_value(WireGitRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                job: job_a.job,
+                operation: git_op.clone(),
+                client_intent_id: Some(git_intent.into()),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    let git_b: WireGitResult = client_b
+        .call(
+            OPERATION_GIT_RUN,
+            serde_json::to_value(WireGitRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                job: job_b.job,
+                operation: git_op,
+                client_intent_id: Some(git_intent.into()),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(git_a, WireGitResult::Initialized { .. }));
+    assert!(matches!(git_b, WireGitResult::Initialized { .. }));
+    assert!(non_git.join(".git").exists());
+
+    // 4) Confirm PTY write remains excluded from WireIntentOperationKind.
+    let bad_kind = serde_json::from_value::<WireIntentOperationKind>(serde_json::json!("pty"));
+    assert!(bad_kind.is_err());
+
+    conn1.stop();
+}

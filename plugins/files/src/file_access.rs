@@ -224,10 +224,19 @@ impl<'a> FileAccess<'a> {
     }
 
     fn arguments(&self, operation: WireFileOperation) -> Result<Value, RequestError> {
+        let is_mutation = matches!(
+            operation,
+            WireFileOperation::Save { .. }
+                | WireFileOperation::Rename { .. }
+                | WireFileOperation::Delete { .. }
+        );
+        let client_intent_id = (is_mutation && self.requests.supports_client_intent_id())
+            .then(morino_ui_core::ipc::request::generate_client_intent_id);
         Ok(serde_json::to_value(WireFileAccess {
             schema: WIRE_SCHEMA_VERSION,
             workspace: self.workspace.into(),
             operation,
+            client_intent_id,
         })?)
     }
 

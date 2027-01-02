@@ -53,6 +53,10 @@ pub struct WireCommandRequest {
     /// Exact independent recovery consumer, captured at submission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_grant: Option<u64>,
+    /// Optional caller-supplied idempotency key for cross-connection dedup and
+    /// read-only outcome lookup (`request.intent_outcome`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_intent_id: Option<String>,
 }
 
 impl WireQueryRequest {
@@ -73,6 +77,7 @@ impl WireCommandRequest {
             command,
             permission_grant: None,
             recovery_grant: None,
+            client_intent_id: None,
         }
     }
 

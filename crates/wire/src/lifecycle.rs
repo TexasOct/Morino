@@ -1101,5 +1101,56 @@ impl WireSessionOptionChoice {
     }
 }
 
+/// Capability advertised when the daemon serves cross-connection
+/// `client_intent_id` deduplication and `request.intent_outcome` lookup.
+pub const FEATURE_CROSS_CONNECTION_INTENT: &str = "sync.client_intent_id.v1";
+pub const OPERATION_REQUEST_INTENT_OUTCOME: &str = "request.intent_outcome";
+pub const MAX_CLIENT_INTENT_ID_LEN: usize = 128;
+
+/// Printable non-whitespace ASCII identifier, 1..=128 bytes.
+pub fn is_valid_client_intent_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_CLIENT_INTENT_ID_LEN
+        && id.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireIntentOperationKind {
+    Command,
+    Git,
+    FileAccess,
+}
+
+/// Read-only cross-connection lookup for an earlier mutating request submitted
+/// with `client_intent_id`. Never executes or replays the operation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireIntentOutcomeRequest {
+    pub schema: u32,
+    pub workspace: WireWorkspaceKey,
+    pub kind: WireIntentOperationKind,
+    pub client_intent_id: String,
+}
+
+impl WireIntentOutcomeRequest {
+    pub fn check_schema(&self) -> Result<(), WireBackendError> {
+        crate::check_schema(self.schema)
+    }
+}
+
+/// Self-contained terminal or pending outcome returned by `request.intent_outcome`
+/// without exposing cross-origin `RequestId` values.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WireIntentOutcomeReply {
+    Pending,
+    Completed { body: serde_json::Value },
+    Failed { error: WireBackendError },
+    Cancelled,
+    Unknown { reason: String },
+    Expired,
+}
+
 #[cfg(test)]
 mod tests;

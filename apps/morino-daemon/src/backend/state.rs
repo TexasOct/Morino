@@ -59,7 +59,7 @@ use super::{
     pty::{AgentLaunch, PtyService},
     surface::SurfaceService,
 };
-use crate::ipc::control::ledger::Ledger;
+use crate::ipc::control::{intent_ledger::{IntentLedger, IntentPrincipal}, ledger::Ledger};
 
 mod archive;
 mod checkout;
@@ -109,6 +109,7 @@ pub struct DaemonState {
         Mutex<HashMap<WorkspaceProvisioningId, provisioning::execution::Execution>>,
     next_ticket: AtomicU64,
     ledger: Ledger,
+    intent_ledger: IntentLedger,
     pub(crate) outputs: pty_output::OutputRegistry,
     pub(crate) git: GitService,
     pub(crate) pty: PtyService,
@@ -257,6 +258,7 @@ impl DaemonState {
             provisioning_executions: Mutex::new(HashMap::new()),
             next_ticket: AtomicU64::new(0),
             ledger: Ledger::new(),
+            intent_ledger: IntentLedger::default(),
             outputs: pty_output::OutputRegistry::default(),
             git: GitService::default(),
             pty,
@@ -526,6 +528,25 @@ impl DaemonState {
 
     pub fn ledger(&self) -> &Ledger {
         &self.ledger
+    }
+
+    pub(crate) fn intent_ledger(&self) -> &IntentLedger {
+        &self.intent_ledger
+    }
+
+    pub(crate) fn origin_principal(&self, origin: u64) -> IntentPrincipal {
+        if let Some(device_id) = self.paired_device_id(origin) {
+            IntentPrincipal::PairedDevice(device_id)
+        } else if self
+            .origin_capabilities
+            .lock_or_recover()
+            .get(&origin)
+            .is_some_and(|(can_manage_host, _)| *can_manage_host)
+        {
+            IntentPrincipal::Local
+        } else {
+            IntentPrincipal::Unauthenticated
+        }
     }
 
     /// Retain a workspace slot, or attach to the one already retained.

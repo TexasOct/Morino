@@ -254,6 +254,7 @@ fn file_access(ws: &RemoteWorkspace, operation: WireFileOperation) -> WireFileRe
         schema: WIRE_SCHEMA_VERSION,
         workspace: WireWorkspaceKey::from(ws.key()),
         operation,
+        client_intent_id: None,
     };
     block_on(
         ws.requests()

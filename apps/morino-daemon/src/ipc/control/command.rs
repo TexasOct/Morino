@@ -8,6 +8,7 @@ use morino_protocol::{OperationRequest, OperationResult, Outcome};
 use tokio::sync::Semaphore;
 
 use super::{
+    intent_ledger::IntentKey,
     serve::retain_outcome,
     tasks::{CommandActivity, run_blocking},
     writer::Writer,
@@ -19,6 +20,7 @@ pub(super) struct CommandJob {
     pub(super) writer: Writer,
     pub(super) origin: u64,
     pub(super) request: OperationRequest,
+    pub(super) intent_key: Option<IntentKey>,
 }
 
 impl CommandJob {
@@ -73,6 +75,11 @@ impl CommandJob {
     }
 
     fn reply(self, outcome: Outcome) {
+        // Always record terminal intent outcome even if the originating
+        // connection closed while the command was running.
+        if let Some(intent_key) = &self.intent_key {
+            self.state.intent_ledger().finish(intent_key, &outcome);
+        }
         retain_outcome(&self.state, self.origin, &self.request.id, &outcome);
         self.writer
             .send_receipt(OperationResult::new(self.request.id, outcome));

@@ -37,7 +37,8 @@ use morino_wire::{
         OPERATION_CLIENT_PRESENCE, OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE,
         OPERATION_PROJECT_SELECT_AGENT, OPERATION_PROJECT_SETTINGS, OPERATION_RECOVERY_ACQUIRE,
         OPERATION_RECOVERY_RELEASE, OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL,
-        OPERATION_REQUEST_OUTCOME, WireClientPresenceReply, WireClientPresenceRequest,
+        OPERATION_REQUEST_INTENT_OUTCOME, OPERATION_REQUEST_OUTCOME, WireClientPresenceReply,
+        WireClientPresenceRequest,
     },
     local_tls::{OPERATION_LOCAL_TLS_ENROLL, OPERATION_LOCAL_TLS_SETTINGS},
     notifications::OPERATION_NOTIFICATIONS_COMMAND,
@@ -203,6 +204,9 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         OPERATION_PROJECT_SETTINGS => registry::project_settings(state, request),
         OPERATION_PROJECT_SELECT_AGENT => registry::select_project_agent(state, request),
         OPERATION_REQUEST_OUTCOME => retained::request_outcome(state, origin, request),
+        OPERATION_REQUEST_INTENT_OUTCOME => {
+            retained::request_intent_outcome(state, origin, request)
+        }
         OPERATION_REQUEST_CANCEL => retained::request_cancel(state, origin, request),
         OPERATION_CLIENT_PRESENCE => {
             let payload: WireClientPresenceRequest =

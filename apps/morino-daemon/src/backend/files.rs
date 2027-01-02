@@ -664,7 +664,12 @@ fn file_failure(error: FileOperationError) -> WireFileFailure {
     }
 }
 pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
-    use crate::ipc::outcome::{completed, failed};
+    use crate::ipc::{
+        control::intent_ledger::{IntentAdmission, IntentKey, sha256_fingerprint},
+        outcome::{completed, failed},
+    };
+    use morino_wire::lifecycle::{WireIntentOperationKind, is_valid_client_intent_id};
+
     let payload: WireFileAccess = match serde_json::from_value(request.arguments.clone()) {
         Ok(p) => p,
         Err(e) => return failed(WireBackendError::invalid(format!("file request: {e}"))),
@@ -679,14 +684,84 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
         Ok(w) => w,
         Err(e) => return failed(e),
     };
+    let mut intent_key: Option<IntentKey> = None;
+    if let Some(id) = payload.client_intent_id.as_deref() {
+        if !is_valid_client_intent_id(id) {
+            return failed(WireBackendError::invalid("invalid client_intent_id"));
+        }
+        if matches!(
+            payload.operation,
+            WireFileOperation::Save { .. }
+                | WireFileOperation::Rename { .. }
+                | WireFileOperation::Delete { .. }
+        ) {
+            let fingerprint = match sha256_fingerprint(&(&payload.workspace, &payload.operation)) {
+                Ok(fp) => fp,
+                Err(error) => return failed(error),
+            };
+            let key = IntentKey {
+                principal: state.origin_principal(origin),
+                workspace: workspace.clone(),
+                kind: WireIntentOperationKind::FileAccess,
+                intent_id: id.to_owned(),
+            };
+            match state.intent_ledger().begin(key.clone(), fingerprint) {
+                IntentAdmission::Fresh => {
+                    intent_key = Some(key);
+                }
+                IntentAdmission::Completed(outcome) => return outcome,
+                IntentAdmission::Attached(receiver) => {
+                    let waited = tokio::runtime::Handle::try_current()
+                        .ok()
+                        .and_then(|handle| {
+                            handle
+                                .block_on(tokio::time::timeout(
+                                    crate::ipc::control::ledger::ATTACH_TIMEOUT,
+                                    receiver,
+                                ))
+                                .ok()
+                        })
+                        .and_then(Result::ok);
+                    return match waited.and_then(|v| serde_json::from_value(v).ok()) {
+                        Some(outcome) => outcome,
+                        None => Outcome::unknown(
+                            "the original file mutation intent is still running; check request.intent_outcome later",
+                        ),
+                    };
+                }
+                IntentAdmission::Conflict => {
+                    return failed(WireBackendError::new(
+                        WireErrorCode::Conflict,
+                        "client_intent_id reused with different file operation arguments",
+                    ));
+                }
+                IntentAdmission::Full => {
+                    return failed(WireBackendError::new(
+                        WireErrorCode::QueueFull,
+                        "the daemon intent ledger is full; retry after retained outcomes expire",
+                    ));
+                }
+            }
+        }
+    }
     // Hold only the shared removal fence through the operation, never the
     // owner/slot mutex during filesystem I/O.
     let _admission = match state.workspace_operation() {
         Ok(g) => g,
-        Err(e) => return failed(e),
+        Err(e) => {
+            let out = failed(e);
+            if let Some(key) = &intent_key {
+                state.intent_ledger().finish(key, &out);
+            }
+            return out;
+        }
     };
     if let Err(e) = state.handle(origin, &workspace) {
-        return failed(e);
+        let out = failed(e);
+        if let Some(key) = &intent_key {
+            state.intent_ledger().finish(key, &out);
+        }
+        return out;
     }
     // Existing image/watch resources need neither a registry read nor a live
     // root. Registry contention must not terminate observation or prevent cleanup.
@@ -720,9 +795,13 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
         }
         _ => {}
     }
-    completed(&WireFileReply {
+    let reply = completed(&WireFileReply {
         schema: WIRE_SCHEMA_VERSION,
         workspace: payload.workspace,
         outcome,
-    })
+    });
+    if let Some(key) = &intent_key {
+        state.intent_ledger().finish(key, &reply);
+    }
+    reply
 }

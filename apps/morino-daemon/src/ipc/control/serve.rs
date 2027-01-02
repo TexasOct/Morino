@@ -29,6 +29,7 @@ use tokio::sync::watch;
 use super::{
     NEXT_ORIGIN,
     command::CommandJob,
+    intent_ledger::{IntentAdmission, IntentKey, sha256_fingerprint},
     ledger::{Admission, WorkKind},
     query::QueryJob,
     tasks::IpcTasks,
@@ -565,13 +566,115 @@ pub(super) fn admit(
             }
         }
         Admission::Fresh if request.name.as_str() == OPERATION_COMMAND => {
+            let mut intent_key: Option<IntentKey> = None;
+            if let Some(raw_intent) = request
+                .arguments
+                .get("client_intent_id")
+                .and_then(Value::as_str)
+            {
+                if !wire::lifecycle::is_valid_client_intent_id(raw_intent) {
+                    let out = outcome::failed(WireBackendError::invalid("invalid client_intent_id"));
+                    retain_outcome(state, origin, &id, &out);
+                    deliver(&immediate, OperationResult::new(id, out));
+                    return;
+                }
+                let workspace = request
+                    .arguments
+                    .get("workspace")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<wire::ids::WireWorkspaceKey>(v).ok())
+                    .and_then(|k| k.to_api().ok());
+                let Some(workspace) = workspace else {
+                    let out = outcome::failed(WireBackendError::invalid(
+                        "command with client_intent_id requires a valid workspace",
+                    ));
+                    retain_outcome(state, origin, &id, &out);
+                    deliver(&immediate, OperationResult::new(id, out));
+                    return;
+                };
+                let fingerprint = match sha256_fingerprint(&request.arguments["command"]) {
+                    Ok(fp) => fp,
+                    Err(error) => {
+                        let out = outcome::failed(error);
+                        retain_outcome(state, origin, &id, &out);
+                        deliver(&immediate, OperationResult::new(id, out));
+                        return;
+                    }
+                };
+                let key = IntentKey {
+                    principal: state.origin_principal(origin),
+                    workspace,
+                    kind: wire::lifecycle::WireIntentOperationKind::Command,
+                    intent_id: raw_intent.to_owned(),
+                };
+                match state.intent_ledger().begin(key.clone(), fingerprint) {
+                    IntentAdmission::Fresh => {
+                        intent_key = Some(key);
+                    }
+                    IntentAdmission::Completed(out) => {
+                        retain_outcome(state, origin, &id, &out);
+                        deliver(&immediate, OperationResult::new(id, out));
+                        return;
+                    }
+                    IntentAdmission::Attached(receiver) => {
+                        let reply_writer = writer.clone();
+                        let reply_state = state.clone();
+                        let reply_id = id.clone();
+                        if !tasks.attach(receiver, move |value| {
+                            let result = match value {
+                                Some(encoded) => {
+                                    reply_state.ledger().finish(origin, &reply_id, encoded.clone());
+                                    replay(reply_id, encoded)
+                                }
+                                None => OperationResult::new(
+                                    reply_id,
+                                    Outcome::unknown(
+                                        "the original command intent is still running; its outcome is not yet known",
+                                    ),
+                                ),
+                            };
+                            deliver(&reply_writer, result);
+                        }) {
+                            let out = Outcome::unknown(
+                                "too many duplicate waiters for this intent; check request.intent_outcome later",
+                            );
+                            retain_outcome(state, origin, &id, &out);
+                            deliver(&immediate, OperationResult::new(id, out));
+                        }
+                        return;
+                    }
+                    IntentAdmission::Conflict => {
+                        let out = outcome::failed(WireBackendError::new(
+                            WireErrorCode::Conflict,
+                            "client_intent_id reused with different command arguments",
+                        ));
+                        retain_outcome(state, origin, &id, &out);
+                        deliver(&immediate, OperationResult::new(id, out));
+                        return;
+                    }
+                    IntentAdmission::Full => {
+                        let out = outcome::failed(WireBackendError::new(
+                            WireErrorCode::QueueFull,
+                            "the daemon intent ledger is full; retry after retained outcomes expire",
+                        ));
+                        retain_outcome(state, origin, &id, &out);
+                        deliver(&immediate, OperationResult::new(id, out));
+                        return;
+                    }
+                }
+            }
+            let abandon_key = intent_key.clone();
             let job = CommandJob {
                 state: state.clone(),
                 writer: writer.clone(),
                 origin,
                 request,
+                intent_key,
             };
             if let Err(error) = tasks.command(job) {
+                if let Some(key) = &abandon_key {
+                    state.intent_ledger().abandon(key);
+                }
                 state.ledger().abandon(origin, &id);
                 immediate.send_failed(id, error);
             }

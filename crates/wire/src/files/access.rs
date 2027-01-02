@@ -16,6 +16,8 @@ pub struct WireFileAccess {
     pub schema: u32,
     pub workspace: WireWorkspaceKey,
     pub operation: WireFileOperation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_intent_id: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

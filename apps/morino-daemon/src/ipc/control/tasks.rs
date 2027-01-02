@@ -352,6 +352,7 @@ mod tests {
                 },
                 permission_grant: None,
                 recovery_grant: None,
+                client_intent_id: None,
             })
             .unwrap();
             let submit = |operation| admit(&state, &tasks, ORIGIN, operation, writer.clone());

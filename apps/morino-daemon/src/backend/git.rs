@@ -159,6 +159,19 @@ impl GitService {
         job.cancel.cancel();
         Ok(true)
     }
+    pub fn job_workspace(&self, origin: u64, id: u64) -> Result<WorkspaceKey, WireBackendError> {
+        let state = self.state.lock_or_recover();
+        let job = state.jobs.get(&id).ok_or_else(|| {
+            WireBackendError::new(WireErrorCode::NotFound, "Git job reservation not found")
+        })?;
+        if job.origin != origin {
+            return Err(WireBackendError::new(
+                WireErrorCode::Denied,
+                "Git job belongs to another connection",
+            ));
+        }
+        Ok(job.workspace.clone())
+    }
     pub fn begin_shutdown(&self) {
         let mut state = self.state.lock_or_recover();
         state.stopping = true;
@@ -435,6 +448,9 @@ impl Drop for Completion<'_> {
 }
 
 pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
+    if request.name.as_str() == OPERATION_GIT_RUN {
+        return answer_run(state, origin, request);
+    }
     let result = (|| -> Result<Value, WireBackendError> {
         // Cancellation remains an out-of-band memory flag during deletion.
         let _admission = if request.name.as_str() == OPERATION_GIT_CANCEL {
@@ -496,13 +512,6 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
                 schema(body.schema)?;
                 Ok(Value::Bool(state.git.cancel(origin, body.job)?))
             }
-            OPERATION_GIT_RUN => {
-                let body: WireGitRequest = serde_json::from_value(request.arguments.clone())
-                    .map_err(|e| WireBackendError::invalid(e.to_string()))?;
-                schema(body.schema)?;
-                serde_json::to_value(state.git.run(state, origin, body.job, body.operation)?)
-                    .map_err(|e| WireBackendError::invalid(e.to_string()))
-            }
             _ => Err(WireBackendError::from(&BackendError::new(
                 ErrorCode::Unsupported,
                 "unknown Git operation",
@@ -513,6 +522,108 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
         Ok(v) => crate::ipc::outcome::completed(&v),
         Err(e) => crate::ipc::outcome::failed(e),
     }
+}
+
+fn answer_run(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
+    use crate::ipc::{
+        control::intent_ledger::{IntentAdmission, IntentKey, sha256_fingerprint},
+        outcome::{completed, failed},
+    };
+    use morino_wire::lifecycle::{WireIntentOperationKind, is_valid_client_intent_id};
+
+    let body: WireGitRequest = match serde_json::from_value(request.arguments.clone()) {
+        Ok(body) => body,
+        Err(e) => return failed(WireBackendError::invalid(e.to_string())),
+    };
+    if let Err(e) = schema(body.schema) {
+        return failed(e);
+    }
+    let mut intent_key: Option<IntentKey> = None;
+    if let Some(id) = body.client_intent_id.as_deref() {
+        if !is_valid_client_intent_id(id) {
+            return failed(WireBackendError::invalid("invalid client_intent_id"));
+        }
+        if matches!(
+            body.operation,
+            WireGitOperation::Init { .. } | WireGitOperation::Mutate { .. }
+        ) {
+            let workspace = match state.git.job_workspace(origin, body.job) {
+                Ok(workspace) => workspace,
+                Err(e) => return failed(e),
+            };
+            // Hash only the semantic operation, excluding the ephemeral connection-scoped job ID.
+            let fingerprint = match sha256_fingerprint(&body.operation) {
+                Ok(fp) => fp,
+                Err(e) => return failed(e),
+            };
+            let key = IntentKey {
+                principal: state.origin_principal(origin),
+                workspace,
+                kind: WireIntentOperationKind::Git,
+                intent_id: id.to_owned(),
+            };
+            match state.intent_ledger().begin(key.clone(), fingerprint) {
+                IntentAdmission::Fresh => {
+                    intent_key = Some(key);
+                }
+                IntentAdmission::Completed(outcome) => return outcome,
+                IntentAdmission::Attached(receiver) => {
+                    let waited = tokio::runtime::Handle::try_current()
+                        .ok()
+                        .and_then(|handle| {
+                            handle
+                                .block_on(tokio::time::timeout(
+                                    crate::ipc::control::ledger::ATTACH_TIMEOUT,
+                                    receiver,
+                                ))
+                                .ok()
+                        })
+                        .and_then(Result::ok);
+                    return match waited.and_then(|v| serde_json::from_value(v).ok()) {
+                        Some(outcome) => outcome,
+                        None => Outcome::unknown(
+                            "the original Git intent is still running; check request.intent_outcome later",
+                        ),
+                    };
+                }
+                IntentAdmission::Conflict => {
+                    return failed(WireBackendError::new(
+                        WireErrorCode::Conflict,
+                        "client_intent_id reused with different Git operation arguments",
+                    ));
+                }
+                IntentAdmission::Full => {
+                    return failed(WireBackendError::new(
+                        WireErrorCode::QueueFull,
+                        "the daemon intent ledger is full; retry after retained outcomes expire",
+                    ));
+                }
+            }
+        }
+    }
+    let _admission = match state.workspace_operation() {
+        Ok(g) => g,
+        Err(e) => {
+            let out = failed(e);
+            if let Some(key) = &intent_key {
+                state.intent_ledger().finish(key, &out);
+            }
+            return out;
+        }
+    };
+    let outcome = match state
+        .git
+        .run(state, origin, body.job, body.operation)
+        .and_then(|res| {
+            serde_json::to_value(res).map_err(|e| WireBackendError::invalid(e.to_string()))
+        }) {
+        Ok(v) => completed(&v),
+        Err(e) => failed(e),
+    };
+    if let Some(key) = &intent_key {
+        state.intent_ledger().finish(key, &outcome);
+    }
+    outcome
 }
 fn schema(value: u32) -> Result<(), WireBackendError> {
     if morino_wire::schema_is_supported(value) {

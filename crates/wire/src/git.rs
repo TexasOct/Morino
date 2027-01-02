@@ -144,6 +144,8 @@ pub struct WireGitRequest {
     pub schema: u32,
     pub job: u64,
     pub operation: WireGitOperation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_intent_id: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1084,6 +1086,7 @@ mod tests {
             operation: WireGitOperation::Graph {
                 query: (&native).try_into().unwrap(),
             },
+            client_intent_id: None,
         };
         let decoded: WireGitRequest =
             serde_json::from_value(serde_json::to_value(wire).unwrap()).unwrap();

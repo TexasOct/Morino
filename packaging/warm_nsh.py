@@ -38,6 +38,14 @@ def warm(platform, benchmark=False, root=distribute.ROOT):
     version_code = android_package.resolve_version_code(env) if platform == "android" else None
     if platform == "macos":
         env = distribute.prebuilt.clean_build_env(env)
+    if mobile:
+        # The host Describe build also sees the release bundle ID.
+        env["MORINO_BUNDLE_ID"] = mobile.DEFAULT_BUNDLE_ID
+    env.pop("MORINO_OTA_NIGHTLY_IDENTITY", None)
+    if platform in ("ios", "macos"):
+        # NSH 0.12 restores stale APFS mtimes on rustc hits. Keep Cargo's
+        # target artifacts and match the Apple release packaging environment.
+        env["NSH_RUSTC_CACHE"] = "0"
     # NSH includes all CARGO_* variables (including CARGO_LOG) in its fingerprint.
     # Only enable NSH verbosity so instrumentation cannot invalidate a snapshot.
     for label in (("first", "repeat") if benchmark else ("warmup",)):
@@ -45,6 +53,11 @@ def warm(platform, benchmark=False, root=distribute.ROOT):
             cmd = command(platform, entry, Path(tmp), version_code)
             if benchmark:
                 cmd.append("-v")
+                if mobile:
+                    # Exercise a different package identity on each read-only build.
+                    index = cmd.index("--app-version") + 1
+                    stamp = "202612010001" if label == "first" else "202612010002"
+                    cmd[index] = f"{mobile.VERSION}-nightly.{stamp}"
             original = config.read_bytes() if mobile else None
             try:
                 if mobile:

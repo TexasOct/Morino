@@ -227,6 +227,7 @@ def package_android(
         nsh_env.setdefault("CARGO_TARGET_DIR", str(root / "target"))
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
+        nsh_env.pop("MORINO_OTA_NIGHTLY_IDENTITY", None)
         if keystore_cfg is not None:
             keystore_path = tmp_path / "release.keystore"
             write_private_file(

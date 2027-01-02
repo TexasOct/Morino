@@ -318,6 +318,8 @@ def package_ios(
         nsh_env.setdefault("CARGO_TARGET_DIR", str(root / "target"))
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
+        nsh_env.pop("MORINO_OTA_NIGHTLY_IDENTITY", None)
+        nsh_env["NSH_RUSTC_CACHE"] = "0"
 
         keychain_path: Path | None = None
         previous_keychains: list[str] = []

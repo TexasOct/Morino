@@ -950,13 +950,31 @@ fn resolve_app_version_from_bytes(bytes: Option<&[u8]>) -> String {
     {
         return version.to_owned();
     }
-    option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
-        .filter(|value| !value.is_empty())
-        .unwrap_or(env!("CARGO_PKG_VERSION"))
-        .to_owned()
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
+// NSH exposes --app-version to TSX at startup. This is a display value only,
+// never an input to updater trust or release selection.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+static MOBILE_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+fn remember_package_version(slot: &std::sync::OnceLock<String>, version: Option<&str>) {
+    if let Some(value) = version.map(str::trim).filter(|value| !value.is_empty()) {
+        let _ = slot.set(value.to_owned());
+    }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(crate) fn set_mobile_package_version(version: Option<String>) {
+    remember_package_version(&MOBILE_VERSION, version.as_deref());
 }
 
 pub(crate) fn bundled_app_version() -> String {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if let Some(version) = MOBILE_VERSION.get() {
+        return version.clone();
+    }
     #[cfg(target_os = "macos")]
     let bytes = bundled_config_bytes();
     #[cfg(target_os = "linux")]
@@ -1023,10 +1041,7 @@ fn build_runtime_config() -> Option<RuntimeConfig> {
             .filter(|id| !id.is_empty())
             .unwrap_or("app.morino.client")
             .to_owned();
-        cfg.version = option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
-            .filter(|ver| !ver.is_empty())
-            .unwrap_or(env!("CARGO_PKG_VERSION"))
-            .to_owned();
+        cfg.version = env!("CARGO_PKG_VERSION").to_owned();
         cfg.name = Some("Morino".into());
         cfg.github = Some(GITHUB_REPO.into());
         cfg.channels

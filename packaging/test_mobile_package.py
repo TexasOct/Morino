@@ -90,6 +90,8 @@ class AndroidPackageTests(unittest.TestCase):
             observed = {}
 
             def fake_run(cmd, cwd, e):
+                self.assertNotIn("MORINO_OTA_NIGHTLY_IDENTITY", e)
+                self.assertNotIn("NSH_RUSTC_CACHE", e)
                 observed["cmd"] = cmd
                 observed["nsh_json"] = json.loads(nsh_json.read_text(encoding="utf-8"))
                 stage = Path(cmd[cmd.index("--out") + 1])
@@ -330,6 +332,8 @@ class IosPackageTests(unittest.TestCase):
             observed = {}
 
             def fake_run(cmd, cwd, e):
+                self.assertNotIn("MORINO_OTA_NIGHTLY_IDENTITY", e)
+                self.assertEqual(e["NSH_RUSTC_CACHE"], "0")
                 observed["cmd"] = cmd
                 observed["nsh_json"] = json.loads(nsh_json.read_text(encoding="utf-8"))
                 stage = Path(cmd[cmd.index("--out") + 1])

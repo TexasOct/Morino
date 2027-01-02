@@ -217,7 +217,7 @@ test("quit request from tray mode works with the main window closed", async () =
 });
 
 test("MorinoHost.bootstrap is explicit and idempotent in test mode", () => {
-  check(MorinoHost.bootstrap(), "first bootstrap succeeds");
+  check(MorinoHost.bootstrap("0.1.0-nightly.202612281200"), "first bootstrap succeeds");
   check(MorinoHost.bootstrap(), "repeated bootstrap stays ready");
 });
 

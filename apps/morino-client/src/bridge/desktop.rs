@@ -154,7 +154,11 @@ impl MorinoHost {
     ///
     /// Prepares the shared startup session, single-instance lock, logging and
     /// presentation store once. Headless tests skip native side effects.
-    pub fn bootstrap() -> bool {
+    pub fn bootstrap(package_version: Option<String>) -> bool {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        crate::updates::set_mobile_package_version(package_version);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let _ = package_version;
         #[cfg(target_os = "macos")]
         {
             crate::platform::bootstrap_tsx()

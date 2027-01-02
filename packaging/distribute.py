@@ -438,6 +438,8 @@ def macos(stage, daemon, supervisor, release=None, *,
         # single-threaded fat-LTO bottleneck on 3-core macOS CI runners.
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
         nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
+        nsh_env.pop("MORINO_OTA_NIGHTLY_IDENTITY", None)
+        nsh_env["NSH_RUSTC_CACHE"] = "0"
         with release_tsx_catalog_scope(ROOT):
             run(
                 find_nsh(),
@@ -865,6 +867,8 @@ def build_prebuilt(output_dir: Path):
             nsh_env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
             nsh_env.setdefault("CARGO_PROFILE_RUNNER_LTO", "thin")
             nsh_env.setdefault("CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "4")
+            nsh_env.pop("MORINO_OTA_NIGHTLY_IDENTITY", None)
+            nsh_env["NSH_RUSTC_CACHE"] = "0"
             with release_tsx_catalog_scope(ROOT):
                 run(
                     find_nsh(),

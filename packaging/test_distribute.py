@@ -778,6 +778,7 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertEqual(env["CARGO_TARGET_DIR"], str(distribute.ROOT / "target"))
             self.assertEqual(env["CARGO_PROFILE_RUNNER_LTO"], "thin")
             self.assertEqual(env["CARGO_PROFILE_RUNNER_CODEGEN_UNITS"], "4")
+            self.assertEqual(env["NSH_RUSTC_CACHE"], "0")
             self.assertNotIn("CEF_PATH", env)
 
     def test_staple_retries_are_bounded(self):

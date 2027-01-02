@@ -18,7 +18,9 @@ class WarmNshTests(unittest.TestCase):
                 config.write_bytes(b"{}\n")
                 summary = root / "summary"
                 env = {"MORINO_OTA_PUBLIC_KEYS": "test-key", "GITHUB_STEP_SUMMARY": str(summary)}
+                env["MORINO_OTA_NIGHTLY_IDENTITY"] = "0.1.0-nightly.202612281200"
                 builds = []
+                versions = set()
 
                 def build(cmd, cwd, env, check):
                     self.assertEqual(cwd, root)
@@ -26,12 +28,15 @@ class WarmNshTests(unittest.TestCase):
                     self.assertNotIn("CARGO_LOG", env)
                     self.assertEqual(cmd[cmd.index("--target") + 1], platform)
                     self.assertEqual(cmd[cmd.index("--id") + 1], "app.morino.client")
-                    self.assertIn("--app-version", cmd)
+                    self.assertNotIn("MORINO_OTA_NIGHTLY_IDENTITY", env)
+                    self.assertEqual(env.get("NSH_RUSTC_CACHE"), None if platform == "android" else "0")
+                    versions.add(cmd[cmd.index("--app-version") + 1])
                     self.assertIn("-v", cmd)
                     self.assertTrue({"--sign", "--keystore", "--profile"}.isdisjoint(cmd))
                     if platform == "macos":
                         self.assertEqual(config.read_bytes(), b"{}\n")
                     else:
+                        self.assertEqual(env["MORINO_BUNDLE_ID"], "app.morino.client")
                         self.assertEqual(json.loads(config.read_text())["updater"]["publicKey"], "test-key")
                         self.assertIn("--abi" if platform == "android" else "--icon", cmd)
                     builds.append(Path(cmd[cmd.index("--out") + 1]))
@@ -39,6 +44,7 @@ class WarmNshTests(unittest.TestCase):
                 with patch.dict(os.environ, env, clear=True), patch.object(warm_nsh.subprocess, "run", build):
                     warm_nsh.warm(platform, True, root)
                 self.assertEqual(len(set(builds)), 2)
+                self.assertEqual(len(versions), 1 if platform == "macos" else 2)
                 self.assertFalse(any(path.exists() for path in builds))
                 self.assertEqual(config.read_bytes(), b"{}\n")
                 self.assertEqual(len(summary.read_text().splitlines()), 2)

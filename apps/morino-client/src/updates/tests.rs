@@ -398,10 +398,19 @@ fn transport_download_reports_content_length_progress() {
 }
 
 #[test]
+fn mobile_version_uses_first_nonempty_package_identity() {
+    let slot = std::sync::OnceLock::new();
+    remember_package_version(&slot, None);
+    remember_package_version(&slot, Some("   "));
+    assert!(slot.get().is_none());
+    remember_package_version(&slot, Some(" 0.1.0-nightly.202612281200 "));
+    remember_package_version(&slot, Some("0.1.0"));
+    assert_eq!(slot.get().unwrap(), "0.1.0-nightly.202612281200");
+}
+
+#[test]
 fn resolve_app_version_prefers_bundled_and_falls_back() {
-    let fallback = option_env!("MORINO_OTA_NIGHTLY_IDENTITY")
-        .filter(|v| !v.is_empty())
-        .unwrap_or(env!("CARGO_PKG_VERSION"));
+    let fallback = env!("CARGO_PKG_VERSION");
     assert_eq!(
         resolve_app_version_from_bytes(Some(br#"{"version":"  1.2.3-nightly.202612280102  "}"#)),
         "1.2.3-nightly.202612280102"

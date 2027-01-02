@@ -10,7 +10,7 @@ import {
   shellOpacity,
   skyOpacity,
 } from "@morino/kit";
-import { colorScheme, ErrorBoundary, effect, keyboardFrame, mount, platform, safeArea, Text, token, View } from "nsh";
+import { appInfo, colorScheme, ErrorBoundary, effect, keyboardFrame, mount, platform, safeArea, Text, token, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { dispatch } from "@/host/actions";
@@ -293,7 +293,7 @@ function ShellRoot() {
   );
 }
 
-const bootstrapOk = MorinoHost.bootstrap();
+const bootstrapOk = MorinoHost.bootstrap(appInfo().version);
 if (bootstrapOk) {
   initAppStore(true);
 } else {

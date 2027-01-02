@@ -382,6 +382,14 @@ impl From<&SessionSummary> for WireSessionSummary {
     }
 }
 
+pub(crate) fn truncate_preview_text(text: &str, limit: usize) -> &str {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 impl WireSessionSummary {
     pub(crate) fn with_preview_limit(value: &SessionSummary, limit: usize) -> Self {
         Self {
@@ -393,13 +401,10 @@ impl WireSessionSummary {
                 .expect("non-empty path"),
             name: value.name.clone(),
             name_display: value.name_display.as_deref().map(str::to_owned),
-            first_message: value.first_message.as_deref().map(|text| {
-                let mut end = text.len().min(limit);
-                while !text.is_char_boundary(end) {
-                    end -= 1;
-                }
-                text[..end].to_owned()
-            }),
+            first_message: value
+                .first_message
+                .as_deref()
+                .map(|text| truncate_preview_text(text, limit).to_owned()),
             last_activity: value.last_activity,
             runtime_state: WireRuntimeState::from(&value.runtime_state),
             unread_activity: value.unread_activity,

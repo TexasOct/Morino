@@ -338,10 +338,10 @@ impl Observation {
         next_revision: u64,
         publication: NonZeroU64,
     ) -> Option<(Arc<SessionSnapshot>, PreparedPayload)> {
-        // Normalize both ends through the exact same window codec.
-        let wire = WireSessionSnapshot::windowed(&next, self.limit).ok()?;
+        // Normalize once into the observer window without round-tripping through wire DTOs.
+        let view = WireSessionSnapshot::normalize_observer_window(&next, self.limit);
         let Some(before) = before else {
-            // Encode before moving the wire view into the retained baseline.
+            let wire = WireSessionSnapshot::from_observer_window(&view).ok()?;
             let event = self.event(
                 next_revision,
                 Some(publication),
@@ -352,21 +352,8 @@ impl Observation {
                 },
             );
             let payload = self.writer.prepare_payload(FrameKind::Event, &event).ok()?;
-            let WireSubscriptionEventBody::SessionDetailObservation { observation, .. } =
-                event.event
-            else {
-                unreachable!("session detail baseline event");
-            };
-            let WireDelivery::Baseline { value, .. } = observation.delivery else {
-                unreachable!("session detail baseline delivery");
-            };
-            let WireBaseline::SessionDetail(wire) = *value else {
-                unreachable!("session detail baseline payload");
-            };
-            let view = SessionSnapshot::try_from(*wire).ok()?;
             return Some((Arc::new(view), payload));
         };
-        let view = SessionSnapshot::try_from(wire).ok()?;
         // The delivered cursor is the delta's own sequence: the client checks
         // both ends of the interval before applying any field.
         let update = WireSessionUpdate::between_with_stream_delta(

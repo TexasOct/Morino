@@ -26,6 +26,7 @@ pub use operations::{
     WireQueryRequest, WireRegistryCommandRequest,
 };
 pub use query::{BorrowedQueryResult, WireQuery, WireQueryResult};
+pub(crate) use registry::truncate_preview_text;
 pub use registry::{
     WireAgentOption, WireProjectMetadata, WireProjectRegistered, WireRegisterProjectRequest,
     WireRegisterWorkspaceRequest, WireRegistrySnapshot, WireRegistryVersion, WireRetired,

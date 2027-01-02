@@ -948,6 +948,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                     self.finish_settings_read(id);
                     self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
                     self.schedule_durable_history_save(id);
+                    self.trim_session_hot_window(id);
                 }
             } else {
                 self.fail_history_projection(id, current, "Agent omitted history data");
@@ -1147,5 +1148,47 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
             _ => unreachable!(),
         }
         true
+    }
+
+    /// Keep daemon-side `ConversationState` bounded for sessions backed by disk
+    /// or durable history pages. Uses hysteresis so normal streaming turns do
+    /// not drain on every single event.
+    pub(in crate::backend) fn trim_session_hot_window(&mut self, id: &SessionId) {
+        const HOT_TIMELINE_ITEMS: usize = 512;
+        const HOT_TIMELINE_HYSTERESIS: usize = 64;
+        const HOT_HIDDEN_HISTORY_ENTRIES: usize = 256;
+
+        let needs_trim = self.state.sessions.get(id).is_some_and(|resource| {
+            let conv = resource.conversation();
+            conv.timeline.len() > HOT_TIMELINE_ITEMS + HOT_TIMELINE_HYSTERESIS
+                || conv.hidden_history_entries.len()
+                    > HOT_HIDDEN_HISTORY_ENTRIES + HOT_TIMELINE_HYSTERESIS
+        });
+        if !needs_trim {
+            return;
+        }
+        let requires_runtime = self
+            .state
+            .services
+            .runtime
+            .session_catalog(id)
+            .is_ok_and(|catalog| catalog.requires_runtime_history(id));
+        let has_native_locator = self.session_native_locator(id).is_some();
+        let can_page_from_disk = if requires_runtime {
+            self.state.history.durable_fingerprints.contains_key(id)
+        } else {
+            has_native_locator
+        };
+        if !can_page_from_disk {
+            return;
+        }
+        let strip_old_entry_raw = !requires_runtime && has_native_locator;
+        if let Some(resource) = self.state.sessions.get_mut(id) {
+            let _ = resource.trim_hot_window(
+                HOT_TIMELINE_ITEMS,
+                HOT_HIDDEN_HISTORY_ENTRIES,
+                strip_old_entry_raw,
+            );
+        }
     }
 }

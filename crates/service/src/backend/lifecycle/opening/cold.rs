@@ -180,13 +180,35 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         session: &SessionId,
         snapshot: &mut SessionSnapshot,
     ) {
-        snapshot.reading_window = self
+        let cold = self
             .state
             .sessions
             .opening
             .sessions
             .get(session)
             .and_then(|opening| opening.reading.as_ref().map(ColdReadingState::window));
+        let trimmed = self
+            .state
+            .sessions
+            .sessions
+            .get(session)
+            .and_then(|resource| resource.conversation().trimmed_window());
+        snapshot.reading_window = match (cold, trimmed) {
+            (Some(cold), Some((trimmed_items, trimmed_hidden))) => {
+                Some(morino_api::snapshots::ReadingWindow {
+                    timeline_start: cold.timeline_start.saturating_add(trimmed_items),
+                    omitted_entries: cold.omitted_entries.saturating_add(trimmed_hidden),
+                })
+            }
+            (Some(cold), None) => Some(cold),
+            (None, Some((trimmed_items, trimmed_hidden))) => {
+                Some(morino_api::snapshots::ReadingWindow {
+                    timeline_start: trimmed_items,
+                    omitted_entries: trimmed_hidden,
+                })
+            }
+            (None, None) => None,
+        };
     }
 
     /// Before starting Pi, adopt a full reducer state from the exact source

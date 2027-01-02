@@ -491,6 +491,7 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
                                 .expect("opening");
                             opening.source_revision = resource.transcript_revision().sources;
                             opening.reading = cold.map(ColdReadingState::NativeIndex);
+                            self.trim_session_hot_window(&key.session);
                         }
                         Err(error) => {
                             let detail = error.detail.clone();

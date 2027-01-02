@@ -579,6 +579,9 @@ impl<A: AgentRuntimeHost + 'static> LocalBackendWorker<A> {
         for id in durable_save_sessions {
             self.schedule_durable_history_save(&id);
         }
+        for id in &changed {
+            self.trim_session_hot_window(id);
+        }
         self.finish_queue_response_drains();
         if self.state.queue.queue_reconciliation.reclaim_withdrawn() {
             let _ = self.publish_queue_recoveries();

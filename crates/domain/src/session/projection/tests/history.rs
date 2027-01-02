@@ -738,3 +738,119 @@ fn canonical_compaction_reconciles_exact_activity_even_without_live_completion()
         ActivityState::Succeeded
     );
 }
+
+#[test]
+fn trim_hot_window_preserves_provisional_suffix_branch_proof_and_resets_on_full_reset() {
+    use super::super::super::{
+        activity::{ActivityItem, ActivityKind, ActivityTiming, ObservedToolTiming},
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+        message::ContentBlock,
+    };
+
+    let mut state = ConversationState::default();
+    let entries: Vec<SessionEntry> = (0..10usize)
+        .map(|i| {
+            let mut msg = stream_message(&format!("m-{i}"), &format!("body-{i}"));
+            msg.source_entry_id = Some(format!("e-{i}"));
+            if i == 0 {
+                msg.blocks.push(ContentBlock::ToolCall {
+                    id: "old-tool".into(),
+                    name: "read".into(),
+                    arguments: json!({}).into(),
+                    argument_buffer: String::new(),
+                });
+            }
+            if i == 9 {
+                msg.blocks.push(ContentBlock::ToolCall {
+                    id: "hot-tool".into(),
+                    name: "read".into(),
+                    arguments: json!({}).into(),
+                    argument_buffer: String::new(),
+                });
+            }
+            SessionEntry {
+                meta: EntryMeta::new(
+                    Some(format!("e-{i}")),
+                    i.checked_sub(1).map(|p| format!("e-{p}")),
+                    None,
+                    json!({"payload": format!("raw-{i}")}),
+                ),
+                kind: SessionEntryKind::Message(msg),
+            }
+        })
+        .collect();
+
+    state.apply_history_batch(
+        HistoryBatch {
+            entries,
+            leaf_id: Some("e-9".into()),
+            usage: None,
+            hooks: vec![],
+            hook_retention: None,
+        },
+        HistoryApplyMode::Full,
+    );
+    state.hidden_history_entries = Arc::new((0..6).map(|i| json!({"h": i}).into()).collect());
+
+    let now = std::time::Instant::now();
+    for (id, activity_state) in [
+        ("old-tool", ActivityState::Succeeded),
+        ("hot-tool", ActivityState::Succeeded),
+        ("live-tool", ActivityState::Running),
+    ] {
+        state.activities.insert(
+            id.into(),
+            ActivityItem::new(id.into(), "read".into(), ActivityKind::Tool, activity_state, None),
+        );
+        state.tool_timings.insert(
+            id.into(),
+            ObservedToolTiming {
+                tool_name: "read".into(),
+                timing: ActivityTiming::Running { started_at: now },
+            },
+        );
+    }
+
+    // Add a live provisional message at the end.
+    state.apply(SessionEvent::MessageStart {
+        message: stream_message("live", "streaming"),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: stream_message("live", "done"),
+    });
+
+    // Requesting max_timeline_items = 2 keeps the live message + at least 1 confirmed item,
+    // wait: normal_cut = 11 - 2 = 9, provisional = 10 -> cut = min(9, 10) = 9.
+    let trim = state.trim_hot_window(2, 2, true);
+    assert_eq!(trim.timeline_removed, 9);
+    assert_eq!(trim.hidden_removed, 4);
+    assert_eq!(trim.activities_pruned, 1);
+    assert_eq!(state.timeline.len(), 2);
+    assert!(matches!(state.timeline[1], TimelineItem::Message(_)));
+    assert_eq!(state.hidden_history_entries.len(), 2);
+    assert_eq!(state.trimmed_window(), Some((9, 4)));
+    assert!(!state.activities.contains_key("old-tool"));
+    assert!(state.activities.contains_key("hot-tool"));
+    assert!(state.activities.contains_key("live-tool"));
+    assert!(!state.tool_timings.contains_key("old-tool"));
+    assert!(state.tool_timings.contains_key("hot-tool"));
+
+    // Old entries stripped raw; ancestry skeleton and canonical branch proof stay intact.
+    assert!(state.history_entries[0].raw.is_null());
+    assert!(!state.history_entries[9].raw.is_null());
+    assert_eq!(trim.raw_entries_stripped, 8);
+    let snapshot = ConversationSnapshot::from(&state);
+    let branch = snapshot
+        .canonical_branch_messages()
+        .expect("canonical branch stays provable");
+    assert_eq!(branch.len(), 10);
+
+    // Asking to trim below the provisional suffix must never cut into live rows.
+    state.trim_hot_window(0, 2, false);
+    assert_eq!(state.timeline.len(), 1);
+    assert!(matches!(state.timeline[0], TimelineItem::Message(_)));
+
+    // Full history reset clears trimmed window counters.
+    state.reset_history_projection();
+    assert_eq!(state.trimmed_window(), None);
+}

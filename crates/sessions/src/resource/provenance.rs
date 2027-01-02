@@ -720,6 +720,24 @@ impl TranscriptRevision {
         });
     }
 
+    /// Shift retained completion handoff indices after confirmed timeline rows
+    /// are trimmed from the front of the daemon's in-memory hot window.
+    pub(super) fn shift_trimmed_timeline(&mut self, removed: usize) {
+        self.completed.retain_mut(|handoff| {
+            if handoff.timeline_index < removed {
+                false
+            } else {
+                handoff.timeline_index -= removed;
+                true
+            }
+        });
+        self.completion_sources.retain(|epoch, _| {
+            self.completed
+                .iter()
+                .any(|handoff| handoff.stream.epoch == *epoch)
+        });
+    }
+
     pub(super) fn complete(
         &mut self,
         old_blocks: Option<&BTreeMap<usize, BlockIdentity>>,

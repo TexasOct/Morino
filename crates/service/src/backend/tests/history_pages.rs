@@ -2807,3 +2807,130 @@ fn durable_history_page_open_preserves_deeper_store_against_shallower_truncated_
         .unwrap();
     assert_eq!(meta.entry_count, 1500);
 }
+
+#[test]
+fn native_disk_backed_session_trims_hot_window_while_preserving_branch_and_bookmarks() {
+    use morino_api::MessageKey;
+    use morino_domain::session::history::{EntryMeta, SessionEntry, SessionEntryKind};
+    use morino_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+
+    let mut h = harness();
+    let key = h.session_key("hot-trim");
+    let (path, _) = h.saved_fixture(&key.session.0);
+    let header = serde_json::json!({"type":"session","version":3,"id":key.session.0,"cwd":h.project_root});
+    fs::write(&path, format!("{header}\n")).unwrap();
+    bind_pi_file_backend(&mut h, &key, &path);
+
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+
+    let entries: Vec<SessionEntry> = (0..650usize)
+        .map(|i| {
+            let mut msg = NormalizedMessage::new(
+                MessageRole::User,
+                vec![ContentBlock::Text(format!("msg-{i}"))],
+                serde_json::json!({"payload": format!("raw-{i}")}),
+            );
+            msg.source_entry_id = Some(format!("entry-{i}"));
+            SessionEntry {
+                meta: EntryMeta::new(
+                    Some(format!("entry-{i}")),
+                    i.checked_sub(1).map(|p| format!("entry-{p}")),
+                    None,
+                    serde_json::json!({"payload": format!("raw-{i}")}),
+                ),
+                kind: SessionEntryKind::Message(msg),
+            }
+        })
+        .collect();
+    {
+        let resource = h
+            .worker
+            .state
+            .sessions
+            .sessions
+            .get_mut(&key.session)
+            .expect("opened session");
+        resource.apply_labeled_history_batch(
+            HistoryBatch {
+                entries,
+                leaf_id: Some("entry-649".into()),
+                usage: None,
+                hooks: Vec::new(),
+                hook_retention: None,
+            },
+            HistoryApplyMode::Full,
+        );
+    }
+
+    h.worker.inner.trim_session_hot_window(&key.session);
+
+    let resource = h
+        .worker
+        .state
+        .sessions
+        .sessions
+        .get(&key.session)
+        .expect("opened session");
+    assert_eq!(resource.conversation().timeline.len(), 512);
+    assert_eq!(resource.conversation().history_entries.len(), 650);
+    assert!(resource.conversation().history_entries[0].raw.is_null());
+    assert!(!resource.conversation().history_entries[649].raw.is_null());
+
+    let snapshot = h.worker.inner.session_snapshot(&key).unwrap();
+    assert!(
+        snapshot
+            .reading_window
+            .is_some_and(|w| w.timeline_start >= 138),
+        "expected trimmed reading_window, got {:?}",
+        snapshot.reading_window
+    );
+    let branch = snapshot
+        .conversation
+        .canonical_branch_messages()
+        .expect("canonical branch stays provable after trim");
+    assert_eq!(branch.len(), 650);
+    assert_eq!(branch[0], "entry-0");
+    assert_eq!(branch[649], "entry-649");
+
+    // Register a matching read source and confirm unread + bookmark_boundary still work on old entries.
+    if let Some(source) = h
+        .worker
+        .state
+        .services
+        .reading
+        .registry
+        .sessions
+        .get(&key.session)
+        .cloned()
+    {
+        let read_state = h
+            .worker
+            .inner
+            .session_read_state(&key.session, &snapshot.conversation);
+        assert_eq!(
+            read_state.latest.as_ref().map(|m| m.entry_id.as_str()),
+            Some("entry-649")
+        );
+        let boundary = h
+            .worker
+            .inner
+            .bookmark_boundary(&MessageKey {
+                session: key.clone(),
+                source_epoch: source.source_epoch,
+                native_session: source.native_session,
+                entry_id: "entry-10".into(),
+            })
+            .unwrap();
+        assert_eq!(boundary.as_deref(), Some("entry-18"));
+    }
+}

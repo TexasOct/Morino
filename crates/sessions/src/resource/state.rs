@@ -601,4 +601,24 @@ impl SessionResource {
         self.transcript_revision.retire();
         true
     }
+
+    /// Trim confirmed history from the daemon's in-memory hot window without
+    /// bumping `transcript_revision.sources` or discarding live custody.
+    pub fn trim_hot_window(
+        &mut self,
+        max_timeline_items: usize,
+        max_hidden_entries: usize,
+        strip_old_entry_raw: bool,
+    ) -> morino_domain::session::projection::HotWindowTrim {
+        let trim = self.conversation.trim_hot_window(
+            max_timeline_items,
+            max_hidden_entries,
+            strip_old_entry_raw,
+        );
+        if trim.timeline_removed > 0 {
+            self.transcript_revision
+                .shift_trimmed_timeline(trim.timeline_removed);
+        }
+        trim
+    }
 }

@@ -55,6 +55,15 @@ pub struct StreamingMessage {
     pub result_presentation: Option<ToolPresentation>,
 }
 
+/// Counts of items evicted or stripped during one hot-window trim pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HotWindowTrim {
+    pub timeline_removed: usize,
+    pub raw_entries_stripped: usize,
+    pub activities_pruned: usize,
+    pub hidden_removed: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ConversationState {
     pub timeline: Vec<TimelineItem>,
@@ -115,6 +124,10 @@ pub struct ConversationState {
     next_observation_sequence: u64,
     // AgentEnd closes the output before AgentSettled closes the measured clock.
     work_end_sequence: Option<u64>,
+    /// Confirmed timeline items evicted from the daemon's in-memory hot window.
+    trimmed_timeline_items: u64,
+    /// Hidden history entries evicted from the daemon's in-memory hot window.
+    trimmed_hidden_entries: u64,
 }
 
 struct WorkBoundary {
@@ -293,23 +306,35 @@ impl From<&ConversationState> for ConversationSnapshot {
     }
 }
 
+fn provisional_timeline_start_in(
+    timeline: &[TimelineItem],
+    pending_appended: &[SessionEntry],
+    pending_updates: &[SessionEntry],
+) -> Option<usize> {
+    timeline.iter().position(|item| {
+        let unconfirmed_source = match item {
+            TimelineItem::Message(_) => true,
+            TimelineItem::Compaction(compaction) => compaction.source == TimelineSource::Live,
+            TimelineItem::Marker(marker) => marker.source == TimelineSource::Live,
+            TimelineItem::Unknown(unknown) => unknown.source == TimelineSource::Live,
+            _ => false,
+        };
+        unconfirmed_source
+            || appended::belongs_to_pending(item, pending_appended)
+            || appended::belongs_to_pending(item, pending_updates)
+    })
+}
+
 impl ConversationSnapshot {
     /// Earliest timeline position whose rows are provisional or live rather than
     /// confirmed history. A bounded observer window must retain this suffix
     /// whole: these rows have no confirmed history page to recover them from.
     pub fn provisional_timeline_start(&self) -> Option<usize> {
-        self.timeline.iter().position(|item| {
-            let unconfirmed_source = match item {
-                TimelineItem::Message(_) => true,
-                TimelineItem::Compaction(compaction) => compaction.source == TimelineSource::Live,
-                TimelineItem::Marker(marker) => marker.source == TimelineSource::Live,
-                TimelineItem::Unknown(unknown) => unknown.source == TimelineSource::Live,
-                _ => false,
-            };
-            unconfirmed_source
-                || appended::belongs_to_pending(item, &self.pending_appended_entries)
-                || appended::belongs_to_pending(item, &self.pending_history_updates)
-        })
+        provisional_timeline_start_in(
+            &self.timeline,
+            &self.pending_appended_entries,
+            &self.pending_history_updates,
+        )
     }
 }
 
@@ -436,6 +461,8 @@ impl ConversationState {
             next_compaction,
             next_observation_sequence,
             work_end_sequence: None,
+            trimmed_timeline_items: 0,
+            trimmed_hidden_entries: 0,
         };
     }
 
@@ -539,7 +566,159 @@ impl ConversationState {
         self.pending_appended_entries.clear();
         self.pre_attach_pending_count = 0;
         self.pending_history_updates.clear();
+        self.trimmed_timeline_items = 0;
+        self.trimmed_hidden_entries = 0;
         self.reading_layers.durable.clear_entries_preserving_epoch();
+    }
+
+    /// Earliest provisional/live timeline index that must not be trimmed from
+    /// the in-memory hot window because no confirmed page store backs it yet.
+    pub fn provisional_timeline_start(&self) -> Option<usize> {
+        provisional_timeline_start_in(
+            &self.timeline,
+            &self.pending_appended_entries,
+            &self.pending_history_updates,
+        )
+    }
+
+    /// `(trimmed_timeline_items, trimmed_hidden_entries)` removed from this
+    /// hot window so downstream snapshots can report an incomplete reading
+    /// window without double-counting retained `history_entries` metadata.
+    pub fn trimmed_window(&self) -> Option<(u64, u64)> {
+        (self.trimmed_timeline_items > 0 || self.trimmed_hidden_entries > 0)
+            .then_some((self.trimmed_timeline_items, self.trimmed_hidden_entries))
+    }
+
+    /// Bound daemon-side resident memory for a session backed by disk or a
+    /// durable page store. Confirmed ancestry skeletons in `history_entries`
+    /// stay intact so canonical branch proof and read-state cursors remain exact.
+    pub fn trim_hot_window(
+        &mut self,
+        max_timeline_items: usize,
+        max_hidden_entries: usize,
+        strip_old_entry_raw: bool,
+    ) -> HotWindowTrim {
+        let mut trim = HotWindowTrim::default();
+
+        // 1. Trim confirmed timeline prefix only, never cutting into provisional/live items.
+        let normal_cut = self.timeline.len().saturating_sub(max_timeline_items);
+        let cut = self
+            .provisional_timeline_start()
+            .map_or(normal_cut, |provisional| normal_cut.min(provisional));
+        if cut > 0 {
+            self.timeline.drain(..cut);
+            let seq_cut = cut.min(self.timeline_sequences.len());
+            self.timeline_sequences.drain(..seq_cut);
+            self.trimmed_timeline_items = self.trimmed_timeline_items.saturating_add(cut as u64);
+            trim.timeline_removed = cut;
+            let shrink_floor = self.timeline.len().saturating_mul(2).max(max_timeline_items);
+            if self.timeline.capacity() > shrink_floor {
+                self.timeline.shrink_to_fit();
+                self.timeline_sequences.shrink_to_fit();
+            }
+        }
+
+        // 2. Prune completed activities & tool timings no longer referenced by hot state.
+        let mut referenced_tool_ids: HashSet<String> = HashSet::new();
+        for item in &self.timeline {
+            if let TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg) = item {
+                if let Some(id) = msg.tool_call_id.as_deref() {
+                    referenced_tool_ids.insert(id.to_owned());
+                }
+                for block in &msg.blocks {
+                    if let ContentBlock::ToolCall { id, .. } = block {
+                        referenced_tool_ids.insert(id.clone());
+                    }
+                }
+            }
+        }
+        for stream in self.streaming.iter().chain(&self.suspended_streams) {
+            for block in stream.blocks.values() {
+                if let StreamingBlock::ToolCall { id, .. } = block {
+                    referenced_tool_ids.insert(id.clone());
+                }
+            }
+        }
+        let before_activities = self.activities.len();
+        self.activities.retain(|id, activity| {
+            let live = matches!(
+                activity.state,
+                ActivityState::Queued | ActivityState::Running | ActivityState::WaitingForInput
+            );
+            live || activity.awaiting_process_exit || referenced_tool_ids.contains(id.as_str())
+        });
+        trim.activities_pruned = before_activities.saturating_sub(self.activities.len());
+        self.tool_timings
+            .retain(|id, _| self.activities.contains_key(id));
+
+        // 3. Cap hidden_history_entries while recording removed count for reading_window.
+        if self.hidden_history_entries.len() > max_hidden_entries {
+            let hidden_cut = self.hidden_history_entries.len() - max_hidden_entries;
+            Arc::make_mut(&mut self.hidden_history_entries).drain(..hidden_cut);
+            self.trimmed_hidden_entries = self
+                .trimmed_hidden_entries
+                .saturating_add(hidden_cut as u64);
+            trim.hidden_removed = hidden_cut;
+        }
+
+        // 4. Optionally strip opaque raw JSON on old confirmed history_entries skeletons.
+        if strip_old_entry_raw {
+            let mut hot_ids: HashSet<String> = self
+                .pending_history_ids()
+                .map(str::to_owned)
+                .collect();
+            for item in &self.timeline {
+                match item {
+                    TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg) => {
+                        if let Some(id) = msg.source_entry_id.as_deref() {
+                            hot_ids.insert(id.to_owned());
+                        }
+                    }
+                    TimelineItem::Compaction(compaction) => {
+                        if let Some(id) = compaction.producer_id() {
+                            hot_ids.insert(id.to_owned());
+                        }
+                    }
+                    TimelineItem::Unknown(unknown) => {
+                        if let Some(id) = unknown.source_entry_id.as_deref() {
+                            hot_ids.insert(id.to_owned());
+                        }
+                    }
+                    TimelineItem::Marker(marker) => {
+                        let base = marker
+                            .id
+                            .strip_suffix(":model")
+                            .or_else(|| marker.id.strip_suffix(":thinking"))
+                            .or_else(|| {
+                                (marker.source == TimelineSource::History)
+                                    .then(|| marker.id.rsplit_once(':').map(|(prefix, _)| prefix))
+                                    .flatten()
+                            });
+                        if let Some(id) = base {
+                            hot_ids.insert(id.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let raw_keep_start = self.history_entries.len().saturating_sub(max_timeline_items);
+            for meta in &mut self.history_entries[..raw_keep_start] {
+                if !meta.raw.is_null()
+                    && !meta.id.as_deref().is_some_and(|id| hot_ids.contains(id))
+                {
+                    let mut stripped = EntryMeta::without_raw(
+                        meta.id.clone(),
+                        meta.parent_id.clone(),
+                        meta.timestamp.clone(),
+                    );
+                    stripped.canonical_kind = meta.canonical_kind;
+                    *meta = stripped;
+                    trim.raw_entries_stripped += 1;
+                }
+            }
+        }
+
+        trim
     }
 
     pub fn durable_view(&self) -> HistoryView {

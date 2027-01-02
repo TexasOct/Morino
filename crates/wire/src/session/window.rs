@@ -4,8 +4,12 @@ use serde::{Deserialize, Serialize};
 
 use super::WireSessionSnapshot;
 use crate::{
-    catalog::WireSessionSummary, conversation::WireConversationSnapshot, error::WireBackendError,
+    catalog::{WireSessionSummary, truncate_preview_text},
+    conversation::WireConversationSnapshot,
+    error::WireBackendError,
 };
+
+const OBSERVER_SUMMARY_PREVIEW_LIMIT: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireReadingWindow {
@@ -31,6 +35,37 @@ impl From<WireReadingWindow> for ReadingWindow {
 }
 
 impl WireSessionSnapshot {
+    /// Normalize a session snapshot into its bounded observer window and
+    /// summary preview form without round-tripping through wire DTOs.
+    pub fn normalize_observer_window(
+        value: &SessionSnapshot,
+        timeline_limit: usize,
+    ) -> SessionSnapshot {
+        let mut windowed = value.windowed(timeline_limit);
+        if let Some(text) = windowed.summary.first_message.as_deref() {
+            let truncated = truncate_preview_text(text, OBSERVER_SUMMARY_PREVIEW_LIMIT);
+            if truncated.len() != text.len() {
+                windowed.summary.first_message = Some(std::sync::Arc::from(truncated));
+            }
+        }
+        windowed
+    }
+
+    /// Encode an already-normalized observer window without clipping it again.
+    pub fn from_observer_window(windowed: &SessionSnapshot) -> Result<Self, WireBackendError> {
+        Self::with_reading(
+            windowed,
+            WireConversationSnapshot::try_from(&windowed.conversation)?,
+            windowed.transcript.clone(),
+            windowed.reading_window.map(Into::into),
+            // A title preview, not a second channel for the first full prompt.
+            WireSessionSummary::with_preview_limit(
+                &windowed.summary,
+                OBSERVER_SUMMARY_PREVIEW_LIMIT,
+            ),
+        )
+    }
+
     /// Encode an observer window selected by the API snapshot contract.
     ///
     /// `timeline_limit` is the caller's observation policy. Wire only encodes
@@ -39,15 +74,8 @@ impl WireSessionSnapshot {
         value: &SessionSnapshot,
         timeline_limit: usize,
     ) -> Result<Self, WireBackendError> {
-        let windowed = value.windowed(timeline_limit);
-        Self::with_reading(
-            &windowed,
-            WireConversationSnapshot::try_from(&windowed.conversation)?,
-            windowed.transcript.clone(),
-            windowed.reading_window.map(Into::into),
-            // A title preview, not a second channel for the first full prompt.
-            WireSessionSummary::with_preview_limit(&value.summary, 1024),
-        )
+        let windowed = Self::normalize_observer_window(value, timeline_limit);
+        Self::from_observer_window(&windowed)
     }
 }
 
@@ -782,5 +810,35 @@ mod tests {
                 .iter()
                 .all(|meta| meta.raw.value().is_null())
         );
+    }
+
+    #[test]
+    fn observer_window_normalization_matches_wire_and_avoids_spurious_diffs() {
+        use crate::session::WireSessionUpdate;
+
+        let mut source = snapshot();
+        let long_prompt = "雪".repeat(600);
+        assert!(long_prompt.len() > OBSERVER_SUMMARY_PREVIEW_LIMIT);
+        source.summary.first_message = Some(Arc::from(long_prompt));
+        source.conversation.work_started_at = Some(Instant::now());
+
+        let normalized = WireSessionSnapshot::normalize_observer_window(&source, 120);
+        let direct = WireSessionSnapshot::from_observer_window(&normalized).unwrap();
+        let full = WireSessionSnapshot::windowed(&source, 120).unwrap();
+        assert_eq!(direct.summary, full.summary);
+        assert_eq!(direct.reading_window, full.reading_window);
+        assert_eq!(
+            normalized.summary.first_message.as_deref(),
+            full.summary.first_message.as_deref()
+        );
+
+        let second = WireSessionSnapshot::normalize_observer_window(&source, 120);
+        let update = WireSessionUpdate::between_with_stream_delta(&normalized, &second, 1, Some(2))
+            .unwrap();
+        assert!(matches!(
+            update.fields.summary,
+            crate::session::patch::WireFieldUpdate::Unchanged
+        ));
+        assert!(update.conversation.is_none());
     }
 }

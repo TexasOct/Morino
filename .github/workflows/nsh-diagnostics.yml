@@ -7,7 +7,7 @@ jobs:
   describe:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -37,7 +37,8 @@ jobs:
           r2-secret-key: ${{ secrets.MORINO_R2_CACHE_SECRET_ACCESS_KEY }}
       - name: Require the same build inputs
         run: test "${{ steps.cache.outputs.r2-hit }}" = true
-      - name: Compare restored, repeat and nightly Describe builds
+      - uses: ./.github/actions/setup-nsh
+      - name: Trace NSH compiler cache hits and compare two packages without the wrapper
         shell: bash
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -49,25 +50,21 @@ jobs:
           if [[ "${{ matrix.platform }}" == ios ]]; then
             export MORINO_OTA_PUBLIC_KEYS="$OTA_KEYS"
           fi
-          ws=apps/morino-client/.nsh/rust-describe
-          package=$(awk -F'"' '/^name = / {print $2; exit}' "$ws/describe/Cargo.toml")
-          [[ "$package" == nsh-app-*-describe ]]
-          for pass in restored repeat nightly; do
-            echo "=== $pass ==="
-            if [[ "$pass" == nightly ]]; then
-              stamp=$(date -u +%Y%m%d%H%M)
-              export MORINO_OTA_NIGHTLY_IDENTITY="0.1.0-nightly.$stamp"
-            fi
-            python3 - <<'PY'
-          from pathlib import Path
-          for stamp in Path("target/describe/build/morino-ui-syntax").glob("*/run/stdout"):
-              mtime = stamp.stat().st_mtime_ns
-              for path in Path("assets/syntax").rglob("*"):
-                  if path.stat().st_mtime_ns > mtime:
-                      print("Newer than syntax build script", path, path.stat().st_mtime_ns, mtime)
-          PY
-            # Keep verbose compiler invocations and environment values out of Actions logs.
-            cargo build --locked -vv --manifest-path "$ws/Cargo.toml" -p "$package" --profile describe 2>&1 |
-              awk '/^ *(Dirty |Compiling |Finished |error:|error\[)/ {print}
-                   /cargo::compiler::fingerprint: stale: / {sub(/^.*fingerprint: /,""); print}'
-          done
+          export NSH_RUSTC_CACHE_LOG="$RUNNER_TEMP/nsh-rustc-hits"
+          # Never print compiler command lines or the contents of the environment.
+          fingerprint_report() {
+            awk '/^ *(Dirty |Compiling |Finished |error:|error\[|NSH |✓ Built |✓ Packaged )/ {print}
+                 /cargo::compiler::fingerprint: (stale: |dependency on )/ {sub(/^.*fingerprint: /,""); print}'
+          }
+          echo "=== Restored Describe with the default NSH wrapper ==="
+          nsh build --release -v apps/morino-client --out "$RUNNER_TEMP/describe" 2>&1 | fingerprint_report
+          if [[ -f "$NSH_RUSTC_CACHE_LOG" ]]; then
+            awk '$2 == "morino_ui_syntax" {print $1, $2, $3}' "$NSH_RUSTC_CACHE_LOG"
+          fi
+          echo "=== Two packages with Cargo artifacts and no NSH rustc wrapper ==="
+          export NSH_RUSTC_CACHE=0
+          python3 -B packaging/warm_nsh.py "${{ matrix.platform }}" --benchmark 2>&1 | fingerprint_report
+          echo "=== Only change the nightly identity ==="
+          stamp=$(date -u +%Y%m%d%H%M)
+          export MORINO_OTA_NIGHTLY_IDENTITY="0.1.0-nightly.$stamp"
+          nsh build --release -v apps/morino-client --out "$RUNNER_TEMP/nightly" 2>&1 | fingerprint_report

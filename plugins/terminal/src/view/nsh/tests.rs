@@ -540,3 +540,124 @@ fn fresh_replay_and_live_burst_constants_cover_initial_frames() {
     assert_eq!(pending.len(), len);
     assert!(total > 32 * 1024);
 }
+
+#[test]
+fn recycled_list_cells_follow_position_index_when_scrolling() {
+    use std::collections::HashMap;
+
+    use nsh_core::{ApproxTextEngine, Core, MountItem, ViewKind, element::Root};
+
+    fn drain_text(
+        core: &mut Core<ApproxTextEngine>,
+        texts: &mut HashMap<NodeId, String>,
+        list_id: &mut Option<NodeId>,
+    ) {
+        for _ in 0..6 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::Create {
+                            id,
+                            kind: ViewKind::Scroll,
+                        } if list_id.is_none() => {
+                            *list_id = Some(id);
+                        }
+                        MountItem::Text { id, text, .. } => {
+                            texts.insert(id, text.text.clone());
+                        }
+                        MountItem::Remove { id } => {
+                            texts.remove(&id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[component]
+    fn ListRecycleHarness() -> impl IntoElement {
+        let mut emu = AlacrittyEmulator::new(TerminalSize::new(40, 6), 200);
+        let mut transcript = String::new();
+        for i in 0..120 {
+            transcript.push_str(&format!("row-{i:03}"));
+            if i + 1 < 120 {
+                transcript.push_str("\r\n");
+            }
+        }
+        emu.feed(transcript.as_bytes());
+        let emu = Rc::new(RefCell::new(emu));
+        let shell = Arc::default();
+        let rev = signal(0u64);
+        let cursor_on = signal(true);
+        let sink_focused = signal(false);
+        let composition = signal(None::<String>);
+        let cursor_state = computed(move || None);
+        let caret_row_col = computed(move || None);
+        let measured = computed(move || Metrics {
+            cell_width: 8.0,
+            line_height: 21.0,
+        });
+        let font = computed(TerminalFont::default);
+        let font_css = computed(move || css(&font.get()));
+        let palette = computed(move || Rc::new(row::ResolvedPalette::new(false, [None; 269])));
+        let ctx = ListRowContext {
+            emu: emu.clone(),
+            shell,
+            rev,
+            cursor_on,
+            sink_focused,
+            composition,
+            focus: None,
+            cursor_state,
+            caret_row_col,
+            measured,
+            font,
+            font_css,
+            palette,
+        };
+        let count = move || {
+            rev.get();
+            emu.borrow().line_count()
+        };
+        list(count, move |at: Position| build_list_row(ctx.clone(), at))
+            .alignment(ListAlignment::Bottom)
+            .estimated_item_size(px(21.0))
+            .w(px(320.0))
+            .h(px(126.0))
+    }
+
+    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(320.0), px(126.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<ListRecycleHarness>(|| ()));
+
+    let mut texts = HashMap::new();
+    let mut list_id = None;
+    drain_text(&mut core, &mut texts, &mut list_id);
+    let list_id = list_id.expect("virtualized list scroll view");
+    assert!(
+        texts.values().any(|t| t == "row-119"),
+        "expected bottom row-119 on initial mount, got: {texts:?}"
+    );
+
+    // Scroll to the top so recycled bottom cells are rebound to low indices.
+    core.set_scroll_offset(list_id, point(px(0.0), px(0.0)), u32::MAX);
+    drain_text(&mut core, &mut texts, &mut Some(list_id));
+    assert!(
+        texts.values().any(|t| t == "row-000"),
+        "expected top row-000 after scrolling up, got: {texts:?}"
+    );
+    assert!(
+        !texts.values().any(|t| t == "row-119"),
+        "recycled cell kept stale row-119 at top of scrollback: {texts:?}"
+    );
+
+    // Scroll back to the bottom (120 * 21 - 126 = 2394).
+    core.set_scroll_offset(list_id, point(px(0.0), px(2394.0)), u32::MAX);
+    drain_text(&mut core, &mut texts, &mut Some(list_id));
+    assert!(
+        texts.values().any(|t| t == "row-119"),
+        "expected bottom row-119 after scrolling back down, got: {texts:?}"
+    );
+}

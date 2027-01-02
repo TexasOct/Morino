@@ -1524,114 +1524,22 @@ impl Grid {
                 grid.emu.borrow().line_count()
             }
         };
-        let row_grid = self.clone();
-        let rows = list(count, move |at: Position| {
-            let index = at.index();
-            let grid = row_grid.clone();
-            let rendered = computed(move || {
-                grid.rev.get();
-                grid.emu.borrow().rendered_row(index)
-            });
-            let row_cursor = {
-                let blink = row_grid.cursor_on;
-                let focused = row_grid.sink_focused;
-                let composing = row_grid.composition;
-                let focus_owner = row_grid.focus.clone();
-                computed(move || {
-                    if composing.with(Option::is_some) {
-                        return None;
-                    }
-                    let (row_idx, cursor) = cursor_state.get()?;
-                    if row_idx != index {
-                        return None;
-                    }
-                    let is_focused =
-                        focused.get() && focus_owner.as_ref().is_none_or(PanelFocus::has_keyboard);
-                    let visible = !is_focused || blink.get();
-                    Some(row::CursorPaint {
-                        cursor,
-                        focused: is_focused,
-                        visible,
-                    })
-                })
-            };
-            let composing_here = {
-                let composition = row_grid.composition;
-                computed(move || {
-                    let (row_idx, col) = caret_row_col.get()?;
-                    if row_idx != index {
-                        return None;
-                    }
-                    composition
-                        .get()
-                        .filter(|text| !text.is_empty())
-                        .map(|text| (col, text))
-                })
-            };
-            let exit_mark = {
-                let grid = row_grid.clone();
-                computed(move || {
-                    grid.rev.get();
-                    let shell = grid.shell.lock().unwrap_or_else(|p| p.into_inner());
-                    shell
-                        .commands
-                        .iter()
-                        .rev()
-                        .find(|b| b.prompt_line == index && b.output_end_line.is_some())
-                        .and_then(|b| b.exit_code.map(|code| code == 0))
-                })
-            };
-            view()
-                .h(move || Length::from(px(measured.get().line_height)))
-                .justify_center()
-                .child(dynamic(move || {
-                    let m = measured.get();
-                    let f = font.get();
-                    let css = font_css.get();
-                    let dpr = pixel_ratio();
-                    let row_data = rendered.get();
-                    let pal = palette.get();
-                    let cur = row_cursor.get();
-                    row::render_row(
-                        &row_data,
-                        &css,
-                        m.cell_width,
-                        m.line_height,
-                        f.effective_size() as f32,
-                        dpr,
-                        &pal,
-                        cur,
-                        exit_mark.get(),
-                    )
-                }))
-                .child(when(
-                    move || composing_here.with(Option::is_some),
-                    move || {
-                        let bg = move || row::to_hsla(palette.get().background);
-                        view()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(move || {
-                                let col = composing_here.get().map_or(0, |(col, _)| col);
-                                Length::from(px(measured.get().cell_width * f32::from(col)))
-                            })
-                            .justify_center()
-                            .bg(bg)
-                            .pointer_events(PointerEvents::None)
-                            .child(
-                                text(move || {
-                                    SharedString::from(
-                                        composing_here
-                                            .get()
-                                            .map_or_else(String::new, |(_, text)| text),
-                                    )
-                                })
-                                .underline(),
-                            )
-                    },
-                ))
-        })
+        let row_ctx = ListRowContext {
+            emu: self.emu.clone(),
+            shell: self.shell.clone(),
+            rev: self.rev,
+            cursor_on: self.cursor_on,
+            sink_focused: self.sink_focused,
+            composition: self.composition,
+            focus: self.focus.clone(),
+            cursor_state,
+            caret_row_col,
+            measured,
+            font,
+            font_css,
+            palette,
+        };
+        let rows = list(count, move |at: Position| build_list_row(row_ctx.clone(), at))
         .element_ref(&self.list)
         .alignment(ListAlignment::Bottom)
         .estimated_item_size(px(measured.get_untracked().line_height));
@@ -1942,6 +1850,143 @@ impl Grid {
             .child(progress_bar)
             .into_element()
     }
+}
+
+#[derive(Clone)]
+struct ListRowContext {
+    emu: Rc<RefCell<AlacrittyEmulator>>,
+    shell: Arc<Mutex<ShellState>>,
+    rev: Signal<u64>,
+    cursor_on: Signal<bool>,
+    sink_focused: Signal<bool>,
+    composition: Signal<Option<String>>,
+    focus: Option<PanelFocus>,
+    cursor_state: Memo<Option<(usize, super::emulator::RenderedCursor)>>,
+    caret_row_col: Memo<Option<(usize, u16)>>,
+    measured: Memo<Metrics>,
+    font: Memo<TerminalFont>,
+    font_css: Memo<String>,
+    palette: Memo<Rc<row::ResolvedPalette>>,
+}
+
+/// Builds one virtualized row slot subscribing to `at.index()` inside every
+/// `computed` so recycled NSH list cells rebind to their new logical row.
+fn build_list_row(ctx: ListRowContext, at: Position) -> View {
+    let rendered = {
+        let emu = ctx.emu;
+        let rev = ctx.rev;
+        computed(move || {
+            rev.get();
+            emu.borrow().rendered_row(at.index())
+        })
+    };
+    let row_cursor = {
+        let blink = ctx.cursor_on;
+        let focused = ctx.sink_focused;
+        let composing = ctx.composition;
+        let focus_owner = ctx.focus;
+        let cursor_state = ctx.cursor_state;
+        computed(move || {
+            if composing.with(Option::is_some) {
+                return None;
+            }
+            let (row_idx, cursor) = cursor_state.get()?;
+            if row_idx != at.index() {
+                return None;
+            }
+            let is_focused =
+                focused.get() && focus_owner.as_ref().is_none_or(PanelFocus::has_keyboard);
+            let visible = !is_focused || blink.get();
+            Some(row::CursorPaint {
+                cursor,
+                focused: is_focused,
+                visible,
+            })
+        })
+    };
+    let composing_here = {
+        let composition = ctx.composition;
+        let caret_row_col = ctx.caret_row_col;
+        computed(move || {
+            let (row_idx, col) = caret_row_col.get()?;
+            if row_idx != at.index() {
+                return None;
+            }
+            composition
+                .get()
+                .filter(|text| !text.is_empty())
+                .map(|text| (col, text))
+        })
+    };
+    let exit_mark = {
+        let shell = ctx.shell;
+        let rev = ctx.rev;
+        computed(move || {
+            rev.get();
+            let index = at.index();
+            let shell = shell.lock().unwrap_or_else(|p| p.into_inner());
+            shell
+                .commands
+                .iter()
+                .rev()
+                .find(|b| b.prompt_line == index && b.output_end_line.is_some())
+                .and_then(|b| b.exit_code.map(|code| code == 0))
+        })
+    };
+    let measured = ctx.measured;
+    let font = ctx.font;
+    let font_css = ctx.font_css;
+    let palette = ctx.palette;
+    view()
+        .h(move || Length::from(px(measured.get().line_height)))
+        .justify_center()
+        .child(dynamic(move || {
+            let m = measured.get();
+            let f = font.get();
+            let css = font_css.get();
+            let dpr = pixel_ratio();
+            let row_data = rendered.get();
+            let pal = palette.get();
+            let cur = row_cursor.get();
+            row::render_row(
+                &row_data,
+                &css,
+                m.cell_width,
+                m.line_height,
+                f.effective_size() as f32,
+                dpr,
+                &pal,
+                cur,
+                exit_mark.get(),
+            )
+        }))
+        .child(when(
+            move || composing_here.with(Option::is_some),
+            move || {
+                let bg = move || row::to_hsla(palette.get().background);
+                view()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(move || {
+                        let col = composing_here.get().map_or(0, |(col, _)| col);
+                        Length::from(px(measured.get().cell_width * f32::from(col)))
+                    })
+                    .justify_center()
+                    .bg(bg)
+                    .pointer_events(PointerEvents::None)
+                    .child(
+                        text(move || {
+                            SharedString::from(
+                                composing_here
+                                    .get()
+                                    .map_or_else(String::new, |(_, text)| text),
+                            )
+                        })
+                        .underline(),
+                    )
+            },
+        ))
 }
 
 /// Applies sticky mobile `Ctrl`/`Alt` modifiers to text committed by the soft keyboard.

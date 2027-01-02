@@ -58,7 +58,18 @@ esac
             cmd = ["bash", str(SCRIPT_PATH.with_name("r2.sh"))]
             subprocess.run(cmd + ["restore"], env=env, check=True)
             self.assertFalse(output.exists())
-            self.assertNotEqual(subprocess.run(cmd + ["save"], env=env).returncode, 0)
+            # Include the macOS system shell even when Homebrew Bash is first.
+            shells = {shutil.which("bash")}
+            if Path("/bin/bash").is_file():
+                shells.add("/bin/bash")
+            for shell in shells:
+                with self.subTest(shell=shell):
+                    denied = subprocess.run(
+                        [shell, cmd[1], "save"], env=env, capture_output=True, text=True
+                    )
+                    self.assertEqual(denied.returncode, 1)
+                    self.assertIn("only main may save snapshots", denied.stderr)
+                    self.assertFalse((root / "snapshot").exists())
             env["GITHUB_REF"] = "refs/heads/main"
             subprocess.run(cmd + ["save"], env=env, check=True)
             for key, exact in [("test-12345678", True), ("test-87654321", False)]:

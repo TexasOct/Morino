@@ -105,6 +105,15 @@ class WarmupDepsTests(unittest.TestCase):
             self.assertEqual(lib_rs.stat().st_mtime_ns, fixed_ns)
             self.assertEqual(main_rs.stat().st_mtime_ns, fixed_ns)
 
+    def test_macos_build_uses_real_sources(self):
+        scope = "dist-macos-arm64-nsh"
+        with patch.object(warmup, "collect_stub_targets") as stub, patch.object(
+            warmup.subprocess, "run"
+        ) as build:
+            warmup.main(["--allow-dirty", "--scope", scope])
+        stub.assert_not_called()
+        self.assertEqual(build.call_args.args[0], warmup.PROFILES[scope][0])
+
     def test_macos_profile_covers_daemon_and_supervisor(self):
         commands = warmup.PROFILES["dist-macos-arm64-nsh"]
         self.assertEqual(len(commands), 1)

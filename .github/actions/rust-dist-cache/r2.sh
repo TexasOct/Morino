@@ -34,6 +34,17 @@ case "$1" in
       [[ -e "$path" ]] || continue
       [[ "$path" == "$HOME/"* && "$path" != */../* ]]
       paths+=("${path#"$HOME/"}")
+      # NSH creates the wrapper sources after cache resolution. Keep their
+      # mtimes alongside the binary fingerprints, but exclude session locks.
+      case "$path" in
+        */.nsh/rust/Cargo.lock|*/.nsh/rust-describe/Cargo.lock)
+          ws=${path%/*}
+          for item in "$ws"/{target,.built,Cargo.toml} "$ws"/*/{Cargo.toml,*.rs}; do
+            [[ -e "$item" && ! -L "$item" ]] || continue
+            paths+=("${item#"$HOME/"}")
+          done
+          ;;
+      esac
     done <<< "$CACHE_PATHS"
     [[ ${#paths[@]} -gt 0 ]]
     COPYFILE_DISABLE=1 tar -cf - -C "$HOME" -- "${paths[@]}" | zstd -T2 -3 -o "$archive" -f

@@ -547,7 +547,8 @@ function applyTranscriptDelta(
 ): TranscriptRowDto[] {
   if (delta.unchanged) return prev;
   if (delta.reset) return delta.tailRows;
-  const next = prev.slice(0, Math.min(prev.length, delta.patchStart));
+  const base = prev.slice(0, Math.min(prev.length, delta.patchStart));
+  const next = delta.prependRows.length > 0 ? delta.prependRows.concat(base) : base;
   for (const patch of delta.patches) {
     if (patch.index >= 0 && patch.index < next.length) {
       next[patch.index] = patch.row;

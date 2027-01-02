@@ -34,7 +34,7 @@ fn compact_selects_value_json_and_deflate_tiers_without_losing_exactness() {
     let mut compacted_large = HistoryRaw::compact(large_compressible.clone());
     assert!(matches!(
         compacted_large.0.as_deref(),
-        Some(RawStorage::Deflate(_))
+        Some(RawStorage::Deflate { .. })
     ));
     assert_eq!(compacted_large, large_compressible);
     assert_eq!(
@@ -73,4 +73,29 @@ fn compact_selects_value_json_and_deflate_tiers_without_losing_exactness() {
         Some(RawStorage::Json(_))
     ));
     assert_eq!(compacted_incompressible, incompressible);
+}
+
+#[test]
+fn deflate_tracks_exact_lengths_and_preserves_verbatim_json_on_deserialize() {
+    let raw_json = format!(
+        r#"{{"neg_zero": -0.0, "u64_max": {}, "text": "\u4f60", "pad": "{}"}}"#,
+        u64::MAX,
+        "hello-world-".repeat(200)
+    );
+    let parsed: HistoryRaw = serde_json::from_str(&raw_json).expect("deserialize HistoryRaw");
+    assert!(matches!(
+        parsed.0.as_deref(),
+        Some(RawStorage::Deflate { .. })
+    ));
+    assert_eq!(parsed.json_len(), raw_json.len());
+    assert!(parsed.resident_bytes() < parsed.json_len());
+
+    let reencoded = serde_json::to_string(&parsed).expect("serialize HistoryRaw");
+    assert_eq!(reencoded, raw_json);
+    assert_eq!(
+        parsed.value()["neg_zero"].as_f64().unwrap().to_bits(),
+        (-0.0f64).to_bits()
+    );
+    assert_eq!(parsed.value()["u64_max"].as_u64(), Some(u64::MAX));
+    assert_eq!(parsed.value()["text"], "你");
 }

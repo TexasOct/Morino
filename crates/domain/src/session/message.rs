@@ -470,6 +470,13 @@ impl NormalizedMessage {
             .fold(0, usize::saturating_add)
     }
 
+    /// Estimated resident bytes including normalized blocks and retained raw/details.
+    pub fn retained_bytes(&self) -> usize {
+        self.payload_bytes()
+            .saturating_add(self.raw.resident_bytes())
+            .saturating_add(self.details.as_ref().map_or(0, HistoryRaw::resident_bytes))
+    }
+
     pub fn new(role: MessageRole, blocks: Vec<ContentBlock>, raw: Value) -> Self {
         Self(Arc::new(MessageData {
             source_entry_id: None,

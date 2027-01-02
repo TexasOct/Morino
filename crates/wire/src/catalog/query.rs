@@ -12,7 +12,10 @@ use morino_domain::{
     session::history::HistoryBatch,
     workspace::{ProjectId, WorkspaceFileId},
 };
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, MapAccess, Visitor},
+};
 
 use super::{WireAgentOption, WireRegistrySnapshot, WireSessionCommand, WireSessionRecord};
 use crate::{
@@ -339,7 +342,7 @@ fn wire_project_path(project: &ProjectId) -> Result<WirePath, WireBackendError> 
     )
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum WireQueryResult {
     Registry(WireRegistrySnapshot),
@@ -363,6 +366,188 @@ pub enum WireQueryResult {
     ReleaseValidated(WireReleasePreparation),
     ReleaseProgress(WireReleaseProgress),
     RequestOutcome(WireRetainedOutcome),
+}
+
+/// Stream-deserialize `WireQueryResult` when `"kind"` precedes `"value"` so
+/// large history pages never buffer into serde's generic `Content` tree.
+impl<'de> Deserialize<'de> for WireQueryResult {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Tag {
+            Registry,
+            Agents,
+            Sessions,
+            SessionCommands,
+            SessionCommandCatalog,
+            FileResolved,
+            Directory,
+            WorkspaceFiles,
+            Preview,
+            FileLoaded,
+            FileStat,
+            TerminalAgents,
+            ProjectAgentSettings,
+            Session,
+            History,
+            SessionHistoryPreview,
+            SessionHistoryPage,
+            Settings,
+            ReleaseValidated,
+            ReleaseProgress,
+            RequestOutcome,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Kind,
+            Value,
+        }
+
+        fn decode_from_map<'de, M: MapAccess<'de>>(
+            tag: Tag,
+            map: &mut M,
+        ) -> Result<WireQueryResult, M::Error> {
+            Ok(match tag {
+                Tag::Registry => WireQueryResult::Registry(map.next_value()?),
+                Tag::Agents => WireQueryResult::Agents(map.next_value()?),
+                Tag::Sessions => WireQueryResult::Sessions(map.next_value()?),
+                Tag::SessionCommands => WireQueryResult::SessionCommands(map.next_value()?),
+                Tag::SessionCommandCatalog => {
+                    WireQueryResult::SessionCommandCatalog(map.next_value()?)
+                }
+                Tag::FileResolved => WireQueryResult::FileResolved(map.next_value()?),
+                Tag::Directory => WireQueryResult::Directory(map.next_value()?),
+                Tag::WorkspaceFiles => WireQueryResult::WorkspaceFiles(map.next_value()?),
+                Tag::Preview => WireQueryResult::Preview(map.next_value()?),
+                Tag::FileLoaded => WireQueryResult::FileLoaded(map.next_value()?),
+                Tag::FileStat => WireQueryResult::FileStat(map.next_value()?),
+                Tag::TerminalAgents => WireQueryResult::TerminalAgents(map.next_value()?),
+                Tag::ProjectAgentSettings => {
+                    WireQueryResult::ProjectAgentSettings(map.next_value()?)
+                }
+                Tag::Session => WireQueryResult::Session(map.next_value()?),
+                Tag::History => WireQueryResult::History(map.next_value()?),
+                Tag::SessionHistoryPreview => {
+                    WireQueryResult::SessionHistoryPreview(map.next_value()?)
+                }
+                Tag::SessionHistoryPage => WireQueryResult::SessionHistoryPage(map.next_value()?),
+                Tag::Settings => WireQueryResult::Settings(map.next_value()?),
+                Tag::ReleaseValidated => WireQueryResult::ReleaseValidated(map.next_value()?),
+                Tag::ReleaseProgress => WireQueryResult::ReleaseProgress(map.next_value()?),
+                Tag::RequestOutcome => WireQueryResult::RequestOutcome(map.next_value()?),
+            })
+        }
+
+        fn decode_from_value<E: de::Error>(
+            tag: Tag,
+            value: serde_json::Value,
+        ) -> Result<WireQueryResult, E> {
+            let err = E::custom;
+            Ok(match tag {
+                Tag::Registry => WireQueryResult::Registry(serde_json::from_value(value).map_err(err)?),
+                Tag::Agents => WireQueryResult::Agents(serde_json::from_value(value).map_err(err)?),
+                Tag::Sessions => WireQueryResult::Sessions(serde_json::from_value(value).map_err(err)?),
+                Tag::SessionCommands => {
+                    WireQueryResult::SessionCommands(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::SessionCommandCatalog => WireQueryResult::SessionCommandCatalog(
+                    serde_json::from_value(value).map_err(err)?,
+                ),
+                Tag::FileResolved => {
+                    WireQueryResult::FileResolved(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::Directory => {
+                    WireQueryResult::Directory(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::WorkspaceFiles => {
+                    WireQueryResult::WorkspaceFiles(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::Preview => WireQueryResult::Preview(serde_json::from_value(value).map_err(err)?),
+                Tag::FileLoaded => {
+                    WireQueryResult::FileLoaded(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::FileStat => WireQueryResult::FileStat(serde_json::from_value(value).map_err(err)?),
+                Tag::TerminalAgents => {
+                    WireQueryResult::TerminalAgents(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::ProjectAgentSettings => WireQueryResult::ProjectAgentSettings(
+                    serde_json::from_value(value).map_err(err)?,
+                ),
+                Tag::Session => WireQueryResult::Session(serde_json::from_value(value).map_err(err)?),
+                Tag::History => WireQueryResult::History(serde_json::from_value(value).map_err(err)?),
+                Tag::SessionHistoryPreview => WireQueryResult::SessionHistoryPreview(
+                    serde_json::from_value(value).map_err(err)?,
+                ),
+                Tag::SessionHistoryPage => {
+                    WireQueryResult::SessionHistoryPage(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::Settings => WireQueryResult::Settings(serde_json::from_value(value).map_err(err)?),
+                Tag::ReleaseValidated => {
+                    WireQueryResult::ReleaseValidated(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::ReleaseProgress => {
+                    WireQueryResult::ReleaseProgress(serde_json::from_value(value).map_err(err)?)
+                }
+                Tag::RequestOutcome => {
+                    WireQueryResult::RequestOutcome(serde_json::from_value(value).map_err(err)?)
+                }
+            })
+        }
+
+        struct QueryResultVisitor;
+
+        impl<'de> Visitor<'de> for QueryResultVisitor {
+            type Value = WireQueryResult;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a tagged query result object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut tag: Option<Tag> = None;
+                let mut result: Option<WireQueryResult> = None;
+                let mut buffered: Option<serde_json::Value> = None;
+
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::Kind => {
+                            if tag.is_some() || result.is_some() {
+                                return Err(de::Error::duplicate_field("kind"));
+                            }
+                            let parsed: Tag = map.next_value()?;
+                            if let Some(value) = buffered.take() {
+                                result = Some(decode_from_value(parsed, value)?);
+                            } else {
+                                tag = Some(parsed);
+                            }
+                        }
+                        Field::Value => {
+                            if result.is_some() || buffered.is_some() {
+                                return Err(de::Error::duplicate_field("value"));
+                            }
+                            if let Some(parsed) = tag.take() {
+                                result = Some(decode_from_map(parsed, &mut map)?);
+                            } else {
+                                buffered = Some(map.next_value()?);
+                            }
+                        }
+                    }
+                }
+
+                if let Some(value) = result {
+                    Ok(value)
+                } else if tag.is_some() {
+                    Err(de::Error::missing_field("value"))
+                } else {
+                    Err(de::Error::missing_field("kind"))
+                }
+            }
+        }
+
+        deserializer.deserialize_map(QueryResultVisitor)
+    }
 }
 
 /// Serialize-only view for large history replies, avoiding full DTO clones.

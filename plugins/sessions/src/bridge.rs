@@ -607,6 +607,7 @@ impl SessionReader {
                 rev,
                 total: rows.len() as u32,
                 patch_start: rows.len() as u32,
+                prepend_rows: Vec::new(),
                 tail_rows: Vec::new(),
                 patches: Vec::new(),
             };
@@ -621,6 +622,7 @@ impl SessionReader {
                 rev,
                 total: rows.len() as u32,
                 patch_start: rows.len() as u32,
+                prepend_rows: Vec::new(),
                 tail_rows: Vec::new(),
                 patches: Vec::new(),
             };

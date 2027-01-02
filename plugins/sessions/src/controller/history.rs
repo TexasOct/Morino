@@ -750,17 +750,22 @@ pub struct PagingView {
     pub revision: u64,
 }
 
-const DEFAULT_MAX_PARKED_LANES: usize = 32;
-const DEFAULT_PARKED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
-const MAX_WINDOW_BYTES: usize = 24 * 1024 * 1024;
+const DEFAULT_MAX_PARKED_LANES: usize = 16;
+const DEFAULT_PARKED_BUDGET_BYTES: usize = 32 * 1024 * 1024;
+const MAX_WINDOW_BYTES: usize = 16 * 1024 * 1024;
 const MIN_WINDOW_ENTRIES: usize = 64;
 
 fn estimate_entry_bytes(entry: &SessionEntry) -> usize {
     let kind_bytes = match &entry.kind {
-        SessionEntryKind::Message(msg) => msg.payload_bytes().saturating_add(128),
+        SessionEntryKind::Message(msg)
+        | SessionEntryKind::CustomMessage(msg)
+        | SessionEntryKind::BranchSummary(msg)
+        | SessionEntryKind::Compaction(msg) => msg.retained_bytes().saturating_add(128),
         _ => 192,
     };
-    kind_bytes.saturating_add(192)
+    kind_bytes
+        .saturating_add(entry.meta.raw.resident_bytes())
+        .saturating_add(192)
 }
 
 /// Controller-owned paging state, one lane per observed session.

@@ -111,6 +111,32 @@ mod tests {
         assert!(!pending.lock_or_recover().contains_key(&id));
     }
 
+    #[test]
+    fn history_fragments_reject_pages_exceeding_wire_byte_limit() {
+        let server = ServerIdentity {
+            backend_id: "history-cap-test".into(),
+            epoch: morino_protocol::Epoch(1),
+            hostname: None,
+            app_version: None,
+        };
+        let id = RequestId::new(&server.backend_id, server.epoch, 9);
+        let (sender, _receiver) = mpsc::channel();
+        let at_limit = morino_protocol::MAX_HISTORY_PAGE_BYTES as usize;
+        let pending = Mutex::new(HashMap::from([(
+            id,
+            PendingCall {
+                sender,
+                registration: Arc::default(),
+                history: Some(vec![0u8; at_limit]),
+            },
+        )]));
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&u64::to_le_bytes(9));
+        payload.extend_from_slice(&u64::to_le_bytes(at_limit as u64));
+        payload.push(b'x');
+        assert_eq!(receive_history(&payload, &server, &pending), None);
+    }
+
     #[cfg(unix)]
     #[test]
     fn malformed_control_payloads_fail_closed_before_followup_eof() {
@@ -247,6 +273,11 @@ fn receive_history(
         let bytes = call.history.take()?;
         call.deliver(Reply::History(bytes));
     } else {
+        if (bytes.len() as u64).saturating_add(fragment.bytes.len() as u64)
+            > morino_protocol::MAX_HISTORY_PAGE_BYTES
+        {
+            return None;
+        }
         bytes.try_reserve(fragment.bytes.len()).ok()?;
         bytes.extend_from_slice(fragment.bytes);
     }

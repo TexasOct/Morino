@@ -237,6 +237,7 @@ pub(super) fn compute_transcript_delta(
             rev,
             total,
             patch_start: 0,
+            prepend_rows: Vec::new(),
             tail_rows: next.to_vec(),
             patches: Vec::new(),
         };
@@ -261,6 +262,7 @@ pub(super) fn compute_transcript_delta(
                     rev,
                     total,
                     patch_start: total,
+                    prepend_rows: Vec::new(),
                     tail_rows: Vec::new(),
                     patches: Vec::new(),
                 };
@@ -271,6 +273,7 @@ pub(super) fn compute_transcript_delta(
                 rev,
                 total,
                 patch_start: total,
+                prepend_rows: Vec::new(),
                 tail_rows: Vec::new(),
                 patches,
             };
@@ -298,9 +301,38 @@ pub(super) fn compute_transcript_delta(
                 rev,
                 total,
                 patch_start: prev.len() as u32,
+                prepend_rows: Vec::new(),
                 tail_rows: next[prev.len()..].to_vec(),
                 patches,
             };
+        }
+        if !prev.is_empty() {
+            let prefix = next.len() - prev.len();
+            if prev
+                .iter()
+                .zip(&next[prefix..])
+                .all(|(old_row, new_row)| old_row.id == new_row.id)
+            {
+                let mut patches = Vec::new();
+                for (idx, (old_row, new_row)) in prev.iter().zip(&next[prefix..]).enumerate() {
+                    if old_row != new_row {
+                        patches.push(types::TranscriptRowPatchDto {
+                            index: (prefix + idx) as u32,
+                            row: new_row.clone(),
+                        });
+                    }
+                }
+                return types::SessionTranscriptDeltaDto {
+                    unchanged: false,
+                    reset: false,
+                    rev,
+                    total,
+                    patch_start: prev.len() as u32,
+                    prepend_rows: next[..prefix].to_vec(),
+                    tail_rows: Vec::new(),
+                    patches,
+                };
+            }
         }
     }
 
@@ -310,6 +342,7 @@ pub(super) fn compute_transcript_delta(
         rev,
         total,
         patch_start: 0,
+        prepend_rows: Vec::new(),
         tail_rows: next.to_vec(),
         patches: Vec::new(),
     }

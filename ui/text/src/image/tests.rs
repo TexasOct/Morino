@@ -47,20 +47,24 @@ fn corrupt_oversized_and_excessive_dimensions_are_rejected() {
 fn thumbnail_is_bounded_and_full_preserves_pixels() {
     let _lock = TEST_LOCK.lock().unwrap();
     let bytes = png(1024, 256);
-    let pool = pool(RESIDENT_BUDGET);
+    // Production uses separate pools for thumbnails and full-resolution decodes.
+    let thumb_pool = pool(RESIDENT_BUDGET);
+    let full_pool = pool(RESIDENT_BUDGET);
     let thumb = decode_reserved(
         &bytes,
         Resolution::Thumbnail,
-        pool.reserve(Resolution::Thumbnail.reservation()).unwrap(),
+        thumb_pool
+            .reserve(Resolution::Thumbnail.reservation())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!((thumb.width, thumb.height), (512, 128));
     assert_eq!(&thumb.pixels[..4], &[10, 20, 30, 255]);
-    assert_eq!(pool.bytes.load(Ordering::Relaxed), 512 * 128 * 4);
+    assert_eq!(thumb_pool.bytes.load(Ordering::Relaxed), 512 * 128 * 4);
     let full = decode_reserved(
         &bytes,
         Resolution::Full,
-        pool.reserve(Resolution::Full.reservation()).unwrap(),
+        full_pool.reserve(Resolution::Full.reservation()).unwrap(),
     )
     .unwrap();
     assert_eq!((full.width, full.height), (1024, 256));
@@ -72,7 +76,8 @@ fn thumbnail_is_bounded_and_full_preserves_pixels() {
     drop(clone);
     assert!(weak.upgrade().is_none());
     drop(thumb);
-    assert_eq!(pool.bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(thumb_pool.bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(full_pool.bytes.load(Ordering::Relaxed), 0);
 }
 
 #[test]

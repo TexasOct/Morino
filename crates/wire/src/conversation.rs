@@ -567,24 +567,48 @@ impl From<WireHistoryBatch> for history::HistoryBatch {
     }
 }
 
+fn is_message_entry_kind(kind: &history::SessionEntryKind) -> bool {
+    matches!(
+        kind,
+        history::SessionEntryKind::Message(_)
+            | history::SessionEntryKind::CustomMessage(_)
+            | history::SessionEntryKind::BranchSummary(_)
+            | history::SessionEntryKind::Compaction(_)
+    )
+}
+
+pub(crate) fn wire_page_entry(entry: &history::SessionEntry) -> WireSessionEntry {
+    let mut wire = WireSessionEntry::from(entry);
+    if is_message_entry_kind(&entry.kind) {
+        wire.meta.raw = serde_json::Value::Null.into();
+    }
+    wire
+}
+
 #[derive(Serialize)]
 struct BorrowedEntryMetadata<'a> {
     id: Option<&'a str>,
     parent_id: Option<&'a str>,
     timestamp: Option<&'a str>,
-    raw: &'a history::HistoryRaw,
+    raw: Option<&'a history::HistoryRaw>,
     canonical_kind: &'a CanonicalEntryKind,
 }
 
-impl<'a> From<&'a history::EntryMeta> for BorrowedEntryMetadata<'a> {
-    fn from(value: &'a history::EntryMeta) -> Self {
+impl<'a> BorrowedEntryMetadata<'a> {
+    fn from_meta(value: &'a history::EntryMeta, omit_raw: bool) -> Self {
         Self {
             id: value.id.as_deref(),
             parent_id: value.parent_id.as_deref(),
             timestamp: value.timestamp.as_deref(),
-            raw: &value.raw,
+            raw: (!omit_raw).then_some(&value.raw),
             canonical_kind: &value.canonical_kind,
         }
+    }
+}
+
+impl<'a> From<&'a history::EntryMeta> for BorrowedEntryMetadata<'a> {
+    fn from(value: &'a history::EntryMeta) -> Self {
+        Self::from_meta(value, false)
     }
 }
 
@@ -592,6 +616,15 @@ impl<'a> From<&'a history::EntryMeta> for BorrowedEntryMetadata<'a> {
 struct BorrowedSessionEntry<'a> {
     meta: BorrowedEntryMetadata<'a>,
     kind: BorrowedSessionEntryKind<'a>,
+}
+
+impl<'a> BorrowedSessionEntry<'a> {
+    fn for_page(value: &'a history::SessionEntry) -> Self {
+        Self {
+            meta: BorrowedEntryMetadata::from_meta(&value.meta, is_message_entry_kind(&value.kind)),
+            kind: (&value.kind).into(),
+        }
+    }
 }
 
 impl<'a> From<&'a history::SessionEntry> for BorrowedSessionEntry<'a> {
@@ -672,6 +705,19 @@ impl Serialize for BorrowedSessionEntries<'_> {
         let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
         for entry in self.0 {
             seq.serialize_element(&BorrowedSessionEntry::from(entry))?;
+        }
+        seq.end()
+    }
+}
+
+pub(crate) struct BorrowedPageSessionEntries<'a>(pub(crate) &'a [history::SessionEntry]);
+
+impl Serialize for BorrowedPageSessionEntries<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for entry in self.0 {
+            seq.serialize_element(&BorrowedSessionEntry::for_page(entry))?;
         }
         seq.end()
     }

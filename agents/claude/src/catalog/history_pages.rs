@@ -115,8 +115,12 @@ impl PageSource {
         if end > self.len {
             return Err(HistoryPageError::InvalidContinuation);
         }
-        let (returned_budget, scan_limit) =
-            limits.byte_budget().unwrap_or((usize::MAX, usize::MAX));
+        let (soft_target, single_max, scan_limit) =
+            match (limits.byte_budget(), limits.soft_byte_budget()) {
+                (Some((returned, scanned)), _) => (returned, returned, scanned),
+                (None, Some((target, single_max))) => (target, single_max, usize::MAX),
+                (None, None) => (usize::MAX, usize::MAX, usize::MAX),
+            };
         let mut scan = Reverse::new(&mut self.file, end, scan_limit);
 
         if let Some(anchor) = boundary {
@@ -147,7 +151,12 @@ impl PageSource {
 
         while scan.position > 0 && entries.len() < limits.max_entries() {
             let line_end = scan.position;
-            let (raw, line_len) = match scan.line(returned_budget.saturating_sub(source_bytes)) {
+            let line_budget = if entries.is_empty() {
+                single_max
+            } else {
+                soft_target.saturating_sub(source_bytes)
+            };
+            let (raw, line_len) = match scan.line(line_budget) {
                 Err(HistoryPageError::OversizedEntry | HistoryPageError::ScanLimit)
                     if !entries.is_empty() =>
                 {
@@ -182,10 +191,11 @@ impl PageSource {
                     break;
                 }
                 if !line_counted {
-                    if source_bytes.saturating_add(line_len) > returned_budget {
-                        if entries.is_empty() {
+                    if entries.is_empty() {
+                        if line_len > single_max {
                             return Err(HistoryPageError::OversizedEntry);
                         }
+                    } else if source_bytes.saturating_add(line_len) > soft_target {
                         next_cursor = Some((line_end, rev_idx));
                         stopped_early = true;
                         break;

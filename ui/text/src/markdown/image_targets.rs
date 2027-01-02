@@ -14,9 +14,9 @@ use nsh_core::prelude::*;
 use crate::image::{ImageRequest, MAX_ENCODED_BYTES, native::NativeRaster};
 
 /// Bounded per-host encoded-byte cache so streaming redraws never refetch images.
-const MAX_HOST_CACHE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_HOST_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_HOST_RASTERS: usize = 24;
-const MAX_HOST_RASTER_BYTES: usize = 32 * 1024 * 1024;
+const MAX_HOST_RASTER_BYTES: usize = 16 * 1024 * 1024;
 
 pub type ImageLoadFuture = Pin<Box<dyn Future<Output = Result<ImageRequest, String>>>>;
 pub type ImageLoadSink = Rc<dyn Fn(&str, &str) -> ImageLoadFuture>;

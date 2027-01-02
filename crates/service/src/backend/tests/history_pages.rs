@@ -743,8 +743,9 @@ fn pi_saved_pages_preserve_all_records_without_attaching_or_modifying_source() {
             break;
         }
     }
-    assert_eq!(pages, 3);
-    assert_eq!(page_lengths, [512, 512, 44]);
+    assert_eq!(pages, 4);
+    assert_eq!(page_lengths.iter().sum::<usize>(), records.len());
+    assert!(page_lengths.iter().all(|&len| len > 0 && len <= 512));
     assert_eq!(all, records);
     assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);

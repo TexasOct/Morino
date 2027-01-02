@@ -26,6 +26,9 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<History
             .map(HistoryRaw::from)
             .map_err(de::Error::custom);
     }
+    if let Some(storage) = super::deflate_json_str(json.get()) {
+        return Ok(HistoryRaw(Some(Arc::new(storage))));
+    }
     Ok(HistoryRaw(Some(Arc::new(RawStorage::Json(json)))))
 }
 

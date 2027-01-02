@@ -39,7 +39,7 @@ pub use codec::{
 };
 pub use frame::{ChannelId, FrameHeader, FrameKind, HEADER_BYTES};
 pub use handshake::{ClientIdentity, Epoch, Hello, Ready, Refusal, RefusalReason, ServerIdentity};
-pub use history_data::HistoryData;
+pub use history_data::{HistoryData, MAX_HISTORY_PAGE_BYTES};
 pub use limits::{Limits, LimitsError, negotiate};
 pub use operation::{
     CancelRequest, ErrorBody, NameError, OperationName, OperationRequest, OperationResult, Outcome,

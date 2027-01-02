@@ -608,3 +608,34 @@ fn anchor_text_inside_another_record_does_not_match() {
         .collect::<Vec<_>>();
     assert_eq!(raw, records[..4].to_vec());
 }
+
+#[test]
+fn soft_byte_budget_splits_multi_record_pages_and_allows_single_large_entry() {
+    let mut small_a = record(0);
+    small_a["message"]["content"] = Value::String("a".repeat(200));
+    let mut big = record(1);
+    big["message"]["content"] = Value::String("b".repeat(1200));
+    let mut small_b = record(2);
+    small_b["message"]["content"] = Value::String("c".repeat(200));
+    let (_dir, path) = write_file(&[small_a, big, small_b], false);
+    let mut reader = open(&path);
+    let limits = HistoryPageLimits::new(10)
+        .unwrap()
+        .with_soft_byte_budget(500, 2000)
+        .unwrap();
+
+    // First page gets small_b; big would push it past soft target 500.
+    let p1 = reader.read_window(None, None, limits).unwrap();
+    assert_eq!(ids(&p1), ["e2"]);
+    let c1 = p1.next_older.expect("cursor before big");
+
+    // Second page returns big alone even though big > soft target 500.
+    let p2 = reader.read_window(Some(&c1), None, limits).unwrap();
+    assert_eq!(ids(&p2), ["e1"]);
+    let c2 = p2.next_older.expect("cursor before small_a");
+
+    // Third page returns small_a and ends.
+    let p3 = reader.read_window(Some(&c2), None, limits).unwrap();
+    assert_eq!(ids(&p3), ["e0"]);
+    assert!(p3.next_older.is_none());
+}

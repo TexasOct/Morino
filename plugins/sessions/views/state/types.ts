@@ -381,6 +381,7 @@ export interface SessionTranscriptDeltaDto {
   rev: number;
   total: number;
   patchStart: number;
+  prependRows: TranscriptRowDto[];
   tailRows: TranscriptRowDto[];
   patches: TranscriptRowPatchDto[];
 }

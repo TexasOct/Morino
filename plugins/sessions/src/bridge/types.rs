@@ -298,6 +298,8 @@ pub struct SessionTranscriptDeltaDto {
     pub total: u32,
     /// Starting index where `tailRows` replaces/appends onto the previous array.
     pub patch_start: u32,
+    /// Older rows inserted ahead of the existing list when history prepends.
+    pub prepend_rows: Vec<TranscriptRowDto>,
     /// Replacement tail slice (or full list when `reset` is `true`).
     pub tail_rows: Vec<TranscriptRowDto>,
     /// Sparse single-row patches when row count and IDs match.

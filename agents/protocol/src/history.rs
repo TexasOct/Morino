@@ -24,6 +24,7 @@ use crate::{AgentCatalogError, RecordedSelection};
 pub struct HistoryPageLimits {
     max_entries: usize,
     byte_budget: Option<(usize, usize)>,
+    soft_byte_budget: Option<(usize, usize)>,
     whole_turns: bool,
 }
 impl HistoryPageLimits {
@@ -36,6 +37,7 @@ impl HistoryPageLimits {
         Ok(Self {
             max_entries: entries,
             byte_budget: None,
+            soft_byte_budget: None,
             whole_turns: false,
         })
     }
@@ -51,6 +53,22 @@ impl HistoryPageLimits {
             return Err(HistoryPageError::InvalidLimits);
         }
         self.byte_budget = Some((returned, scanned));
+        Ok(self)
+    }
+
+    /// Soft returned-byte target for scrolling pages. Multi-entry pages stop
+    /// before exceeding `target_page`, while a single record may be returned up
+    /// to `single_entry_max` so large messages do not strand scrolling.
+    pub fn with_soft_byte_budget(
+        mut self,
+        target_page: usize,
+        single_entry_max: usize,
+    ) -> Result<Self, HistoryPageError> {
+        if target_page == 0 || single_entry_max < target_page || single_entry_max > 64 * 1024 * 1024
+        {
+            return Err(HistoryPageError::InvalidLimits);
+        }
+        self.soft_byte_budget = Some((target_page, single_entry_max));
         Ok(self)
     }
 
@@ -70,6 +88,11 @@ impl HistoryPageLimits {
         self.byte_budget
     }
 
+    /// `(soft returned-page target bytes, single-entry maximum bytes)`.
+    pub fn soft_byte_budget(self) -> Option<(usize, usize)> {
+        self.soft_byte_budget
+    }
+
     pub fn max_entries(self) -> usize {
         self.max_entries
     }
@@ -79,6 +102,7 @@ impl Default for HistoryPageLimits {
         Self {
             max_entries: Self::MAX_ENTRIES,
             byte_budget: None,
+            soft_byte_budget: None,
             whole_turns: false,
         }
     }
@@ -401,6 +425,20 @@ mod tests {
         for (returned, scanned) in [(0, 1), (2, 1), (1, 64 * 1024 * 1024 + 1)] {
             assert!(matches!(
                 entries.with_byte_budget(returned, scanned),
+                Err(HistoryPageError::InvalidLimits)
+            ));
+        }
+        assert_eq!(entries.soft_byte_budget(), None);
+        assert_eq!(
+            entries
+                .with_soft_byte_budget(2 * 1024 * 1024, 16 * 1024 * 1024)
+                .unwrap()
+                .soft_byte_budget(),
+            Some((2 * 1024 * 1024, 16 * 1024 * 1024))
+        );
+        for (target, single_max) in [(0, 1), (2, 1), (1, 64 * 1024 * 1024 + 1)] {
+            assert!(matches!(
+                entries.with_soft_byte_budget(target, single_max),
                 Err(HistoryPageError::InvalidLimits)
             ));
         }

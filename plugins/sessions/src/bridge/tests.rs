@@ -155,10 +155,28 @@ fn transcript_delta_covers_initial_unchanged_patch_append_and_reset() {
     assert_eq!(appended.patches.len(), 1);
     assert_eq!(appended.patches[0].index, 1);
 
-    // History prepend changes leading IDs -> full reset.
-    let prepended = compute_transcript_delta(Some(&[r1.clone(), r2.clone()]), &[r0, r1, r2], 4);
-    assert!(prepended.reset);
-    assert_eq!(prepended.tail_rows.len(), 3);
+    // History prepend keeps the existing suffix intact and emits prepend_rows.
+    let mut r1_updated = r1.clone();
+    r1_updated.turn_break_after = true;
+    let prepended = compute_transcript_delta(
+        Some(&[r1.clone(), r2.clone()]),
+        &[r0.clone(), r1_updated, r2.clone()],
+        4,
+    );
+    assert!(!prepended.unchanged);
+    assert!(!prepended.reset);
+    assert_eq!(prepended.patch_start, 2);
+    assert_eq!(prepended.prepend_rows, vec![r0]);
+    assert!(prepended.tail_rows.is_empty());
+    assert_eq!(prepended.patches.len(), 1);
+    assert_eq!(prepended.patches[0].index, 1);
+    assert!(prepended.patches[0].row.turn_break_after);
+
+    // Unrelated structural change still falls back to full reset.
+    let replaced = compute_transcript_delta(Some(&[r1, r2]), &[r3], 5);
+    assert!(replaced.reset);
+    assert!(replaced.prepend_rows.is_empty());
+    assert_eq!(replaced.tail_rows.len(), 1);
 }
 
 #[test]

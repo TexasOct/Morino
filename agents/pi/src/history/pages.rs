@@ -250,11 +250,25 @@ impl SavedHistoryPages {
         }
         self.check_source()?;
         let end = before.map_or(self.stamp.len, |cursor| cursor.before);
-        let (returned, scanned) = limits.byte_budget().unwrap_or((usize::MAX, usize::MAX));
+        let (soft_target, single_max, scanned) =
+            match (limits.byte_budget(), limits.soft_byte_budget()) {
+                (Some((returned, scanned)), _) => (returned, returned, scanned),
+                (None, Some((target, single_max))) => {
+                    let scan_cap = if anchor.is_some() {
+                        usize::MAX
+                    } else {
+                        64 * 1024 * 1024
+                    };
+                    (target, single_max, scan_cap)
+                }
+                (None, None) => (usize::MAX, usize::MAX, usize::MAX),
+            };
         let mut scan = Reverse::new(&mut self.file, self.start, end, scanned);
         let result = anchor
             .map_or(Ok(()), |anchor| scan.seek_entry(anchor, false))
-            .and_then(|()| scan.page(limits.max_entries(), returned, &self.owner));
+            .and_then(|()| {
+                scan.page_soft(limits.max_entries(), soft_target, single_max, &self.owner)
+            });
         self.check_source()?;
         result
     }
@@ -269,12 +283,19 @@ impl SavedHistoryPages {
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, PageError> {
         self.check_source()?;
-        let (returned, scanned) = limits.byte_budget().unwrap_or((usize::MAX, usize::MAX));
+        let (soft_target, single_max, scanned) =
+            match (limits.byte_budget(), limits.soft_byte_budget()) {
+                (Some((returned, scanned)), _) => (returned, returned, scanned),
+                (None, Some((target, single_max))) => (target, single_max, usize::MAX),
+                (None, None) => (usize::MAX, usize::MAX, usize::MAX),
+            };
         let mut scan = Reverse::new(&mut self.file, self.start, self.stamp.len, scanned);
         let result = boundary
             .map_or(Ok(()), |anchor| scan.seek_entry(anchor, false))
             .and_then(|()| scan.seek_entry(target, true))
-            .and_then(|()| scan.page(limits.max_entries(), returned, &self.owner));
+            .and_then(|()| {
+                scan.page_soft(limits.max_entries(), soft_target, single_max, &self.owner)
+            });
         self.check_source()?;
         result
     }
@@ -336,10 +357,21 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
         Err(PageError::AnchorNotFound)
     }
 
+    #[cfg(test)]
     fn page(
         &mut self,
         max_entries: usize,
         max_bytes: usize,
+        owner: &Arc<()>,
+    ) -> Result<HistoryPage, PageError> {
+        self.page_soft(max_entries, max_bytes, max_bytes, owner)
+    }
+
+    fn page_soft(
+        &mut self,
+        max_entries: usize,
+        soft_target: usize,
+        single_max: usize,
         owner: &Arc<()>,
     ) -> Result<HistoryPage, PageError> {
         let mut entries = Vec::new();
@@ -348,7 +380,12 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
         let mut bytes = 0usize;
         while self.position > self.start && entries.len() < max_entries {
             let boundary = self.position;
-            let (raw, size) = match self.line(max_bytes - bytes) {
+            let line_budget = if entries.is_empty() {
+                single_max
+            } else {
+                soft_target.saturating_sub(bytes)
+            };
+            let (raw, size) = match self.line(line_budget) {
                 Err(PageError::OversizedEntry | PageError::ScanLimit) if !entries.is_empty() => {
                     // Neither a partial record nor a budget stop consumes an entry.
                     self.position = boundary;

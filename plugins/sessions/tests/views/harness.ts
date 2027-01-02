@@ -114,6 +114,7 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
         rev: revNum,
         total: next.length,
         patchStart: 0,
+        prependRows: [],
         tailRows: next.slice(),
         patches: [],
       };
@@ -129,6 +130,7 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
         rev: revNum,
         total: next.length,
         patchStart: next.length,
+        prependRows: [],
         tailRows: [],
         patches,
       };
@@ -144,9 +146,31 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
         rev: revNum,
         total: next.length,
         patchStart: prev.length,
+        prependRows: [],
         tailRows: next.slice(prev.length),
         patches,
       };
+    }
+    if (next.length > prev.length && prev.length > 0) {
+      const prefix = next.length - prev.length;
+      if (prev.every((r, i) => r.id === next[prefix + i]!.id)) {
+        const patches = [];
+        for (let i = 0; i < prev.length; i += 1) {
+          if (prev[i] !== next[prefix + i]) {
+            patches.push({ index: prefix + i, row: next[prefix + i]! });
+          }
+        }
+        return {
+          unchanged: false,
+          reset: false,
+          rev: revNum,
+          total: next.length,
+          patchStart: prev.length,
+          prependRows: next.slice(0, prefix),
+          tailRows: [],
+          patches,
+        };
+      }
     }
     return {
       unchanged: false,
@@ -154,6 +178,7 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
       rev: revNum,
       total: next.length,
       patchStart: 0,
+      prependRows: [],
       tailRows: next.slice(),
       patches: [],
     };
@@ -199,6 +224,7 @@ export function createMockSessions(initialLocale = "en-US"): MockSessionsControl
               rev: lastRev,
               total: lastRows.length,
               patchStart: lastRows.length,
+              prependRows: [],
               tailRows: [],
               patches: [],
             };

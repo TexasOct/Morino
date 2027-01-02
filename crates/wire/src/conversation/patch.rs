@@ -319,8 +319,16 @@ macro_rules! conversation_fields {
                 before: &ConversationSnapshot,
                 after: &ConversationSnapshot,
             ) -> Result<Self, WireBackendError> {
-                Ok(Self { $($field: if conversation_field_ref!(before, $field $(as $source)?)
-                    == conversation_field_ref!(after, $field $(as $source)?)
+                Self::between_with_streaming(before, after, true)
+            }
+            fn between_with_streaming(
+                before: &ConversationSnapshot,
+                after: &ConversationSnapshot,
+                include_streaming: bool,
+            ) -> Result<Self, WireBackendError> {
+                Ok(Self { $($field: if (!include_streaming && stringify!($field) == "streaming")
+                    || conversation_field_ref!(before, $field $(as $source)?)
+                        == conversation_field_ref!(after, $field $(as $source)?)
                 {
                     WireConversationFieldUpdate::Unchanged
                 } else {
@@ -484,11 +492,10 @@ impl WireConversationPatch {
         before: &ConversationSnapshot,
         after: &ConversationSnapshot,
     ) -> Result<Self, WireBackendError> {
-        // Streaming blocks are shared. Do not serialize the full draft merely
-        // to throw it away when an exact suffix is available.
-        let mut comparable = after.clone();
-        comparable.streaming = before.streaming.clone();
-        Self::between(before, &comparable)
+        Ok(Self {
+            timeline: WireTimelinePatch::between(before, after)?,
+            fields: WireConversationFieldsUpdate::between_with_streaming(before, after, false)?,
+        })
     }
 
     pub(crate) fn replaces_streaming(&self) -> bool {

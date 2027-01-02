@@ -135,6 +135,13 @@ struct HistoryStream<'a> {
 
 impl HistoryStream<'_> {
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if self.offset.saturating_add(bytes.len() as u64) > morino_protocol::MAX_HISTORY_PAGE_BYTES
+        {
+            return Err(Error::new(
+                ErrorKind::FileTooLarge,
+                "history page exceeded wire byte limit",
+            ));
+        }
         let frame = HistoryData {
             sequence: self.sequence,
             offset: self.offset,

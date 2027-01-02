@@ -3,7 +3,7 @@ use morino_api::SessionHistoryPage;
 use morino_domain::session::history::HistoryPageContinuity;
 use serde::{Deserialize, Serialize};
 
-use super::{BorrowedSessionEntries, WireSessionEntry};
+use super::{BorrowedPageSessionEntries, WireSessionEntry, wire_page_entry};
 use crate::{
     error::WireBackendError,
     ids::{BorrowedServiceId, BorrowedSessionKey, WireServiceId, WireSessionKey},
@@ -33,7 +33,7 @@ impl From<&SessionHistoryPage> for WireSessionHistoryPage {
             incarnation: value.incarnation,
             view: value.view.clone(),
             continuity: value.continuity.clone(),
-            entries: value.entries.iter().map(Into::into).collect(),
+            entries: value.entries.iter().map(wire_page_entry).collect(),
             next_older: value.next_older.clone(),
             source_bytes: value.source_bytes,
             scanned_bytes: value.scanned_bytes,
@@ -85,7 +85,7 @@ pub(crate) struct BorrowedSessionHistoryPage<'a> {
     view: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     continuity: Option<&'a HistoryPageContinuity>,
-    entries: BorrowedSessionEntries<'a>,
+    entries: BorrowedPageSessionEntries<'a>,
     next_older: Option<&'a str>,
     source_bytes: u64,
     scanned_bytes: u64,
@@ -99,7 +99,7 @@ impl<'a> From<&'a SessionHistoryPage> for BorrowedSessionHistoryPage<'a> {
             incarnation: value.incarnation,
             view: value.view.as_str(),
             continuity: value.continuity.as_ref(),
-            entries: BorrowedSessionEntries(&value.entries),
+            entries: BorrowedPageSessionEntries(&value.entries),
             next_older: value.next_older.as_deref(),
             source_bytes: value.source_bytes,
             scanned_bytes: value.scanned_bytes,
@@ -199,6 +199,68 @@ mod tests {
         assert_eq!(serde_json::to_value(decoded).unwrap(), expected);
         let decoded: WireQueryResult = serde_json::from_value(expected.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), expected);
+    }
+
+    #[test]
+    fn history_result_kind_first_streams_verbatim_raw_json() {
+        use crate::catalog::WireQueryResult;
+
+        let original = r#"{"z": -0.0, "id": 18446744073709551615, "text": "\u4f60"}"#;
+        let mut page_json = serde_json::to_value(page()).unwrap();
+        page_json["entries"] = serde_json::json!([{
+            "meta": {
+                "id": "entry", "parent_id": null, "timestamp": null,
+                "canonical_kind": "unknown", "raw": "RAW"
+            },
+            "kind": "Usage"
+        }]);
+        let page_str = page_json.to_string().replace("\"RAW\"", original);
+        let kind_first = format!(r#"{{"kind":"session_history_page","value":{page_str}}}"#);
+        let value_first = format!(r#"{{"value":{page_str},"kind":"session_history_page"}}"#);
+
+        let streamed: WireQueryResult = serde_json::from_str(&kind_first).unwrap();
+        let buffered: WireQueryResult = serde_json::from_str(&value_first).unwrap();
+        assert_eq!(streamed, buffered);
+        let encoded = serde_json::to_string(&streamed).unwrap();
+        assert!(encoded.contains(original), "original JSON was rewritten");
+    }
+
+    #[test]
+    fn history_page_strips_duplicate_meta_raw_only_for_message_entries() {
+        use morino_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+
+        let raw = serde_json::json!({"original": "payload"});
+        let msg = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("hello".into())],
+            raw.clone(),
+        );
+        let api = SessionHistoryPage {
+            session: SessionHistoryPage::try_from(page()).unwrap().session,
+            service: SessionHistoryPage::try_from(page()).unwrap().service,
+            incarnation: 9,
+            view: "opaque-view".into(),
+            entries: vec![
+                SessionEntry {
+                    meta: EntryMeta::new(Some("m1".into()), None, None, raw.clone()),
+                    kind: SessionEntryKind::Message(msg),
+                },
+                SessionEntry {
+                    meta: EntryMeta::new(Some("u1".into()), None, None, raw.clone()),
+                    kind: SessionEntryKind::Usage,
+                },
+            ],
+            next_older: None,
+            continuity: None,
+            source_bytes: 1,
+            scanned_bytes: 1,
+        };
+        let owned = serde_json::to_value(WireSessionHistoryPage::from(&api)).unwrap();
+        let borrowed = serde_json::to_value(BorrowedSessionHistoryPage::from(&api)).unwrap();
+        assert_eq!(owned, borrowed);
+        assert!(owned["entries"][0]["meta"]["raw"].is_null());
+        assert_eq!(owned["entries"][0]["kind"]["Message"]["raw"], raw);
+        assert_eq!(owned["entries"][1]["meta"]["raw"], raw);
     }
 
     #[test]

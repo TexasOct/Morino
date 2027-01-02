@@ -164,10 +164,12 @@ impl CodexHistoryPages {
         target: Option<&str>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        let (returned_budget, scan_budget) = limits
-            .byte_budget()
-            .map(|(returned, scanned)| (returned, scanned.min(MAX_SCAN_BYTES)))
-            .unwrap_or((usize::MAX, MAX_SCAN_BYTES));
+        let (soft_target, single_max, scan_budget) =
+            match (limits.byte_budget(), limits.soft_byte_budget()) {
+                (Some((returned, scanned)), _) => (returned, returned, scanned.min(MAX_SCAN_BYTES)),
+                (None, Some((target, single_max))) => (target, single_max, MAX_SCAN_BYTES),
+                (None, None) => (usize::MAX, usize::MAX, MAX_SCAN_BYTES),
+            };
         self.check_stamp()?;
         let mut scanned = 0;
         let head = self.batch(None, &mut scanned, scan_budget)?;
@@ -230,14 +232,14 @@ impl CodexHistoryPages {
                     } else {
                         source_bytes.saturating_add(record_bytes)
                     };
-                    if next_bytes > returned_budget && entries.is_empty() {
+                    if next_bytes > single_max && entries.is_empty() {
                         return Err(HistoryPageError::OversizedEntry);
                     }
                     // Keep one lookahead entry for the exact parent across the
                     // boundary. Return a short page before exhausting budgets.
                     if entries.len() == limits.max_entries()
                         || (!entries.is_empty()
-                            && (next_bytes > returned_budget
+                            && (next_bytes > soft_target
                                 || batch_index == MAX_BATCHES - 1
                                 || scanned > MAX_SCAN_BYTES - MAX_FRAME))
                     {

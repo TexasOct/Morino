@@ -90,8 +90,8 @@ impl DetailWorkspace<'_> {
 const VERIFY_BUDGET: Duration = Duration::from_millis(80);
 const PREVIEW_MOUNT_BUDGET: Duration = Duration::from_millis(160);
 const PREVIEW_LIFETIME: Duration = Duration::from_secs(1);
-const MAX_WARM_READINGS: usize = 32;
-const WARM_READINGS_BUDGET_BYTES: usize = 32 * 1024 * 1024;
+const MAX_WARM_READINGS: usize = 16;
+const WARM_READINGS_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 pub const INITIAL_DETAIL_TIMELINE_LIMIT: u64 = 120;
 
 pub(crate) fn estimate_snapshot_bytes(snapshot: &SessionSnapshot) -> usize {
@@ -102,19 +102,19 @@ pub(crate) fn estimate_snapshot_bytes(snapshot: &SessionSnapshot) -> usize {
         .iter()
         .map(|item| match item {
             TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg) => {
-                msg.payload_bytes().saturating_add(256)
+                msg.retained_bytes().saturating_add(256)
             }
             _ => 192,
         })
         .sum();
+    let meta_raw_bytes: usize = snapshot
+        .conversation
+        .history_entries
+        .iter()
+        .map(|entry| entry.raw.resident_bytes().saturating_add(192))
+        .sum();
     message_bytes
-        .saturating_add(
-            snapshot
-                .conversation
-                .history_entries
-                .len()
-                .saturating_mul(192),
-        )
+        .saturating_add(meta_raw_bytes)
         .saturating_add(snapshot.conversation.activities.len().saturating_mul(256))
         .saturating_add(512)
 }

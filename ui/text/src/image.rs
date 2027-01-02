@@ -25,7 +25,7 @@ const MAX_DIMENSION: u32 = 32_768;
 const THUMBNAIL_EDGE: u32 = 512;
 // Independent pools prevent history thumbnails from starving the viewer.
 // These bound resident RGBA pixels, not codec scratch, PNG/URI or platform caches.
-const RESIDENT_BUDGET: usize = 128 * 1024 * 1024;
+const RESIDENT_BUDGET: usize = 64 * 1024 * 1024;
 const MAX_DECODERS: usize = 2;
 
 /// Immutable original payload; never retains full decoded pixels in a transcript.

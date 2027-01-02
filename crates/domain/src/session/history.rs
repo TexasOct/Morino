@@ -81,11 +81,28 @@ pub struct HistoryRaw(Option<Arc<RawStorage>>);
 enum RawStorage {
     Value(Value),
     Json(Box<RawValue>),
-    Deflate(Box<[u8]>),
+    Deflate { bytes: Box<[u8]>, len: usize },
 }
 
 const COMPACT_TEXT_THRESHOLD: usize = 128;
 const COMPACT_DEFLATE_THRESHOLD: usize = 512;
+
+fn deflate_json_str(encoded: &str) -> Option<RawStorage> {
+    if encoded.len() < COMPACT_DEFLATE_THRESHOLD {
+        return None;
+    }
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(encoded.as_bytes()).ok()?;
+    let compressed = encoder.finish().ok()?;
+    if compressed.len() <= encoded.len() * 3 / 4 {
+        Some(RawStorage::Deflate {
+            bytes: compressed.into_boxed_slice(),
+            len: encoded.len(),
+        })
+    } else {
+        None
+    }
+}
 
 impl HistoryRaw {
     pub fn is_null(&self) -> bool {
@@ -102,10 +119,17 @@ impl HistoryRaw {
             None => 4,
             Some(RawStorage::Json(json)) => json.get().len(),
             Some(RawStorage::Value(value)) => value.to_string().len(),
-            Some(RawStorage::Deflate(bytes)) => {
-                std::io::copy(&mut DeflateDecoder::new(&bytes[..]), &mut std::io::sink())
-                    .expect("verified compressed history JSON") as usize
-            }
+            Some(RawStorage::Deflate { len, .. }) => *len,
+        }
+    }
+
+    /// Resident backing bytes currently held in memory for this JSON payload.
+    pub fn resident_bytes(&self) -> usize {
+        match self.0.as_deref() {
+            None => 0,
+            Some(RawStorage::Json(json)) => json.get().len(),
+            Some(RawStorage::Deflate { bytes, .. }) => bytes.len(),
+            Some(RawStorage::Value(value)) => value.to_string().len(),
         }
     }
 
@@ -144,16 +168,8 @@ impl HistoryRaw {
             && (!has_f64(&value)
                 || serde_json::from_str(&encoded).is_ok_and(|decoded| exact(&decoded, &value)))
         {
-            if encoded.len() >= COMPACT_DEFLATE_THRESHOLD {
-                let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
-                if encoder.write_all(encoded.as_bytes()).is_ok()
-                    && let Ok(compressed) = encoder.finish()
-                    && compressed.len() <= encoded.len() * 3 / 4
-                {
-                    return Self(Some(Arc::new(RawStorage::Deflate(
-                        compressed.into_boxed_slice(),
-                    ))));
-                }
+            if let Some(storage) = deflate_json_str(&encoded) {
+                return Self(Some(Arc::new(storage)));
             }
             let json = RawValue::from_string(encoded).expect("serialized history JSON");
             return Self(Some(Arc::new(RawStorage::Json(json))));
@@ -168,9 +184,9 @@ impl HistoryRaw {
             Some(RawStorage::Json(json)) => {
                 Cow::Owned(serde_json::from_str(json.get()).expect("verified history JSON"))
             }
-            Some(RawStorage::Deflate(bytes)) => {
+            Some(RawStorage::Deflate { bytes, len }) => {
                 let mut decoder = DeflateDecoder::new(&bytes[..]);
-                let mut decoded = Vec::new();
+                let mut decoded = Vec::with_capacity(*len);
                 decoder
                     .read_to_end(&mut decoded)
                     .expect("verified compressed history JSON");
@@ -213,7 +229,7 @@ impl PartialEq for HistoryRaw {
             || matches!((self.0.as_deref(), other.0.as_deref()),
                 (Some(RawStorage::Json(a)), Some(RawStorage::Json(b))) if a.get() == b.get())
             || matches!((self.0.as_deref(), other.0.as_deref()),
-                (Some(RawStorage::Deflate(a)), Some(RawStorage::Deflate(b))) if a == b)
+                (Some(RawStorage::Deflate { bytes: a, .. }), Some(RawStorage::Deflate { bytes: b, .. })) if a == b)
             || self.value() == other.value()
     }
 }
@@ -228,8 +244,8 @@ impl Serialize for HistoryRaw {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.0.as_deref() {
             Some(RawStorage::Json(json)) => json.serialize(serializer),
-            Some(RawStorage::Deflate(bytes)) => {
-                let mut decoded = String::new();
+            Some(RawStorage::Deflate { bytes, len }) => {
+                let mut decoded = String::with_capacity(*len);
                 DeflateDecoder::new(&bytes[..])
                     .read_to_string(&mut decoded)
                     .expect("verified compressed history JSON");

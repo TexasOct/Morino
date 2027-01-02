@@ -228,19 +228,22 @@ impl SavedHistoryIndex {
         limits: HistoryPageLimits,
     ) -> Result<(usize, usize), PageError> {
         // Exact ranges have no read-ahead and no anchor I/O. The validated
-        // returned-byte cap (<= scan cap) bounds all body reads here.
-        let max_bytes = limits
-            .byte_budget()
-            .map_or(PAGE_SOURCE_BYTES, |(returned, _)| returned);
+        // byte cap (<= scan cap) bounds all body reads here.
+        let (soft_target, single_max) = match (limits.byte_budget(), limits.soft_byte_budget()) {
+            (Some((returned, _)), _) => (returned, returned),
+            (None, Some((target, single_max))) => (target, single_max),
+            (None, None) => (PAGE_SOURCE_BYTES, PAGE_SOURCE_BYTES),
+        };
         let mut bytes = 0;
         let mut start = end;
         while start > 0 && end - start < limits.max_entries() {
             let record = &self.records[start - 1];
             let size = (record.end - record.start) as usize;
-            if size > max_bytes - bytes {
-                if start == end {
+            if start == end {
+                if size > single_max {
                     return Err(PageError::OversizedEntry);
                 }
+            } else if size > soft_target.saturating_sub(bytes) {
                 break;
             }
             start -= 1;

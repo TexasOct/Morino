@@ -31,6 +31,8 @@ const TTL: Duration = HISTORY_RETENTION.ttl;
 const INDEX_VIEWS: usize = 2;
 const INDEX_BYTES: u64 = 512 * 1024 * 1024;
 pub(in crate::backend) const INDEX_RECORDS: usize = 128 * 1024;
+const REGULAR_PAGE_SOFT_BYTES: usize = 2 * 1024 * 1024;
+const REGULAR_PAGE_SINGLE_ENTRY_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 type Reader = Arc<Mutex<View>>;
 
@@ -911,7 +913,13 @@ impl ReadJob {
                 .with_byte_budget(4 * 1024 * 1024, 8 * 1024 * 1024)
                 .expect("valid bookmark page limits");
         } else {
-            limits = limits.with_whole_turns(true);
+            limits = limits
+                .with_whole_turns(true)
+                .with_soft_byte_budget(
+                    REGULAR_PAGE_SOFT_BYTES,
+                    REGULAR_PAGE_SINGLE_ENTRY_MAX_BYTES,
+                )
+                .expect("valid regular page soft budget");
         }
         let page = match (
             before.as_ref(),

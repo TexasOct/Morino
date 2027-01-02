@@ -2,13 +2,17 @@
 //!
 //! The lane fixes the backend and epoch, so a sequence identifies a pending
 //! request. Offsets start at zero; an empty fragment ends the page. There is no
-//! announced size or logical-object byte limit. Only frame size is bounded.
+//! announced size; frame size and total streamed bytes are hard-bounded.
 use crate::{
     chunk::CHUNK_BYTES,
-    codec::{CodecError, encode_payload},
-    frame::{ChannelId, FrameKind},
+    codec::CodecError,
+    frame::{ChannelId, FrameHeader, FrameKind, HEADER_BYTES},
     limits::Limits,
 };
+
+/// Hard wire safety cap for one streamed history page, independent of
+/// negotiated `max_chunked_bytes`.
+pub const MAX_HISTORY_PAGE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HistoryData<'a> {
@@ -34,11 +38,18 @@ impl<'a> HistoryData<'a> {
                 limit: (Self::fragment_capacity(limits, channel) + Self::PREFIX_BYTES) as u32,
             });
         }
-        let mut payload = Vec::with_capacity(Self::PREFIX_BYTES + self.bytes.len());
-        payload.extend_from_slice(&self.sequence.to_le_bytes());
-        payload.extend_from_slice(&self.offset.to_le_bytes());
-        payload.extend_from_slice(self.bytes);
-        encode_payload(FrameKind::HistoryData, channel, &payload, limits)
+        let payload_len = Self::PREFIX_BYTES + self.bytes.len();
+        let length = u32::try_from(payload_len).map_err(|_| CodecError::PayloadTooLong {
+            length: payload_len,
+        })?;
+        let header = FrameHeader::new(FrameKind::HistoryData, channel, length);
+        header.check_length(limits)?;
+        let mut frame = Vec::with_capacity(HEADER_BYTES + payload_len);
+        frame.extend_from_slice(&header.encode());
+        frame.extend_from_slice(&self.sequence.to_le_bytes());
+        frame.extend_from_slice(&self.offset.to_le_bytes());
+        frame.extend_from_slice(self.bytes);
+        Ok(frame)
     }
 
     pub fn decode(payload: &'a [u8]) -> Option<Self> {

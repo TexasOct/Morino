@@ -199,7 +199,7 @@ impl HistoryPageSource for Source {
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
         let cursor = decode_cursor(&self.cursors, &self.reader.owner, before)?;
-        let limits = if limits.byte_budget().is_none() {
+        let limits = if limits.byte_budget().is_none() && limits.soft_byte_budget().is_none() {
             limits.with_byte_budget(PAGE_SOURCE_BYTES, PAGE_SCAN_BYTES)?
         } else {
             limits
@@ -238,7 +238,7 @@ impl HistoryPageSource for Source {
         boundary: Option<&str>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        let limits = if limits.byte_budget().is_none() {
+        let limits = if limits.byte_budget().is_none() && limits.soft_byte_budget().is_none() {
             limits.with_byte_budget(PAGE_SOURCE_BYTES, PAGE_SCAN_BYTES)?
         } else {
             limits

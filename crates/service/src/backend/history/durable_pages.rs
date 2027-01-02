@@ -21,11 +21,12 @@ use morino_store::persistence::{
 fn page_budget(limits: HistoryPageLimits) -> (HistoryPageBudgetMode, usize, usize) {
     match limits.byte_budget() {
         Some((returned, scanned)) => (HistoryPageBudgetMode::Strict, returned, scanned),
-        None => (
-            HistoryPageBudgetMode::SoftScroll,
-            DEFAULT_SOFT_PAGE_BYTES,
-            DEFAULT_SINGLE_ENTRY_MAX_BYTES,
-        ),
+        None => {
+            let (target, single_max) = limits
+                .soft_byte_budget()
+                .unwrap_or((DEFAULT_SOFT_PAGE_BYTES, DEFAULT_SINGLE_ENTRY_MAX_BYTES));
+            (HistoryPageBudgetMode::SoftScroll, target, single_max)
+        }
     }
 }
 

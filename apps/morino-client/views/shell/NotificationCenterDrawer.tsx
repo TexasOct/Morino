@@ -29,6 +29,7 @@ import {
   type NotificationItemView,
 } from "morino-client/native";
 import { dispatch } from "@/host/actions";
+import { titlebarHeight, usesCustomWindowControls } from "@/host/window";
 import { sidebarTooltip } from "@/shell/sidebar/SidebarControls";
 import {
   clearRecentNotifications,
@@ -44,6 +45,8 @@ import {
 } from "@/state";
 import {
   closeNotificationCenter,
+  finishNotificationCenterClose,
+  notificationCenterClosing,
   notificationCenterOpen,
 } from "@/state/dialogs";
 import { isSurfaceBlocked } from "@/surface/guards/gates";
@@ -237,10 +240,7 @@ function NotificationRow(props: { item: () => NotificationItemView }) {
 
 /** Shell-owned right overlay Notification Center drawer (never persisted in layout). */
 export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
-  const open = () => notificationCenterOpen();
   const isFullscreen = () => Boolean(props?.fullscreen) || isCompactLayout();
-  const mounted = signal(open());
-  const closing = signal(false);
 
   const drawerWidth = () =>
     isFullscreen()
@@ -249,8 +249,8 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
   const slide = () =>
     Math.max(1, drawerWidth() + (isFullscreen() ? 0 : LAYOUT.canvasInset));
 
-  const initialX = open() || reduceMotion() ? 0 : slide();
-  const initialScrim = open() ? 1 : 0;
+  const initialX = reduceMotion() ? 0 : slide();
+  const initialScrim = reduceMotion() ? 1 : 0;
   const tx = createAnimatedValue(initialX);
   const scrim = createAnimatedValue(initialScrim);
 
@@ -265,6 +265,7 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
   let lastMoveTime = 0;
   let velocityX = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let first = true;
 
   const stopAnimations = () => {
     animSeq += 1;
@@ -312,7 +313,7 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
   });
 
   effect(() => {
-    if (!open()) return;
+    if (!notificationCenterOpen()) return;
     acquireOcclusion("overlay:notifications");
     return () => {
       releaseOcclusion("overlay:notifications");
@@ -320,62 +321,49 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
   });
 
   effect(() => {
-    const isOpen = open();
+    const open = notificationCenterOpen();
+    const closing = notificationCenterClosing();
     const width = slide();
+    if (!open && !closing) return;
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
-    if (isOpen) {
-      gestureClosing = false;
-      closing.set(false);
-      const wasMounted = mounted();
-      if (!wasMounted) {
-        currentTx = reduceMotion() ? 0 : width;
-        tx.set(currentTx);
-        scrim.set(reduceMotion() ? 1 : 0);
-        mounted.set(true);
-      }
-      if (reduceMotion()) {
-        stopAnimations();
-        currentTx = 0;
-        tx.set(0);
-        scrim.set(1);
-        return;
-      }
-      if (!wasMounted) {
-        timer = setTimeout(() => {
-          timer = null;
-          if (!open() || dragging) return;
-          animateTo(0, 1, { spring: DRAWER_SPRING });
-        }, 16);
-      } else if (!dragging) {
-        animateTo(0, 1, { spring: DRAWER_SPRING });
-      }
-      return;
-    }
-    if (!mounted()) return;
     if (reduceMotion()) {
       stopAnimations();
       gestureClosing = false;
-      closing.set(false);
-      mounted.set(false);
-      currentTx = width;
-      tx.set(width);
-      scrim.set(0);
+      currentTx = closing ? width : 0;
+      tx.set(currentTx);
+      scrim.set(closing ? 0 : 1);
+      if (closing) {
+        queueMicrotask(() => {
+          if (!notificationCenterOpen()) finishNotificationCenterClose();
+        });
+      }
       return;
     }
-    closing.set(true);
-    if (gestureClosing) return;
-    animateTo(width, 0, {
-      duration: MOTION.drawerExitMs,
-      onDone: () => {
-        if (!open()) {
-          closing.set(false);
-          mounted.set(false);
-        }
-      },
-    });
+    if (first) {
+      first = false;
+      if (closing) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (dragging || !notificationCenterOpen() || notificationCenterClosing()) return;
+        animateTo(0, 1, { spring: DRAWER_SPRING });
+      }, 16);
+      return;
+    }
+    if (closing) {
+      if (gestureClosing) return;
+      animateTo(width, 0, {
+        duration: MOTION.drawerExitMs,
+        onDone: () => {
+          if (!notificationCenterOpen()) finishNotificationCenterClose();
+        },
+      });
+    } else if (open && !dragging) {
+      gestureClosing = false;
+      animateTo(0, 1, { spring: DRAWER_SPRING });
+    }
   });
 
   const center = () => getNotificationCenter();
@@ -386,49 +374,52 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
   const iconButtonSize = () => (isFullscreen() ? "w-11 h-11" : "w-7 h-7");
 
   return (
-    <If when={mounted()}>
+    <View
+      testID="notification-center-backdrop"
+      class="absolute inset-0 z-40"
+      style={{ pointerEvents: notificationCenterClosing() ? "none" : "auto" }}
+    >
       <View
-        testID="notification-center-backdrop"
-        class="absolute inset-0 z-40"
-        style={{ pointerEvents: closing() ? "none" : "auto" }}
-      >
-        <View
-          class={`absolute inset-0 ${colorScheme() === "dark" ? "bg-black/32" : "bg-black/14"}`}
-          style={{
-            opacity: scrim,
-            pointerEvents: closing() ? "none" : "auto",
-          }}
-          onPress={closeNotificationCenter}
-        />
-        <View
-          testID="notification-center-drawer"
-          class={`flex-col min-h-0 overflow-hidden bg-popover ${
-            isFullscreen()
-              ? "rounded-none"
-              : "rounded-[12px] border-[0.5px] border-border/70"
-          }`}
-          style={{
-            position: "absolute",
-            left: isFullscreen() ? 0 : undefined,
-            right: isFullscreen() ? 0 : LAYOUT.canvasInset,
-            top: 0,
-            bottom: isFullscreen() ? 0 : LAYOUT.canvasInset,
-            width: isFullscreen() ? "100%" : drawerWidth(),
-            zIndex: 45,
-            borderCurve: "continuous",
-            backdropFilter: isFullscreen() ? undefined : "blur(24px)",
-            boxShadow: isFullscreen() ? undefined : glassOverlayShadow("sheet"),
-            paddingTop: isFullscreen() ? safeArea().top : 0,
-            paddingBottom: isFullscreen() ? safeArea().bottom : 0,
-            pointerEvents: closing() ? "none" : "auto",
-            transform: [{ translateX: tx }],
-          }}
-          onMoveShouldSetResponderCapture={(_: unknown, g: { dx: number; dy: number }) =>
-            isFullscreen()
-            && !closing()
-            && !gestureClosing
-            && g.dx > 10
-            && Math.abs(g.dx) > Math.abs(g.dy) * 1.25}
+        class={`absolute inset-0 ${colorScheme() === "dark" ? "bg-black/32" : "bg-black/14"}`}
+        style={{
+          opacity: scrim,
+          pointerEvents: notificationCenterClosing() ? "none" : "auto",
+        }}
+        onPress={closeNotificationCenter}
+      />
+      <View
+        testID="notification-center-drawer"
+        class={`flex-col min-h-0 overflow-hidden bg-popover ${
+          isFullscreen()
+            ? "rounded-none"
+            : "rounded-[12px] border-[0.5px] border-border/70"
+        }`}
+        style={{
+          position: "absolute",
+          left: isFullscreen() ? 0 : undefined,
+          right: isFullscreen() ? 0 : LAYOUT.canvasInset,
+          top: isFullscreen()
+            ? 0
+            : usesCustomWindowControls()
+              ? titlebarHeight()
+              : LAYOUT.canvasInset,
+          bottom: isFullscreen() ? 0 : LAYOUT.canvasInset,
+          width: isFullscreen() ? "100%" : drawerWidth(),
+          zIndex: 45,
+          borderCurve: "continuous",
+          backdropFilter: isFullscreen() ? undefined : "blur(24px)",
+          boxShadow: isFullscreen() ? undefined : glassOverlayShadow("sheet"),
+          paddingTop: isFullscreen() ? safeArea().top : 0,
+          paddingBottom: isFullscreen() ? safeArea().bottom : 0,
+          pointerEvents: notificationCenterClosing() ? "none" : "auto",
+          transform: [{ translateX: tx }],
+        }}
+        onMoveShouldSetResponderCapture={(_: unknown, g: { dx: number; dy: number }) =>
+          isFullscreen()
+          && !notificationCenterClosing()
+          && !gestureClosing
+          && g.dx > 10
+          && Math.abs(g.dx) > Math.abs(g.dy) * 1.25}
           onResponderGrant={(e: { pageX: number }) => {
             animSeq += 1;
             void scrim.stop();
@@ -477,8 +468,7 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
               animateTo(width, 0, {
                 spring: { ...DRAWER_SPRING, velocity: v },
                 onDone: () => {
-                  closing.set(false);
-                  mounted.set(false);
+                  if (!notificationCenterOpen()) finishNotificationCenterClose();
                 },
               });
               closeNotificationCenter();
@@ -490,7 +480,7 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
           onResponderTerminate={() => {
             if (!dragging) return;
             dragging = false;
-            if (!gestureClosing && !closing()) {
+            if (!gestureClosing && !notificationCenterClosing()) {
               animateTo(0, 1, { spring: DRAWER_SPRING });
             }
           }}
@@ -730,6 +720,5 @@ export function NotificationCenterDrawer(props?: { fullscreen?: boolean }) {
           </Scroll>
         </View>
       </View>
-    </If>
   );
 }

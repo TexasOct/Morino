@@ -64,6 +64,7 @@ import {
   isSidebarOverlayClosing,
   isDrawerOpen,
   isDrawerOverlay,
+  notificationCenterClosing,
   notificationCenterOpen,
   openNotificationCenter,
   refreshLocaleCatalog,
@@ -270,9 +271,6 @@ function ShellRoot() {
           <If when={(isSidebarOpen() || isSidebarOverlayClosing()) && isSidebarOverlay() && !isSidebarFullscreen()}>
             <SidebarOverlay />
           </If>
-          <If when={!isCompactLayout()}>
-            <NotificationCenterDrawer />
-          </If>
         </View>
         <If when={(isSidebarOpen() || isSidebarOverlayClosing()) && isSidebarFullscreen()}>
           <SidebarOverlay fullscreen />
@@ -285,8 +283,8 @@ function ShellRoot() {
         <CoreShellOverlays />
         <>{renderPluginShellOverlays(getHostContext())}</>
         <HostManager />
-        <If when={isCompactLayout()}>
-          <NotificationCenterDrawer fullscreen />
+        <If when={notificationCenterOpen() || notificationCenterClosing()}>
+          <NotificationCenterDrawer />
         </If>
         <CloseChoiceDialog />
         <QuitFailureDialog />

@@ -72,6 +72,7 @@ impl Pty for MemoryPty {
             program_status: None,
             agent: None,
             focus_owned: true,
+            size: None,
         })
     }
     fn write(&self, bytes: &[u8]) -> Result<(), String> {

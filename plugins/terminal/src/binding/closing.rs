@@ -135,6 +135,7 @@ mod tests {
                 program_status: None,
                 agent: None,
                 focus_owned: true,
+                size: None,
             })
         }
         fn split_control(&self) -> Option<Box<dyn Pty>> {

@@ -586,6 +586,7 @@ impl Pty for GatedPty {
             program_status: None,
             agent: None,
             focus_owned: true,
+            size: None,
         })
     }
     fn split_control(&self) -> Option<Box<dyn Pty>> {
@@ -1926,6 +1927,7 @@ fn unfocused_running_terminal_shows_centered_focus_button_without_rendering_grid
                 program_status: None,
                 agent: None,
                 focus_owned: true,
+                size: None,
             });
             if let Some(wake) = self.wake.lock().unwrap().clone() {
                 wake();
@@ -2027,6 +2029,7 @@ fn unfocused_running_terminal_shows_centered_focus_button_without_rendering_grid
         program_status: None,
         agent: None,
         focus_owned: false,
+        size: None,
     });
     if let Some(wake) = wake.lock().unwrap().clone() {
         wake();
@@ -2078,6 +2081,7 @@ fn unfocused_running_terminal_shows_centered_focus_button_without_rendering_grid
         program_status: None,
         agent: None,
         focus_owned: false,
+        size: None,
     });
     if let Some(wake) = wake.lock().unwrap().clone() {
         wake();

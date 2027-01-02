@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alacritty_terminal::{Term, vte::ansi::Processor};
+use alacritty_terminal::{Term, grid::Dimensions, vte::ansi::Processor};
 use morino_domain::workspace::WorkspaceTerminalId;
 use morino_sync::PoisonExt;
 use tokio::sync::mpsc::{
@@ -138,6 +138,9 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                         if result.is_ok() {
                             *state.size.lock_or_recover() = size;
                             term.lock_or_recover().resize(size);
+                            if let Some(stream) = &state.termini {
+                                stream.mark_resized();
+                            }
                             state.dirty.store(true, Ordering::Release);
                         }
                         if let Some(completion) = completion {
@@ -153,6 +156,9 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                         if let Some(size) = size {
                             *state.size.lock_or_recover() = size;
                             term.lock_or_recover().resize(size);
+                            if let Some(stream) = &state.termini {
+                                stream.mark_resized();
+                            }
                         }
                         replies.lock_or_recover().clear();
                         if !prev_focus && state.color_scheme_reporting.load(Ordering::Acquire) {
@@ -307,14 +313,39 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
         if prev_focus != output.focus_owned {
             if !output.focus_owned {
                 replies.lock_or_recover().clear();
-            } else if state.color_scheme_reporting.load(Ordering::Acquire) {
-                let dark = is_dark_rgb(state.colors.lock_or_recover()[1]);
-                match ReplySink(replies.clone()).send(scheme_report(dark).into()) {
-                    Ok(()) => *state.last_queried_dark.lock_or_recover() = Some(dark),
-                    Err(error) => *state.error.lock_or_recover() = Some(error),
+            } else {
+                if let Some(stream) = &state.termini {
+                    stream.mark_resized();
+                }
+                if state.color_scheme_reporting.load(Ordering::Acquire) {
+                    let dark = is_dark_rgb(state.colors.lock_or_recover()[1]);
+                    match ReplySink(replies.clone()).send(scheme_report(dark).into()) {
+                        Ok(()) => *state.last_queried_dark.lock_or_recover() = Some(dark),
+                        Err(error) => *state.error.lock_or_recover() = Some(error),
+                    }
                 }
             }
             state.dirty.store(true, Ordering::Release);
+        }
+        if !output.focus_owned
+            && let Some(remote_size) = output.size
+        {
+            let changed = {
+                let mut current = state.size.lock_or_recover();
+                if current.rows != remote_size.rows || current.columns != remote_size.columns {
+                    *current = remote_size;
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                term.lock_or_recover().resize(remote_size);
+                if let Some(stream) = &state.termini {
+                    stream.mark_resized();
+                }
+                state.dirty.store(true, Ordering::Release);
+            }
         }
         if state.exited.load(Ordering::Acquire) {
             state.observe_agent(output.agent, terminal)?;
@@ -567,8 +598,14 @@ fn publish_snapshot(state: &Arc<State>, term: &Arc<Mutex<Term<TerminalEvents>>>)
     if !stream.snapshot_requested() {
         return;
     }
-    let bytes = crate::snapshot::encode(&*term.lock_or_recover());
-    stream.replace_snapshot(&bytes);
+    let (bytes, size) = {
+        let locked = term.lock_or_recover();
+        let grid = locked.grid();
+        let rows = grid.screen_lines().min(u16::MAX as usize) as u16;
+        let cols = grid.columns().min(u16::MAX as usize) as u16;
+        (crate::snapshot::encode(&*locked), (rows, cols))
+    };
+    stream.replace_snapshot(&bytes, size);
 }
 
 fn parsed(remote: &dyn Pty, cursor: u64, parser: &Processor) -> Result<(), String> {

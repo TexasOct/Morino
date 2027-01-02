@@ -198,6 +198,42 @@ pub(crate) fn estimate_terminal_size(
     }
 }
 
+/// Estimates initial PTY dimensions from a body pane's exact bounds using the
+/// same inset rule as [`grid_container`] and optionally reserving the mobile
+/// touch-keys accessory bar height.
+pub(crate) fn estimate_terminal_size_for_body(
+    pane: nsh_core::Size<Points>,
+    touch_keys_visible: bool,
+    font: &TerminalFont,
+) -> crate::runtime::TerminalSize {
+    let inset = if morino_ui_kit::style::is_mobile_layout() {
+        morino_ui_kit::style::space::XS
+    } else {
+        GRID_INSET
+    };
+    let bar_h = if touch_keys_visible {
+        touch_keys::estimated_bar_height()
+    } else {
+        0.0
+    };
+    let width = pane.width.0 - 2.0 * inset;
+    let height = pane.height.0 - bar_h - 2.0 * inset;
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return crate::runtime::TerminalSize::default();
+    }
+    let m = metrics(font);
+    let (columns, rows) = m.cells(nsh_core::Size::new(px(width), px(height)));
+    if columns < 2 || rows < 2 {
+        return crate::runtime::TerminalSize::default();
+    }
+    crate::runtime::TerminalSize {
+        rows: rows.min(u32::from(u16::MAX)) as u16,
+        columns: columns.min(u32::from(u16::MAX)) as u16,
+        cell_width: m.cell_width.ceil().clamp(1.0, 512.0) as u16,
+        cell_height: m.line_height.ceil().clamp(1.0, 512.0) as u16,
+    }
+}
+
 fn debug_line(message: impl Display) {
     if std::env::var_os("MORINO_TERMINAL_DEBUG").is_none() {
         return;
@@ -223,6 +259,7 @@ pub(super) struct Inputs {
     pub file_open: Option<FileOpenSink>,
     pub shell_cwd: Option<Signal<Option<String>>>,
     pub shell_progress: Option<Signal<Option<TerminalProgress>>>,
+    pub auto_focus: bool,
 }
 
 pub(super) struct Grid {
@@ -295,6 +332,8 @@ pub(super) struct Grid {
     touch_ctrl: Signal<bool>,
     touch_alt: Signal<bool>,
     blink_ticks: Cell<u8>,
+    /// One-shot focus transfer requested when the confirm overlay mounts this grid.
+    auto_focus: Cell<bool>,
     /// Coalesces reactive pump wakeups outside effect execution.
     pump_scheduled: Cell<bool>,
 }
@@ -364,6 +403,7 @@ impl Grid {
             touch_ctrl: signal(false),
             touch_alt: signal(false),
             blink_ticks: Cell::new(33),
+            auto_focus: Cell::new(inputs.auto_focus),
             pump_scheduled: Cell::new(false),
         })
     }
@@ -516,6 +556,9 @@ impl Grid {
             return;
         }
         let (cols, rows) = metrics.cells(frame.size);
+        if cols < 2 || rows < 2 {
+            return;
+        }
         let size = TerminalSize::new(cols as u16, rows as u16);
         if self.emu_size.get().is_none() {
             self.apply_emu_size(size);
@@ -707,15 +750,20 @@ impl Grid {
                         .settled_cells
                         .get()
                         .is_some_and(|(columns, rows)| columns >= 2 && rows >= 2);
-                if !settled
-                    && replay_geometry(
-                        node,
-                        self.settled_node.get(),
-                        self.settled_cells.get(),
-                        self.worker.known_size(),
-                    )
-                    .is_none()
-                {
+                let matched_geometry = replay_geometry(
+                    node,
+                    self.settled_node.get(),
+                    self.settled_cells.get(),
+                    self.worker.known_size(),
+                );
+                if !settled && matched_geometry.is_none() {
+                    if usable_settled
+                        && self.deferred.get().is_none()
+                        && !self.worker.resize_in_flight()
+                    {
+                        self.sent.set(None);
+                        self.resend_resize();
+                    }
                     return;
                 }
                 if settled && !usable_settled {
@@ -725,11 +773,27 @@ impl Grid {
                 if previous.is_some() && !settled {
                     self.resend_resize();
                 }
-                let (epoch, snapshot, len) = stream.marker();
-                if !snapshot && len > DIRECT_REPLAY_MAX_BYTES {
+                let target_size = if settled {
+                    self.settled_cells.get()
+                } else {
+                    matched_geometry
+                };
+                let marker = stream.marker();
+                let snapshot_mismatch = target_size.is_some_and(|(cols, rows)| {
+                    marker
+                        .snapshot_size
+                        .is_some_and(|(sr, sc)| u32::from(sr) != rows || u32::from(sc) != cols)
+                });
+                let needs_snapshot = if marker.snapshot {
+                    snapshot_mismatch
+                } else {
+                    marker.len > DIRECT_REPLAY_MAX_BYTES || marker.resized
+                };
+                if needs_snapshot {
                     stream.request_snapshot();
                     self.worker.request_snapshot();
-                    self.awaiting_snapshot.set(Some((epoch, Instant::now())));
+                    self.awaiting_snapshot
+                        .set(Some((marker.epoch, Instant::now())));
                     self.replay_fallback.set(None);
                     return;
                 }
@@ -738,13 +802,18 @@ impl Grid {
             }
         }
         if let Some((before, since)) = self.awaiting_snapshot.get() {
-            let (epoch, snapshot, _) = stream.marker();
-            if snapshot && epoch != before {
+            let marker = stream.marker();
+            let size_ok = marker.snapshot_size.is_none_or(|(r, c)| {
+                self.settled_cells
+                    .get()
+                    .is_none_or(|(sc, sr)| u32::from(r) == sr && u32::from(c) == sc)
+            });
+            if marker.snapshot && marker.epoch != before && size_ok {
                 self.awaiting_snapshot.set(None);
                 self.replay_fallback.set(None);
             } else if since.elapsed() >= SNAPSHOT_WAIT {
                 self.awaiting_snapshot.set(None);
-                self.replay_fallback.set(Some(epoch));
+                self.replay_fallback.set(Some(marker.epoch));
             } else {
                 return;
             }
@@ -761,10 +830,15 @@ impl Grid {
             let epoch = read.epoch;
             let reset = epoch != self.epoch.get() || read.missed;
             if reset {
-                let marker_len = stream.marker().2;
-                let allowed = read.snapshot
+                let marker = stream.marker();
+                let size_ok = marker.snapshot_size.is_none_or(|(r, c)| {
+                    self.settled_cells
+                        .get()
+                        .is_none_or(|(sc, sr)| u32::from(r) == sr && u32::from(c) == sc)
+                });
+                let allowed = (read.snapshot && size_ok)
                     || self.replay_fallback.get() == Some(epoch)
-                    || (!read.missed && marker_len <= DIRECT_REPLAY_MAX_BYTES);
+                    || (!read.missed && !marker.resized && marker.len <= DIRECT_REPLAY_MAX_BYTES);
                 if !allowed {
                     if !pending.is_empty() {
                         self.feed_emu_with_replay(&pending, replaying);
@@ -816,12 +890,15 @@ impl Grid {
             } else {
                 LIVE_CATCH_UP_BYTES
             };
-            if read.bytes.is_empty() || total >= budget || stream.marker().0 != epoch {
+            if read.bytes.is_empty() || total >= budget || stream.marker().epoch != epoch {
                 break;
             }
         }
         if !pending.is_empty() {
             self.feed_emu_with_replay(&pending, replaying);
+        }
+        if replaying {
+            self.list.scroll_to_end(false);
         }
     }
 
@@ -1301,6 +1378,13 @@ impl Grid {
                 },
             );
         }
+        if nsh_core::element::untracked(|| {
+            (self.auto_focus.replace(false) || self.terminal_focused())
+                && (self.active)()
+                && !(self.blocked)()
+        }) {
+            self.focus_sink();
+        }
         // Standard xterm keybindings while the hidden input owns keyboard focus.
         {
             let grid = self.clone();
@@ -1539,7 +1623,9 @@ impl Grid {
             font_css,
             palette,
         };
-        let rows = list(count, move |at: Position| build_list_row(row_ctx.clone(), at))
+        let rows = list(count, move |at: Position| {
+            build_list_row(row_ctx.clone(), at)
+        })
         .element_ref(&self.list)
         .alignment(ListAlignment::Bottom)
         .estimated_item_size(px(measured.get_untracked().line_height));

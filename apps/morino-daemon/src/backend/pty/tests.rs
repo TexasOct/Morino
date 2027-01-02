@@ -709,16 +709,28 @@ fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
     assert!(term_a.is_focus_owner(Some(10)));
     assert!(!term_a.is_focus_owner(Some(20)));
 
-    // Mapping/read reflect focus_owned per origin.
+    // Mapping/read reflect focus_owned and authoritative size per origin.
     assert!(
         pty.mapping_for_origin(&workspace, &service, 1, Some(10))
             .unwrap()
             .focus_owned
     );
+    assert_eq!(
+        pty.mapping_for_origin(&workspace, &service, 1, Some(10))
+            .unwrap()
+            .size,
+        Some(s2)
+    );
     assert!(
         !pty.mapping_for_origin(&workspace, &service, 1, Some(20))
             .unwrap()
             .focus_owned
+    );
+    assert_eq!(
+        pty.mapping_for_origin(&workspace, &service, 1, Some(20))
+            .unwrap()
+            .size,
+        Some(s2)
     );
     assert!(
         pty.read_for_origin(&workspace, &service, 1, 0, Some(10))
@@ -730,12 +742,19 @@ fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
             .unwrap()
             .focus_owned
     );
+    assert_eq!(
+        pty.read_for_origin(&workspace, &service, 1, 0, Some(20))
+            .unwrap()
+            .size,
+        Some(s2)
+    );
 
     // Non-owner resize remembers size without stealing focus or queuing PTY resize.
     pty.resize_for_origin(&workspace, &service, 1, Some(20), s3)
         .unwrap();
     assert!(term_a.take_pending_resize().is_none());
     assert!(term_a.is_focus_owner(Some(10)));
+    assert_eq!(term_a.current_size(), Some(s2));
 
     // Non-owner write must NOT implicitly steal focus or trigger resize.
     let _ = pty.write_for_origin(&workspace, &service, 1, b"x".to_vec(), Some(20));
@@ -750,6 +769,7 @@ fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
     assert!(term_a.is_focus_owner(Some(20)));
     let switched = term_a.take_pending_resize().unwrap();
     assert_eq!((switched.rows, switched.columns), (50, 160));
+    assert_eq!(term_a.current_size(), Some(s3));
 
     // Releasing active origin 20 clears focus without auto-resizing to origin 10.
     pty.release_origin(20);
@@ -760,5 +780,11 @@ fn pty_list_and_resize_coalescing_arbitration_and_release_origin() {
         !pty.mapping_for_origin(&workspace, &service, 1, Some(10))
             .unwrap()
             .focus_owned
+    );
+    assert_eq!(
+        pty.mapping_for_origin(&workspace, &service, 1, Some(10))
+            .unwrap()
+            .size,
+        Some(s3)
     );
 }

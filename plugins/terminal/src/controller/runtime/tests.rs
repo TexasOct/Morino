@@ -302,6 +302,7 @@ fn color_scheme_queries_and_mode_2031_emit_live_notifications_on_theme_flip() {
         program_status: None,
         agent: None,
         focus_owned: true,
+        size: None,
     });
     if let Some(wake) = shared.wake.lock().unwrap().clone() {
         wake();
@@ -424,6 +425,7 @@ fn replay_prelude_restores_mode_2031_without_replaying_queries() {
         program_status: None,
         agent: None,
         focus_owned: true,
+        size: None,
     });
     if let Some(wake) = shared.wake.lock().unwrap().clone() {
         wake();
@@ -536,6 +538,7 @@ fn kitty_keyboard_query_replies_and_tracks_mode_stack() {
         program_status: None,
         agent: None,
         focus_owned: true,
+        size: None,
     });
     if let Some(wake) = shared.wake.lock().unwrap().clone() {
         wake();
@@ -625,6 +628,7 @@ fn color_scheme_mid_boot_flip_and_focus_regain_sync_theme() {
             program_status: None,
             agent: None,
             focus_owned,
+            size: None,
         });
         if let Some(wake) = shared.wake.lock().unwrap().clone() {
             wake();

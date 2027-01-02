@@ -108,9 +108,11 @@ pub struct WirePtyOutputMetadata {
     pub agent: Option<WireTerminalAgentSnapshot>,
     #[serde(default = "default_focus_owned")]
     pub focus_owned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<WirePtySize>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirePtySize {
     pub rows: u16,
     pub columns: u16,
@@ -225,6 +227,8 @@ pub struct WirePtyMapping {
     pub next: u64,
     #[serde(default = "default_focus_owned")]
     pub focus_owned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<WirePtySize>,
 }
 impl WirePtyMapping {
     pub fn target(&self) -> WirePtyTarget {
@@ -350,12 +354,19 @@ mod tests {
             first: 32,
             next: 96,
             focus_owned: false,
+            size: Some(WirePtySize {
+                rows: 40,
+                columns: 120,
+                pixel_width: 960,
+                pixel_height: 640,
+            }),
         };
         let encoded = serde_json::to_string(&mapping).unwrap();
         let decoded: WirePtyMapping = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, mapping);
         assert_eq!(decoded.target().terminal, 7);
         assert!(!decoded.focus_owned);
+        assert_eq!(decoded.size.map(|s| (s.rows, s.columns)), Some((40, 120)));
 
         let legacy: WirePtyMapping = serde_json::from_value(serde_json::json!({
             "schema": crate::WIRE_SCHEMA_VERSION,
@@ -366,6 +377,7 @@ mod tests {
         }))
         .unwrap();
         assert!(legacy.focus_owned);
+        assert_eq!(legacy.size, None);
 
         let focus = WirePtyFocus {
             target: mapping.target(),
@@ -391,6 +403,32 @@ mod tests {
         }))
         .unwrap();
         assert!(metadata.focus_owned);
+        assert_eq!(metadata.size, None);
+
+        let output: WirePtyOutput = serde_json::from_value(serde_json::json!({
+            "schema": crate::WIRE_SCHEMA_VERSION,
+            "first": 0,
+            "next": 1,
+            "gap": false,
+            "bytes": [65],
+            "status": { "state": "running" },
+            "size": {
+                "rows": 36,
+                "columns": 110,
+                "pixel_width": 880,
+                "pixel_height": 648
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            output.size,
+            Some(WirePtySize {
+                rows: 36,
+                columns: 110,
+                pixel_width: 880,
+                pixel_height: 648,
+            })
+        );
     }
 
     #[test]
@@ -532,4 +570,7 @@ pub struct WirePtyOutput {
     /// Whether this observing connection owns explicit terminal focus and resize custody.
     #[serde(default = "default_focus_owned")]
     pub focus_owned: bool,
+    /// Authoritative current daemon PTY size, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<WirePtySize>,
 }

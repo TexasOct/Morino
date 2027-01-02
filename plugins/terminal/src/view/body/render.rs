@@ -3,7 +3,10 @@
 //! The body renders custody; it never owns process authority. PaneHeader and tab
 //! chrome belong to the shell.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use morino_ui_kit::{
     self as ui_kit,
@@ -115,6 +118,7 @@ pub fn terminal_body(
     });
     // The native grid's window focus bridge; the in-tree component registers
     // its own focus with the same owner.
+    let auto_focus_on_grid = Rc::new(Cell::new(false));
     if let Some(focus) = &focus
         && !super::super::in_tree_grid()
     {
@@ -131,6 +135,15 @@ pub fn terminal_body(
             },
         );
     }
+    if !super::super::in_tree_grid() {
+        let restore = native_ref;
+        let auto_focus = auto_focus_on_grid.clone();
+        effect(move || {
+            if show_grid.get() && auto_focus.replace(false) && restore.node().is_some() {
+                restore.command("restoreFocus", Value::Null);
+            }
+        });
+    }
     let pane_size = signal(None::<nsh_core::Size<Points>>);
     let focus_receipt: Rc<RefCell<Option<crate::controller::AppliedResult>>> =
         Rc::new(RefCell::new(None));
@@ -146,6 +159,7 @@ pub fn terminal_body(
     {
         let focus_receipt = focus_receipt.clone();
         let alive = observed.alive.clone();
+        let auto_focus_err = auto_focus_on_grid.clone();
         let task = set_interval(std::time::Duration::from_millis(16), move || {
             if !alive.get() {
                 return;
@@ -166,10 +180,12 @@ pub fn terminal_body(
             };
             match outcome {
                 Some(Ok(())) => {
-                    focus_pending.set(false);
+                    // Keep `focus_pending` set until `status.focus_owned` flips
+                    // true and the effect on `!needs_focus_confirm` clears it.
                 }
                 Some(Err(error)) => {
                     focus_pending.set(false);
+                    auto_focus_err.set(false);
                     if failure_id.get().is_none() {
                         failure.set(Some(error));
                     }
@@ -182,7 +198,9 @@ pub fn terminal_body(
     let on_confirm_focus: Rc<dyn Fn()> = {
         let controller = leaf.controller.clone();
         let font_fn = leaf.font.clone();
+        let touch_keys_sig = leaf.touch_keys;
         let focus_receipt = focus_receipt.clone();
+        let auto_focus_claim = auto_focus_on_grid.clone();
         let alive = observed.alive.clone();
         Rc::new(move || {
             if !alive.get() || focus_pending.get_untracked() {
@@ -196,12 +214,11 @@ pub fn terminal_body(
             }
             let size = pane_size.get_untracked().map(|sz| {
                 let font = font_fn.as_ref().map(|f| f()).unwrap_or_default();
-                super::super::nsh::estimate_terminal_size(
-                    [0.0, 0.0, sz.width.0, sz.height.0],
-                    &font,
-                )
+                let touch_keys_visible = touch_keys_sig.is_some_and(|tk| tk.get_untracked());
+                super::super::nsh::estimate_terminal_size_for_body(sz, touch_keys_visible, &font)
             });
             focus_pending.set(true);
+            auto_focus_claim.set(true);
             match controller.claim_focus(current.generation, size) {
                 Ok(receipt) => {
                     *focus_receipt.borrow_mut() = Some(receipt);
@@ -209,6 +226,7 @@ pub fn terminal_body(
                 }
                 Err(error) => {
                     focus_pending.set(false);
+                    auto_focus_claim.set(false);
                     if failure_id.get_untracked().is_none() {
                         failure.set(Some(error));
                     }
@@ -242,6 +260,7 @@ pub fn terminal_body(
             let frame_signal = observed.frame;
             let keys_copy = copy.clone();
             let controller = leaf.controller.clone();
+            let auto_focus = auto_focus_on_grid.clone();
             when(
                 move || show_grid.get(),
                 move || {
@@ -263,6 +282,7 @@ pub fn terminal_body(
                         file_open: file_open.clone(),
                         shell_cwd,
                         shell_progress,
+                        auto_focus: auto_focus.replace(false),
                     });
                     grid.setup();
                     let running = computed(move || {

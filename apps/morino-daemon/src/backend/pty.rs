@@ -89,11 +89,7 @@ struct ResizeState {
     focus_origin: Option<u64>,
     origin_sizes: HashMap<u64, WirePtySize>,
     pending: Option<WirePtySize>,
-    last_size: Option<(u16, u16, u16, u16)>,
-}
-
-fn size_key(size: WirePtySize) -> (u16, u16, u16, u16) {
-    (size.rows, size.columns, size.pixel_width, size.pixel_height)
+    last_size: Option<WirePtySize>,
 }
 
 struct Output {
@@ -286,7 +282,7 @@ impl PtyService {
                 focus_origin: origin,
                 origin_sizes,
                 pending: None,
-                last_size: Some(size_key(size)),
+                last_size: Some(size),
             }),
             resize_notify: Arc::new(Notify::new()),
             closing: AtomicBool::new(false),
@@ -404,6 +400,7 @@ impl PtyService {
             first: output.first,
             next: output.first + output.bytes.len() as u64,
             focus_owned: terminal.is_focus_owner(origin),
+            size: terminal.current_size(),
         })
     }
     pub fn mapping(
@@ -430,6 +427,7 @@ impl PtyService {
             first: output.first,
             next: output.first + output.bytes.len() as u64,
             focus_owned: terminal.is_focus_owner(origin),
+            size: terminal.current_size(),
         })
     }
     #[cfg(test)]
@@ -511,6 +509,7 @@ impl PtyService {
                 .map(|r| WireTerminalAgentSnapshot::from_api(&r.snapshot()))
                 .transpose()?,
             focus_owned: terminal.is_focus_owner(origin),
+            size: terminal.current_size(),
         })
     }
     #[cfg(test)]
@@ -897,7 +896,10 @@ impl PtyService {
                 input,
                 close_tx,
                 observers: Mutex::new(Vec::new()),
-                resize_state: Mutex::default(),
+                resize_state: Mutex::new(ResizeState {
+                    last_size: Some(cp.size),
+                    ..ResizeState::default()
+                }),
                 resize_notify: Arc::new(Notify::new()),
                 closing: AtomicBool::new(false),
                 output: Mutex::new(Output {
@@ -1011,6 +1013,10 @@ impl Terminal {
         }
     }
 
+    fn current_size(&self) -> Option<WirePtySize> {
+        self.resize_state.lock_or_recover().last_size
+    }
+
     fn is_focus_owner(&self, origin: Option<u64>) -> bool {
         match origin {
             Some(origin) => self.resize_state.lock_or_recover().focus_origin == Some(origin),
@@ -1020,18 +1026,16 @@ impl Terminal {
 
     fn claim_focus(&self, origin: u64, size: Option<WirePtySize>) {
         let mut notify_resize = false;
-        let focus_changed;
         {
             let mut resize = self.resize_state.lock_or_recover();
-            focus_changed = resize.focus_origin != Some(origin);
             resize.focus_origin = Some(origin);
             if let Some(size) = size {
                 resize.origin_sizes.insert(origin, size);
             }
             if let Some(&target_size) = resize.origin_sizes.get(&origin)
-                && resize.last_size != Some(size_key(target_size))
+                && resize.last_size != Some(target_size)
             {
-                resize.last_size = Some(size_key(target_size));
+                resize.last_size = Some(target_size);
                 resize.pending = Some(target_size);
                 notify_resize = true;
             }
@@ -1039,26 +1043,27 @@ impl Terminal {
         if notify_resize {
             self.resize_notify.notify_one();
         }
-        if focus_changed {
-            self.output_changed();
-        }
+        self.output_changed();
     }
 
     fn queue_resize(&self, origin: Option<u64>, size: WirePtySize) {
         let mut notify = false;
+        let mut size_changed = false;
         {
             let mut resize = self.resize_state.lock_or_recover();
             match origin {
                 Some(origin) => {
                     resize.origin_sizes.insert(origin, size);
                     if resize.focus_origin == Some(origin) {
-                        resize.last_size = Some(size_key(size));
+                        size_changed = resize.last_size != Some(size);
+                        resize.last_size = Some(size);
                         resize.pending = Some(size);
                         notify = true;
                     }
                 }
                 None => {
-                    resize.last_size = Some(size_key(size));
+                    size_changed = resize.last_size != Some(size);
+                    resize.last_size = Some(size);
                     resize.pending = Some(size);
                     notify = true;
                 }
@@ -1066,6 +1071,9 @@ impl Terminal {
         }
         if notify {
             self.resize_notify.notify_one();
+            if size_changed {
+                self.output_changed();
+            }
         }
     }
 

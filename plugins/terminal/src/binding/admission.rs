@@ -355,6 +355,7 @@ mod tests {
                     program_status: None,
                     agent: None,
                     focus_owned: true,
+                    size: None,
                 })
             }
             fn write(&self, _: &[u8]) -> Result<(), String> {

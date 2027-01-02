@@ -1,6 +1,7 @@
 //! Event-driven parser tests: no network or UI event loop is involved.
 use std::{collections::VecDeque, sync::Condvar};
 
+use alacritty_terminal::grid::Dimensions;
 use morino_domain::workspace::WorkspaceTerminalId;
 
 use super::*;
@@ -27,6 +28,7 @@ impl Shared {
             program_status: None,
             agent: None,
             focus_owned: true,
+            size: None,
         });
         if let Some(wake) = self.wake.lock().unwrap().clone() {
             wake();
@@ -164,12 +166,12 @@ fn snapshot_request_compacts_the_live_replay_journal() {
     let bytes = b"old line one\r\nold line two";
     shared.push(bytes, 100 + bytes.len() as u64, PtyStatus::Running, false);
     until(|| {
-        let (_, snapshot, len) = stream.marker();
-        !snapshot && len >= bytes.len()
+        let marker = stream.marker();
+        !marker.snapshot && marker.len >= bytes.len()
     });
     stream.request_snapshot();
     runtime.wake_observation();
-    until(|| stream.marker().1);
+    until(|| stream.marker().snapshot);
     let read = stream.read(0, 0, false);
     assert!(read.snapshot);
     let text = String::from_utf8_lossy(&read.bytes);
@@ -388,6 +390,7 @@ fn unfocused_runtime_syncs_title_blocks_resize_and_drops_replies_until_focus_cla
                 program_status: None,
                 agent: None,
                 focus_owned,
+                size: None,
             });
             if let Some(wake) = self.shared.wake.lock().unwrap().clone() {
                 wake();
@@ -476,6 +479,7 @@ fn unfocused_runtime_syncs_title_blocks_resize_and_drops_replies_until_focus_cla
         program_status: None,
         agent: None,
         focus_owned: false,
+        size: None,
     });
     if let Some(wake) = shared.wake.lock().unwrap().clone() {
         wake();
@@ -529,6 +533,156 @@ fn unfocused_runtime_syncs_title_blocks_resize_and_drops_replies_until_focus_cla
     };
     loss_pty.push_state(b"", next, false);
     until(|| !runtime.focus_owned());
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
+}
+
+#[test]
+fn unfocused_observer_initializes_and_tracks_remote_daemon_size() {
+    let shared = Arc::new(Shared::default());
+    let initial = TerminalSize {
+        rows: 40,
+        columns: 120,
+        cell_width: 8,
+        cell_height: 18,
+    };
+    let wider = TerminalSize {
+        rows: 45,
+        columns: 140,
+        cell_width: 8,
+        cell_height: 18,
+    };
+    struct SizedPty {
+        shared: Arc<Shared>,
+        initial: TerminalSize,
+    }
+    impl Pty for SizedPty {
+        fn id(&self) -> u64 {
+            101
+        }
+        fn mapped_cursor(&self) -> u64 {
+            0
+        }
+        fn initial_focus_owned(&self) -> bool {
+            false
+        }
+        fn initial_size(&self) -> Option<TerminalSize> {
+            Some(self.initial)
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.shared.wake.lock().unwrap() = Some(wake);
+        }
+        fn read(&self, _: u64) -> Result<PtyRead, String> {
+            unreachable!()
+        }
+        fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+            Ok(self.shared.output.lock().unwrap().pop_front())
+        }
+        fn split_control(&self) -> Option<Box<dyn Pty>> {
+            Some(Box::new(Self {
+                shared: self.shared.clone(),
+                initial: self.initial,
+            }))
+        }
+        fn write(&self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize(&self, _: TerminalSize) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let stream = Arc::new(crate::termini::Stream::default());
+    let runtime = Runtime::observe_with(
+        Box::new(SizedPty {
+            shared: shared.clone(),
+            initial,
+        }),
+        WorkspaceTerminalId::new(),
+        TerminalSize::default(),
+        Arc::new(Store::default()),
+        Some(stream.clone()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(runtime.size(), initial);
+    assert_eq!(
+        runtime.with_term(|term| (term.screen_lines(), term.columns())),
+        (40, 120)
+    );
+
+    let long_line = format!("{}Z", "a".repeat(104));
+    let bytes = long_line.into_bytes();
+    let next = bytes.len() as u64;
+    shared.output.lock().unwrap().push_back(PtyRead {
+        bytes,
+        next,
+        gap: false,
+        replay_prelude: Vec::new(),
+        status: PtyStatus::Running,
+        program_status: None,
+        agent: None,
+        focus_owned: false,
+        size: Some(initial),
+    });
+    if let Some(wake) = shared.wake.lock().unwrap().clone() {
+        wake();
+    }
+    until(|| {
+        runtime.with_term(|term| {
+            let line = alacritty_terminal::index::Line(0);
+            let col = alacritty_terminal::index::Column(104);
+            term.grid()[alacritty_terminal::index::Point::new(line, col)].c == 'Z'
+        })
+    });
+
+    // Remote resize while unfocused resizes emulator and marks stream resized.
+    shared.output.lock().unwrap().push_back(PtyRead {
+        bytes: Vec::new(),
+        next,
+        gap: false,
+        replay_prelude: Vec::new(),
+        status: PtyStatus::Running,
+        program_status: None,
+        agent: None,
+        focus_owned: false,
+        size: Some(wider),
+    });
+    if let Some(wake) = shared.wake.lock().unwrap().clone() {
+        wake();
+    }
+    until(|| runtime.size() == wider);
+    assert_eq!(
+        runtime.with_term(|term| (term.screen_lines(), term.columns())),
+        (45, 140)
+    );
+    assert!(stream.marker().resized);
+
+    // Once focused, stale smaller metadata must NOT bounce size backwards.
+    shared.output.lock().unwrap().push_back(PtyRead {
+        bytes: Vec::new(),
+        next,
+        gap: false,
+        replay_prelude: Vec::new(),
+        status: PtyStatus::Running,
+        program_status: None,
+        agent: None,
+        focus_owned: true,
+        size: Some(initial),
+    });
+    if let Some(wake) = shared.wake.lock().unwrap().clone() {
+        wake();
+    }
+    until(|| runtime.focus_owned());
+    assert_eq!(runtime.size(), wider);
     assert!(matches!(
         runtime.close_until(Instant::now() + Duration::from_secs(2)),
         CloseSettlement::Settled(Ok(()))

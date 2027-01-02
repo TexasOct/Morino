@@ -90,6 +90,9 @@ pub(super) async fn control_worker(
                     if result.is_ok() {
                         *state.size.lock_or_recover() = size;
                         term.lock_or_recover().resize(size);
+                        if let Some(stream) = &state.termini {
+                            stream.mark_resized();
+                        }
                         state.dirty.store(true, Ordering::Release);
                     }
                     if let Some(completion) = completion {
@@ -107,6 +110,9 @@ pub(super) async fn control_worker(
                     if let Some(size) = size {
                         *state.size.lock_or_recover() = size;
                         term.lock_or_recover().resize(size);
+                        if let Some(stream) = &state.termini {
+                            stream.mark_resized();
+                        }
                     }
                     state.dirty.store(true, Ordering::Release);
                 }

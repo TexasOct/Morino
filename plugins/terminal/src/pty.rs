@@ -58,6 +58,8 @@ pub struct PtyRead {
     pub agent: Option<TerminalAgentSnapshot>,
     /// Whether this observing connection owns explicit terminal focus and resize custody.
     pub focus_owned: bool,
+    /// Authoritative current daemon PTY size, if reported.
+    pub size: Option<TerminalSize>,
 }
 
 pub type ControlResult<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
@@ -71,6 +73,10 @@ pub trait Pty: Send + 'static {
     /// Whether this lane initially owned explicit terminal focus when mapped.
     fn initial_focus_owned(&self) -> bool {
         true
+    }
+    /// Authoritative daemon PTY size reported at mapping time, if known.
+    fn initial_size(&self) -> Option<TerminalSize> {
+        None
     }
     fn read(&self, cursor: u64) -> Result<PtyRead, String>;
     /// Event-driven adapters return `None` without waiting for I/O. Legacy

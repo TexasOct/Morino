@@ -16,7 +16,7 @@ use alacritty_terminal::{
         TermMode,
         cell::{Cell, Flags},
     },
-    vte::ansi::{Color, NamedColor},
+    vte::ansi::{Color, CursorShape, NamedColor},
 };
 
 /// NSH's in-tree grid keeps at most this many scrollback lines.
@@ -77,19 +77,23 @@ pub(crate) fn encode<E: EventListener>(term: &Term<E>) -> Vec<u8> {
     if mode.contains(TermMode::BRACKETED_PASTE) {
         modes.push_str("\x1b[?2004h");
     }
+    if mode.contains(TermMode::ALTERNATE_SCROLL) {
+        modes.push_str("\x1b[?1007h");
+    }
     if alternate {
         modes.push_str("\x1b[?1049h");
     }
     out.push_str(&modes);
+    write_color_overrides(&mut out, term.colors());
 
     let mut screen = Vec::with_capacity(rows);
     let mut screen_bytes = 0usize;
     for line in 0..rows as i32 {
         let mut encoded = String::new();
         let mut style = None;
-        encode_line(&mut encoded, &mut style, grid, Line(line), columns);
+        let wrapped = encode_line(&mut encoded, &mut style, grid, Line(line), columns);
         screen_bytes += encoded.len() + 8;
-        screen.push(encoded);
+        screen.push((encoded, wrapped));
     }
     // Keep the newest history lines that fit beside the visible screen.
     let mut history_lines = Vec::with_capacity(history);
@@ -97,35 +101,71 @@ pub(crate) fn encode<E: EventListener>(term: &Term<E>) -> Vec<u8> {
     for line in (-(history as i32)..0).rev() {
         let mut encoded = String::new();
         let mut style = None;
-        encode_line(&mut encoded, &mut style, grid, Line(line), columns);
+        let wrapped = encode_line(&mut encoded, &mut style, grid, Line(line), columns);
         let cost = encoded.len() + 8;
         if screen_bytes + history_bytes + cost > MAX_SNAPSHOT_BYTES {
             break;
         }
         history_bytes += cost;
-        history_lines.push(encoded);
+        history_lines.push((encoded, wrapped));
     }
     history_lines.reverse();
     let lines = history_lines.into_iter().chain(screen);
-    for (index, line) in lines.enumerate() {
+    let mut prev_wrapped = false;
+    for (index, (line, wrapped)) in lines.enumerate() {
         if index != 0 {
-            out.push_str("\x1b[0m\r\n");
+            if !prev_wrapped {
+                out.push_str("\x1b[0m\r\n");
+            }
         } else {
             out.push_str("\x1b[0m");
         }
         out.push_str(&line);
+        prev_wrapped = wrapped;
     }
-    // Explicit cursor position and default attributes; the visible screen is
-    // already complete even when history was capped.
+    // Explicit cursor position, shape, and default attributes; the visible screen
+    // is already complete even when history was capped.
     out.push_str("\x1b[0m");
     let _ = write!(out, "\x1b[{};{}H", cursor_line + 1, cursor_column + 1);
+    match content.cursor.shape {
+        CursorShape::Block => out.push_str("\x1b[2 q"),
+        CursorShape::Underline => out.push_str("\x1b[4 q"),
+        CursorShape::Beam => out.push_str("\x1b[6 q"),
+        CursorShape::HollowBlock | CursorShape::Hidden => {}
+    }
     out.into_bytes()
+}
+
+fn write_color_overrides(out: &mut String, colors: &alacritty_terminal::term::color::Colors) {
+    for index in 0..256usize {
+        if let Some(rgb) = colors[index] {
+            let _ = write!(
+                out,
+                "\x1b]4;{index};rgb:{:02x}/{:02x}/{:02x}\x1b\\",
+                rgb.r, rgb.g, rgb.b
+            );
+        }
+    }
+    for (named, osc) in [
+        (NamedColor::Foreground, 10),
+        (NamedColor::Background, 11),
+        (NamedColor::Cursor, 12),
+    ] {
+        if let Some(rgb) = colors[named] {
+            let _ = write!(
+                out,
+                "\x1b]{osc};rgb:{:02x}/{:02x}/{:02x}\x1b\\",
+                rgb.r, rgb.g, rgb.b
+            );
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Style {
     fg: Color,
     bg: Color,
+    underline_color: Option<Color>,
     flags: Flags,
 }
 
@@ -134,6 +174,7 @@ impl Style {
         Self {
             fg: cell.fg,
             bg: cell.bg,
+            underline_color: cell.underline_color(),
             flags: cell.flags & STYLE_MASK,
         }
     }
@@ -141,6 +182,7 @@ impl Style {
     fn is_default(&self) -> bool {
         self.fg == Color::Named(NamedColor::Foreground)
             && self.bg == Color::Named(NamedColor::Background)
+            && self.underline_color.is_none()
             && self.flags.is_empty()
     }
 }
@@ -151,24 +193,41 @@ fn encode_line(
     grid: &alacritty_terminal::grid::Grid<Cell>,
     line: Line,
     columns: usize,
-) {
+) -> bool {
     let cell_at = |column: usize| &grid[Point::new(line, Column(column))];
-    let mut last = None;
-    for column in 0..columns {
-        let cell = cell_at(column);
-        if is_spacer(cell) {
-            continue;
+    let wrapped = columns > 0 && cell_at(columns - 1).flags.contains(Flags::WRAPLINE);
+    let last = if wrapped {
+        Some(columns - 1)
+    } else {
+        let mut last = None;
+        for column in 0..columns {
+            let cell = cell_at(column);
+            if is_spacer(cell) {
+                continue;
+            }
+            if cell.c != ' ' || cell.zerowidth().is_some() || !Style::of(cell).is_default() {
+                last = Some(column);
+            }
         }
-        if cell.c != ' ' || cell.zerowidth().is_some() || !Style::of(cell).is_default() {
-            last = Some(column);
-        }
-    }
+        last
+    };
     let Some(last) = last else {
-        return;
+        return false;
     };
     for column in 0..=last {
         let cell = cell_at(column);
-        if is_spacer(cell) {
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+            if wrapped {
+                let style = Style::of(cell);
+                if *current != Some(style) {
+                    write_sgr(out, style);
+                    *current = Some(style);
+                }
+                out.push(' ');
+            }
             continue;
         }
         let style = Style::of(cell);
@@ -183,6 +242,7 @@ fn encode_line(
             }
         }
     }
+    wrapped
 }
 
 fn is_spacer(cell: &Cell) -> bool {
@@ -203,7 +263,15 @@ fn write_sgr(out: &mut String, style: Style) {
     if flags.contains(Flags::ITALIC) {
         out.push_str(";3");
     }
-    if flags.intersects(Flags::ALL_UNDERLINES) {
+    if flags.contains(Flags::DOUBLE_UNDERLINE) {
+        out.push_str(";4:2");
+    } else if flags.contains(Flags::UNDERCURL) {
+        out.push_str(";4:3");
+    } else if flags.contains(Flags::DOTTED_UNDERLINE) {
+        out.push_str(";4:4");
+    } else if flags.contains(Flags::DASHED_UNDERLINE) {
+        out.push_str(";4:5");
+    } else if flags.contains(Flags::UNDERLINE) {
         out.push_str(";4");
     }
     if flags.contains(Flags::INVERSE) {
@@ -217,6 +285,21 @@ fn write_sgr(out: &mut String, style: Style) {
     }
     push_color(out, style.fg, true);
     push_color(out, style.bg, false);
+    if let Some(underline) = style.underline_color {
+        match underline {
+            Color::Spec(rgb) => {
+                let _ = write!(out, ";58:2::{}:{}:{}", rgb.r, rgb.g, rgb.b);
+            }
+            Color::Indexed(index) => {
+                let _ = write!(out, ";58:5:{index}");
+            }
+            Color::Named(named) => {
+                if let Some(index) = named_index(named) {
+                    let _ = write!(out, ";58:5:{index}");
+                }
+            }
+        }
+    }
     out.push('m');
 }
 
@@ -403,5 +486,69 @@ mod tests {
         assert!(target.mode().contains(TermMode::ALT_SCREEN));
         assert_eq!(visible(&target), visible(&source));
         assert_eq!(target.grid().history_size(), 0);
+    }
+
+    #[test]
+    fn snapshot_preserves_wrapline_and_reflows_after_resize() {
+        let mut source = term(5, 10, 100);
+        feed(&mut source, b"0123456789abcdefghij12345\r\nend");
+        let encoded = encode(&source);
+        let mut target = term(5, 10, 100);
+        feed(&mut target, &encoded);
+        assert_eq!(visible(&target), visible(&source));
+        let wrapped_at_source = source.grid()[Point::new(Line(0), Column(9))]
+            .flags
+            .contains(Flags::WRAPLINE);
+        let wrapped_at_target = target.grid()[Point::new(Line(0), Column(9))]
+            .flags
+            .contains(Flags::WRAPLINE);
+        assert!(wrapped_at_source);
+        assert!(wrapped_at_target);
+
+        let wider = TerminalSize {
+            rows: 5,
+            columns: 20,
+            cell_width: 8,
+            cell_height: 18,
+        };
+        source.resize(wider);
+        target.resize(wider);
+        assert_eq!(visible(&target), visible(&source));
+    }
+
+    #[test]
+    fn snapshot_preserves_underline_styles_colors_cursor_shape_and_osc_palette() {
+        use alacritty_terminal::vte::ansi::Rgb;
+
+        let mut source = term(4, 20, 100);
+        feed(
+            &mut source,
+            b"\x1b[?1007h\x1b]11;rgb:11/22/33\x1b\\\x1b[4:3;58:2::200:100:50mcur\x1b[0m \x1b[4:2mdbl\x1b[0m\x1b[6 q",
+        );
+        let encoded = encode(&source);
+        let mut target = term(4, 20, 100);
+        feed(&mut target, &encoded);
+        assert!(target.mode().contains(TermMode::ALTERNATE_SCROLL));
+        assert_eq!(
+            target.colors()[NamedColor::Background],
+            Some(Rgb {
+                r: 0x11,
+                g: 0x22,
+                b: 0x33
+            })
+        );
+        assert_eq!(target.renderable_content().cursor.shape, CursorShape::Beam);
+        let cur = &target.grid()[Point::new(Line(0), Column(0))];
+        assert!(cur.flags.contains(Flags::UNDERCURL));
+        assert_eq!(
+            cur.underline_color(),
+            Some(Color::Spec(Rgb {
+                r: 200,
+                g: 100,
+                b: 50
+            }))
+        );
+        let dbl = &target.grid()[Point::new(Line(0), Column(4))];
+        assert!(dbl.flags.contains(Flags::DOUBLE_UNDERLINE));
     }
 }

@@ -25,6 +25,7 @@ fn fragmented_output_and_metadata_stay_bounded_without_skipping_bytes() {
                 program_status: None,
                 agent: None,
                 focus_owned: true,
+                size: None,
             })),
         );
         offset += count as u64;

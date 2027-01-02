@@ -612,6 +612,14 @@ impl Worker {
         Some((size.rows, size.columns, size.cell_width, size.cell_height))
     }
 
+    pub(super) fn resize_in_flight(&self) -> bool {
+        self.meta.try_lock().is_ok_and(|meta| {
+            meta.geometry
+                .as_ref()
+                .is_some_and(|geometry| geometry.state == GeometryState::InFlight)
+        })
+    }
+
     pub(super) fn request_snapshot(&self) {
         self.controller.request_snapshot();
     }

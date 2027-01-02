@@ -275,6 +275,7 @@ impl Runtime {
         termini: Option<Arc<crate::termini::Stream>>,
         initial_colors: Option<[Rgb; 2]>,
     ) -> Result<Arc<Self>, TerminalStartError> {
+        let size = remote.initial_size().unwrap_or(size);
         let (queue, receive) = mpsc::channel(INPUT_QUEUE);
         let (clear, clear_receive) = mpsc::channel(INPUT_QUEUE);
         let (wake, readiness) = wait::channel();

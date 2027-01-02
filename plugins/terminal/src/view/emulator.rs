@@ -271,6 +271,7 @@ pub(super) struct RenderedCell {
 /// Visible cells for one row, preserving trailing styled/background cells.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(super) struct RenderedRow {
+    pub columns: u16,
     pub cells: Vec<RenderedCell>,
 }
 
@@ -378,7 +379,10 @@ impl AlacrittyEmulator {
                 style: rendered_style(cell),
             });
         }
-        RenderedRow { cells }
+        RenderedRow {
+            columns: columns as u16,
+            cells,
+        }
     }
 }
 

@@ -249,6 +249,7 @@ pub struct RemotePty {
     target: WirePtyTarget,
     mapped_cursor: u64,
     initial_focus_owned: bool,
+    initial_size: Option<WirePtySize>,
     output: Mutex<Option<output::OutputStream>>,
     input: Arc<Mutex<output::InputWriter>>,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -311,6 +312,7 @@ impl RemotePty {
         mapping: WirePtyMapping,
     ) -> Result<Self, BackendError> {
         let initial_focus_owned = mapping.focus_owned;
+        let initial_size = mapping.size;
         let (target, mapped_cursor) = mapped_target(mapping, &workspace)?;
         let output = output::OutputStream::open(
             &lane,
@@ -322,6 +324,7 @@ impl RemotePty {
                 attach_seq: 0,
             },
             initial_focus_owned,
+            initial_size,
         )?;
         Ok(Self {
             lane,
@@ -329,6 +332,7 @@ impl RemotePty {
             target,
             mapped_cursor,
             initial_focus_owned,
+            initial_size,
             input: Arc::new(Mutex::new(output.input_writer())),
             output: Mutex::new(Some(output)),
             wake: Mutex::new(None),
@@ -343,6 +347,7 @@ impl RemotePty {
             target: self.target.clone(),
             mapped_cursor: self.mapped_cursor,
             initial_focus_owned: self.initial_focus_owned,
+            initial_size: self.initial_size,
             output: Mutex::new(None),
             input: self.input.clone(),
             wake: Mutex::new(None),
@@ -368,6 +373,7 @@ impl RemotePty {
                 attach_seq: seq,
             },
             self.initial_focus_owned,
+            self.initial_size,
         )
         .map_err(|error| error.to_string())?;
         if let Some(wake) = self.wake.lock_or_recover().clone() {
@@ -406,6 +412,10 @@ impl RemotePty {
     /// Whether this connection initially owned explicit focus when mapped.
     pub fn initial_focus_owned(&self) -> bool {
         self.initial_focus_owned
+    }
+    /// Authoritative current daemon PTY size reported when this lane was mapped.
+    pub fn initial_size(&self) -> Option<WirePtySize> {
+        self.initial_size
     }
     /// `gap` is explicit: reset/recover the client parser before consuming bytes.
     /// Never silently feed the returned tail into a parser expecting `cursor`.

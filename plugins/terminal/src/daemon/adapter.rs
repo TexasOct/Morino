@@ -163,6 +163,10 @@ impl Pty for RemotePty {
         RemotePty::initial_focus_owned(self)
     }
 
+    fn initial_size(&self) -> Option<TerminalSize> {
+        RemotePty::initial_size(self).and_then(terminal_size)
+    }
+
     fn read(&self, cursor: u64) -> Result<PtyRead, String> {
         convert(RemotePty::read(self, cursor).map_err(|error| error.to_string())?)
     }
@@ -322,6 +326,29 @@ fn convert(output: WirePtyOutput) -> Result<PtyRead, String> {
         }),
         agent,
         focus_owned: output.focus_owned,
+        size: output.size.and_then(terminal_size),
+    })
+}
+
+fn terminal_size(size: WirePtySize) -> Option<TerminalSize> {
+    if size.rows < 2 || size.columns < 2 {
+        return None;
+    }
+    let cell_width = if size.pixel_width == 0 {
+        8
+    } else {
+        (size.pixel_width / size.columns).clamp(1, 512)
+    };
+    let cell_height = if size.pixel_height == 0 {
+        18
+    } else {
+        (size.pixel_height / size.rows).clamp(1, 512)
+    };
+    Some(TerminalSize {
+        rows: size.rows,
+        columns: size.columns,
+        cell_width,
+        cell_height,
     })
 }
 

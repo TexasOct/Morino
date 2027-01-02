@@ -315,6 +315,10 @@ impl Grid {
     }
 }
 
+pub(super) fn estimated_bar_height() -> f32 {
+    style::mobile_touch_target() + space::XS * 2.0 + bottom_safe_inset()
+}
+
 fn bottom_safe_inset() -> f32 {
     if style::is_mobile_layout() && keyboard_height().0 <= 0.0 {
         safe_area().bottom.0

@@ -437,3 +437,130 @@ fn blank_glyph_skip_matches_appkit_bitmap_with_decorations_and_cursor_fill() {
         }
     });
 }
+
+#[test]
+fn oversized_glyph_spill_eligibility_and_scaled_offscreen_draw() {
+    use morino_ui_terminal::view::{
+        presentation::Theme,
+        protocol::{Cell, Cursor, Ink},
+    };
+    use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace};
+
+    let theme = Theme::new(true);
+    let make_cell = |column: u16, text: &str, flags: u16, bg: Ink| Cell {
+        line: 0,
+        column,
+        text: text.into(),
+        flags,
+        foreground: Ink::Rgb([230, 230, 230]),
+        background: bg,
+        underline: None,
+    };
+    let bg = Ink::Rgb([20, 24, 30]);
+    let other_bg = Ink::Rgb([60, 70, 80]);
+    let frame = Frame {
+        mount: 1,
+        sequence: 1,
+        generation: 1,
+        rows: 1,
+        columns: 4,
+        offset: 0,
+        mode: 0,
+        links: Vec::new(),
+        images: Vec::new(),
+        cursor: Cursor {
+            line: 0,
+            column: 3,
+            shape: Shape::Hidden,
+        },
+        cells: vec![
+            make_cell(0, "①", 0, bg),
+            make_cell(1, " ", 0, bg),
+            make_cell(2, "②", 0, bg),
+            make_cell(3, "x", 0, bg),
+        ],
+        selection: None,
+        overrides: Vec::new(),
+    };
+    assert!(draw::native_can_spill_right(
+        &frame,
+        0,
+        &frame.cells[0],
+        theme
+    ));
+    assert!(!draw::native_can_spill_right(
+        &frame,
+        2,
+        &frame.cells[2],
+        theme
+    ));
+    let mut diff_bg = frame.clone();
+    diff_bg.cells[1].background = other_bg;
+    assert!(!draw::native_can_spill_right(
+        &diff_bg,
+        0,
+        &diff_bg.cells[0],
+        theme
+    ));
+
+    // Verify scaled font drawing paints visible ink inside a strict 1-cell clip.
+    objc2::rc::autoreleasepool(|_| {
+        let bitmap = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(), std::ptr::null_mut(), 48, 48, 8, 4, true, false,
+                NSDeviceRGBColorSpace, 0, 0,
+            )
+        }.expect("offscreen bitmap");
+        let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap).unwrap();
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&context));
+        adaptive([0, 0, 0]).setFill();
+        NSBezierPath::fillRect(NSRect::new(NSPoint::ZERO, NSSize::new(48.0, 48.0)));
+        let base_font = NSFont::monospacedSystemFontOfSize_weight(14.0, 0.0);
+        let ns_text = NSString::from_str("①");
+        let base_attrs: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> =
+            NSDictionary::from_slices(
+                &[unsafe { NSFontAttributeName }, unsafe {
+                    NSForegroundColorAttributeName
+                }],
+                &[base_font.as_ref(), adaptive([255, 255, 255]).as_ref()],
+            );
+        let drawn: NSSize = unsafe { msg_send![&*ns_text, sizeWithAttributes: &*base_attrs] };
+        let cell_width = 8.4;
+        let height = 21.0;
+        let scale = ((cell_width * 0.96) / drawn.width.max(1.0))
+            .min((height * 0.96) / drawn.height.max(1.0))
+            .clamp(0.25, 1.0);
+        let scaled_font = NSFont::fontWithDescriptor_size(
+            &base_font.fontDescriptor(),
+            (base_font.pointSize() * scale).max(4.0),
+        )
+        .unwrap_or_else(|| base_font.clone());
+        let scaled_attrs: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> =
+            NSDictionary::from_slices(
+                &[unsafe { NSFontAttributeName }, unsafe {
+                    NSForegroundColorAttributeName
+                }],
+                &[scaled_font.as_ref(), adaptive([255, 255, 255]).as_ref()],
+            );
+        let scaled_px: NSSize = unsafe { msg_send![&*ns_text, sizeWithAttributes: &*scaled_attrs] };
+        let origin = NSPoint::new(
+            10.0 + (cell_width - scaled_px.width).max(0.0) * 0.5,
+            10.0 + (height - scaled_px.height).max(0.0) * 0.5,
+        );
+        NSBezierPath::clipRect(NSRect::new(
+            NSPoint::new(10.0, 10.0),
+            NSSize::new(cell_width, height),
+        ));
+        unsafe {
+            let _: () = msg_send![&*ns_text, drawAtPoint: origin, withAttributes: &**scaled_attrs];
+        }
+        context.flushGraphics();
+        NSGraphicsContext::restoreGraphicsState_class();
+        let data = unsafe {
+            std::slice::from_raw_parts(bitmap.bitmapData(), bitmap.bytesPerRow() as usize * 48)
+        };
+        let lit = data.chunks_exact(4).filter(|px| px[0] > 20).count();
+        assert!(lit > 0, "expected visible ink for scaled oversized glyph");
+    });
+}

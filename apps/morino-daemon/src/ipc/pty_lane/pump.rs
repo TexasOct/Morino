@@ -319,6 +319,7 @@ async fn pump(
             },
             agent: output.agent,
             focus_owned: output.focus_owned,
+            size: output.size,
         })?;
         if new_metadata != metadata {
             send(lane, lease, OutputMessage::Metadata(new_metadata.clone())).await?;

@@ -427,6 +427,7 @@ fn submit_resize_rejects_until_custody_is_ready_and_retries_without_losing_seque
                 program_status: None,
                 agent: None,
                 focus_owned: true,
+                size: None,
             })
         }
         fn write(&self, _: &[u8]) -> Result<(), String> {
@@ -519,17 +520,17 @@ fn fresh_replay_and_live_burst_constants_cover_initial_frames() {
     let stream = Stream::default();
     stream.reset(b"hello");
     stream.append(&vec![b'x'; 48 * 1024]);
-    let (epoch, snapshot, len) = stream.marker();
-    assert_eq!(epoch, 1);
-    assert!(!snapshot);
-    assert!(len <= DIRECT_REPLAY_MAX_BYTES);
+    let marker = stream.marker();
+    assert_eq!(marker.epoch, 1);
+    assert!(!marker.snapshot);
+    assert!(marker.len <= DIRECT_REPLAY_MAX_BYTES);
 
     // Coalesce reads across > 32 KiB chunks in one live budget.
     let mut offset = 0;
     let mut total = 0;
     let mut pending = Vec::new();
     loop {
-        let read = stream.read(epoch, offset, false);
+        let read = stream.read(marker.epoch, offset, false);
         pending.extend_from_slice(&read.bytes);
         total += read.bytes.len();
         offset = read.offset;
@@ -537,7 +538,7 @@ fn fresh_replay_and_live_burst_constants_cover_initial_frames() {
             break;
         }
     }
-    assert_eq!(pending.len(), len);
+    assert_eq!(pending.len(), marker.len);
     assert!(total > 32 * 1024);
 }
 
@@ -660,4 +661,228 @@ fn recycled_list_cells_follow_position_index_when_scrolling() {
         texts.values().any(|t| t == "row-119"),
         "expected bottom row-119 after scrolling back down, got: {texts:?}"
     );
+}
+
+#[test]
+fn oversized_icons_spill_or_scale_without_negative_letter_spacing() {
+    use super::super::emulator::{RenderedCell, RenderedRow, RenderedStyle, UnderlineStyle};
+
+    let pal = row::ResolvedPalette::from_theme(Theme::new(true), true, [None; 269]);
+    let cell_width = 8.4_f32;
+    let base_size = 14.0_f32;
+    let cell = |col: u16, width: u8, c: char, style: RenderedStyle| RenderedCell {
+        col,
+        width,
+        c,
+        zerowidth: None,
+        style,
+    };
+    // Proportional font-size model for unknown oversized icons.
+    let measure = |g: &str, sz: f32, _b: bool, _i: bool| -> f32 {
+        let scale = sz / base_size;
+        match g {
+            "①" | "②" | "★" | "⚙" => 14.0 * scale,
+            "🚀" => 19.0 * scale,
+            "中" => 16.8 * scale,
+            " " => 8.4 * scale,
+            _ if g.is_ascii() => 8.4 * scale,
+            _ => 18.0 * scale,
+        }
+    };
+
+    // 1. Unknown icon followed by space spills cleanly without negative letter_spacing.
+    let spilled = RenderedRow {
+        columns: 20,
+        cells: vec![
+            cell(0, 1, 'a', RenderedStyle::default()),
+            cell(1, 1, '①', RenderedStyle::default()),
+            cell(2, 1, ' ', RenderedStyle::default()),
+            cell(3, 1, '(', RenderedStyle::default()),
+        ],
+    };
+    let segs = row::build_segments(&spilled, cell_width, base_size, &pal, None, measure);
+    assert!(segs.iter().all(|s| s.spacing >= 0.0));
+    let icon_seg = segs
+        .iter()
+        .find(|s| s.runs.first().is_some_and(|r| r.text == "①"))
+        .expect("standalone icon segment");
+    assert_eq!(icon_seg.x, cell_width);
+    assert_eq!(icon_seg.spacing, 0.0);
+    assert_eq!(icon_seg.runs.len(), 2);
+    assert_eq!(icon_seg.runs[1].text, " ");
+    assert!(icon_seg.runs[1].style.font_size_hundredths.is_some());
+    assert_eq!(icon_seg.runs[0].style.font_size_hundredths, None);
+    let copied: String = segs
+        .iter()
+        .flat_map(|s| s.runs.iter().map(|r| r.text.as_str()))
+        .collect();
+    assert_eq!(copied, "a① (");
+
+    // 2. Icon wider than 2 cells followed by space scales down to fit the 2-cell spill slot.
+    let huge = RenderedRow {
+        columns: 20,
+        cells: vec![
+            cell(0, 1, '🚀', RenderedStyle::default()),
+            cell(1, 1, ' ', RenderedStyle::default()),
+            cell(2, 1, 'x', RenderedStyle::default()),
+        ],
+    };
+    let segs = row::build_segments(&huge, cell_width, base_size, &pal, None, measure);
+    assert!(segs.iter().all(|s| s.spacing >= 0.0));
+    let rocket = &segs[0];
+    assert_eq!(rocket.runs.len(), 2);
+    let sz = rocket.runs[0].style.font_size_hundredths.expect("scaled") as f32 / 100.0;
+    assert!(sz < base_size);
+    assert!(measure("🚀", sz, false, false) <= 2.0 * cell_width);
+
+    // 3. Packed icons, last column, underline, cursor, and mismatched bg NEVER spill.
+    let ul = RenderedStyle {
+        underline: UnderlineStyle::Single,
+        ..RenderedStyle::default()
+    };
+    let bg = RenderedStyle {
+        bg: Some(nsh_base::TerminalColor::Rgb(40, 50, 60)),
+        ..RenderedStyle::default()
+    };
+    let cases = [
+        // Packed adjacent oversized icons followed by text.
+        RenderedRow {
+            columns: 20,
+            cells: vec![
+                cell(0, 1, '①', RenderedStyle::default()),
+                cell(1, 1, '②', RenderedStyle::default()),
+                cell(2, 1, 'x', RenderedStyle::default()),
+            ],
+        },
+        // Last column in viewport.
+        RenderedRow {
+            columns: 2,
+            cells: vec![
+                cell(0, 1, 'x', RenderedStyle::default()),
+                cell(1, 1, '①', RenderedStyle::default()),
+            ],
+        },
+        // Underlined icon followed by space.
+        RenderedRow {
+            columns: 10,
+            cells: vec![
+                cell(0, 1, '★', ul),
+                cell(1, 1, ' ', RenderedStyle::default()),
+            ],
+        },
+        // Icon followed by space with different background.
+        RenderedRow {
+            columns: 10,
+            cells: vec![
+                cell(0, 1, '⚙', bg),
+                cell(1, 1, ' ', RenderedStyle::default()),
+            ],
+        },
+    ];
+    for case in &cases {
+        let segs = row::build_segments(case, cell_width, base_size, &pal, None, measure);
+        assert!(segs.iter().all(|s| s.spacing >= 0.0));
+        for seg in &segs {
+            for run in &seg.runs {
+                if matches!(run.text.as_str(), "①" | "②" | "★" | "⚙") {
+                    assert_eq!(seg.runs.len(), 1, "must not consume neighbor");
+                    let sz = run.style.font_size_hundredths.expect("scaled") as f32 / 100.0;
+                    assert!(
+                        measure(&run.text, sz, false, false) <= cell_width * 1.01,
+                        "{} exceeded 1 cell at {sz}pt",
+                        run.text
+                    );
+                }
+            }
+        }
+    }
+
+    // Under block cursor: must not spill.
+    let under_cursor = RenderedRow {
+        columns: 10,
+        cells: vec![
+            cell(0, 1, '①', RenderedStyle::default()),
+            cell(1, 1, ' ', RenderedStyle::default()),
+        ],
+    };
+    let cursor = Some(row::CursorPaint {
+        cursor: super::super::emulator::RenderedCursor {
+            col: 0,
+            row: 0,
+            shape: alacritty_terminal::vte::ansi::CursorShape::Block,
+            wide: false,
+        },
+        focused: true,
+        visible: true,
+    });
+    let segs = row::build_segments(&under_cursor, cell_width, base_size, &pal, cursor, measure);
+    assert_eq!(segs[0].runs.len(), 1);
+    assert!(segs[0].runs[0].style.font_size_hundredths.is_some());
+
+    // 4. Oversized 2-cell glyph scales strictly inside 2 cells; exact CJK stays unscaled.
+    let wide = RenderedRow {
+        columns: 10,
+        cells: vec![
+            cell(0, 2, '中', RenderedStyle::default()),
+            cell(2, 2, '🚀', RenderedStyle::default()),
+        ],
+    };
+    let segs = row::build_segments(&wide, cell_width, base_size, &pal, None, measure);
+    assert!(segs.iter().all(|s| s.spacing >= 0.0));
+    assert_eq!(segs[0].runs[0].style.font_size_hundredths, None);
+    let sz = segs[1].runs[0].style.font_size_hundredths.expect("scaled") as f32 / 100.0;
+    assert!(measure("🚀", sz, false, false) <= 2.0 * cell_width * 1.01);
+
+    // 5. Implicit empty trailing column inside viewport also allows spill without inventing a space.
+    let trailing_empty = RenderedRow {
+        columns: 20,
+        cells: vec![cell(0, 1, '①', RenderedStyle::default())],
+    };
+    let segs = row::build_segments(&trailing_empty, cell_width, base_size, &pal, None, measure);
+    assert_eq!(segs.len(), 1);
+    assert_eq!(segs[0].runs.len(), 1);
+    assert_eq!(segs[0].runs[0].text, "①");
+    assert_eq!(segs[0].runs[0].style.font_size_hundredths, None);
+    assert_eq!(segs[0].spacing, 0.0);
+}
+
+#[test]
+fn estimate_terminal_size_for_body_uses_grid_inset_and_reserves_touch_keys() {
+    use nsh_core::{ApproxTextEngine, Core, element::Root};
+
+    thread_local! {
+        static RESULT: std::cell::RefCell<Option<(
+            crate::runtime::TerminalSize,
+            crate::runtime::TerminalSize,
+        )>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[component]
+    fn BodySizeFixture() -> impl IntoElement {
+        let font = TerminalFont {
+            family: Some("monospace".into()),
+            size: Some(14.0),
+            ..TerminalFont::default()
+        };
+        let pane = nsh_core::Size::new(px(640.0), px(400.0));
+        RESULT.with(|slot| {
+            *slot.borrow_mut() = Some((
+                estimate_terminal_size_for_body(pane, false, &font),
+                estimate_terminal_size_for_body(pane, true, &font),
+            ));
+        });
+        view()
+    }
+
+    let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(640.0), px(400.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<BodySizeFixture>(|| ()));
+    core.run_component_tasks();
+    core.commit();
+
+    let (without_bar, with_bar) = RESULT
+        .with(|slot| slot.borrow_mut().take())
+        .expect("result");
+    assert_eq!(without_bar.columns, with_bar.columns);
+    assert!(with_bar.rows < without_bar.rows);
 }

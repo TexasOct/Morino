@@ -197,13 +197,73 @@ impl Grid {
                             paint_native_ops(&glyph_ops);
                         }
                     } else {
-                        let attributes = resources.attributes(foreground, &font);
+                        let ns_text = NSString::from_str(&cell.text);
+                        let is_block_cursor = matches!(frame.cursor.shape, Shape::Block)
+                            && cell.line == frame.cursor.line
+                            && cell.column == frame.cursor.column;
+                        let draw_direct = cell.text.len() == 1 && cell.text.is_ascii();
+                        let (mut draw_point, mut clip_width, mut draw_attrs) =
+                            (point, cell_width, None);
+                        let mut regular_attrs = None;
+                        if draw_direct {
+                            regular_attrs = Some(resources.attributes(foreground, &font).clone());
+                        } else {
+                            let attrs = resources.attributes(foreground, &font).clone();
+                            let drawn: NSSize =
+                                unsafe { msg_send![&*ns_text, sizeWithAttributes: &*attrs] };
+                            if drawn.width <= cell_width * 1.01 && drawn.height <= height * 1.01 {
+                                regular_attrs = Some(attrs);
+                            } else {
+                                let can_spill = !wide
+                                    && !is_block_cursor
+                                    && !paint::decorated(flags)
+                                    && !pressed
+                                    && native_can_spill_right(frame, index, cell, theme);
+                                clip_width = if can_spill { width * 2.0 } else { cell_width };
+                                if drawn.width <= clip_width * 1.01 && drawn.height <= height * 1.01
+                                {
+                                    regular_attrs = Some(attrs);
+                                } else {
+                                    let scale = ((clip_width * 0.96) / drawn.width.max(1.0))
+                                        .min((height * 0.96) / drawn.height.max(1.0))
+                                        .clamp(0.25, 1.0);
+                                    let scaled_size = (font.pointSize() * scale).max(4.0);
+                                    let scaled_font = NSFont::fontWithDescriptor_size(
+                                        &font.fontDescriptor(),
+                                        scaled_size,
+                                    )
+                                    .unwrap_or_else(|| font.clone());
+                                    let color = resources.color(foreground);
+                                    let scaled_attrs: Retained<
+                                        NSDictionary<NSAttributedStringKey, AnyObject>,
+                                    > = NSDictionary::from_slices(
+                                        &[unsafe { NSFontAttributeName }, unsafe {
+                                            NSForegroundColorAttributeName
+                                        }],
+                                        &[scaled_font.as_ref(), color.as_ref()],
+                                    );
+                                    let scaled_size_px: NSSize = unsafe {
+                                        msg_send![&*ns_text, sizeWithAttributes: &*scaled_attrs]
+                                    };
+                                    draw_point = NSPoint::new(
+                                        point.x
+                                            + (clip_width - scaled_size_px.width).max(0.0) * 0.5,
+                                        point.y + (height - scaled_size_px.height).max(0.0) * 0.5,
+                                    );
+                                    draw_attrs = Some(scaled_attrs);
+                                }
+                            }
+                        }
+                        let active_attrs = draw_attrs
+                            .as_ref()
+                            .or(regular_attrs.as_ref())
+                            .expect("glyph attributes");
                         NSGraphicsContext::saveGraphicsState_class();
-                        NSBezierPath::clipRect(NSRect::new(point, NSSize::new(cell_width, height)));
+                        NSBezierPath::clipRect(NSRect::new(point, NSSize::new(clip_width, height)));
                         // Combining scalars already travel inside the cell text, so a cell
-                        // paints as one shaped string at its exact origin.
+                        // paints as one shaped string at its exact origin (or scaled/centered).
                         unsafe {
-                            let _: () = msg_send![&*NSString::from_str(&cell.text), drawAtPoint: point, withAttributes: &**attributes];
+                            let _: () = msg_send![&*ns_text, drawAtPoint: draw_point, withAttributes: &**active_attrs];
                         }
                         NSGraphicsContext::restoreGraphicsState_class();
                     }
@@ -313,6 +373,40 @@ fn cell_background_rgb(cell: &Cell, theme: Theme, frame: &Frame) -> [u8; 3] {
         cell.background
     };
     paint::resolve(ink, theme, frame)
+}
+
+pub(super) fn native_can_spill_right(
+    frame: &Frame,
+    index: usize,
+    cell: &Cell,
+    theme: Theme,
+) -> bool {
+    if cell.column.saturating_add(1) >= frame.columns {
+        return false;
+    }
+    let Some(next) = frame.cells.get(index + 1) else {
+        return true;
+    };
+    if next.line != cell.line || next.column > cell.column.saturating_add(1) {
+        return true;
+    }
+    if next.column != cell.column.saturating_add(1) {
+        return false;
+    }
+    let next_flags = Flags::from_bits_retain(next.flags);
+    let next_under_cursor = matches!(frame.cursor.shape, Shape::Block)
+        && next.line == frame.cursor.line
+        && next.column == frame.cursor.column;
+    next.text == " "
+        && !next_under_cursor
+        && !next_flags.intersects(
+            Flags::WIDE_CHAR
+                | Flags::WIDE_CHAR_SPACER
+                | Flags::LEADING_WIDE_CHAR_SPACER
+                | Flags::HIDDEN,
+        )
+        && !paint::decorated(next_flags)
+        && cell_background_rgb(next, theme, frame) == cell_background_rgb(cell, theme, frame)
 }
 
 fn native_seam_bleed(frame: &Frame, index: usize, foreground: [u8; 3], theme: Theme) -> SeamBleed {

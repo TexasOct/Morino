@@ -150,6 +150,7 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
                     program_status: None,
                     agent: None,
                     focus_owned: true,
+                    size: None,
                 })
                 .unwrap(),
             ),

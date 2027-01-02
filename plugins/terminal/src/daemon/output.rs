@@ -137,6 +137,7 @@ impl OutputStream {
         scope: &LeaseScope,
         request: WirePtyOutputAttach,
         initial_focus_owned: bool,
+        initial_size: Option<morino_wire::pty::WirePtySize>,
     ) -> Result<Self, BackendError> {
         scope
             .check()
@@ -181,6 +182,7 @@ impl OutputStream {
                     program_status: None,
                     agent: None,
                     focus_owned: initial_focus_owned,
+                    size: initial_size,
                 },
             }),
             credit: Notify::new(),
@@ -345,6 +347,7 @@ impl OutputStream {
             program_status: None,
             agent: None,
             focus_owned: inbox.metadata.focus_owned,
+            size: inbox.metadata.size,
         };
         match message {
             OutputEvent::Ready {
@@ -396,6 +399,7 @@ impl OutputStream {
         output.agent = inbox.metadata.agent.clone();
         output.program_status = inbox.metadata.program_status.clone();
         output.focus_owned = inbox.metadata.focus_owned;
+        output.size = inbox.metadata.size;
         // Status can precede the output tail. Only End settles the VT parser.
         if inbox.ended {
             output.status = inbox.metadata.status.clone();

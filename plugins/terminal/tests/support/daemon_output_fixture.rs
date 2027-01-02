@@ -43,6 +43,7 @@ impl OutputFixture {
                     program_status: None,
                     agent: None,
                     focus_owned: true,
+                    size: None,
                 },
                 ended: false,
                 clean_eof: false,
@@ -99,7 +100,7 @@ impl OutputProbe {
         scope: &LeaseScope,
         request: WirePtyOutputAttach,
     ) -> Result<Self, BackendError> {
-        let output = OutputStream::open(lane, scope, request, true)?;
+        let output = OutputStream::open(lane, scope, request, true, None)?;
         Ok(Self {
             shared: output.shared.clone(),
             owned: Some(output),

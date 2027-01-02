@@ -6,7 +6,7 @@
 //! selectable text runs, keeping geometric characters invisible in text so drag
 //! selection and copy preserve the exact Unicode stream without double-drawing.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap};
 
 use alacritty_terminal::vte::ansi::{CursorShape, NamedColor};
 use nsh_base::TerminalColor;
@@ -574,36 +574,72 @@ fn build_row_painter(
     painter
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct RunStyle {
-    fg: Option<[u8; 3]>,
-    bold: bool,
-    italic: bool,
-    dim: bool,
-    transparent: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RunStyle {
+    pub(super) fg: Option<[u8; 3]>,
+    pub(super) bold: bool,
+    pub(super) italic: bool,
+    pub(super) dim: bool,
+    pub(super) transparent: bool,
+    pub(super) font_size_hundredths: Option<u32>,
 }
 
-struct TextRun {
-    text: String,
-    style: RunStyle,
+impl Eq for RunStyle {}
+
+pub(super) struct TextRun {
+    pub(super) text: String,
+    pub(super) style: RunStyle,
 }
 
-struct Segment {
-    x: f32,
-    spacing: f32,
-    runs: Vec<TextRun>,
+pub(super) struct Segment {
+    pub(super) x: f32,
+    pub(super) spacing: f32,
+    pub(super) runs: Vec<TextRun>,
 }
 
 nsh_core::pooled_thread_local! {
     static ADVANCES: RefCell<HashMap<(String, String), f32>> = RefCell::new(HashMap::new());
 }
 
-fn measure_advance(font: &str, grapheme: &str) -> f32 {
-    let key = (font.to_owned(), grapheme.to_owned());
+fn styled_font_css(
+    base_css: &str,
+    base_size: f32,
+    font_size: f32,
+    bold: bool,
+    italic: bool,
+) -> Cow<'_, str> {
+    if !bold && !italic && (font_size - base_size).abs() <= 0.01 {
+        return Cow::Borrowed(base_css);
+    }
+    let families = base_css
+        .split_once(char::is_whitespace)
+        .map_or("monospace", |(_, rest)| rest.trim_start());
+    let mut out = String::with_capacity(base_css.len() + 16);
+    if italic {
+        out.push_str("italic ");
+    }
+    if bold {
+        out.push_str("bold ");
+    }
+    use std::fmt::Write as _;
+    let _ = write!(out, "{font_size:.2}px {families}");
+    Cow::Owned(out)
+}
+
+fn measure_advance(
+    base_css: &str,
+    base_size: f32,
+    grapheme: &str,
+    font_size: f32,
+    bold: bool,
+    italic: bool,
+) -> f32 {
+    let font = styled_font_css(base_css, base_size, font_size, bold, italic);
+    let key = (font.as_ref().to_owned(), grapheme.to_owned());
     if let Some(width) = ADVANCES.with_borrow(|cache| cache.get(&key).copied()) {
         return width;
     }
-    let width = measure_text(font, grapheme).0;
+    let width = measure_text(font.as_ref(), grapheme).0;
     ADVANCES.with_borrow_mut(|cache| {
         if cache.len() >= 4096 {
             cache.clear();
@@ -613,12 +649,106 @@ fn measure_advance(font: &str, grapheme: &str) -> f32 {
     width
 }
 
-fn build_segments(
-    row: &RenderedRow,
-    cell_width: f32,
+fn quantize_font_size(size: f32, min_size: f32, max_size: f32) -> f32 {
+    ((size * 4.0).floor() / 4.0).clamp(min_size, max_size)
+}
+
+fn fit_font_size(
+    target_width: f32,
+    drawn_at_base: f32,
+    base_size: f32,
+    measure: &mut impl FnMut(f32) -> f32,
+) -> (f32, f32) {
+    let min_size = 4.0_f32.min(base_size);
+    if !target_width.is_finite()
+        || target_width <= 0.0
+        || !drawn_at_base.is_finite()
+        || drawn_at_base <= 0.0
+    {
+        return (base_size, drawn_at_base.max(0.0));
+    }
+    let est = (base_size * (target_width / drawn_at_base)).clamp(min_size, base_size);
+    let mut cand = quantize_font_size(est, min_size, base_size);
+    let mut width = measure(cand);
+    if (!width.is_finite() || width <= 0.0) && cand > min_size {
+        return (cand, target_width);
+    }
+    if width > target_width * 1.01 && cand > min_size {
+        let refined = (cand * (target_width / width)).clamp(min_size, cand);
+        let cand2 = quantize_font_size(refined, min_size, cand);
+        if cand2 < cand {
+            cand = cand2;
+            width = measure(cand);
+        } else if cand > min_size {
+            cand = (cand - 0.25).max(min_size);
+            width = measure(cand);
+        }
+    }
+    (cand, width)
+}
+
+fn cell_grapheme(cell: &RenderedCell, out: &mut String) {
+    out.clear();
+    if cell.style.hidden {
+        out.push_str(if cell.width == 2 { "  " } else { " " });
+    } else {
+        out.push(cell.c);
+        if let Some(zw) = cell.zerowidth.as_deref() {
+            out.extend(zw.iter().copied());
+        }
+    }
+}
+
+fn cell_run_style(
+    cell: &RenderedCell,
     palette: &ResolvedPalette,
     cursor: Option<CursorPaint>,
-    mut advance: impl FnMut(&str) -> f32,
+    font_size: Option<f32>,
+) -> RunStyle {
+    let transparent = is_cell_geometric(cell);
+    let font_size_hundredths = font_size.map(|sz| (sz * 100.0).round().max(0.0) as u32);
+    if transparent || cell.style.hidden {
+        RunStyle {
+            fg: None,
+            bold: false,
+            italic: false,
+            dim: false,
+            transparent: true,
+            font_size_hundredths,
+        }
+    } else {
+        let (mut fg_rgb, _) = palette.resolve_colors(cell.style);
+        let under_cursor = is_under_block_cursor(cell, cursor);
+        if under_cursor {
+            fg_rgb = cursor_contrast_fg(palette.cursor);
+        }
+        let explicit_fg = if !under_cursor
+            && !cell.style.inverse
+            && cell.style.fg.is_none()
+            && fg_rgb == palette.foreground
+        {
+            None
+        } else {
+            Some(fg_rgb)
+        };
+        RunStyle {
+            fg: explicit_fg,
+            bold: cell.style.bold,
+            italic: cell.style.italic,
+            dim: cell.style.dim,
+            transparent: false,
+            font_size_hundredths,
+        }
+    }
+}
+
+pub(super) fn build_segments(
+    row: &RenderedRow,
+    cell_width: f32,
+    font_size: f32,
+    palette: &ResolvedPalette,
+    cursor: Option<CursorPaint>,
+    mut measure: impl FnMut(&str, f32, bool, bool) -> f32,
 ) -> Vec<Segment> {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Kind {
@@ -627,44 +757,181 @@ fn build_segments(
             advance_hundredths: i32,
             cells: usize,
         },
+        Standalone,
     }
     let mut out: Vec<(Kind, bool, u16, Segment)> = Vec::new();
     let mut grapheme = String::new();
-    for cell in &row.cells {
-        grapheme.clear();
-        if cell.style.hidden {
-            grapheme.push_str(if cell.width == 2 { "  " } else { " " });
-        } else {
-            grapheme.push(cell.c);
-            if let Some(zw) = cell.zerowidth.as_deref() {
-                grapheme.extend(zw.iter().copied());
-            }
-        }
-        let width = usize::from(cell.width.max(1));
-        let kind = if width < 2 && grapheme.is_ascii() {
-            Kind::Narrow
-        } else {
-            let drawn = advance(&grapheme);
-            if width < 2 && (drawn - cell_width).abs() <= cell_width * 0.01 {
-                Kind::Narrow
+    let mut idx = 0;
+    while idx < row.cells.len() {
+        let cell = &row.cells[idx];
+        cell_grapheme(cell, &mut grapheme);
+        let cells = usize::from(cell.width.max(1));
+        let base_slot = cells as f32 * cell_width;
+        let special_invisible = cell.style.hidden || is_cell_geometric(cell);
+        let drawn = if special_invisible {
+            if cells == 1 && grapheme.is_ascii() {
+                cell_width
             } else {
-                Kind::Fitted {
-                    advance_hundredths: (drawn * 100.0).round() as i32,
-                    cells: width,
+                let w = measure(&grapheme, font_size, false, false);
+                if w.is_finite() && w > 0.0 {
+                    w
+                } else {
+                    base_slot
                 }
             }
+        } else if cells == 1 && grapheme.is_ascii() && !cell.style.bold && !cell.style.italic {
+            cell_width
+        } else {
+            let w = measure(&grapheme, font_size, cell.style.bold, cell.style.italic);
+            if w.is_finite() && w > 0.0 {
+                w
+            } else {
+                base_slot
+            }
         };
-        let contiguous = out
-            .last()
-            .is_some_and(|(k, closed, end_col, _)| *k == kind && !*closed && *end_col == cell.col);
+
+        // Never emit negative letter_spacing: oversized non-invisible glyphs
+        // either spill into an eligible empty right neighbor or scale uniformly.
+        if !special_invisible && drawn > base_slot * 1.01 {
+            let right_in_viewport = row.columns == 0 || cell.col.saturating_add(1) < row.columns;
+            let eligible_base = cells == 1
+                && !is_under_block_cursor(cell, cursor)
+                && cell.style.underline == UnderlineStyle::None
+                && !cell.style.strikethrough
+                && right_in_viewport;
+            let cell_bg = palette.resolve_colors(cell.style).1;
+            let next_cell = row.cells.get(idx + 1);
+            let explicit_space_spill = eligible_base
+                && next_cell.is_some_and(|next| {
+                    next.col == cell.col.saturating_add(1)
+                        && next.width == 1
+                        && next.c == ' '
+                        && next.zerowidth.is_none()
+                        && !next.style.hidden
+                        && next.style.underline == UnderlineStyle::None
+                        && !next.style.strikethrough
+                        && palette.resolve_colors(next.style).1 == cell_bg
+                        && !is_under_block_cursor(next, cursor)
+                });
+            let implicit_empty_spill = eligible_base
+                && row.columns > 0
+                && next_cell.is_none_or(|next| next.col > cell.col.saturating_add(1));
+
+            if explicit_space_spill {
+                let spill_slot = 2.0 * cell_width;
+                let max_glyph_w = spill_slot - (0.15 * cell_width).max(1.0);
+                let (fitted_size, actual_w) = if drawn <= max_glyph_w {
+                    (None, drawn)
+                } else {
+                    let (sz, w) = fit_font_size(max_glyph_w, drawn, font_size, &mut |sz| {
+                        measure(&grapheme, sz, cell.style.bold, cell.style.italic)
+                    });
+                    (Some(sz), w)
+                };
+                let rem = (spill_slot - actual_w).max(0.5);
+                let space_size = (font_size * (rem / cell_width)).clamp(1.0, font_size);
+                let run_style = cell_run_style(cell, palette, cursor, fitted_size);
+                let space_style = RunStyle {
+                    fg: None,
+                    bold: false,
+                    italic: false,
+                    dim: false,
+                    transparent: false,
+                    font_size_hundredths: Some((space_size * 100.0).round().max(0.0) as u32),
+                };
+                out.push((
+                    Kind::Standalone,
+                    true,
+                    cell.col.saturating_add(2),
+                    Segment {
+                        x: cell_width * f32::from(cell.col),
+                        spacing: 0.0,
+                        runs: vec![
+                            TextRun {
+                                text: grapheme.clone(),
+                                style: run_style,
+                            },
+                            TextRun {
+                                text: " ".to_owned(),
+                                style: space_style,
+                            },
+                        ],
+                    },
+                ));
+                idx += 2;
+                continue;
+            } else if implicit_empty_spill {
+                let spill_slot = 2.0 * cell_width;
+                let fitted_size = if drawn <= spill_slot {
+                    None
+                } else {
+                    let (sz, _) = fit_font_size(spill_slot * 0.98, drawn, font_size, &mut |sz| {
+                        measure(&grapheme, sz, cell.style.bold, cell.style.italic)
+                    });
+                    Some(sz)
+                };
+                let run_style = cell_run_style(cell, palette, cursor, fitted_size);
+                out.push((
+                    Kind::Standalone,
+                    true,
+                    cell.col.saturating_add(1),
+                    Segment {
+                        x: cell_width * f32::from(cell.col),
+                        spacing: 0.0,
+                        runs: vec![TextRun {
+                            text: grapheme.clone(),
+                            style: run_style,
+                        }],
+                    },
+                ));
+                idx += 1;
+                continue;
+            } else {
+                let target_w = base_slot * 0.96;
+                let (sz, actual_w) = fit_font_size(target_w, drawn, font_size, &mut |sz| {
+                    measure(&grapheme, sz, cell.style.bold, cell.style.italic)
+                });
+                let slack = (base_slot - actual_w).max(0.0);
+                let run_style = cell_run_style(cell, palette, cursor, Some(sz));
+                out.push((
+                    Kind::Standalone,
+                    true,
+                    cell.col.saturating_add(u16::from(cell.width.max(1))),
+                    Segment {
+                        x: cell_width * f32::from(cell.col) + slack * 0.5,
+                        spacing: 0.0,
+                        runs: vec![TextRun {
+                            text: grapheme.clone(),
+                            style: run_style,
+                        }],
+                    },
+                ));
+                idx += 1;
+                continue;
+            }
+        }
+
+        let kind = if cells == 1 && (drawn - cell_width).abs() <= cell_width * 0.01 {
+            Kind::Narrow
+        } else {
+            Kind::Fitted {
+                advance_hundredths: (drawn * 100.0).round() as i32,
+                cells,
+            }
+        };
+        let contiguous = kind != Kind::Standalone
+            && out.last().is_some_and(|(k, closed, end_col, _)| {
+                *k == kind && !*closed && *end_col == cell.col
+            });
         if !contiguous {
             let (x, spacing) = match kind {
-                Kind::Narrow => (cell_width * f32::from(cell.col), 0.0),
+                Kind::Narrow | Kind::Standalone => (cell_width * f32::from(cell.col), 0.0),
                 Kind::Fitted {
                     advance_hundredths,
                     cells,
                 } => {
-                    let spacing = cells as f32 * cell_width - advance_hundredths as f32 / 100.0;
+                    let spacing =
+                        (cells as f32 * cell_width - advance_hundredths as f32 / 100.0).max(0.0);
                     (cell_width * f32::from(cell.col) + spacing * 0.5, spacing)
                 }
             };
@@ -680,46 +947,7 @@ fn build_segments(
             ));
         }
         let (_, closed, end_col, segment) = out.last_mut().expect("segment");
-        let transparent = is_cell_geometric(cell);
-        let run_style = if transparent {
-            RunStyle {
-                fg: None,
-                bold: false,
-                italic: false,
-                dim: false,
-                transparent: true,
-            }
-        } else if cell.style.hidden {
-            RunStyle {
-                fg: None,
-                bold: false,
-                italic: false,
-                dim: false,
-                transparent: true,
-            }
-        } else {
-            let (mut fg_rgb, _) = palette.resolve_colors(cell.style);
-            let under_cursor = is_under_block_cursor(cell, cursor);
-            if under_cursor {
-                fg_rgb = cursor_contrast_fg(palette.cursor);
-            }
-            let explicit_fg = if !under_cursor
-                && !cell.style.inverse
-                && cell.style.fg.is_none()
-                && fg_rgb == palette.foreground
-            {
-                None
-            } else {
-                Some(fg_rgb)
-            };
-            RunStyle {
-                fg: explicit_fg,
-                bold: cell.style.bold,
-                italic: cell.style.italic,
-                dim: cell.style.dim,
-                transparent: false,
-            }
-        };
+        let run_style = cell_run_style(cell, palette, cursor, None);
         match segment.runs.last_mut() {
             Some(last) if last.style == run_style => last.text.push_str(&grapheme),
             _ => segment.runs.push(TextRun {
@@ -729,6 +957,7 @@ fn build_segments(
         }
         *closed = kind != Kind::Narrow && grapheme.ends_with('\u{200D}');
         *end_col = cell.col.saturating_add(u16::from(cell.width.max(1)));
+        idx += 1;
     }
     out.into_iter().map(|(_, _, _, segment)| segment).collect()
 }
@@ -744,6 +973,9 @@ fn style_text(mut el: Text, style: RunStyle) -> Text {
     }
     if style.italic {
         el = el.italic();
+    }
+    if let Some(hundredths) = style.font_size_hundredths {
+        el = el.text_size(px(hundredths as f32 / 100.0));
     }
     el
 }
@@ -799,9 +1031,14 @@ pub(super) fn render_row(
                 .into_element(),
         );
     }
-    let segments = build_segments(row, cell_width, palette, cursor, |g| {
-        measure_advance(font_css, g)
-    });
+    let segments = build_segments(
+        row,
+        cell_width,
+        font_size,
+        palette,
+        cursor,
+        |g, sz, b, i| measure_advance(font_css, font_size, g, sz, b, i),
+    );
     if segments.is_empty() {
         children.push(text("").select_text().into_element());
     } else {
@@ -814,7 +1051,7 @@ pub(super) fn render_row(
                 .when(i > 0, |t| t.continues_text(true))
                 .absolute()
                 .left(px(x))
-                .when(spacing != 0.0, |t| t.letter_spacing(px(spacing)))
+                .when(spacing > 0.0, |t| t.letter_spacing(px(spacing)))
                 .into_element()
         }));
     }

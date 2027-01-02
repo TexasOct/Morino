@@ -20,7 +20,20 @@ struct Journal {
     has_clear: bool,
     /// This epoch starts from a compact current-screen snapshot, not raw history.
     snapshot: bool,
+    /// Grid `(rows, columns)` the current snapshot epoch was encoded at.
+    snapshot_size: Option<(u16, u16)>,
+    /// Whether the underlying emulator resized during this raw epoch.
+    resized: bool,
     snapshot_requested: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Marker {
+    pub epoch: u64,
+    pub snapshot: bool,
+    pub snapshot_size: Option<(u16, u16)>,
+    pub resized: bool,
+    pub len: usize,
 }
 
 pub struct Read {
@@ -42,7 +55,13 @@ impl Stream {
         journal.clears.clear();
         journal.has_clear = false;
         journal.snapshot = false;
+        journal.snapshot_size = None;
+        journal.resized = false;
         journal.append(prelude);
+    }
+
+    pub(crate) fn mark_resized(&self) {
+        self.0.lock_or_recover().resized = true;
     }
 
     /// Ask the owner of the emulator to replace history with a compact
@@ -59,7 +78,7 @@ impl Stream {
     /// Publish a compact snapshot as the whole replay journal. Bytes the
     /// owner parsed after capturing the snapshot append to this epoch as live
     /// suffixes, so no race can drop them.
-    pub(crate) fn replace_snapshot(&self, bytes: &[u8]) {
+    pub(crate) fn replace_snapshot(&self, bytes: &[u8], size: (u16, u16)) {
         let mut journal = self.0.lock_or_recover();
         journal.epoch += 1;
         journal.origin = 0;
@@ -67,15 +86,22 @@ impl Stream {
         journal.clears.clear();
         journal.has_clear = false;
         journal.snapshot = true;
+        journal.snapshot_size = Some(size);
+        journal.resized = false;
         journal.snapshot_requested = false;
         journal.append(bytes);
     }
 
-    /// Current journal epoch, whether it is a compact snapshot epoch, and
-    /// how many bytes the journal currently retains.
-    pub(crate) fn marker(&self) -> (u64, bool, usize) {
+    /// Current journal epoch, snapshot provenance, resize flag, and retained byte length.
+    pub(crate) fn marker(&self) -> Marker {
         let journal = self.0.lock_or_recover();
-        (journal.epoch, journal.snapshot, journal.bytes.len())
+        Marker {
+            epoch: journal.epoch,
+            snapshot: journal.snapshot,
+            snapshot_size: journal.snapshot_size,
+            resized: journal.resized,
+            len: journal.bytes.len(),
+        }
     }
 
     pub(crate) fn append(&self, bytes: &[u8]) {
@@ -178,22 +204,28 @@ mod tests {
         stream.append(b"old history bytes");
         stream.request_snapshot();
         assert!(stream.snapshot_requested());
-        stream.replace_snapshot(b"compact");
+        stream.replace_snapshot(b"compact", (24, 80));
         assert!(!stream.snapshot_requested());
-        let (epoch, snapshot, len) = stream.marker();
-        assert!(snapshot);
-        assert_eq!(len, 7);
+        let marker = stream.marker();
+        assert!(marker.snapshot);
+        assert_eq!(marker.snapshot_size, Some((24, 80)));
+        assert!(!marker.resized);
+        assert_eq!(marker.len, 7);
         let read = stream.read(0, 0, false);
-        assert_eq!(read.epoch, epoch);
+        assert_eq!(read.epoch, marker.epoch);
         assert!(read.snapshot);
         assert_eq!(read.bytes, b"compact");
         stream.append(b" live");
         let next = stream.read(read.epoch, read.offset, false);
         assert_eq!(next.bytes, b" live");
         // A fresh parser reset is raw history again, not a snapshot epoch.
+        stream.mark_resized();
+        assert!(stream.marker().resized);
         stream.reset(b"raw");
-        let (_, snapshot, _) = stream.marker();
-        assert!(!snapshot);
+        let reset = stream.marker();
+        assert!(!reset.snapshot);
+        assert_eq!(reset.snapshot_size, None);
+        assert!(!reset.resized);
     }
 
     #[test]
